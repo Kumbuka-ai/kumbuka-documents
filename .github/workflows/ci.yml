@@ -1,0 +1,201 @@
+# Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+# SPDX-License-Identifier: AGPL-3.0-only
+# This file is part of Kumbuka and is licensed under the GNU Affero
+# General Public License v3.0 only. See the LICENSE file in the
+# repository root for the full licence text.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Weekly, so the image of an unchanged tree is still scanned against newly
+  # published CVEs. The scan runs here, on the image built from this
+  # pipeline's tested build.
+  schedule:
+    - cron: "29 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # -------------------------------------------------------------------------
+  # The full suite, the image built from it, the image started and asked, the
+  # image scan and the code-quality scan — in one job, the arrangement of
+  # kumbuka-memory, so no binary or coverage file has to cross a job boundary.
+  # -------------------------------------------------------------------------
+  backend:
+    name: backend · mvn verify, image, start, scan, code quality
+    # Own branches run on apollo, fork pull requests on a hosted runner.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'apollo' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Full history: Sonar's new-code detection and blame attribution are
+          # computed from it, and a shallow clone makes every line look new.
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '21'
+          # No GitHub cache on apollo: up- and downloading it over the runner's uplink costs
+          # minutes, more than fetching the dependencies fresh (organisation rule, see
+          # Kumbuka-ai/workflows reusable-security-image.yml).
+
+      - name: Print versions
+        run: |
+          java -version
+          mvn -version
+          docker version
+
+      - name: mvn verify
+        id: verify
+        working-directory: backend
+        run: mvn -B -ntp verify
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: backend-test-reports
+          path: |
+            backend/target/surefire-reports/**
+            backend/target/failsafe-reports/**
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # -------------------------------------------------------------------------
+      # BUILD ONCE. The image is built from the quarkus-app the suite above just
+      # tested (`app=` replaces the Dockerfile's Maven stage), started and
+      # scanned here, and the code-quality scan reads the same build's binaries
+      # and coverage.
+      # -------------------------------------------------------------------------
+      - name: docker build (from the tested build, no push)
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: backend
+          file: backend/Dockerfile
+          build-contexts: |
+            app=backend/target/quarkus-app
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: kumbuka-documents:ci
+          # No attestation on an image that is never pushed: it would only add
+          # packages from build stages to what the scan below reads.
+          provenance: false
+          sbom: false
+
+      - name: built image
+        env:
+          IMAGE_ID: ${{ steps.build.outputs.imageid }}
+        run: |
+          echo "built image: kumbuka-documents:ci $IMAGE_ID"
+
+      # AN IMAGE WITHOUT ITS APPLICATION IS NEVER GREEN. Checked on the image id
+      # the build step printed, before any gate, scan or push reads the image: a
+      # .dockerignore or an empty build context that left the application out
+      # stops here, by name.
+      - name: start file check (the application is in the image)
+        uses: Kumbuka-ai/workflows/.github/actions/image-startfile-check@c15f2c30db0c607be7c6ebb9f940f02ebd35182e # main
+        with:
+          image: ${{ steps.build.outputs.imageid }}
+          path: 'app/quarkus-run\.jar'
+
+      # -------------------------------------------------------------------------
+      # AN IMAGE THAT DOES NOT START IS NEVER GREEN. The start file check above
+      # says the application is in the image; this step says the image runs it:
+      # one port, 8080, a non-root user, and GET /api/hello answered 200 with
+      # the expected body by the started container.
+      #
+      # The question is asked from a second container that joins the network
+      # namespace of the first (--network container:), so 127.0.0.1:8080 is
+      # the service's own port, whatever the runner does with published ports.
+      # The second container is the same image: it carries busybox wget, so no
+      # further image is pulled.
+      # -------------------------------------------------------------------------
+      - name: start the image and ask GET /api/hello
+        env:
+          IMAGE: kumbuka-documents:ci
+          EXPECTED: '{"service":"documents","edition":"community"}'
+        run: |
+          set -euo pipefail
+          name="kumbuka-documents-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cleanup() {
+            echo "--- container log (tail)"
+            docker logs "$name" 2>&1 | tail -40 || true
+            docker rm -f "$name" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          ports="$(docker image inspect "$IMAGE" --format '{{json .Config.ExposedPorts}}')"
+          user="$(docker image inspect "$IMAGE" --format '{{.Config.User}}')"
+          echo "exposed ports: $ports"
+          echo "user: $user"
+          [ "$ports" = '{"8080/tcp":{}}' ] \
+            || { echo "::error::the image exposes $ports, not exactly 8080/tcp"; exit 1; }
+          case "$user" in
+            ''|root|0|0:*|root:*) echo "::error::the image runs as '${user:-root}', not as a non-root user"; exit 1 ;;
+          esac
+
+          docker run -d --name "$name" "$IMAGE" >/dev/null
+          # ask <path>: prints the HTTP status code on the first line and the
+          # body after it. busybox wget writes the response headers to stderr
+          # with -S and exits non-zero on a status >= 400.
+          ask() {
+            docker run --rm --network "container:$name" --entrypoint sh "$IMAGE" -c '
+              wget -q -S -O /tmp/body "http://127.0.0.1:8080$1" 2>/tmp/headers || true
+              sed -n "s#^ *HTTP/[0-9.]* \([0-9][0-9]*\).*#\1#p" /tmp/headers | tail -1
+              cat /tmp/body 2>/dev/null || true
+            ' ask "$1"
+          }
+
+          ready=""
+          for _ in $(seq 1 60); do
+            if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then
+              echo "::error::the container exited before it became ready"
+              exit 1
+            fi
+            if [ "$(ask /q/health/ready | sed -n 1p)" = 200 ]; then ready=yes; break; fi
+            sleep 1
+          done
+          [ -n "$ready" ] || { echo "::error::the container did not report ready on /q/health/ready within 60 s"; exit 1; }
+
+          answer="$(ask /api/hello)"
+          status="$(printf '%s\n' "$answer" | sed -n 1p)"
+          body="$(printf '%s\n' "$answer" | tail -n +2)"
+          echo "GET /api/hello -> $status $body"
+          [ "$status" = 200 ] \
+            || { echo "::error::GET /api/hello answered $status, not 200"; exit 1; }
+          jq -e --argjson want "$EXPECTED" '. == $want' <<<"$body" >/dev/null \
+            || { echo "::error::GET /api/hello answered '$body', not $EXPECTED"; exit 1; }
+          echo "GREEN: the started image answers GET /api/hello with 200 and $EXPECTED"
+
+      - name: trivy image scan
+        uses: Kumbuka-ai/workflows/.github/actions/trivy-image-scan@1a7d4538ef1a449f171070124363e7b48732c612 # main
+        with:
+          image: kumbuka-documents:ci
+          name: kumbuka-documents
+
+      # Code quality on the same build. It runs even when a step after the
+      # suite blocks, so a CVE in a base image does not also cost the analysis;
+      # it does not run when the suite itself failed.
+      # Pinned to a commit rather than to a tag: a tag is a moving pointer, and
+      # this step runs with a token. The comment keeps the readable version.
+      - name: SonarQube Cloud scan
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io

@@ -1,0 +1,366 @@
+# Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+# SPDX-License-Identifier: AGPL-3.0-only
+# This file is part of Kumbuka and is licensed under the GNU Affero
+# General Public License v3.0 only. See the LICENSE file in the
+# repository root for the full licence text.
+
+name: Release
+
+# ---------------------------------------------------------------------------
+# Releases are cut from a TAG and from nothing else.
+#
+# There is deliberately no trigger on a branch push. A release built from a
+# moving branch has no stable name for what it contains: the same version
+# label would mean different code on different days, and an incident six
+# months later could not be tied back to a tree. A tag is an immutable
+# pointer, so the image, the release notes and the source agree by
+# construction rather than by convention.
+#
+# workflow_dispatch takes the tag as an explicit input for the one case that
+# is not a fresh cut — re-running a release whose publish step failed. It
+# still names a tag; it does not build from a branch.
+#
+# THE VERSION IS DERIVED FROM THE TAG AND FROM NOWHERE ELSE. The POM carries a
+# -SNAPSHOT version that is never published and never read here. A version
+# taken from a file would be a second place to change, and the failure mode of
+# a second place is two releases sharing one label — which is precisely what
+# the deploy engine's SOLL/IST delta cannot see.
+# ---------------------------------------------------------------------------
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to release (vX.Y.Z)'
+        required: true
+        type: string
+
+# ONE RUN PER TAG AT A TIME, AND NONE IS CANCELLED.
+#
+# The group is the workflow plus the RESOLVED tag: the tag a push carries in
+# github.ref, or the `tag` a dispatch names. A tag push and a dispatch for the
+# same tag therefore share one group, and the second run waits for the first
+# instead of racing it to the registry. cancel-in-progress stays false: a
+# release that is half way through its push must finish, not be cut off by a
+# retry. What the waiting run finds when it starts is the tag gate's business
+# (job release, "tag gate").
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  # -------------------------------------------------------------------------
+  # ONE JOB, ONE BUILD. The tag's version is stamped first, the suite runs at
+  # the tag on that tree, the image is built from that very build and scanned,
+  # and both the image and the library jars that are published come from it.
+  # Before, the suite, the library deploy and the image build each compiled the
+  # sources separately, so what was published was not what had been tested.
+  # -------------------------------------------------------------------------
+  release:
+    name: release · suite at the tag, image and library from that build
+    runs-on: apollo
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '21'
+          # No GitHub cache on apollo: up- and downloading it over the runner's uplink costs
+          # minutes, more than fetching the dependencies fresh (organisation rule, see
+          # Kumbuka-ai/workflows reusable-security-image.yml).
+          # setup-java writes a settings.xml that authenticates the `github`
+          # server — the id distributionManagement names — with the
+          # GITHUB_TOKEN. No secrets indirection needed.
+          server-id: github
+          server-username: GITHUB_ACTOR_FOR_MAVEN
+          server-password: GITHUB_TOKEN_FOR_MAVEN
+
+      - id: meta
+        name: derive tag and version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          REF="${GITHUB_REF#refs/tags/}"
+          if [ -z "$REF" ] || [ "$REF" = "$GITHUB_REF" ]; then
+            REF="$INPUT_TAG"
+          fi
+          if [ -z "$REF" ]; then
+            echo "no tag: this workflow releases from a tag and has nothing to build" >&2
+            exit 1
+          fi
+          echo "tag=$REF" >> "$GITHUB_OUTPUT"
+          echo "version=${REF#v}" >> "$GITHUB_OUTPUT"
+          # ghcr rejects an upper-case path segment; the owner is lower-cased
+          # here rather than assumed to be lower-case already.
+          echo "owner=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      # The registry login comes before the tag gate below, which has to read
+      # the registry before anything is versioned, compiled or built.
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # A PUBLISHED VERSION IS NEVER PUBLISHED AGAIN.
+      #
+      # A second run on the same tag — a retry by the release agent, a re-run
+      # of a failed job, a dispatch after the tag push — would otherwise build
+      # a NEW image and push it under vX.Y.Z and X.Y.Z, silently overwriting
+      # the image clients already pinned, and :latest would jump to that second
+      # build. The concurrency group above only serialises such runs; this step
+      # is what stops the later one. It runs before anything is compiled, so a
+      # refused run costs a registry lookup, not a suite.
+      #
+      # Three answers, and only one of them is green:
+      #   exists     -> RED, naming tag and digest; nothing is built or pushed.
+      #   not found  -> GREEN, naming both names checked — and only when the
+      #                 registry says "not found" in so many words.
+      #   anything else (denied, unauthorized, timeout, a tool error, no
+      #   buildx) -> RED as UNKNOWN. A refusal is never read as absence: a
+      #   gate that turns green on "denied" is a gate that turns green when the
+      #   token lost its scope, which is exactly when it is needed.
+      #
+      # It runs on a tag push and on a dispatch, like every other step here, so
+      # a dispatch against a published tag goes red too. Who publishes is not
+      # changed by this step.
+      - name: tag gate (the version is not yet published)
+        env:
+          REPO: ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/kumbuka-documents
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -eu
+          if ! docker buildx version >/dev/null 2>&1; then
+            echo "::error::tag gate: docker buildx is not available on this runner — the state of $REPO:$TAG and $REPO:$VERSION is UNKNOWN, refusing to continue"
+            exit 1
+          fi
+          for t in "$TAG" "$VERSION"; do
+            ref="$REPO:$t"
+            if out="$(timeout 60 docker buildx imagetools inspect "$ref" 2>&1)"; then
+              digest="$(printf '%s\n' "$out" | awk '/^Digest:/ { print $2; exit }')"
+              if [ -z "$digest" ]; then
+                echo "$out" >&2
+                echo "::error::tag gate: $ref answered without a digest — its state is UNKNOWN, refusing to continue"
+                exit 1
+              fi
+              echo "::error::tag gate RED: $ref is already published as $digest — refusing to build or publish it again"
+              exit 1
+            else
+              rc=$?
+            fi
+            echo "$out" >&2
+            if [ "$rc" -ne 124 ] \
+              && ! printf '%s\n' "$out" | grep -Eqi 'denied|unauthori[sz]ed|forbidden|timeout|timed out' \
+              && printf '%s\n' "$out" | grep -Fq -e "$ref: not found" -e "manifest unknown"; then
+              echo "$ref: not found"
+              continue
+            fi
+            echo "::error::tag gate: the registry did not answer 'not found' for $ref (exit $rc) — its state is UNKNOWN, refusing to continue"
+            exit 1
+          done
+          echo "tag gate GREEN: neither $REPO:$TAG nor $REPO:$VERSION is published"
+
+      # The POM carries a -SNAPSHOT version so a local build is never mistaken
+      # for a release. The coordinate a consumer pins is the tag, so the tag's
+      # version is stamped over it — BEFORE the suite, so the suite tests the
+      # build that is published, under the name it is published with.
+      - name: Set the version to the release version
+        working-directory: backend
+        run: |
+          mvn -B -ntp versions:set \
+              -DnewVersion=${{ steps.meta.outputs.version }} \
+              -DgenerateBackupPoms=false
+
+      # The suite runs AGAIN, at the tag: a green merge is a statement about a
+      # different tree.
+      - name: mvn verify (the suite at the tag)
+        working-directory: backend
+        env:
+          GITHUB_ACTOR_FOR_MAVEN: ${{ github.actor }}
+          GITHUB_TOKEN_FOR_MAVEN: ${{ secrets.GITHUB_TOKEN }}
+        run: mvn -B -ntp verify
+
+      # `app=` hands the Dockerfile the quarkus-app the suite above just tested
+      # and replaces its Maven stage: no second compile. Not pushed yet, so the
+      # scan below can stop it.
+      - name: docker build (from the tested build, no push yet)
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: backend
+          file: backend/Dockerfile
+          build-contexts: |
+            app=backend/target/quarkus-app
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/kumbuka-documents:${{ steps.meta.outputs.tag }}
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/kumbuka-documents:${{ steps.meta.outputs.version }}
+            ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/kumbuka-documents:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+
+      - name: built image
+        env:
+          IMAGE_ID: ${{ steps.build.outputs.imageid }}
+        run: |
+          echo "built image: kumbuka-documents $IMAGE_ID"
+
+      # AN IMAGE WITHOUT ITS APPLICATION IS NEVER GREEN. Checked on the image id
+      # the build step printed, before any gate, scan or push reads the image: a
+      # .dockerignore or an empty build context that left the application out
+      # stops here, by name.
+      - name: start file check (the application is in the image)
+        uses: Kumbuka-ai/workflows/.github/actions/image-startfile-check@c15f2c30db0c607be7c6ebb9f940f02ebd35182e # main
+        with:
+          image: ${{ steps.build.outputs.imageid }}
+          path: 'app/quarkus-run\.jar'
+
+      - name: trivy image scan
+        uses: Kumbuka-ai/workflows/.github/actions/trivy-image-scan@1a7d4538ef1a449f171070124363e7b48732c612 # main
+        with:
+          image: ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/kumbuka-documents:${{ steps.meta.outputs.tag }}
+          name: kumbuka-documents
+
+      # THE PUSH PUBLISHES THE SCANNED IMAGE: every tag is checked to be the
+      # built image's id, then pushed. No second build.
+      - name: docker push (the scanned image)
+        env:
+          IMAGE_ID: ${{ steps.build.outputs.imageid }}
+          REPO: ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/kumbuka-documents
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          for t in "$TAG" "$VERSION" latest; do
+            got="$(docker image inspect "$REPO:$t" --format '{{.Id}}')"
+            [ "$got" = "$IMAGE_ID" ] \
+              || { echo "::error::$REPO:$t is $got, not the built image $IMAGE_ID — refusing to push"; exit 1; }
+            docker push "$REPO:$t"
+          done
+          echo "pushed image: $IMAGE_ID as $(docker image inspect "$REPO:$TAG" --format '{{join .RepoDigests " "}}')"
+
+      # THE LIBRARY JAR, FROM THE SAME CLASSES. `deploy` re-enters the
+      # lifecycle, so compiling, test compilation and the Quarkus build are
+      # skipped explicitly: the jar is packaged from the classes the suite
+      # above compiled and tested.
+      - name: Deploy to GitHub Packages (from the tested build)
+        working-directory: backend
+        env:
+          GITHUB_ACTOR_FOR_MAVEN: ${{ github.actor }}
+          GITHUB_TOKEN_FOR_MAVEN: ${{ secrets.GITHUB_TOKEN }}
+        run: mvn -B -ntp -Dmaven.main.skip=true -Dmaven.test.skip=true -Dquarkus.build.skip=true deploy
+
+
+  # -------------------------------------------------------------------------
+  # The GitHub release, last — so a release never points at an image that was
+  # not pushed, and never at a library jar that was not published. It waits on
+  # both: a release left behind by a failed deploy promises an artifact nobody
+  # can resolve, and that artifact is what downstream builds pin themselves to.
+  #
+  # The two jobs it waits on stay concurrent with each other. Publishing is an
+  # addition to the image, not a substitute for it, so `image` still depends on
+  # `verify` alone and neither of the two is ordered behind the other.
+  # -------------------------------------------------------------------------
+  github-release:
+    name: github release
+    needs: [release]
+    runs-on: apollo
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          REF="${GITHUB_REF#refs/tags/}"
+          if [ -z "$REF" ] || [ "$REF" = "$GITHUB_REF" ]; then
+            REF="$INPUT_TAG"
+          fi
+          echo "tag=$REF" >> "$GITHUB_OUTPUT"
+          echo "owner=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: gh release create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          OWNER="${{ steps.meta.outputs.owner }}"
+          VERSION="${TAG#v}"
+          gh release create "$TAG" \
+            --title "$TAG" \
+            --generate-notes \
+            --notes "
+          ## Container image
+
+          \`\`\`
+          ghcr.io/$OWNER/kumbuka-documents:$TAG
+          \`\`\`
+
+          ## Library in GitHub Packages
+
+          \`\`\`
+          ai.kumbuka:kumbuka-documents:$VERSION
+          \`\`\`
+
+          This release is the scaffold of the service: it answers \`GET /api/hello\` with a fixed body and carries no domain.
+
+          The service answers callers over REST, under \`/api\`, on port 8080. Whether the edge reaches that port is a deployment's decision and is made in the stack, not here. Health is served beside that surface, at \`/q/health\`, for the orchestrator.
+
+          The verbs are deliberately not listed here. They change faster than a pipeline file does, and a list that has gone stale is worse than none; what a given release carries is in the source at its tag.
+          "
+
+  # -------------------------------------------------------------------------
+  # The documentation fragment of this release, put on GHCR as
+  # ghcr.io/<owner>/kumbuka-documents-docs-fragment (contract:
+  # docs/docs-fragment.md in Kumbuka-ai/workflows). That name is not the
+  # image's, and the tag gate of the release job does not read it.
+  #
+  # NON-BLOCKING ON PURPOSE: a missing fragment is a finding of whoever
+  # collects the fragments, never a reason to hold a release. So this job
+  # needs no other job, no job of this file needs this one, and it sits under
+  # no collecting job. The image, the library and the
+  # GitHub release come about exactly as without it. continue-on-error is
+  # carried by the called jobs; GitHub refuses it on a job that calls a
+  # reusable workflow, and the file would then not start.
+  #
+  # TAG PUSH ONLY. The called workflow checks the module out without a ref,
+  # so on a workflow_dispatch it would describe the state the dispatch was
+  # started from, not the tag named in its input. It therefore never runs on
+  # a dispatch, whatever ref that dispatch was started from. The push trigger
+  # of this file knows only tags, so a push event is a tag push.
+  #
+  # tools-ref carries the same commit as the pin, so the scripts and the
+  # schema come from the state of the workflow that runs them.
+  # -------------------------------------------------------------------------
+  docs-fragment:
+    if: github.event_name == 'push'
+    uses: Kumbuka-ai/workflows/.github/workflows/reusable-docs-fragment.yml@d2a0e114d3c2ce9fdb6591fa72112c9c37f7b9a8 # main
+    permissions:
+      contents: read
+      # For the called publish job: a called workflow cannot hold more than
+      # its caller, and GitHub requires the caller to grant it.
+      packages: write
+    with:
+      module: kumbuka-documents
+      version: ${{ github.ref_name }}
+      publish: true
+      runs-on: apollo
+      tools-ref: d2a0e114d3c2ce9fdb6591fa72112c9c37f7b9a8
