@@ -1,0 +1,270 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+    SPDX-License-Identifier: AGPL-3.0-only
+    This file is part of Kumbuka and is licensed under the GNU Affero
+    General Public License v3.0 only. See the LICENSE file in the
+    repository root for the full licence text.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+        The documents service — a single Quarkus module.
+
+        A SCAFFOLD, NOTHING MORE. It answers GET /api/hello with a fixed body
+        and serves the health routes, and that is all of it. It exists so that
+        the whole chain runs once for real before the service is built: the
+        suite, the image built from the tested build, the start of that image,
+        the release to GitHub Packages and GHCR, and the enterprise edition
+        that consumes the released jar. The first real build of the service
+        replaces every class in it.
+
+        Deliberately absent: persistence, migrations, tenancy, identity, the
+        permission check and the assistant surface. Each arrives with the code
+        that needs it, not ahead of it.
+
+        DELIBERATELY ONE MODULE, as in the other services: ee-documents
+        consumes the whole jar at a pinned released version and composes on
+        top of it instead of forking the core.
+    -->
+
+    <groupId>ai.kumbuka</groupId>
+    <artifactId>kumbuka-documents</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <packaging>jar</packaging>
+
+    <name>kumbuka-documents</name>
+    <description>The documents service.</description>
+    <url>https://github.com/Kumbuka-ai/kumbuka-documents</url>
+
+    <licenses>
+        <license>
+            <name>AGPL-3.0-only</name>
+            <url>https://www.gnu.org/licenses/agpl-3.0.txt</url>
+        </license>
+    </licenses>
+
+    <scm>
+        <connection>scm:git:https://github.com/Kumbuka-ai/kumbuka-documents.git</connection>
+        <developerConnection>scm:git:git@github.com:Kumbuka-ai/kumbuka-documents.git</developerConnection>
+        <url>https://github.com/Kumbuka-ai/kumbuka-documents</url>
+    </scm>
+
+    <properties>
+        <maven.compiler.release>21</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+
+        <quarkus.platform.group-id>io.quarkus.platform</quarkus.platform.group-id>
+        <quarkus.platform.artifact-id>quarkus-bom</quarkus.platform.artifact-id>
+        <quarkus.platform.version>3.33.4</quarkus.platform.version>
+
+        <jacoco-plugin.version>0.8.12</jacoco-plugin.version>
+        <surefire-plugin.version>3.5.0</surefire-plugin.version>
+        <assertj.version>3.27.7</assertj.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>${quarkus.platform.group-id}</groupId>
+                <artifactId>${quarkus.platform.artifact-id}</artifactId>
+                <version>${quarkus.platform.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-arc</artifactId>
+        </dependency>
+
+        <!-- REST under /api, and Jackson because the answer is a record
+             rather than a string assembled by hand. -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-rest</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-rest-jackson</artifactId>
+        </dependency>
+
+        <!-- Health for the orchestrator, under /q/health. It is not a caller
+             surface: an orchestrator that cannot ask a container whether it is
+             alive restarts it on a guess. -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-smallrye-health</artifactId>
+        </dependency>
+
+        <!-- Tests -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- The endpoint is probed over HTTP, end to end, because the outward
+             form is what it promises. -->
+        <dependency>
+            <groupId>io.rest-assured</groupId>
+            <artifactId>rest-assured</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <version>${assertj.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!--
+            Instruments the code that @QuarkusTest classes drive. Quarkus runs
+            those under its own classloader, which the ordinary JaCoCo agent
+            cannot see; this extension can, and writes target/jacoco-quarkus.exec.
+        -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-jacoco</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>${quarkus.platform.group-id}</groupId>
+                <artifactId>quarkus-maven-plugin</artifactId>
+                <version>${quarkus.platform.version}</version>
+                <extensions>true</extensions>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>build</goal>
+                            <goal>generate-code</goal>
+                            <goal>generate-code-tests</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>${surefire-plugin.version}</version>
+                <configuration>
+                    <!--
+                        No explicit `argLine` here on purpose. The Quarkus Maven
+                        extension appends its own JVM parameters to the standard
+                        `argLine` property, and jacoco:prepare-agent writes into
+                        that same property, so both arrive without either being
+                        named here.
+                    -->
+                    <systemPropertyVariables>
+                        <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+            <!--
+                Coverage for the static-analysis gate, collected by two agents
+                and merged, as in kumbuka-memory: the quarkus-jacoco extension
+                sees what runs inside the Quarkus classloader, prepare-agent sees
+                a plain-JVM test, each writes its own file, and `merge` folds
+                both into the one the report reads. `merge` is declared before
+                `report` because executions of one plugin in one phase run in
+                declaration order.
+            -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>${jacoco-plugin.version}</version>
+                <executions>
+                    <execution>
+                        <id>prepare-agent-surefire</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                        <configuration>
+                            <destFile>${project.build.directory}/jacoco-surefire.exec</destFile>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>merge</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>merge</goal>
+                        </goals>
+                        <configuration>
+                            <fileSets>
+                                <fileSet>
+                                    <directory>${project.build.directory}</directory>
+                                    <includes>
+                                        <include>jacoco-quarkus.exec</include>
+                                        <include>jacoco-surefire.exec</include>
+                                    </includes>
+                                </fileSet>
+                            </fileSets>
+                            <destFile>${project.build.directory}/jacoco-merged.exec</destFile>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                        <configuration>
+                            <dataFile>${project.build.directory}/jacoco-merged.exec</dataFile>
+                            <outputDirectory>${project.build.directory}/site/jacoco</outputDirectory>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <!--
+        CENTRAL FIRST, AND WITH THE ID `central`, the arrangement of
+        kumbuka-memory: the runner image mirrors exactly that id onto the build
+        host's read-through cache of Maven Central, so the id must not change.
+        The scaffold resolves nothing from GitHub Packages; the repository that
+        will carry a published library is added with the first dependency on
+        one.
+    -->
+    <repositories>
+        <repository>
+            <id>central</id>
+            <name>Maven Central</name>
+            <url>https://repo.maven.apache.org/maven2</url>
+            <releases><enabled>true</enabled></releases>
+            <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+    </repositories>
+
+    <!--
+        Where the library jar goes. The release workflow deploys here beside the
+        image push; ee-documents pins ai.kumbuka:kumbuka-documents at a released
+        version and resolves it from this repository.
+
+        The `github` id is what actions/setup-java authenticates with the
+        workflow GITHUB_TOKEN, so no secret is named here. Both entries carry
+        the same URL — GitHub Packages serves releases and snapshots from one
+        repository — and the release workflow stamps the tag's version over the
+        -SNAPSHOT above before deploying, so what a consumer pins is the tag.
+    -->
+    <distributionManagement>
+        <repository>
+            <id>github</id>
+            <name>GitHub Packages — Kumbuka-ai/kumbuka-documents</name>
+            <url>https://maven.pkg.github.com/Kumbuka-ai/kumbuka-documents</url>
+        </repository>
+        <snapshotRepository>
+            <id>github</id>
+            <name>GitHub Packages — Kumbuka-ai/kumbuka-documents</name>
+            <url>https://maven.pkg.github.com/Kumbuka-ai/kumbuka-documents</url>
+        </snapshotRepository>
+    </distributionManagement>
+</project>
