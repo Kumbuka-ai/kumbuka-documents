@@ -12,19 +12,42 @@
     <modelVersion>4.0.0</modelVersion>
 
     <!--
-        The documents service — a single Quarkus module.
+        The build of the documents service (C23.1: one Maven module backend/,
+        Java 21, the Quarkus BOM of the platform).
 
-        A SCAFFOLD, NOTHING MORE. It answers GET /api/hello with a fixed body
-        and serves the health routes, and that is all of it. It exists so that
-        the whole chain runs once for real before the service is built: the
-        suite, the image built from the tested build, the start of that image,
-        the release to GitHub Packages and GHCR, and the enterprise edition
-        that consumes the released jar. The first real build of the service
-        replaces every class in it.
+        A SKELETON ON THE GUARD KIT, WITHOUT A KIND OF OBJECT. The classes every
+        service carries (C2.4), the log facade, the message bundles and the
+        copies of the canonical sources are written from the skeleton of the
+        conformance kit; the skeleton's example object and its migration are
+        not taken over. The service carries no migration, no table and no
+        domain logic yet: its physical schema and its core arrive in later
+        steps, each with the code that needs it.
 
-        Deliberately absent: persistence, migrations, tenancy, identity, the
-        permission check and the assistant surface. Each arrives with the code
-        that needs it, not ahead of it.
+        THE KIT. The conformance kit kumbuka-guards is pinned as one profile
+        artefact, kumbuka-guards-service, in test scope (ADR-0027 C9). Its
+        probes are never copied into this tree (ADR-0027 C11): Surefire finds
+        them in the artefact with dependenciesToScan, in the executions below,
+        and the profile src/test/resources/kumbuka-guards.yaml says what this
+        service is and which departures it declares.
+
+        THE ORDER OF A BUILD.
+          test                   the service's own *Test, then every static probe
+                                 but those of the declaration and the packaged program
+          package                the application into target/quarkus-app
+          pre-integration-test   the probe of the packaged program (ADR-0027 C9)
+          integration-test       the service's own *IT, which write
+                                 target/declaration.json and target/tools.json from
+                                 the running application
+          post-integration-test  the probes of the declaration, then the board entry
+                                 target/kumbuka-guards/board-entry.json
+
+        The black-box probes of the kit (Failsafe over kumbuka-guards-probes)
+        are not run yet; they need a kind of object and its probe fixture, and
+        arrive in a step of their own.
+
+        -DskipITs skips everything that needs Docker (the integration tests, the
+        probes that read what they write, and the board entry) together; the
+        static probes and the probe of the packaged program still run.
 
         DELIBERATELY ONE MODULE, as in the other services: ee-documents
         consumes the whole jar at a pinned released version and composes on
@@ -55,6 +78,8 @@
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
+        <!-- The permission check binds the scope argument of a method by its name. -->
+        <maven.compiler.parameters>true</maven.compiler.parameters>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
@@ -62,9 +87,22 @@
         <quarkus.platform.artifact-id>quarkus-bom</quarkus.platform.artifact-id>
         <quarkus.platform.version>3.33.4</quarkus.platform.version>
 
+        <!-- The conformance kit, pinned; raised by a change of this line and nothing else. -->
+        <kumbuka-guards.version>0.1.2</kumbuka-guards.version>
+
         <jacoco-plugin.version>0.8.12</jacoco-plugin.version>
         <surefire-plugin.version>3.5.0</surefire-plugin.version>
+        <failsafe-plugin.version>3.5.0</failsafe-plugin.version>
+        <exec-plugin.version>3.5.0</exec-plugin.version>
+        <!-- Not in the Quarkus BOM: the versions the kit names. -->
+        <java-json-canonicalization.version>1.1</java-json-canonicalization.version>
         <assertj.version>3.27.7</assertj.version>
+        <!-- null inside the service: NullAway on every main source (C7.5). -->
+        <compiler-plugin.version>3.14.1</compiler-plugin.version>
+        <errorprone.version>2.50.0</errorprone.version>
+        <nullaway.version>0.14.2</nullaway.version>
+
+        <skipITs>false</skipITs>
     </properties>
 
     <dependencyManagement>
@@ -82,20 +120,28 @@
     <dependencies>
         <dependency>
             <groupId>io.quarkus</groupId>
-            <artifactId>quarkus-arc</artifactId>
-        </dependency>
-
-        <!-- REST under /api, and Jackson because the answer is a record
-             rather than a string assembled by hand. -->
-        <dependency>
-            <groupId>io.quarkus</groupId>
-            <artifactId>quarkus-rest</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>io.quarkus</groupId>
             <artifactId>quarkus-rest-jackson</artifactId>
         </dependency>
-
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-oidc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-hibernate-orm</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-jdbc-postgresql</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-flyway</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+        </dependency>
         <!-- Health for the orchestrator, under /q/health. It is not a caller
              surface: an orchestrator that cannot ask a container whether it is
              alive restarts it on a guess. -->
@@ -103,18 +149,51 @@
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-smallrye-health</artifactId>
         </dependency>
-
-        <!-- Tests -->
         <dependency>
             <groupId>io.quarkus</groupId>
-            <artifactId>quarkus-junit5</artifactId>
+            <artifactId>quarkus-qute</artifactId>
+        </dependency>
+        <!-- The canonical form of RFC 8785 the declaration's version is computed by (C5.3). -->
+        <dependency>
+            <groupId>io.github.erdtman</groupId>
+            <artifactId>java-json-canonicalization</artifactId>
+            <version>${java-json-canonicalization.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.jspecify</groupId>
+            <artifactId>jspecify</artifactId>
+        </dependency>
+
+        <!-- The conformance kit: one profile artefact, test scope (ADR-0027 C9). -->
+        <dependency>
+            <groupId>ai.kumbuka</groupId>
+            <artifactId>kumbuka-guards-service</artifactId>
+            <version>${kumbuka-guards.version}</version>
             <scope>test</scope>
         </dependency>
-        <!-- The endpoint is probed over HTTP, end to end, because the outward
-             form is what it promises. -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-junit</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-test-security</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>io.rest-assured</groupId>
             <artifactId>rest-assured</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers-postgresql</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -136,7 +215,85 @@
     </dependencies>
 
     <build>
+        <testResources>
+            <!-- The profile names the version the image is built as, which the MCP probe reads back. -->
+            <testResource>
+                <directory>src/test/resources</directory>
+                <filtering>true</filtering>
+                <includes>
+                    <include>kumbuka-guards.yaml</include>
+                </includes>
+            </testResource>
+            <testResource>
+                <directory>src/test/resources</directory>
+                <filtering>false</filtering>
+                <excludes>
+                    <exclude>kumbuka-guards.yaml</exclude>
+                </excludes>
+            </testResource>
+        </testResources>
         <plugins>
+            <!--
+                NullAway in the compiler, on every main source (C7.5): a field,
+                parameter or record component is non-null unless it carries
+                org.jspecify.annotations.Nullable. A finding fails the build. The
+                test sources are compiled without it.
+
+                One option recognises an initialisation NullAway cannot see:
+                a field annotated jakarta.ws.rs.core.Context is set by JAX-RS for
+                each request before the provider runs, as an @Inject field is by
+                CDI, which NullAway already recognises.
+
+                Error Prone runs inside javac and reaches into its internals;
+                the compiler is forked so that the -J flags opening them stay in
+                this file, and so hold for every build of it, the container's
+                included.
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>${compiler-plugin.version}</version>
+                <executions>
+                    <execution>
+                        <id>default-compile</id>
+                        <configuration>
+                            <fork>true</fork>
+                            <compilerArgs>
+                                <arg>-XDcompilePolicy=simple</arg>
+                                <arg>-XDaddTypeAnnotationsToSymbol=true</arg>
+                                <arg>-Xmaxerrs</arg>
+                                <arg>10000</arg>
+                                <arg>--should-stop=ifError=FLOW</arg>
+                                <arg>-Xplugin:ErrorProne -XepDisableAllChecks -Xep:NullAway:ERROR -XepOpt:NullAway:AnnotatedPackages=ai.kumbuka.documents -XepOpt:NullAway:ExcludedFieldAnnotations=jakarta.ws.rs.core.Context -XepDisableWarningsInGeneratedCode</arg>
+                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED</arg>
+                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED</arg>
+                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED</arg>
+                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED</arg>
+                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED</arg>
+                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED</arg>
+                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED</arg>
+                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED</arg>
+                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED</arg>
+                                <arg>-J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED</arg>
+                                <arg>-J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED</arg>
+                                <arg>-J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED</arg>
+                            </compilerArgs>
+                            <annotationProcessorPaths>
+                                <path>
+                                    <groupId>com.google.errorprone</groupId>
+                                    <artifactId>error_prone_core</artifactId>
+                                    <version>${errorprone.version}</version>
+                                </path>
+                                <path>
+                                    <groupId>com.uber.nullaway</groupId>
+                                    <artifactId>nullaway</artifactId>
+                                    <version>${nullaway.version}</version>
+                                </path>
+                            </annotationProcessorPaths>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>${quarkus.platform.group-id}</groupId>
                 <artifactId>quarkus-maven-plugin</artifactId>
@@ -153,6 +310,7 @@
                 </executions>
             </plugin>
             <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>${surefire-plugin.version}</version>
                 <configuration>
@@ -167,6 +325,122 @@
                         <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
                     </systemPropertyVariables>
                 </configuration>
+                <executions>
+                    <!-- Every static probe but those of the declaration and of the packaged program. -->
+                    <execution>
+                        <id>kumbuka-guards</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <dependenciesToScan>
+                                <dependency>ai.kumbuka:kumbuka-guards-static</dependency>
+                            </dependenciesToScan>
+                            <includes>
+                                <include>ai/kumbuka/guards/statics/**/*Probe.class</include>
+                            </includes>
+                            <excludes>
+                                <exclude>ai/kumbuka/guards/statics/declaration/**</exclude>
+                                <exclude>ai/kumbuka/guards/statics/packaged/**</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
+                    <!-- The probe of the packaged program reads what the build packed: after package. -->
+                    <execution>
+                        <id>kumbuka-guards-packaged</id>
+                        <phase>pre-integration-test</phase>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <dependenciesToScan>
+                                <dependency>ai.kumbuka:kumbuka-guards-static</dependency>
+                            </dependenciesToScan>
+                            <includes>
+                                <include>ai/kumbuka/guards/statics/packaged/*Probe.class</include>
+                            </includes>
+                            <failIfNoTests>true</failIfNoTests>
+                            <reportsDirectory>${project.build.directory}/surefire-reports-packaged</reportsDirectory>
+                        </configuration>
+                    </execution>
+                    <!--
+                        The probes of the declaration read target/declaration.json and
+                        target/tools.json, which DeclarationFileIT writes from the running
+                        application: after the integration tests, and skipped with them.
+                    -->
+                    <execution>
+                        <id>kumbuka-guards-declaration</id>
+                        <phase>post-integration-test</phase>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <skipTests>${skipITs}</skipTests>
+                            <dependenciesToScan>
+                                <dependency>ai.kumbuka:kumbuka-guards-static</dependency>
+                            </dependenciesToScan>
+                            <includes>
+                                <include>ai/kumbuka/guards/statics/declaration/*Probe.class</include>
+                            </includes>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <version>${failsafe-plugin.version}</version>
+                <configuration>
+                    <systemPropertyVariables>
+                        <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
+                    </systemPropertyVariables>
+                </configuration>
+                <executions>
+                    <!-- The service's own integration tests, against PostgreSQL 16 in a container (C22.3). -->
+                    <execution>
+                        <id>default</id>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <!--
+                The board entry, after the probes: from their reports, the profile and
+                the version of the kit on the test class path.
+
+                WITHOUT THE OPTION "check" IN THIS STEP. The black-box probes of the
+                kit do not run yet (they need a kind of object and its probe
+                fixture), so the entry names them as failing, having left no report;
+                with the option the build would fail on probes it does not run. The
+                entry is written; the option comes with the black-box probes.
+            -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>${exec-plugin.version}</version>
+                <executions>
+                    <execution>
+                        <id>kumbuka-guards-board</id>
+                        <phase>post-integration-test</phase>
+                        <goals>
+                            <goal>java</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${skipITs}</skip>
+                            <mainClass>ai.kumbuka.guards.board.BoardReport</mainClass>
+                            <classpathScope>test</classpathScope>
+                            <arguments>
+                                <argument>--repository</argument>
+                                <argument>Kumbuka-ai/kumbuka-documents</argument>
+                                <argument>--base</argument>
+                                <argument>${project.basedir}</argument>
+                            </arguments>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <!--
                 Coverage for the static-analysis gate, collected by two agents

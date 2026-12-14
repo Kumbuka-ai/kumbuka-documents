@@ -1,0 +1,185 @@
+# Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+# SPDX-License-Identifier: AGPL-3.0-only
+# This file is part of Kumbuka and is licensed under the GNU Affero
+# General Public License v3.0 only. See the LICENSE file in the
+# repository root for the full licence text.
+
+# The guard profile of the documents service: what the service is, the
+# departures it declares, each with its reason, and the settings of the probes
+# that read them (kumbuka-guards, README "How a service uses it"). A departure
+# that the service no longer makes is reported by its probe; a departure is
+# never the way to make a probe green that the service can hold.
+profile: service
+service: documents
+basePackage: ai.kumbuka.documents
+exceptions:
+  # The copies of the canonical tenancy template (C19.1) make these departures in
+  # every service that carries them; the kit's catalogue lists them.
+  - guard: RawSqlArchitectureProbe
+    target: ai.kumbuka.documents.tenancy.TenantDatabaseBinding native 1
+    reason: The transaction-local binding is set_config, a function call JPQL has no form for (C17.2, C19.4).
+  - guard: RawSqlArchitectureProbe
+    target: ai.kumbuka.documents.tenancy.TenantMigrationCallback native 1
+    reason: The binding before a migration is set_config on Flyway's connection, outside any entity manager (C17.2, C18.1).
+  - guard: RefusalCatchProbe
+    target: ai.kumbuka.documents.tenancy.TenantRequestFilter
+    reason: AutoCloseable.close declares Exception; a failed unbind is turned into a failure of the request, not swallowed.
+  - guard: PersistenceBoundaryProbe
+    target: ai.kumbuka.documents.tenancy.StringUuidConverter
+    reason: The tenant converter is a class of the tenancy template (C19.1), which C17.1 does not name; a known gap of the contract.
+  # The rows of the shared code table whose condition this service does not have
+  # (C8.7, the rows bound "conditional"). A service that gains the condition
+  # carries the code and removes the line.
+  - guard: SharedCodeTableProbe
+    target: VALUE_UNDECLARED not carried
+    reason: No argument takes a value from a scope's vocabulary.
+  - guard: SharedCodeTableProbe
+    target: PREDICATE_UNKNOWN not carried
+    reason: The listing takes no filter on declared fields.
+  - guard: SharedCodeTableProbe
+    target: SELECTOR_UNDECLARED not carried
+    reason: No scope declares a selector of this service; the service carries no kind of object yet.
+  - guard: SharedCodeTableProbe
+    target: SELECTOR_WITHDRAWN not carried
+    reason: No scope declares a selector of this service, so none is withdrawn.
+  - guard: SharedCodeTableProbe
+    target: ADDRESS_OCCUPIED not carried
+    reason: The service allocates every address it creates.
+  - guard: SharedCodeTableProbe
+    target: CLAIM_HELD not carried
+    reason: No call holds an object.
+  - guard: SharedCodeTableProbe
+    target: CLAIM_ABSENT not carried
+    reason: No call needs a hold.
+  - guard: SharedCodeTableProbe
+    target: RECEIPT_WRONG not carried
+    reason: No call takes a receipt.
+  - guard: SharedCodeTableProbe
+    target: DRAW_EMPTY not carried
+    reason: No call draws.
+  - guard: SharedCodeTableProbe
+    target: TRANSITION_REFUSED not carried
+    reason: The service carries no object with a lifecycle a state refuses a call by.
+  - guard: SharedCodeTableProbe
+    target: ROLE_INSUFFICIENT not carried
+    reason: The service knows a read and a write permission alone, so every refusal of a permission is SCOPE_READ_ONLY.
+  - guard: SharedCodeTableProbe
+    target: PROCESS_RULE_VIOLATED not carried
+    reason: The service carries no process rule.
+  - guard: SharedCodeTableProbe
+    target: ACTOR_DELEGATED not carried
+    reason: No call is reserved for a person acting directly.
+  # THE SERVICE WITHOUT A KIND OF OBJECT. The service is a skeleton on the kit
+  # and carries no kind of object, no call on one and no schema yet; they arrive
+  # in later steps, its first object with them. The departures below exist only
+  # because of that, and each falls with the first object of the service.
+  #
+  # The classes of C2.4 whose subject is a call on an object are not carried as
+  # empty shells; each comes with the first object.
+  - guard: SharedClassNamesProbe
+    target: VerbSurface
+    reason: The verb surface is the entry of the calls on an object, and the service carries none yet; it comes with the first object, which falls this line.
+  - guard: EntryPathProbe
+    target: surface.VerbSurface
+    reason: No call on an object enters the service yet, so there is no entry class; the verb surface comes with the first object, which falls this line.
+  - guard: SharedClassNamesProbe
+    target: AddressParser
+    reason: An address names an object by its selector, and the service carries no kind of object yet; the grammar comes with the first object, which falls this line.
+  - guard: SharedClassNamesProbe
+    target: ScopeDirectory
+    reason: The scope directory resolves the scope of a call on an object, and the service carries no such call yet; it comes with the first object, which falls this line.
+  - guard: SharedClassNamesProbe
+    target: ScopeAccessRepository
+    reason: The repository reads the scope directory's tables, which come with the schema of the first object; it comes with them, which falls this line.
+  - guard: SharedClassNamesProbe
+    target: PageRequest
+    reason: A page is asked for by the listing of a kind of object, and the service lists nothing yet; it comes with the first object, which falls this line.
+  - guard: SharedClassNamesProbe
+    target: PageCursor
+    reason: A cursor continues the listing of a kind of object, and the service lists nothing yet; it comes with the first object, which falls this line.
+  - guard: SharedClassNamesProbe
+    target: SortKey
+    reason: A sort key orders the listing of a kind of object, and the service lists nothing yet; it comes with the first object, which falls this line.
+  - guard: SharedClassNamesProbe
+    target: KeysetClause
+    reason: The keyset clause pages a table, and the service carries no table yet; it comes with the schema of the first object, which falls this line.
+  # The codes of the catalogue that only a call on an object raises (C8.8): the
+  # catalogue carries them, as C8.7 gives them to every service, and no call of
+  # the service raises them yet. Each comes into the marked test with the first
+  # object, which falls its line.
+  - guard: RefusalCoverageProbe
+    target: PAYLOAD_MALFORMED
+    reason: Only a call on an object takes a JSON body on REST, and the service carries none yet.
+  - guard: RefusalCoverageProbe
+    target: ADDRESS_TRUNCATED
+    reason: Only a write on an object can arrive at an address without its identifier, and the service carries none yet.
+  - guard: RefusalCoverageProbe
+    target: ARGUMENT_UNKNOWN
+    reason: Only a call on an object takes arguments, and the service carries none yet.
+  - guard: RefusalCoverageProbe
+    target: ARGUMENT_MISSING
+    reason: Only a call on an object takes arguments, and the service carries none yet.
+  - guard: RefusalCoverageProbe
+    target: ARGUMENT_INVALID
+    reason: Only a call on an object takes arguments, and the service carries none yet.
+  - guard: RefusalCoverageProbe
+    target: HEADER_INVALID
+    reason: The header Kumbuka-Surface is decided by the resource of an object before its route, and the service carries none yet.
+  - guard: RefusalCoverageProbe
+    target: CONFLICT_TOKEN_MISSING
+    reason: Only a change of an object needs its conflict token, and the service carries none yet.
+  - guard: RefusalCoverageProbe
+    target: CONFLICT_TOKEN_STALE
+    reason: Only a change of an object presents a conflict token, and the service carries none yet.
+  - guard: RefusalCoverageProbe
+    target: IDEMPOTENCY_KEY_REUSED
+    reason: Only the creation of an object takes an idempotency key, and the service carries none yet.
+  - guard: RefusalCoverageProbe
+    target: SCOPE_READ_ONLY
+    reason: Only a write on an object is refused by the read permission of its scope, and the service carries none yet.
+  - guard: RefusalCoverageProbe
+    target: SCOPE_LOCKED
+    reason: Only a write on an object is refused by a locked scope, and the service carries none yet.
+  - guard: RefusalCoverageProbe
+    target: PAGE_SIZE_REJECTED
+    reason: Only the listing of an object takes a page size, and the service lists nothing yet.
+  - guard: RefusalCoverageProbe
+    target: CURSOR_FOREIGN
+    reason: Only the listing of an object hands out a cursor, and the service lists nothing yet.
+  - guard: RefusalCoverageProbe
+    target: CURSOR_MALFORMED
+    reason: Only the listing of an object takes a cursor, and the service lists nothing yet.
+  - guard: RefusalCoverageProbe
+    target: SORT_UNDECLARED
+    reason: Only the listing of an object takes a sort key, and the service lists nothing yet.
+  - guard: RefusalCoverageProbe
+    target: UNEXPECTED_FAILURE
+    reason: The marked test forces an unexpected failure through the database a call on an object reads, and the service carries no such call yet.
+settings:
+  # Just below the count of the instructing texts the bundles hold (C12.5).
+  PositivePhrasingLintProbe:
+    floor: 22
+  # The gates of the service are the probes of the kit; it carries no gate of its own (C22.4).
+  RedStateAnnotationProbe:
+    minimumGates: 0
+  RefusalCoverageProbe:
+    marked: contract/RefusalMarkIT.java
+    marker: MARK
+    raised: '\brefused\(\s*RefusalCode\.([A-Z_]+)'
+  # The number the service has: no repository takes a row lock, and no tenant-bound
+  # class holds an entity manager, because the service carries no table yet. Both
+  # rise with the first object.
+  LockedReadRefreshProbe:
+    minimumLocking: 0
+  TransactionalReadArchitectureProbe:
+    minimumClasses: 0
+# NOT DECLARED, AND RED IN THIS STEP. Five probes the profile service binds have
+# no subject in a service without a kind of object and without a migration, and
+# admit neither a departure nor a setting that would say so honestly:
+# MigrationNamingProbe and EnterpriseCatalogueAbsenceProbe read a migration line
+# that holds at least one file; ClockUsageProbe requires tokenColumns and that
+# line; PermissionConformanceProbe requires the gates and the permission
+# catalogue of a domain service; MessagePlaceholderTypeProbe requires at least
+# one placeholder in the bundles. No entry here makes them green: that needs the
+# first object with its schema, or a release of the kit that binds them to what
+# the service carries, as 0.1.2 does for the profile edition.

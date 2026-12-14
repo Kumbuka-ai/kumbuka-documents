@@ -1,0 +1,99 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.surface;
+
+import org.jboss.logging.Logger;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Every log line of {@code surface} and {@code adapter}, and the only logger
+ * they hold (C13.1; DEC-0051). A line carries the platform's vocabulary alone
+ * (C13.2): every parameter is one of the types below or the code catalogue,
+ * none of which a value a caller chose can become; every
+ * message is a constant, written in the call that logs it. The request id reaches the line through the MDC and
+ * the format, the service through the logger's category.
+ */
+public final class PlatformLog {
+
+    private static final Logger LOG = Logger.getLogger(PlatformLog.class);
+
+    private PlatformLog() {
+    }
+
+    /** DEBUG: every refusal, by its code (C13.3). */
+    public static void refused(RefusalCode code) {
+        LOG.debugf("refused: %s", code);
+    }
+
+    /** ERROR: an unexpected failure, with its reference and the class names of its causes (C8.3). */
+    static void unexpected(FailureReference reference, FailureCause cause) {
+        LOG.errorf("unexpected failure %s: %s", reference, cause);
+    }
+
+    /** WARN, on a line of its own before the start fails: the format prints no exception (C13.1). */
+    static void startRefused(StartProblem problem) {
+        LOG.warnf("start refused: %s", problem);
+    }
+
+    /** The reference of an unexpected failure, minted by {@link UnexpectedFailures} alone. */
+    public static final class FailureReference {
+
+        private final UUID reference;
+
+        private FailureReference(UUID reference) {
+            this.reference = reference;
+        }
+
+        static FailureReference of(UUID minted) {
+            return new FailureReference(minted);
+        }
+
+        @Override
+        public String toString() {
+            return reference.toString();
+        }
+    }
+
+    /** The class names of a failure and its causes, never their messages. */
+    public static final class FailureCause {
+
+        private final List<String> chain;
+
+        private FailureCause(List<String> chain) {
+            this.chain = List.copyOf(chain);
+        }
+
+        static FailureCause of(Throwable failure) {
+            List<String> chain = new ArrayList<>();
+            for (Throwable cause = failure; cause != null && chain.size() < 8; cause = cause.getCause()) {
+                chain.add(cause.getClass().getName());
+            }
+            return new FailureCause(chain);
+        }
+
+        @Override
+        public String toString() {
+            return String.join(" <- ", chain);
+        }
+    }
+
+    /** What a start was refused for, without the value that was wrong. */
+    public enum StartProblem {
+        /** The audience of the bearer tenant is not set. */
+        AUDIENCE_NOT_SET,
+        /** The principal claim is another than the token's subject. */
+        PRINCIPAL_CLAIM_NOT_SUBJECT,
+        /** A code of the catalogue lacks its message or its remedy. */
+        REFUSAL_TEXT_MISSING,
+        /** A verb is declared incompletely. */
+        DECLARATION_INCOMPLETE
+    }
+}
