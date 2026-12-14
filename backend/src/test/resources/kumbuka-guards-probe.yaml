@@ -1,0 +1,91 @@
+# Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+# SPDX-License-Identifier: AGPL-3.0-only
+# This file is part of Kumbuka and is licensed under the GNU Affero
+# General Public License v3.0 only. See the LICENSE file in the
+# repository root for the full licence text.
+
+# The probe fixture of the documents service (kumbuka-guards, README "The
+# black-box probes" and "The database probes"): which calls play which role for
+# the black-box probes of the kit, the scopes the writer of the kit realm does
+# and does not see and the locked one, the SQL that lays down the roles, the
+# platform's read contract and the seed, and the grants of the runtime role,
+# which the probes hold in both directions.
+#
+# The calls are those of the service, on its one folder default (REA-0001 D8).
+# A create needs the slug and the three fields title, purpose and language; the
+# probe's {unique} (u and twelve hex digits) is a valid slug. A read names
+# include=meta, which the call requires, and a list target=document; the kit
+# appends its own arguments (paging) with &. No call plays remove: the service has
+# no verb that removes a document yet; the role is optional, and the probes read
+# it only where the fixture names it.
+scopes:
+  visible: probe-documents
+  invisible: other-documents
+  locked: locked-documents
+addresses:
+  absent: documents://probe-documents/default/absent-document
+  invisible: documents://other-documents/default/other-document
+database:
+  before:
+    - probe/roles.sql
+  after:
+    - probe/directory.sql
+  # The privileges of the runtime role per relation, as V1 and V2 grant them,
+  # and the read contract of the platform, as the platform grants it.
+  grants:
+    documents.document: SELECT, INSERT, UPDATE
+    documents.idempotency_key: SELECT, INSERT, DELETE
+    platform.scope_access: SELECT
+calls:
+  create:
+    rest:
+      method: POST
+      path: /api/{scope}/default
+      body:
+        slug: "{unique}"
+        fields:
+          title: probe {unique}
+          purpose: Laid down by a probe of the kit.
+          language: en
+    mcp:
+      tool: documents_create
+      arguments:
+        scope: "{scope}"
+        folder: default
+        slug: "{unique}"
+        fields:
+          title: probe {unique}
+          purpose: Laid down by a probe of the kit.
+          language: en
+  read:
+    rest:
+      method: GET
+      path: "{path}?include=meta"
+    mcp:
+      tool: documents_read
+      arguments:
+        address: "{address}"
+        include: meta
+  update:
+    rest:
+      method: PATCH
+      path: "{path}"
+      body:
+        fields:
+          title: changed {unique}
+    mcp:
+      tool: documents_edit
+      arguments:
+        address: "{address}"
+        fields:
+          title: changed {unique}
+  list:
+    rest:
+      method: GET
+      path: /api/{scope}/default?target=document
+    mcp:
+      tool: documents_query
+      arguments:
+        scope: "{scope}"
+        folder: default
+        target: document

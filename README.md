@@ -73,8 +73,23 @@ mvn -B -ntp verify
 
 `mvn verify` runs the service's own tests, the static probes of the kit, the
 probe of the packaged program and, where Docker is reachable, the integration
-tests and the probes of the declaration. `-DskipITs` leaves out what needs
-Docker. The copies of the canonical sources are written, never edited by hand:
+tests, the black-box probes of the kit and the probes of the declaration.
+`-DskipITs` leaves out what needs Docker.
+
+The black-box probes run in the Failsafe execution `kumbuka-guards-probes`
+after `package`. Each builds the image from `backend/src/main/docker/Dockerfile`
+and `target/quarkus-app`, starts it beside PostgreSQL 16 and Keycloak with the
+kit's test realms, and drives it over REST and MCP; the database probes read
+what the image migrated. What they need of this service stands in the profile
+(`settings.Image`, `Environment`, `Identity`, `Database`) and in the probe
+fixture `backend/src/test/resources/kumbuka-guards-probe.yaml`: the calls, the
+scopes, the grants of the runtime role, and the SQL under `probe/` that lays
+down the roles, the platform's read contract and the seed. They need Docker;
+without it each is reported as skipped. After them the board entry
+`target/kumbuka-guards/board-entry.json` is written with `--check`, which fails
+the build where a probe the profile binds is red or left no report.
+
+The copies of the canonical sources are written, never edited by hand:
 
 ```
 mvn org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
