@@ -9,7 +9,7 @@
 
 The documents service of Kumbuka.
 
-## State: documents in the folder default, created and read
+## State: documents in the folder default, created, read, edited and listed
 
 The service holds documents. A single Quarkus module under `backend/`,
 written from the service skeleton of the conformance kit
@@ -27,24 +27,38 @@ it:
 
 A document lies in a folder of a scope, at the address
 `documents://<scope>/<folder>/<document>`. Every scope has the folder
-`default`; further folders come later. Two calls, the same on REST and MCP:
+`default`; further folders come later. Four calls, the same on REST and MCP:
 
 | Call | REST | MCP | Permission |
 |---|---|---|---|
 | create | `POST /api/{scope}/{folder}` with `slug` and `fields` (`title`, `purpose`, `language`) in the body, `Idempotency-Key` optional | `documents_create` | `documents.document.create` |
 | read | `GET /api/{scope}/{folder}/{document}?include=meta` | `documents_read` | `documents.content.read` |
+| edit | `PATCH /api/{scope}/{folder}/{document}` with `fields` (`title`, `purpose`, `summary`, at least one) in the body, the conflict token in `If-Match`, `Idempotency-Key` optional | `documents_edit`, the token as `conflict_token` | `documents.document.edit` |
+| query | `GET /api/{scope}/{folder}?target=document`, with `page_size` (1 to 200, default 50), `sort` (`slug`, the default, or `created_at`), `direction` (`asc`, the default, or `desc`) and `after` | `documents_query` | `documents.content.read` |
 
 A slug is unique per scope and folder and fixed once the document stands; a
-second create on an occupied address is refused with `ADDRESS_OCCUPIED`.
+second create on an occupied address is refused with `ADDRESS_OCCUPIED`. An
+edit changes the head of a document under its conflict token: without one it
+is refused with `CONFLICT_TOKEN_MISSING`, with one that is no longer current
+with `CONFLICT_TOKEN_STALE`, which carries the document as it stands. An edit
+that changes something raises the version and moves `updated_at` and the
+token; one that changes nothing moves none of them. The slug and the language
+are not changed by an edit, and `null` removes nothing. A query answers one
+page `{objects, next_cursor}`; `next_cursor` is absent on the last page, and a
+cursor is accepted only by the listing that handed it out.
+
 Beside them the service serves its health routes under `/q/health`, its
 declaration at `GET /api/declaration` and the caller's view at
 `GET /api/whoami`.
 
 The service resolves scopes against the platform's read contract, the view
 `platform.scope_access`, and keeps no scope table of its own. The permissions
-come from the system roles of the token: `owner` grants both permissions of the
-table above; a caller without a role of the service sees no scope of it. A
-write to a locked or archived scope is refused with `SCOPE_LOCKED`. The platform's
+come from the system roles of the token: `owner` grants the three permissions
+of the table above; `documents-reader` grants `documents.content.read` alone,
+so its holder reads and lists, and a create or an edit of it in a scope it sees
+is refused with `SCOPE_READ_ONLY`; a caller without a role of the service sees
+no scope of it. A write to a locked or archived scope by a caller who may write
+is refused with `SCOPE_LOCKED`. The platform's
 schema and view stand before the service's first migration runs: the runtime
 role `kumbuka_documents` holds `USAGE` on the schema `platform` and `SELECT` on
 the view, and the migrator holds `USAGE` on the schema, because the policy of

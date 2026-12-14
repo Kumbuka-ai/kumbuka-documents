@@ -13,7 +13,8 @@
 # this script says the image runs it: one port, 8080, a non-root user, ready
 # on /q/health/ready within a deadline, GET /api/declaration answered 200
 # with the declaration of the service documents by the started container, and
-# a document laid down and read back through the started container.
+# a document laid down, read back, edited under the token read and found by a
+# query of its folder, through the started container.
 #
 # WHAT THE IMAGE NEEDS TO START. The service migrates and reads its database
 # at the start and answers its routes only to a bearer token. Beside the image
@@ -33,6 +34,9 @@
 #     the declaration is served to an authenticated caller only (C5.2), so the
 #     declaration cannot be asked for without an issuer. Its user holds the
 #     realm role owner, from which the service takes its permissions.
+# The edit is asked over MCP (POST /mcp, documents_edit): the busybox wget the
+# questions are asked with sends GET and POST and no PATCH, and the tool is the
+# same verb of the same verb surface as PATCH on REST.
 # The image is started with the variables DOCUMENTS_* the configuration reads
 # (backend/src/main/resources/application.properties). Every password here is
 # a test credential of this script.
@@ -306,7 +310,7 @@ jq -e --arg service "$SERVICE" '.service == $service and .scheme == $service' <<
 # A document laid down and read back by the started image, through the scope of
 # the substrate: the migration, the policies, the grants and the read contract
 # under the real roles. The token's subject is made a member of the tenant, and
-# its realm role owner, the system role platform.SystemRoles maps to the two
+# its realm role owner, the system role platform.SystemRoles maps to the three
 # permissions of the service, must be in the token.
 subject="$(printf '%s' "$token" | cut -d. -f2 | tr '_-' '/+' | awk '{ while (length($0) % 4) $0 = $0 "="; print }' \
   | base64 -d 2>/dev/null | jq -r '.sub // empty')"
@@ -337,4 +341,37 @@ echo "GET /api/$scope/default/start-probe?include=meta -> $status $(jq -c '{addr
   || { echo "::error::GET /api/$scope/default/start-probe answered $status, not 200"; exit 1; }
 jq -e --arg address "$address" '.address == $address and .fields.title == "Start probe"' <<<"$body" >/dev/null \
   || { echo "::error::the document read back is not the one laid down"; exit 1; }
-echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, and lays down and reads back a document"
+read_token="$(jq -r '.conflict_token' <<<"$body")"
+[ -n "$read_token" ] && [ "$read_token" != null ] \
+  || { echo "::error::the document read back carries no conflict token"; exit 1; }
+
+# The document edited under the token read: the version rises to 2, the title is
+# the new one, and the token moves (REA-0001 S6, C10.1).
+edit_request="$(jq -cn --arg address "$address" --arg token "$read_token" '{jsonrpc: "2.0", id: 1,
+  method: "tools/call", params: {name: "documents_edit", arguments: {address: $address, conflict_token: $token,
+  fields: {title: "Start probe, edited"}}}}')"
+edited="$(ask /mcp --header "Authorization: Bearer $token" --header "Content-Type: application/json" \
+  --post-data "$edit_request")"
+status="$(printf '%s\n' "$edited" | sed -n 1p)"
+body="$(printf '%s\n' "$edited" | tail -n +2)"
+echo "POST /mcp documents_edit -> $status $(jq -c '{isError: .result.isError, version: .result.structuredContent.fields.version, conflict_token: .result.structuredContent.conflict_token}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] \
+  || { echo "::error::POST /mcp documents_edit answered $status, not 200"; exit 1; }
+jq -e --arg address "$address" --arg token "$read_token" '.result.isError == false
+  and .result.structuredContent.address == $address
+  and .result.structuredContent.fields.title == "Start probe, edited"
+  and .result.structuredContent.fields.version == 2
+  and .result.structuredContent.conflict_token != $token' <<<"$body" >/dev/null \
+  || { echo "::error::documents_edit did not change the document under the token read: $(printf '%s' "$body" | head -c 300)"; exit 1; }
+
+# The folder listed by query: the document is on the page, as edited.
+listed="$(ask "/api/$scope/default?target=document" --header "Authorization: Bearer $token")"
+status="$(printf '%s\n' "$listed" | sed -n 1p)"
+body="$(printf '%s\n' "$listed" | tail -n +2)"
+echo "GET /api/$scope/default?target=document -> $status $(jq -c '{objects: [.objects[] | {address, title: .fields.title, version: .fields.version}], next_cursor}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] \
+  || { echo "::error::GET /api/$scope/default?target=document answered $status, not 200"; exit 1; }
+jq -e --arg address "$address" '[.objects[] | select(.address == $address
+  and .fields.title == "Start probe, edited" and .fields.version == 2)] | length == 1' <<<"$body" >/dev/null \
+  || { echo "::error::the query of the folder does not find the edited document"; exit 1; }
+echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, lays down and reads back a document, edits it under the token read and finds it by a query of its folder"

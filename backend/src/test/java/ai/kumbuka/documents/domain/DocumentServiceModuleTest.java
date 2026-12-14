@@ -10,12 +10,15 @@ package ai.kumbuka.documents.domain;
 import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
+import ai.kumbuka.documents.tenancy.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -30,22 +33,26 @@ import static org.mockito.Mockito.when;
 /**
  * The rules of the domain service of the documents against mocked
  * repositories, with the clock standing still: the lock and the retirement of
- * the scope, the occupied address, the idempotency key (C10.4), and the time
- * from the clock (C20.1). The paths through the store are the integration
- * tests'.
+ * the scope, the occupied address, the idempotency key (C10.4), the conflict
+ * token and the three outcomes of an edit (REA-0001 S6, C10.1), the page and
+ * its cursor (ADR-0049), and the time from the clock (C20.1). The paths
+ * through the store are the integration tests'.
  */
 class DocumentServiceModuleTest {
 
     private static final Instant NOW = Instant.parse("2026-12-14T06:00:00.123456789Z");
     private static final UUID SCOPE_ID = UUID.fromString("00000000-0000-4000-8000-000000000010");
+    private static final UUID TENANT = UUID.fromString("00000000-0000-4000-8000-000000000001");
+    private static final Instant LAID = Instant.parse("2026-12-14T05:00:00.000001Z");
     private static final DocumentDraft DRAFT = new DocumentDraft("default", "guide", "The guide", "How to begin",
         "en");
 
     private final DocumentRepository documents = mock(DocumentRepository.class);
     private final IdempotencyRepository keys = mock(IdempotencyRepository.class);
     private final ScopeAccessRepository scopes = mock(ScopeAccessRepository.class);
+    private final TenantContext tenants = mock(TenantContext.class);
     private final Scope scope = mock(Scope.class);
-    private final DocumentService service = new DocumentService(documents, keys, scopes,
+    private final DocumentService service = new DocumentService(documents, keys, scopes, tenants,
         Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
@@ -53,6 +60,7 @@ class DocumentServiceModuleTest {
         when(scope.id()).thenReturn(SCOPE_ID);
         when(scopes.find("probe-documents")).thenReturn(Optional.of(scope));
         when(documents.insert(any())).thenAnswer(call -> call.getArgument(0));
+        when(tenants.current()).thenReturn(TENANT);
     }
 
     @Test
@@ -178,5 +186,154 @@ class DocumentServiceModuleTest {
         assertThatThrownBy(() -> service.create("probe-documents", "probe-writer", DRAFT, Optional.empty()))
             .isInstanceOfSatisfying(DocumentsException.class, refused ->
                 assertThat(refused.reason()).isEqualTo(reason));
+    }
+
+    @Test
+    void an_effective_edit_raises_the_version_and_moves_the_time_and_the_token_to_the_clock() {
+        Document standing = standing();
+
+        DocumentView edited = edit(standing, Optional.of(LAID.toString()), change("New title", null, "In short"));
+
+        assertThat(edited.version()).isEqualTo(2);
+        assertThat(edited.title()).isEqualTo("New title");
+        assertThat(edited.purpose()).as("a field left out stays as it is").isEqualTo("How to begin");
+        assertThat(edited.summary()).contains("In short");
+        assertThat(edited.updatedAt()).isEqualTo(NOW.truncatedTo(ChronoUnit.MICROS));
+        assertThat(edited.token()).isEqualTo("2026-12-14T06:00:00.123456Z");
+        assertThat(edited.createdAt()).isEqualTo(LAID);
+        verify(documents).save(standing);
+    }
+
+    @Test
+    void an_edit_that_changes_nothing_moves_neither_version_nor_time_nor_token() {
+        Document standing = standing();
+
+        DocumentView edited = edit(standing, Optional.of(LAID.toString()), change("The guide", "How to begin", null));
+
+        assertThat(edited.version()).isEqualTo(1);
+        assertThat(edited.updatedAt()).isEqualTo(LAID);
+        assertThat(edited.token()).isEqualTo(LAID.toString());
+        verify(documents, never()).save(any());
+    }
+
+    @Test
+    void the_token_never_returns_to_an_earlier_moment_when_the_clock_stands_behind_it() {
+        Instant ahead = NOW.plusSeconds(60).truncatedTo(ChronoUnit.MICROS);
+        Document standing = new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, ahead);
+
+        DocumentView edited = edit(standing, Optional.of(ahead.toString()), change("New title", null, null));
+
+        assertThat(edited.conflictToken()).as("max(now, token + 1 us), C10.1")
+            .isEqualTo(ahead.plus(1, ChronoUnit.MICROS));
+    }
+
+    @Test
+    void an_edit_without_its_conflict_token_is_refused_before_the_document_is_locked() {
+        assertThatThrownBy(() -> edit(standing(), Optional.empty(), change("New", null, null)))
+            .isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
+        verify(documents, never()).lock(any(), any(), any());
+    }
+
+    @Test
+    void an_edit_with_a_stale_token_is_refused_with_the_document_as_it_stands() {
+        Document standing = standing();
+
+        assertThatThrownBy(() -> edit(standing, Optional.of("2026-12-14T04:00:00Z"), change("New", null, null)))
+            .isInstanceOfSatisfying(DocumentsException.class, refused -> {
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.CONFLICT_TOKEN_STALE);
+                assertThat(refused.current()).map(DocumentView::token).contains(LAID.toString());
+                assertThat(refused.current()).map(DocumentView::title).contains("The guide");
+            });
+        assertThat(standing.version()).isEqualTo(1);
+        verify(documents, never()).save(any());
+    }
+
+    @Test
+    void an_edit_of_an_absent_document_is_not_found_and_a_locked_scope_takes_no_edit() {
+        assertThatThrownBy(() -> service.edit("probe-documents", "probe-writer", "default", "absent",
+                Optional.of(LAID.toString()), change("New", null, null), Optional.empty()))
+            .isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.NOT_FOUND));
+        when(scope.locked()).thenReturn(true);
+        assertThatThrownBy(() -> edit(standing(), Optional.of(LAID.toString()), change("New", null, null)))
+            .isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.SCOPE_LOCKED));
+    }
+
+    @Test
+    void a_repeated_edit_key_answers_the_document_as_it_stands_and_changes_nothing_again() {
+        Document standing = standing();
+        DocumentEdit change = change("New title", null, null);
+        IdempotencyKey spent = new IdempotencyKey(SCOPE_ID, "probe-writer", "edit-1",
+            change.fingerprint("probe-documents", "default", "guide", LAID.toString()), standing.id(), NOW);
+        when(keys.spent("probe-writer", "edit-1")).thenReturn(Optional.of(spent));
+        when(documents.find(SCOPE_ID, standing.id())).thenReturn(Optional.of(standing));
+
+        DocumentView answered = service.edit("probe-documents", "probe-writer", "default", "guide",
+            Optional.of(LAID.toString()), change, Optional.of("edit-1"));
+
+        assertThat(answered.id()).isEqualTo(standing.id());
+        verify(documents, never()).lock(any(), any(), any());
+        verify(documents, never()).save(any());
+    }
+
+    @Test
+    void an_edit_key_spent_on_a_create_or_on_other_fields_is_refused() {
+        DocumentEdit change = change("New title", null, null);
+        assertThat(change.fingerprint("probe-documents", "default", "guide", LAID.toString()))
+            .isNotEqualTo(change("New title", null, "").fingerprint("probe-documents", "default", "guide",
+                LAID.toString()))
+            .isNotEqualTo(DRAFT.fingerprint("probe-documents"));
+        IdempotencyKey spent = new IdempotencyKey(SCOPE_ID, "probe-writer", "key-1",
+            DRAFT.fingerprint("probe-documents"), UUID.randomUUID(), NOW);
+        when(keys.spent("probe-writer", "key-1")).thenReturn(Optional.of(spent));
+
+        assertThatThrownBy(() -> service.edit("probe-documents", "probe-writer", "default", "guide",
+                Optional.of(LAID.toString()), change, Optional.of("key-1")))
+            .isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED));
+    }
+
+    @Test
+    void a_page_with_one_more_row_hands_out_the_cursor_of_its_last_document() {
+        PageRequest request = new PageRequest(2, SortKey.CREATED_AT, false, Optional.empty());
+        List<Document> rows = List.of(laid("a"), laid("b"), laid("c"));
+        when(documents.page(SCOPE_ID, "default", request)).thenReturn(rows);
+
+        Page<DocumentView> page = service.query("probe-documents", SCOPE_ID, "default", request);
+
+        assertThat(page.objects()).extracting(DocumentView::slug).containsExactly("a", "b");
+        assertThat(page.nextCursor()).map(PageCursor::read).contains(new PageCursor(TENANT, "probe-documents",
+            "default", "document", SortKey.CREATED_AT, false, LAID, "b"));
+    }
+
+    @Test
+    void the_last_page_hands_out_no_cursor() {
+        PageRequest request = new PageRequest(2, SortKey.SLUG, false, Optional.empty());
+        when(documents.page(SCOPE_ID, "default", request)).thenReturn(List.of(laid("a"), laid("b")));
+
+        Page<DocumentView> page = service.query("probe-documents", SCOPE_ID, "default", request);
+
+        assertThat(page.objects()).hasSize(2);
+        assertThat(page.nextCursor()).isEmpty();
+    }
+
+    private DocumentView edit(Document standing, Optional<String> token, DocumentEdit change) {
+        when(documents.lock(SCOPE_ID, "default", "guide")).thenReturn(Optional.of(standing));
+        return service.edit("probe-documents", "probe-writer", "default", "guide", token, change, Optional.empty());
+    }
+
+    private static Document standing() {
+        return new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, LAID);
+    }
+
+    private static Document laid(String slug) {
+        return new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", slug, "t", "p", "en"), LAID);
+    }
+
+    private static DocumentEdit change(String title, String purpose, String summary) {
+        return new DocumentEdit(Optional.ofNullable(title), Optional.ofNullable(purpose),
+            Optional.ofNullable(summary));
     }
 }

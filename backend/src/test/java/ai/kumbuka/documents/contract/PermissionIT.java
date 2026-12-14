@@ -26,12 +26,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * permissions come from the system roles of the token (platform.SystemRoles),
  * the scopes from the platform's read contract. A caller with the role that
  * writes is refused by the lock and the retirement of a scope with
- * {@code SCOPE_LOCKED}; a caller who is a member of the tenant, and so in the
- * view, but holds no role of this service, holds no permission of it in any
- * scope and is answered {@code NOT_FOUND} on every call (C8.7, REQ-0017),
- * never {@code SCOPE_LOCKED}. No role the platform's catalogue names grants
- * this service's read permission without its create permission, so no caller
- * sees a scope without the write permission there.
+ * {@code SCOPE_LOCKED}, on create and on edit. A caller who holds
+ * {@code documents-reader} alone reads and lists, and every create and edit it
+ * attempts in a scope it sees is refused with {@code SCOPE_READ_ONLY} -- in a
+ * locked scope too, since the permission is decided before the lock. A caller
+ * who is a member of the tenant, and so in the view, but holds no role of this
+ * service, holds no permission of it in any scope and is answered
+ * {@code NOT_FOUND} on every call (C8.7, REQ-0017), never {@code SCOPE_LOCKED}.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -39,15 +40,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PermissionIT {
 
     private static final String SEEDED = "permission-seeded";
+    private static final String TOKEN = "2026-12-14T06:00:00Z";
 
     @BeforeAll
     static void layDownADocument() {
-        DatabaseResource.execute("INSERT INTO documents.document (id, tenant_id, scope_id, folder, slug, title, "
-            + "purpose, language, existence, version, conflict_token, created_at, updated_at) SELECT "
-            + "gen_random_uuid(), '" + DatabaseResource.TENANT + "', '" + DatabaseResource.VISIBLE_ID + "', 'default', '"
-            + SEEDED + "', 't', 'p', 'en', 'live', 1, '2026-12-14T06:00:00Z', '2026-12-14T06:00:00Z', "
-            + "'2026-12-14T06:00:00Z' WHERE NOT EXISTS (SELECT 1 FROM documents.document WHERE slug = '" + SEEDED
-            + "')");
+        for (String scope : new String[] {DatabaseResource.VISIBLE_ID, DatabaseResource.LOCKED_ID,
+                DatabaseResource.ARCHIVED_ID}) {
+            DatabaseResource.execute("INSERT INTO documents.document (id, tenant_id, scope_id, folder, slug, title, "
+                + "purpose, language, existence, version, conflict_token, created_at, updated_at) SELECT "
+                + "gen_random_uuid(), '" + DatabaseResource.TENANT + "', '" + scope + "', 'default', '" + SEEDED
+                + "', 't', 'p', 'en', 'live', 1, '" + TOKEN + "', '" + TOKEN + "', '" + TOKEN + "' WHERE NOT EXISTS "
+                + "(SELECT 1 FROM documents.document WHERE scope_id = '" + scope + "' AND slug = '" + SEEDED + "')");
+        }
     }
 
     @Test
@@ -59,6 +63,34 @@ class PermissionIT {
             assertThat(refused.jsonPath().getString("reason")).isEqualTo("SCOPE_LOCKED");
         }
         assertThat(read().statusCode()).as("the same caller reads the document").isEqualTo(200);
+        for (String scope : new String[] {DatabaseResource.LOCKED, DatabaseResource.ARCHIVED}) {
+            Response refused = edit(scope);
+            assertThat(refused.statusCode()).as(scope + ": " + refused.asString()).isEqualTo(409);
+            assertThat(refused.jsonPath().getString("reason")).isEqualTo("SCOPE_LOCKED");
+        }
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.READER,
+        augmentors = CallerPermissions.class)
+    void the_reader_reads_and_lists_and_is_refused_every_write_with_scope_read_only_also_in_a_locked_scope() {
+        assertThat(read().statusCode()).as("the reader reads").isEqualTo(200);
+        Response listed = given().queryParam("target", "document").get("/api/" + DatabaseResource.VISIBLE
+            + "/default");
+        assertThat(listed.statusCode()).as("the reader lists: " + listed.asString()).isEqualTo(200);
+        for (String scope : new String[] {DatabaseResource.VISIBLE, DatabaseResource.LOCKED}) {
+            for (Response refused : new Response[] {create(scope, "permission-reader"), edit(scope)}) {
+                assertThat(refused.statusCode()).as(scope + ": " + refused.asString()).isEqualTo(403);
+                assertThat(refused.jsonPath().getString("reason")).isEqualTo("SCOPE_READ_ONLY");
+            }
+        }
+        Response absent = given().contentType("application/json").header("If-Match", "\"" + TOKEN + "\"")
+            .body("{\"fields\":{\"title\":\"t\"}}").patch("/api/" + DatabaseResource.VISIBLE + "/default/absent");
+        assertThat(absent.statusCode()).as("an absent document is resolved before the permission: "
+            + absent.asString()).isEqualTo(404);
+        assertThat(DatabaseResource.asRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER,
+            "SELECT count(*) FROM document WHERE slug = 'permission-reader' OR (slug = '" + SEEDED
+                + "' AND version > 1)")).as("the reader laid down and changed nothing").isEqualTo(0);
     }
 
     @Test
@@ -73,6 +105,7 @@ class PermissionIT {
         }
         Response read = read();
         assertThat(read.statusCode()).as("a read without the read permission: " + read.asString()).isEqualTo(404);
+        assertThat(edit(DatabaseResource.VISIBLE).statusCode()).as("an edit without a permission").isEqualTo(404);
         assertThat(DatabaseResource.asRuntime(DatabaseResource.TENANT, DatabaseResource.SECOND,
             "SELECT count(*) FROM platform.scope_access WHERE slug = '" + DatabaseResource.LOCKED + "'"))
             .as("the member is in the view of the locked scope, so the refusal is the permission's").isEqualTo(1);
@@ -88,6 +121,11 @@ class PermissionIT {
     private static Response create(String scope, String slug) {
         return given().contentType("application/json").body("{\"slug\":\"" + slug + "\",\"fields\":{\"title\":"
             + "\"t\",\"purpose\":\"p\",\"language\":\"en\"}}").post("/api/" + scope + "/default");
+    }
+
+    private static Response edit(String scope) {
+        return given().contentType("application/json").header("If-Match", "\"" + TOKEN + "\"")
+            .body("{\"fields\":{\"title\":\"changed\"}}").patch("/api/" + scope + "/default/" + SEEDED);
     }
 
     private static Response read() {

@@ -1,0 +1,30 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.adapter.payload;
+
+import ai.kumbuka.documents.surface.Listing;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * A page: exactly {@code {objects, next_cursor}} (C9.2, ADR-0049 C7 to C9),
+ * each object in the form of an answer about one document (C6.1).
+ *
+ * @param objects    the answers about the documents of the page
+ * @param nextCursor the cursor of the next page; absent on the last page, which is how a caller learns it is the last
+ */
+public record PagePayload(@JsonProperty("objects") List<DocumentPayload> objects,
+                          @JsonProperty("next_cursor") Optional<String> nextCursor) {
+
+    /** The payload of a listing. */
+    public static PagePayload of(Listing listing) {
+        return new PagePayload(listing.objects().stream().map(DocumentPayload::of).toList(), listing.nextCursor());
+    }
+}

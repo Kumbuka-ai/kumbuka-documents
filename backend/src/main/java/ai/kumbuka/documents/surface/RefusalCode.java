@@ -65,6 +65,8 @@ public enum RefusalCode {
             case SCOPE_LOCKED -> SCOPE_LOCKED;
             case ADDRESS_OCCUPIED -> ADDRESS_OCCUPIED;
             case IDEMPOTENCY_KEY_REUSED -> IDEMPOTENCY_KEY_REUSED;
+            case CONFLICT_TOKEN_MISSING -> CONFLICT_TOKEN_MISSING;
+            case CONFLICT_TOKEN_STALE -> CONFLICT_TOKEN_STALE;
         };
     }
 }

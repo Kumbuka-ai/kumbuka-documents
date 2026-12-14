@@ -166,7 +166,7 @@ class DocumentVerbsIT {
         assertThat(refused.jsonPath().getString("result.structuredContent.reason")).as(refused.asString())
             .isEqualTo("ADDRESS_TRUNCATED");
         assertThat(refused.jsonPath().getList("result.structuredContent.data.accepts"))
-            .containsExactly("documents_create");
+            .containsExactly("documents_create", "documents_query");
     }
 
     private static Response mcp(String tool, String arguments) {

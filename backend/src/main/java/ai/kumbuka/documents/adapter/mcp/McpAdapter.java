@@ -11,6 +11,7 @@ import ai.kumbuka.documents.adapter.payload.ArgumentForm;
 import ai.kumbuka.documents.adapter.payload.DocumentPayload;
 import ai.kumbuka.documents.adapter.payload.Envelopes;
 import ai.kumbuka.documents.adapter.payload.McpPayloads;
+import ai.kumbuka.documents.adapter.payload.PagePayload;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Caller;
@@ -123,6 +124,8 @@ public class McpAdapter {
             Object answer = switch (verb.get()) {
                 case CREATE -> DocumentPayload.of(surface.create(arguments, caller));
                 case READ -> DocumentPayload.of(surface.read(arguments, caller));
+                case EDIT -> DocumentPayload.of(surface.edit(arguments, caller));
+                case QUERY -> PagePayload.of(surface.query(arguments, caller));
             };
             return result(id, tool(answer, false));
         } catch (SurfaceException refused) {

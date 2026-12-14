@@ -28,9 +28,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@link #MARK} in what the call sends, and no answer gives the value back
  * (DEC-0043 R18). Against the running service and PostgreSQL under the real
  * roles, with the platform's read contract staged (C22.3); the callers are
- * carried by {@code @TestSecurity}, with the permission check of the service.
- * The codes no call of this step raises are declared in the guard profile,
- * each with the call that brings it.
+ * carried by {@code @TestSecurity}, with the permission check of the service:
+ * the writer holds {@code owner}, the reader {@code documents-reader}. Every
+ * code of the catalogue is raised here; the codes of the shared table the
+ * service does not carry are declared in the guard profile.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -66,6 +67,21 @@ class RefusalMarkIT {
             .body(body("mark-second", MARK)).post(FOLDER));
         refused(RefusalCode.SCOPE_LOCKED, json().body(body("mark-locked", MARK))
             .post("/api/" + DatabaseResource.LOCKED + "/default"));
+        refused(RefusalCode.CONFLICT_TOKEN_MISSING, json().body(edit(MARK)).patch(document));
+        refused(RefusalCode.CONFLICT_TOKEN_STALE, json().header("If-Match", "\"2026-01-01T00:00:00Z\"")
+            .body(edit(MARK)).patch(document));
+        created("mark-second", "second", "mark-key-2");
+        refused(RefusalCode.PAGE_SIZE_REJECTED, given().queryParam("target", "document")
+            .queryParam("page_size", MARK).get(FOLDER));
+        refused(RefusalCode.CURSOR_MALFORMED, given().queryParam("target", "document").queryParam("after", MARK)
+            .get(FOLDER));
+        refused(RefusalCode.SORT_UNDECLARED, given().queryParam("target", "document").queryParam("sort", MARK)
+            .get(FOLDER));
+        Response first = given().queryParam("target", "document").queryParam("page_size", 1).get(FOLDER);
+        assertThat(first.statusCode()).as(first.asString()).isEqualTo(200);
+        refused(RefusalCode.CURSOR_FOREIGN, given().queryParam("target", "document")
+            .queryParam("after", first.jsonPath().getString("next_cursor"))
+            .get("/api/" + MARK + "/default"));
         refused(RefusalCode.NOT_FOUND, given().queryParam("include", "meta")
             .get("/api/" + MARK + "/default/mark-absent"));
         DatabaseResource.execute("REVOKE SELECT ON documents.document FROM " + DatabaseResource.RUNTIME);
@@ -75,6 +91,13 @@ class RefusalMarkIT {
         } finally {
             DatabaseResource.execute("GRANT SELECT ON documents.document TO " + DatabaseResource.RUNTIME);
         }
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.READER,
+        augmentors = CallerPermissions.class)
+    void no_refusal_of_the_reader_gives_the_marked_value_back() {
+        refused(RefusalCode.SCOPE_READ_ONLY, json().body(body("mark-reader", MARK)).post(FOLDER));
     }
 
     /** Lays down a document as the caller, and answers its REST path. */
@@ -111,5 +134,9 @@ class RefusalMarkIT {
     private static String body(String slug, String title) {
         return "{\"slug\":\"" + slug + "\",\"fields\":{\"title\":\"" + title + "\",\"purpose\":\"A probe.\","
             + "\"language\":\"en\"}}";
+    }
+
+    private static String edit(String title) {
+        return "{\"fields\":{\"title\":\"" + title + "\"}}";
     }
 }
