@@ -7,12 +7,16 @@
  */
 package ai.kumbuka.documents.domain;
 
+import org.jspecify.annotations.Nullable;
+
+import java.util.Optional;
+
 /**
- * The domain refusal of the service (C8.1): one reason. {@code surface.RefusalCode}
+ * The domain refusal of the service (C8.1): one reason, and for an occupied
+ * address the document that occupies it, so that the refusal can name the read
+ * of it under {@code next} (C8.7, DEC-0043 R18). {@code surface.RefusalCode}
  * maps every reason to its code by one exhaustive switch (C8.5); the adapters
- * answer it at the edge (C8.2). The refusal of a stale conflict token carries
- * the object as the caller's own read would answer it (DEC-0041); it arrives
- * with the first object.
+ * answer it at the edge (C8.2).
  */
 public class DocumentsException extends RuntimeException {
 
@@ -21,21 +25,39 @@ public class DocumentsException extends RuntimeException {
     /** Why a call is refused. */
     public enum Reason {
         NOT_FOUND,
+        SELECTOR_UNDECLARED,
         SCOPE_READ_ONLY,
         SCOPE_LOCKED,
-        CONFLICT_TOKEN_MISSING,
-        CONFLICT_TOKEN_STALE,
+        ADDRESS_OCCUPIED,
         IDEMPOTENCY_KEY_REUSED
     }
 
     private final Reason reason;
 
+    /** The document at an occupied address, as it stands; absent for every other reason. */
+    private final transient @Nullable DocumentView occupant;
+
     public DocumentsException(Reason reason) {
+        this(reason, null);
+    }
+
+    private DocumentsException(Reason reason, @Nullable DocumentView occupant) {
         super(reason.name(), null, false, false);
         this.reason = reason;
+        this.occupant = occupant;
+    }
+
+    /** The refusal of an occupied address, carrying the document that occupies it. */
+    public static DocumentsException occupied(DocumentView occupant) {
+        return new DocumentsException(Reason.ADDRESS_OCCUPIED, occupant);
     }
 
     public Reason reason() {
         return reason;
+    }
+
+    /** The document at the address, where the address was occupied. */
+    public Optional<DocumentView> occupant() {
+        return Optional.ofNullable(occupant);
     }
 }

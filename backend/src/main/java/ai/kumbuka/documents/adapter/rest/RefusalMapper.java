@@ -10,6 +10,7 @@ package ai.kumbuka.documents.adapter.rest;
 import ai.kumbuka.documents.adapter.payload.Envelopes;
 import ai.kumbuka.documents.adapter.payload.RefusalPayload;
 import ai.kumbuka.documents.domain.DocumentsException;
+import ai.kumbuka.documents.surface.Caller;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
 import jakarta.ws.rs.WebApplicationException;
@@ -19,6 +20,7 @@ import jakarta.ws.rs.ext.ExceptionMapper;
 import jakarta.ws.rs.ext.Provider;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * The edge of the REST adapter (C8.2): one {@code ExceptionMapper} per refusal
@@ -47,7 +49,14 @@ public final class RefusalMapper {
 
         @Override
         public Response toResponse(DocumentsException refused) {
-            return answer(RefusalCode.of(refused.reason()).status(), envelopes.of(refused), call);
+            RefusalCode code = RefusalCode.of(refused.reason());
+            if (code == RefusalCode.NOT_FOUND) {
+                return answer(code.status(), envelopes.notFound(), call);
+            }
+            Caller caller = call.caller().orElseThrow(() -> new IllegalStateException("a domain refusal before "
+                + "the caller is known"));
+            return answer(code.status(), envelopes.of(refused, caller, call.attempted().orElseThrow(
+                () -> new IllegalStateException("a domain refusal before the route stands"))), call);
         }
     }
 
@@ -65,7 +74,7 @@ public final class RefusalMapper {
 
         @Override
         public Response toResponse(SurfaceException refused) {
-            return answer(refused.code().status(), envelopes.of(refused), call);
+            return answer(refused.code().status(), envelopes.of(refused, call.attempted()), call);
         }
     }
 
@@ -93,7 +102,7 @@ public final class RefusalMapper {
                     call.allow(allow);
                 }
                 return answer(405, envelopes.of(SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED, List.of())
-                    .beforeTheRoute()), call);
+                    .beforeTheRoute(), Optional.empty()), call);
             }
             return failure.getResponse();
         }
@@ -113,7 +122,7 @@ public final class RefusalMapper {
 
         @Override
         public Response toResponse(Throwable failure) {
-            return answer(500, envelopes.unexpected(failure), call);
+            return answer(500, envelopes.unexpected(failure, call.attempted()), call);
         }
     }
 

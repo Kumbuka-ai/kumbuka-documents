@@ -36,6 +36,9 @@ public interface RefusalRemedies {
     String headerInvalid();
 
     @Message
+    String selectorUndeclared();
+
+    @Message
     String verbNotCarried();
 
     @Message
@@ -43,6 +46,9 @@ public interface RefusalRemedies {
 
     @Message
     String conflictTokenStale();
+
+    @Message
+    String addressOccupied();
 
     @Message
     String idempotencyKeyReused();

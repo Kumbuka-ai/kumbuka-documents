@@ -7,6 +7,8 @@
  */
 package ai.kumbuka.documents.adapter.rest;
 
+import ai.kumbuka.documents.surface.Caller;
+import ai.kumbuka.documents.surface.VerbName;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.ws.rs.core.Response;
 import org.jboss.logging.MDC;
@@ -18,9 +20,9 @@ import java.util.regex.Pattern;
 
 /**
  * What the REST adapter knows of the call in hand, for the refusal mapper at
- * its edge: the request id (C14.2), and the methods an address carries, for a
- * refused method (C3.3). The caller and the call once the route stands
- * ({@code attempted}, C6.2) arrive with the calls of the first object.
+ * its edge: the request id (C14.2), the caller once authenticated, the call
+ * once the route stands ({@code attempted}, C6.2), and the methods an address
+ * carries, for a refused method (C3.3).
  */
 @RequestScoped
 public class RestCall {
@@ -33,6 +35,8 @@ public class RestCall {
 
     private String requestId = "";
     private @Nullable String allow;
+    private @Nullable Caller caller;
+    private @Nullable VerbName attempted;
 
     /** Takes the request id a caller sent where it is a UUID, mints one otherwise, and holds it in the MDC. */
     void begin(@Nullable String sent) {
@@ -48,6 +52,24 @@ public class RestCall {
     /** The request id of the call. */
     public String requestId() {
         return requestId;
+    }
+
+    void caller(Caller authenticated) {
+        this.caller = authenticated;
+    }
+
+    /** The caller, once authenticated. */
+    public Optional<Caller> caller() {
+        return Optional.ofNullable(caller);
+    }
+
+    void attempted(VerbName call) {
+        this.attempted = call;
+    }
+
+    /** The call, once the route stands. */
+    public Optional<VerbName> attempted() {
+        return Optional.ofNullable(attempted);
     }
 
     void allow(String methods) {

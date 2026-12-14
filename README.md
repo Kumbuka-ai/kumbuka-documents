@@ -9,12 +9,12 @@
 
 The documents service of Kumbuka.
 
-## State: skeleton on the guard kit, without a kind of object
+## State: documents in the folder default, created and read
 
-This repository holds the skeleton of the service, not yet the service. It is
-a single Quarkus module under `backend/`, written from the service skeleton of
-the conformance kit [kumbuka-guards](https://github.com/Kumbuka-ai/kumbuka-guards)
-and checked by it:
+The service holds documents. A single Quarkus module under `backend/`,
+written from the service skeleton of the conformance kit
+[kumbuka-guards](https://github.com/Kumbuka-ai/kumbuka-guards) and checked by
+it:
 
 - the kit is pinned in test scope (`backend/pom.xml`, `kumbuka-guards.version`)
   and never reaches the image;
@@ -25,12 +25,27 @@ and checked by it:
   facades) is a copy written by the kit's sync tool, and the kit's drift probe
   compares it with the kit.
 
-The service carries no kind of object, no call on one, and no schema yet:
-no migration, no table. It serves its health routes under `/q/health`, its
-declaration at `GET /api/declaration`, the caller's view at `GET /api/whoami`
-and the MCP protocol at `POST /mcp` without a tool. The first kind of object
-arrives with its schema in a later step, and with it the departures of the
-profile that exist only because there is none yet fall.
+A document lies in a folder of a scope, at the address
+`documents://<scope>/<folder>/<document>`. Every scope has the folder
+`default`; further folders come later. Two calls, the same on REST and MCP:
+
+| Call | REST | MCP | Permission |
+|---|---|---|---|
+| create | `POST /api/{scope}/{folder}` with `slug` and `fields` (`title`, `purpose`, `language`) in the body, `Idempotency-Key` optional | `documents_create` | `documents.document.create` |
+| read | `GET /api/{scope}/{folder}/{document}?include=meta` | `documents_read` | `documents.content.read` |
+
+A slug is unique per scope and folder and fixed once the document stands; a
+second create on an occupied address is refused with `ADDRESS_OCCUPIED`.
+Beside them the service serves its health routes under `/q/health`, its
+declaration at `GET /api/declaration` and the caller's view at
+`GET /api/whoami`.
+
+The service resolves scopes against the platform's read contract, the view
+`platform.scope_access`, and keeps no scope table of its own. The platform's
+schema and view stand before the service's first migration runs: the runtime
+role `kumbuka_documents` holds `USAGE` on the schema `platform` and `SELECT` on
+the view, and the migrator holds `USAGE` on the schema, because the policy of
+the first migration names the view.
 
 ## Build and run
 
@@ -53,8 +68,9 @@ mvn org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
 The kit is resolved from GitHub Packages, which asks for a login even for a
 public package (the repository `github` in `backend/pom.xml`).
 
-The image needs PostgreSQL, the service's two database roles and an OIDC
-issuer, all named by environment variables `DOCUMENTS_*`
+The image needs PostgreSQL with the platform's read contract, the service's
+two database roles and an OIDC issuer, all named by environment variables
+`DOCUMENTS_*`
 (`backend/src/main/resources/application.properties`); `ci/start-probe.sh`
 starts it that way and asks it. The container listens on port 8080 only and
 runs as a non-root user. TLS terminates in front of it.

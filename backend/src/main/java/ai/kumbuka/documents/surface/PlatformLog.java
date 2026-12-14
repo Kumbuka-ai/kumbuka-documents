@@ -7,6 +7,8 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.DocumentView;
+import ai.kumbuka.documents.platform.ScopeDirectory;
 import org.jboss.logging.Logger;
 
 import java.util.ArrayList;
@@ -16,8 +18,8 @@ import java.util.UUID;
 /**
  * Every log line of {@code surface} and {@code adapter}, and the only logger
  * they hold (C13.1; DEC-0051). A line carries the platform's vocabulary alone
- * (C13.2): every parameter is one of the types below or the code catalogue,
- * none of which a value a caller chose can become; every
+ * (C13.2): every parameter is one of the types below, the code catalogue or a
+ * declared verb, none of which a value a caller chose can become; every
  * message is a constant, written in the call that logs it. The request id reaches the line through the MDC and
  * the format, the service through the logger's category.
  */
@@ -26,6 +28,11 @@ public final class PlatformLog {
     private static final Logger LOG = Logger.getLogger(PlatformLog.class);
 
     private PlatformLog() {
+    }
+
+    /** INFO: one line per completed write, with the verb, the object's technical address and the scope's id (C13.3). */
+    public static void written(VerbName verb, TechnicalAddress object, ScopeId scope) {
+        LOG.infof("write completed: %s %s scope %s", verb, object, scope);
     }
 
     /** DEBUG: every refusal, by its code (C13.3). */
@@ -41,6 +48,50 @@ public final class PlatformLog {
     /** WARN, on a line of its own before the start fails: the format prints no exception (C13.1). */
     static void startRefused(StartProblem problem) {
         LOG.warnf("start refused: %s", problem);
+    }
+
+    /**
+     * The technical address of an object (C5.3): its kind and its internal
+     * identity, never its scope's name, its folder or its slug, all of which a
+     * caller chose (DEC-0051 C7).
+     */
+    public static final class TechnicalAddress {
+
+        private final String text;
+
+        private TechnicalAddress(String text) {
+            this.text = text;
+        }
+
+        /** The technical address of a document. */
+        public static TechnicalAddress of(DocumentView document) {
+            return new TechnicalAddress("document/" + document.id());
+        }
+
+        @Override
+        public String toString() {
+            return text;
+        }
+    }
+
+    /** The technical identity of a resolved scope, never its name (DEC-0051 C7). */
+    public static final class ScopeId {
+
+        private final UUID id;
+
+        private ScopeId(UUID id) {
+            this.id = id;
+        }
+
+        /** The id of a scope the directory resolved. */
+        public static ScopeId of(ScopeDirectory.VisibleScope scope) {
+            return new ScopeId(scope.id());
+        }
+
+        @Override
+        public String toString() {
+            return id.toString();
+        }
     }
 
     /** The reference of an unexpected failure, minted by {@link UnexpectedFailures} alone. */

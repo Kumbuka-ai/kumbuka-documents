@@ -7,9 +7,19 @@
  */
 package ai.kumbuka.documents.adapter.mcp;
 
+import ai.kumbuka.documents.adapter.payload.ArgumentForm;
+import ai.kumbuka.documents.adapter.payload.DocumentPayload;
+import ai.kumbuka.documents.adapter.payload.Envelopes;
 import ai.kumbuka.documents.adapter.payload.McpPayloads;
+import ai.kumbuka.documents.domain.DocumentsException;
+import ai.kumbuka.documents.surface.Arguments;
+import ai.kumbuka.documents.surface.Caller;
 import ai.kumbuka.documents.surface.ProtocolMessages;
+import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceDeclaration;
+import ai.kumbuka.documents.surface.SurfaceException;
+import ai.kumbuka.documents.surface.Verb;
+import ai.kumbuka.documents.surface.VerbSurface;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.security.identity.SecurityIdentity;
@@ -21,19 +31,19 @@ import jakarta.ws.rs.core.Response;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jspecify.annotations.Nullable;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * The MCP adapter, written by hand (C4.1): JSON-RPC 2.0 at {@code POST /mcp},
  * protocol {@value #PROTOCOL}, the methods {@code initialize}, {@code ping},
- * {@code tools/list} and {@code tools/call}, a notification answered 202. It
- * never reaches the administration of a scope's vocabulary (C4.8).
- *
- * <p>The service declares no call yet, so {@code tools/list} names no tool and
- * every {@code tools/call} names a tool the service does not serve (-32602,
- * with the tools it serves under {@code accepts}). The calls of the first
- * object arrive through the verb surface, with their refusals answered as a
- * tool result carrying the envelope (C4.4).
+ * {@code tools/list} and {@code tools/call}, a notification answered 202. A
+ * refusal of a call is a tool result with {@code isError} carrying the
+ * envelope (C4.4); this class is the edge of the adapter and its catch-all
+ * (C8.2, C8.3). It never reaches the administration of a scope's vocabulary
+ * (C4.8).
  */
 @Path("/mcp")
 public class McpAdapter {
@@ -41,13 +51,20 @@ public class McpAdapter {
     /** The protocol version of MCP. */
     static final String PROTOCOL = "2025-06-18";
 
+    private final VerbSurface surface;
+    private final SurfaceDeclaration declaration;
+    private final Envelopes envelopes;
     private final ProtocolMessages messages;
     private final SecurityIdentity identity;
     private final ObjectMapper json;
     private final String version;
 
-    public McpAdapter(ProtocolMessages messages, SecurityIdentity identity, ObjectMapper json,
+    public McpAdapter(VerbSurface surface, SurfaceDeclaration declaration, Envelopes envelopes,
+                      ProtocolMessages messages, SecurityIdentity identity, ObjectMapper json,
                       @ConfigProperty(name = "quarkus.application.version") String version) {
+        this.surface = surface;
+        this.declaration = declaration;
+        this.envelopes = envelopes;
         this.messages = messages;
         this.identity = identity;
         this.json = json;
@@ -74,16 +91,56 @@ public class McpAdapter {
             return Response.status(Response.Status.ACCEPTED).build();
         }
         Object id = request.get("id");
+        Map<?, ?> params = request.get("params") instanceof Map<?, ?> given ? given : Map.of();
         return switch (method) {
             case "initialize" -> answer(result(id, new McpPayloads.Initialized(PROTOCOL,
                 new McpPayloads.Capabilities(new McpPayloads.Empty()), new McpPayloads.ServerInfo(
                     SurfaceDeclaration.SERVICE, version))));
             case "ping" -> answer(result(id, new McpPayloads.Empty()));
-            case "tools/list" -> answer(result(id, new McpPayloads.Tools(McpTools.list())));
-            case "tools/call" -> answer(failure(id, -32602, messages.toolUnknown(),
-                new McpPayloads.Accepts(McpTools.names())));
+            case "tools/list" -> answer(result(id, new McpPayloads.Tools(McpTools.list(declaration))));
+            case "tools/call" -> answer(call(id, params));
             default -> answer(failure(id, -32601, messages.methodUnknown(), null));
         };
+    }
+
+    @SuppressWarnings("unchecked")
+    private Object call(@Nullable Object id, Map<?, ?> params) {
+        Optional<Verb> verb = params.get("name") instanceof String name ? Verb.tool(name) : Optional.empty();
+        if (verb.isEmpty()) {
+            return failure(id, -32602, messages.toolUnknown(), new McpPayloads.Accepts(McpTools.names()));
+        }
+        Caller caller = new Caller(identity.getPrincipal().getName(), true);
+        try {
+            if (params.get("arguments") != null && !(params.get("arguments") instanceof Map<?, ?>)) {
+                throw SurfaceException.of(RefusalCode.PAYLOAD_MALFORMED);
+            }
+            Map<String, Object> sent = params.get("arguments") instanceof Map<?, ?> arguments
+                ? new LinkedHashMap<>((Map<String, Object>) arguments) : new LinkedHashMap<>();
+            Arguments arguments = ArgumentForm.close(verb.get(), sent, caller);
+            Object answer = switch (verb.get()) {
+                case CREATE -> DocumentPayload.of(surface.create(arguments, caller));
+                case READ -> DocumentPayload.of(surface.read(arguments, caller));
+            };
+            return result(id, tool(answer, false));
+        } catch (SurfaceException refused) {
+            return result(id, tool(envelopes.of(refused, Optional.of(caller.name(verb.get()))), true));
+        } catch (DocumentsException refused) {
+            Object envelope = RefusalCode.of(refused.reason()) == RefusalCode.NOT_FOUND
+                ? envelopes.notFound() : envelopes.of(refused, caller, caller.name(verb.get()));
+            return result(id, tool(envelope, true));
+        } catch (RuntimeException failure) {
+            return result(id, tool(envelopes.unexpected(failure, Optional.of(caller.name(verb.get()))), true));
+        }
+    }
+
+    private McpPayloads.ToolResult tool(Object structured, boolean error) {
+        String text;
+        try {
+            text = json.writeValueAsString(structured);
+        } catch (JsonProcessingException unwritable) {
+            throw new IllegalStateException("an answer cannot be written as JSON", unwritable);
+        }
+        return new McpPayloads.ToolResult(List.of(new McpPayloads.Content("text", text)), structured, error);
     }
 
     private static McpPayloads.Result result(@Nullable Object id, Object result) {

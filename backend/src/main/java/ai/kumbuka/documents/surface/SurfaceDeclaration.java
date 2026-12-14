@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.DocumentDraft;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -25,10 +26,10 @@ import java.util.Objects;
  * is a hash over its canonical form (C7.1). The tool list is generated from it
  * (C4.2).
  *
- * <p>The service carries no kind of object yet, so it declares no call and no
- * effect class; the calls arrive with its first object, each with its
- * arguments and the refusals it names. The catalogue of the refusals is
- * declared in full.
+ * <p>The calls are those of the document in this step, {@code create} and
+ * {@code read}. A folder is a selector a scope declares (ADR-0012), so the
+ * declaration names no fixed value for it (C5.4); the service decides it in its
+ * check order. The catalogue of the refusals is declared in full.
  */
 @ApplicationScoped
 public class SurfaceDeclaration {
@@ -42,13 +43,20 @@ public class SurfaceDeclaration {
     /** The budget of a description (C5.6). */
     public static final int DESCRIPTION_BUDGET = 500;
 
-    /** The form of an address of the platform (C3.2), as the declaration states it. */
-    public static final String ADDRESS_FORM = SERVICE + "://<scope>/<selector>/<id>";
+    /** The one value of {@code include} this step carries. */
+    public static final String INCLUDE_META = "meta";
 
+    private final ToolDescriptions tools;
+    private final ArgumentDescriptions arguments;
+    private final ValueDescriptions values;
     private final RefusalTexts refusals;
     private volatile @Nullable Map<String, Object> document;
 
-    public SurfaceDeclaration(RefusalTexts refusals) {
+    public SurfaceDeclaration(ToolDescriptions tools, ArgumentDescriptions arguments, ValueDescriptions values,
+                              RefusalTexts refusals) {
+        this.tools = tools;
+        this.arguments = arguments;
+        this.values = values;
         this.refusals = refusals;
     }
 
@@ -76,15 +84,43 @@ public class SurfaceDeclaration {
         }
     }
 
+    /** The description of the {@code fields} of a call, as the tool schema names it. */
+    public String fieldsDescription() {
+        return arguments.fields();
+    }
+
     private Map<String, Object> build() {
+        List<RefusalCode> common = List.of(RefusalCode.ARGUMENT_UNKNOWN, RefusalCode.ARGUMENT_MISSING,
+            RefusalCode.ARGUMENT_INVALID, RefusalCode.ADDRESS_MALFORMED, RefusalCode.NOT_FOUND,
+            RefusalCode.UNEXPECTED_FAILURE);
         Map<String, Object> declaration = new LinkedHashMap<>();
         declaration.put("shape_version", SHAPE_VERSION);
         declaration.put("service", SERVICE);
         declaration.put("scheme", SERVICE);
-        declaration.put("address_form", ADDRESS_FORM);
-        declaration.put("effect_classes", List.of());
+        declaration.put("address_form", AddressParser.FORM);
+        List<String> effects = new ArrayList<>();
+        for (Verb verb : Verb.values()) {
+            if (!effects.contains(verb.effectClass())) {
+                effects.add(verb.effectClass());
+            }
+        }
+        declaration.put("effect_classes", effects);
         declaration.put("rule_carrying", List.of());
-        declaration.put("calls", List.of());
+        declaration.put("calls", List.of(
+            call(Verb.CREATE, tools.create(), List.of(
+                argument("scope", true, arguments.scope()),
+                argument("folder", true, arguments.folder()),
+                argument("slug", true, arguments.slug(Bound.of(AddressParser.SLUG_MAXIMUM))),
+                argument("idempotency_key", false, arguments.idempotencyKey()),
+                field("title", arguments.title(Bound.of(DocumentDraft.TITLE_MAXIMUM))),
+                field("purpose", arguments.purpose(Bound.of(DocumentDraft.PURPOSE_MAXIMUM))),
+                field("language", arguments.language())),
+                codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
+                    RefusalCode.ADDRESS_OCCUPIED, RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+            call(Verb.READ, tools.read(), List.of(
+                argument("address", true, arguments.address()),
+                include()),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED))));
         List<Map<String, Object>> reasons = new ArrayList<>();
         for (RefusalCode code : RefusalCode.values()) {
             Map<String, Object> reason = new LinkedHashMap<>();
@@ -102,5 +138,55 @@ public class SurfaceDeclaration {
         versioned.put("version", CanonicalJson.version(declaration));
         versioned.putAll(declaration);
         return versioned;
+    }
+
+    private static List<String> codes(List<RefusalCode> common, RefusalCode... more) {
+        List<String> codes = new ArrayList<>();
+        common.forEach(code -> codes.add(code.name()));
+        for (RefusalCode code : more) {
+            codes.add(code.name());
+        }
+        return codes;
+    }
+
+    private static Map<String, Object> call(Verb verb, String description, List<Map<String, Object>> arguments,
+                                            List<String> refusals) {
+        Map<String, Object> call = new LinkedHashMap<>();
+        call.put("identity", verb.tool());
+        call.put("call", verb.tool());
+        call.put("rest_name", verb.rest());
+        call.put("effect_class", verb.effectClass());
+        call.put("description", description);
+        call.put("arguments", arguments);
+        call.put("answer", Map.of("shape", "object"));
+        call.put("refusals", refusals);
+        return call;
+    }
+
+    private static Map<String, Object> argument(String name, boolean required, String description) {
+        Map<String, Object> argument = new LinkedHashMap<>();
+        argument.put("name", name);
+        argument.put("type", "string");
+        argument.put("required", required);
+        argument.put("placement", "TOP");
+        argument.put("description", description);
+        return argument;
+    }
+
+    private static Map<String, Object> field(String name, String description) {
+        Map<String, Object> argument = argument(name, true, description);
+        argument.put("placement", "FIELDS");
+        return argument;
+    }
+
+    /** {@code include}, required and of one value in this step; further values come additively (REA-0001 S8). */
+    private Map<String, Object> include() {
+        Map<String, Object> argument = argument("include", true, arguments.include());
+        argument.put("values", List.of(INCLUDE_META));
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("value", INCLUDE_META);
+        meta.put("description", values.includeMeta());
+        argument.put("value_descriptions", List.of(meta));
+        return argument;
     }
 }

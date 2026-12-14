@@ -1,0 +1,69 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.domain;
+
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * A document as a caller reads it with {@code include=meta}, outside the
+ * transaction (C1.5): the one mapping of the document to the content of
+ * {@code fields} (C7.1), and its conflict token, the moment of its last change
+ * at the microsecond, as ISO-8601 text (C10.1).
+ *
+ * @param scope         the slug of the scope the document lies in
+ * @param folder        the folder it lies in
+ * @param slug          its slug, frozen at creation
+ * @param id            its internal identity, which a log line names and no address does
+ * @param title         its title
+ * @param purpose       its purpose
+ * @param language      its language
+ * @param summary       its summary; empty where it has none
+ * @param existence     its existence, {@code live} in this step
+ * @param version       its version
+ * @param createdAt     when it was laid down
+ * @param updatedAt     when it last changed
+ * @param conflictToken the moment its conflict token names
+ */
+public record DocumentView(String scope, String folder, String slug, UUID id, String title, String purpose,
+                           String language, Optional<String> summary, String existence, long version,
+                           Instant createdAt, Instant updatedAt, Instant conflictToken) {
+
+    static DocumentView of(String scope, Document document) {
+        return new DocumentView(scope, document.folder(), document.slug(), document.id(), document.title(),
+            document.purpose(), document.language(), document.summary(), document.existence(), document.version(),
+            micros(document.createdAt()), micros(document.updatedAt()), micros(document.conflictToken()));
+    }
+
+    /** The conflict token, as the answer carries it. */
+    public String token() {
+        return conflictToken.toString();
+    }
+
+    /** The content of {@code fields}, in its order; a member without a value is absent (C7.2). */
+    public Map<String, Object> fields() {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("title", title);
+        fields.put("purpose", purpose);
+        fields.put("language", language);
+        summary.ifPresent(text -> fields.put("summary", text));
+        fields.put("existence", existence);
+        fields.put("version", version);
+        fields.put("created_at", createdAt);
+        fields.put("updated_at", updatedAt);
+        return fields;
+    }
+
+    private static Instant micros(Instant instant) {
+        return instant.truncatedTo(ChronoUnit.MICROS);
+    }
+}

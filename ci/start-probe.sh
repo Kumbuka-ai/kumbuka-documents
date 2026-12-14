@@ -11,8 +11,9 @@
 #
 # The start file check in the workflow says the application is in the image;
 # this script says the image runs it: one port, 8080, a non-root user, ready
-# on /q/health/ready within a deadline, and GET /api/declaration answered 200
-# with the declaration of the service documents by the started container.
+# on /q/health/ready within a deadline, GET /api/declaration answered 200
+# with the declaration of the service documents by the started container, and
+# a document laid down and read back through the started container.
 #
 # WHAT THE IMAGE NEEDS TO START. The service migrates and reads its database
 # at the start and answers its routes only to a bearer token. Beside the image
@@ -20,6 +21,14 @@
 #   - PostgreSQL 16, with the two roles a deployment gives the service: the
 #     runtime role kumbuka_documents and the migration role
 #     documents_migrator, neither a superuser and neither BYPASSRLS;
+#   - in it, the platform's read contract the service resolves its scopes
+#     against, staged as the platform has it (the substrate): the schema
+#     platform, owned by the platform's role kumbuka (neither a superuser nor
+#     BYPASSRLS), its base tables of scopes and members under forced row level
+#     security, and the view platform.scope_access with its own tenant and
+#     subject predicate. The runtime role holds USAGE on the schema and SELECT
+#     on the view, the migrator USAGE on the schema, to name the view in the
+#     policy of V1. The service's migration creates none of it;
 #   - Keycloak with a realm of this script, whose token the service accepts:
 #     the declaration is served to an authenticated caller only (C5.2), so the
 #     declaration cannot be asked for without an issuer.
@@ -62,6 +71,8 @@ user=start-probe
 user_password=start-probe-test-only
 audience=kumbuka-documents
 tenant=00000000-0000-4000-8000-000000000001
+scope=start-probe
+scope_id=00000000-0000-4000-8000-000000000010
 runtime_password=start-probe-test-only-runtime
 migrator_password=start-probe-test-only-migrator
 
@@ -107,6 +118,52 @@ docker exec "$database" psql -v ON_ERROR_STOP=1 -U postgres -d "$SERVICE" -c "
   CREATE ROLE kumbuka_$SERVICE LOGIN PASSWORD '$runtime_password' NOSUPERUSER NOBYPASSRLS;
   GRANT CREATE ON DATABASE $SERVICE TO documents_migrator;" >/dev/null
 echo "database: $POSTGRES_IMAGE, roles documents_migrator and kumbuka_$SERVICE (NOSUPERUSER NOBYPASSRLS)"
+
+# --- the platform's read contract (the substrate) -----------------------------
+# The shape kumbuka-memory's substrate and the service's integration tests stage
+# (backend/src/test/java/ai/kumbuka/documents/DatabaseResource.java).
+docker exec -i "$database" psql -v ON_ERROR_STOP=1 -U postgres -d "$SERVICE" >/dev/null <<SQL
+CREATE ROLE kumbuka NOLOGIN NOSUPERUSER NOBYPASSRLS;
+CREATE SCHEMA platform AUTHORIZATION kumbuka;
+REVOKE ALL ON SCHEMA platform FROM PUBLIC;
+CREATE TABLE platform.scope (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, slug text NOT NULL, kind text NOT NULL,
+    archived boolean NOT NULL DEFAULT false, locked boolean NOT NULL DEFAULT false, created_by text);
+CREATE TABLE platform.user_account (id bigserial PRIMARY KEY, tenant_id uuid NOT NULL, subject text NOT NULL,
+    status text NOT NULL DEFAULT 'active', muted boolean NOT NULL DEFAULT false);
+ALTER TABLE platform.scope ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.scope FORCE ROW LEVEL SECURITY;
+CREATE POLICY scope_tenant_isolation ON platform.scope
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+ALTER TABLE platform.user_account ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.user_account FORCE ROW LEVEL SECURITY;
+CREATE POLICY user_account_tenant_isolation ON platform.user_account
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+CREATE VIEW platform.scope_access AS
+    SELECT s.id AS scope_id, s.tenant_id AS tenant_id, s.slug AS slug, s.archived AS archived, s.kind AS kind,
+           s.locked AS locked, (NOT s.locked AND (s.kind = 'private' OR NOT ua.muted)) AS can_write
+    FROM platform.scope s
+    JOIN platform.user_account ua ON ua.tenant_id = s.tenant_id
+    WHERE s.tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+      AND ua.subject = NULLIF(current_setting('app.subject', true), '')
+      AND ua.status = 'active'
+      AND (s.kind <> 'private' OR s.created_by IS NULL
+           OR s.created_by = NULLIF(current_setting('app.subject', true), ''));
+ALTER TABLE platform.scope OWNER TO kumbuka;
+ALTER TABLE platform.user_account OWNER TO kumbuka;
+ALTER VIEW platform.scope_access OWNER TO kumbuka;
+GRANT USAGE ON SCHEMA platform TO kumbuka_$SERVICE;
+GRANT SELECT ON platform.scope_access TO kumbuka_$SERVICE;
+GRANT USAGE ON SCHEMA platform TO documents_migrator;
+INSERT INTO platform.scope (id, tenant_id, slug, kind) VALUES ('$scope_id', '$tenant', '$scope', 'project');
+SQL
+owner="$(docker exec "$database" psql -At -U postgres -d "$SERVICE" -c "
+  SELECT r.rolname || ' ' || r.rolsuper || ' ' || r.rolbypassrls FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+  WHERE c.oid = 'platform.scope_access'::regclass")"
+echo "substrate: platform.scope_access, owner $owner (name, superuser, bypassrls)"
+[ "$owner" = "kumbuka f f" ] \
+  || { echo "::error::the view platform.scope_access is owned by '$owner', not by kumbuka without superuser and bypassrls"; exit 1; }
 
 # --- the issuer ---------------------------------------------------------------
 cat > "$workdir/realm.json" <<EOF
@@ -238,4 +295,32 @@ echo "GET /api/declaration -> $status $(jq -c '{service, scheme, shape_version, 
   || { echo "::error::GET /api/declaration answered $status, not 200"; exit 1; }
 jq -e --arg service "$SERVICE" '.service == $service and .scheme == $service' <<<"$body" >/dev/null \
   || { echo "::error::GET /api/declaration does not declare the service $SERVICE"; exit 1; }
-echo "GREEN: the started image is ready and serves the declaration of the service $SERVICE"
+
+# A document laid down and read back by the started image, through the scope of
+# the substrate: the migration, the policies, the grants and the read contract
+# under the real roles. The token's subject is made a member of the tenant.
+subject="$(printf '%s' "$token" | cut -d. -f2 | tr '_-' '/+' | awk '{ while (length($0) % 4) $0 = $0 "="; print }' \
+  | base64 -d 2>/dev/null | jq -r '.sub // empty')"
+[ -n "$subject" ] || { echo "::error::the token carries no subject"; exit 1; }
+docker exec "$database" psql -v ON_ERROR_STOP=1 -U postgres -d "$SERVICE" -c "
+  INSERT INTO platform.user_account (tenant_id, subject) VALUES ('$tenant', '$subject')" >/dev/null
+created="$(ask "/api/$scope/default" --header "Authorization: Bearer $token" \
+  --header "Content-Type: application/json" \
+  --post-data '{"slug":"start-probe","fields":{"title":"Start probe","purpose":"Proves the started image.","language":"en"}}')"
+status="$(printf '%s\n' "$created" | sed -n 1p)"
+body="$(printf '%s\n' "$created" | tail -n +2)"
+echo "POST /api/$scope/default -> $status $(jq -c '{address, conflict_token}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 201 ] \
+  || { echo "::error::POST /api/$scope/default answered $status, not 201"; exit 1; }
+address="$(jq -r '.address' <<<"$body")"
+[ "$address" = "documents://$scope/default/start-probe" ] \
+  || { echo "::error::the document was laid down at '$address'"; exit 1; }
+read_back="$(ask "/api/$scope/default/start-probe?include=meta" --header "Authorization: Bearer $token")"
+status="$(printf '%s\n' "$read_back" | sed -n 1p)"
+body="$(printf '%s\n' "$read_back" | tail -n +2)"
+echo "GET /api/$scope/default/start-probe?include=meta -> $status $(jq -c '{address, title: .fields.title}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] \
+  || { echo "::error::GET /api/$scope/default/start-probe answered $status, not 200"; exit 1; }
+jq -e --arg address "$address" '.address == $address and .fields.title == "Start probe"' <<<"$body" >/dev/null \
+  || { echo "::error::the document read back is not the one laid down"; exit 1; }
+echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, and lays down and reads back a document"

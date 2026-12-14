@@ -15,20 +15,24 @@ import java.util.Optional;
 /**
  * The members of {@code data} of a refusal, each with its one meaning (C8.7);
  * a member without a value is absent, and a refusal carries no member outside
- * the shared list. The members about a call and an object -- {@code attempted},
- * and the projection of a stale conflict token -- arrive with the calls of the
- * first object.
+ * the shared list. The projection of a stale conflict token arrives with the
+ * first call that changes a document.
  *
+ * @param attempted the call, as the caller's surface names it; absent before the route stands
  * @param offenders the declared names of the arguments the refusal concerns; absent where it names none
  * @param accepts   what the call or the address accepts; absent where it names nothing
+ * @param next      the calls open on the document at an occupied address; absent otherwise
  * @param reference the reference of an unexpected failure; absent otherwise
  */
-public record RefusalDataPayload(@JsonProperty("offenders") Optional<List<String>> offenders,
+public record RefusalDataPayload(@JsonProperty("attempted") Optional<String> attempted,
+                                 @JsonProperty("offenders") Optional<List<String>> offenders,
                                  @JsonProperty("accepts") Optional<List<String>> accepts,
+                                 @JsonProperty("next") Optional<List<StepPayload>> next,
                                  @JsonProperty("reference") Optional<String> reference) {
 
     /** Whether no member carries a value. */
     boolean empty() {
-        return offenders.isEmpty() && accepts.isEmpty() && reference.isEmpty();
+        return attempted.isEmpty() && offenders.isEmpty() && accepts.isEmpty() && next.isEmpty()
+            && reference.isEmpty();
     }
 }

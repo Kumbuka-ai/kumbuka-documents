@@ -120,4 +120,25 @@ public final class McpPayloads {
     public record Tool(@JsonProperty("name") String name, @JsonProperty("description") String description,
                        @JsonProperty("inputSchema") Map<String, Object> inputSchema) {
     }
+
+    /**
+     * The result of {@code tools/call} (C4.4).
+     *
+     * @param content           the structured content as text
+     * @param structuredContent the answer, or the envelope of a refusal
+     * @param isError           whether the call was refused
+     */
+    public record ToolResult(@JsonProperty("content") List<Content> content,
+                             @JsonProperty("structuredContent") Object structuredContent,
+                             @JsonProperty("isError") boolean isError) {
+    }
+
+    /**
+     * One item of content.
+     *
+     * @param type its type, {@code text}
+     * @param text the text
+     */
+    public record Content(@JsonProperty("type") String type, @JsonProperty("text") String text) {
+    }
 }

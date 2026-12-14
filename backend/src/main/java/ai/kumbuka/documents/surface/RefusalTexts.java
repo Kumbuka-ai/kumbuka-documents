@@ -46,9 +46,11 @@ public class RefusalTexts {
             case ARGUMENT_MISSING -> messages.argumentMissing();
             case ARGUMENT_INVALID -> messages.argumentInvalid();
             case HEADER_INVALID -> messages.headerInvalid();
+            case SELECTOR_UNDECLARED -> messages.selectorUndeclared();
             case VERB_NOT_CARRIED -> messages.verbNotCarried();
             case CONFLICT_TOKEN_MISSING -> messages.conflictTokenMissing();
             case CONFLICT_TOKEN_STALE -> messages.conflictTokenStale();
+            case ADDRESS_OCCUPIED -> messages.addressOccupied();
             case IDEMPOTENCY_KEY_REUSED -> messages.idempotencyKeyReused();
             case SCOPE_READ_ONLY -> messages.scopeReadOnly();
             case SCOPE_LOCKED -> messages.scopeLocked();
@@ -71,9 +73,11 @@ public class RefusalTexts {
             case ARGUMENT_MISSING -> remedies.argumentMissing();
             case ARGUMENT_INVALID -> remedies.argumentInvalid();
             case HEADER_INVALID -> remedies.headerInvalid();
+            case SELECTOR_UNDECLARED -> remedies.selectorUndeclared();
             case VERB_NOT_CARRIED -> remedies.verbNotCarried();
             case CONFLICT_TOKEN_MISSING -> remedies.conflictTokenMissing();
             case CONFLICT_TOKEN_STALE -> remedies.conflictTokenStale();
+            case ADDRESS_OCCUPIED -> remedies.addressOccupied();
             case IDEMPOTENCY_KEY_REUSED -> remedies.idempotencyKeyReused();
             case SCOPE_READ_ONLY -> remedies.scopeReadOnly();
             case SCOPE_LOCKED -> remedies.scopeLocked();

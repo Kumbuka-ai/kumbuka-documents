@@ -1,0 +1,76 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.surface;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * The verbs of the service, once for both surfaces: the REST name, the tool
+ * name {@code <service>_<verb>} (C4.2, DEC-0043 R2), the effect class, and the
+ * arguments each takes at the top level and under {@code fields}. The
+ * declaration, the tool list and the closing of the arguments read them here.
+ */
+public enum Verb {
+
+    CREATE("create", "ITEM_CREATE", List.of("scope", "folder", "slug", "fields", "idempotency_key"),
+        List.of("title", "purpose", "language")),
+    READ("read", "ITEM_READ", List.of("address", "include"), List.of());
+
+    private final String rest;
+    private final String effectClass;
+    private final List<String> top;
+    private final List<String> fields;
+
+    Verb(String rest, String effectClass, List<String> top, List<String> fields) {
+        this.rest = rest;
+        this.effectClass = effectClass;
+        this.top = top;
+        this.fields = fields;
+    }
+
+    /** The REST name: the verb without the service prefix. */
+    public String rest() {
+        return rest;
+    }
+
+    /** The tool name, which is the identity of the call in the declaration. */
+    public String tool() {
+        return SurfaceDeclaration.SERVICE + "_" + rest;
+    }
+
+    public String effectClass() {
+        return effectClass;
+    }
+
+    /** The arguments at the top level, as the declaration names them. */
+    public List<String> top() {
+        return top;
+    }
+
+    /** The members of {@code fields}, as the declaration names them. */
+    public List<String> fields() {
+        return fields;
+    }
+
+    /** The name of the verb on a surface: the tool name for an assistant, the REST name otherwise (C6.2). */
+    public VerbName name(boolean assistant) {
+        return VerbName.of(assistant ? tool() : rest);
+    }
+
+    /** The verb a tool name names. */
+    public static Optional<Verb> tool(String name) {
+        return Arrays.stream(values()).filter(verb -> verb.tool().equals(name)).findFirst();
+    }
+
+    /** Every tool name, in the order of the declaration. */
+    public static List<String> tools() {
+        return Arrays.stream(values()).map(Verb::tool).toList();
+    }
+}
