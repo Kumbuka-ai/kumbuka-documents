@@ -29,7 +29,7 @@ if [ "$#" -ne 1 ] || [ -z "$1" ]; then
   exit 2
 fi
 IMAGE="$1"
-EXPECTED='{"service":"documents","edition":"community"}'
+EXPECTED='{"service":"documents","edition":"red-probe"}'
 
 name="kumbuka-documents-ci-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-$$}"
 cleanup() {
