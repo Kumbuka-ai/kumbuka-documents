@@ -55,14 +55,15 @@ public record PageCursor(UUID tenant, String scope, String folder, String target
             }
             SortKey sort = SortKey.spelled(parts[5])
                 .orElseThrow(() -> new IllegalArgumentException("the cursor names no sort of the service"));
-            if (!parts[6].equals(PageRequest.ASCENDING) && !parts[6].equals(PageRequest.DESCENDING)) {
+            if (!parts[6].equals(PageRequest.DIRECTION_ASCENDING)
+                    && !parts[6].equals(PageRequest.DIRECTION_DESCENDING)) {
                 throw new IllegalArgumentException("the cursor names no direction of the service");
             }
             if (parts[2].isEmpty() || parts[3].isEmpty() || parts[4].isEmpty() || parts[8].isEmpty()) {
                 throw new IllegalArgumentException("the cursor lacks a part");
             }
             return new PageCursor(UUID.fromString(parts[1]), parts[2], parts[3], parts[4], sort,
-                parts[6].equals(PageRequest.DESCENDING), Instant.parse(parts[7]), parts[8]);
+                parts[6].equals(PageRequest.DIRECTION_DESCENDING), Instant.parse(parts[7]), parts[8]);
         } catch (DateTimeParseException unreadable) {
             throw new IllegalArgumentException("the cursor names no time", unreadable);
         }
@@ -71,11 +72,12 @@ public record PageCursor(UUID tenant, String scope, String folder, String target
     /** The text a caller carries. */
     public String write() {
         String text = String.join("|", VERSION, tenant.toString(), scope, folder, target, sort.value(),
-            descending ? PageRequest.DESCENDING : PageRequest.ASCENDING, lastCreated.toString(), lastSlug);
+            descending ? PageRequest.DIRECTION_DESCENDING : PageRequest.DIRECTION_ASCENDING, lastCreated.toString(),
+            lastSlug);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(text.getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Whether the cursor was handed out by the listing of {@code folder} of {@code scope} in {@code tenant}, as asked. */
+    /** Whether the listing of {@code folder} of {@code scope} in {@code tenant}, sorted as asked, handed it out. */
     public boolean belongsTo(UUID tenant, String scope, String folder, String target, SortKey sort,
                              boolean descending) {
         return this.tenant.equals(tenant) && this.scope.equals(scope) && this.folder.equals(folder)

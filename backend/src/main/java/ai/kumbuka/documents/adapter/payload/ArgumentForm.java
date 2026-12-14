@@ -174,13 +174,13 @@ public final class ArgumentForm {
         }
         SortKey sort = SortKey.spelled((String) arguments.getOrDefault(SORT, SortKey.SLUG.value()))
             .orElseThrow(() -> SurfaceException.offenders(RefusalCode.SORT_UNDECLARED, List.of(SORT)));
-        String direction = (String) arguments.getOrDefault(DIRECTION, PageRequest.ASCENDING);
-        if (!direction.equals(PageRequest.ASCENDING) && !direction.equals(PageRequest.DESCENDING)) {
+        String direction = (String) arguments.getOrDefault(DIRECTION, PageRequest.DIRECTION_ASCENDING);
+        if (!direction.equals(PageRequest.DIRECTION_ASCENDING) && !direction.equals(PageRequest.DIRECTION_DESCENDING)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(DIRECTION));
         }
         Optional<PageCursor> after = Optional.ofNullable((String) arguments.get(AFTER)).map(ArgumentForm::cursor);
         return Arguments.query(scope, folder, new PageRequest(number, sort,
-            direction.equals(PageRequest.DESCENDING), after));
+            direction.equals(PageRequest.DIRECTION_DESCENDING), after));
     }
 
     /** The cursor {@code text} spells, or {@code CURSOR_MALFORMED} naming {@code after}, never the cursor. */

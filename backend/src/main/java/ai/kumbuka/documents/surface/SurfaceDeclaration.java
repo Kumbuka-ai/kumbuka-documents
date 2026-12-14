@@ -49,6 +49,8 @@ public class SurfaceDeclaration {
 
     private static final String DESCRIPTION = "description";
     private static final String VERSION = "version";
+    private static final String ANSWER_OBJECT = "object";
+    private static final String ANSWER_PAGE = "page";
 
     /** The one value of {@code include} this step carries. */
     public static final String INCLUDE_META = "meta";
@@ -110,7 +112,7 @@ public class SurfaceDeclaration {
         declaration.put("effect_classes", effects);
         declaration.put("rule_carrying", List.of());
         declaration.put("calls", List.of(
-            call(Verb.CREATE, tools.create(), "object", List.of(
+            call(Verb.CREATE, tools.create(), ANSWER_OBJECT, List.of(
                 argument("scope", true, arguments.scope()),
                 argument("folder", true, arguments.folder()),
                 argument("slug", true, arguments.slug(Bound.of(AddressParser.SLUG_MAXIMUM))),
@@ -120,11 +122,11 @@ public class SurfaceDeclaration {
                 field("language", true, arguments.language())),
                 codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
                     RefusalCode.ADDRESS_OCCUPIED, RefusalCode.IDEMPOTENCY_KEY_REUSED)),
-            call(Verb.READ, tools.read(), "object", List.of(
+            call(Verb.READ, tools.read(), ANSWER_OBJECT, List.of(
                 argument("address", true, arguments.address()),
                 include()),
                 codes(common, RefusalCode.ADDRESS_TRUNCATED)),
-            call(Verb.EDIT, tools.edit(), "object", List.of(
+            call(Verb.EDIT, tools.edit(), ANSWER_OBJECT, List.of(
                 argument("address", true, arguments.address()),
                 argument("conflict_token", false, arguments.conflictToken()),
                 argument("idempotency_key", false, arguments.idempotencyKey()),
@@ -134,7 +136,7 @@ public class SurfaceDeclaration {
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
                     RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
                     RefusalCode.IDEMPOTENCY_KEY_REUSED)),
-            call(Verb.QUERY, tools.query(), "page", List.of(
+            call(Verb.QUERY, tools.query(), ANSWER_PAGE, List.of(
                 argument("scope", true, arguments.scope()),
                 argument("folder", true, arguments.listedFolder()),
                 target(),
@@ -142,8 +144,8 @@ public class SurfaceDeclaration {
                 argument("after", false, arguments.after()),
                 fixed(argument("sort", false, arguments.sort()), SortKey.SLUG.value(), SortKey.spellings(),
                     List.of(values.sortSlug(), values.sortCreatedAt())),
-                fixed(argument("direction", false, arguments.direction()), PageRequest.ASCENDING,
-                    List.of(PageRequest.ASCENDING, PageRequest.DESCENDING),
+                fixed(argument("direction", false, arguments.direction()), PageRequest.DIRECTION_ASCENDING,
+                    List.of(PageRequest.DIRECTION_ASCENDING, PageRequest.DIRECTION_DESCENDING),
                     List.of(values.directionAscending(), values.directionDescending()))),
                 codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.PAGE_SIZE_REJECTED,
                     RefusalCode.CURSOR_FOREIGN, RefusalCode.CURSOR_MALFORMED, RefusalCode.SORT_UNDECLARED))));

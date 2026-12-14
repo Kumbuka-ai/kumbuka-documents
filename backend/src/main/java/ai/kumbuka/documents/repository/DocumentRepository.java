@@ -33,6 +33,9 @@ import java.util.UUID;
 @TenantBound
 public class DocumentRepository {
 
+    private static final String SCOPE = "scope";
+    private static final String FOLDER = "folder";
+
     private final EntityManager entities;
 
     public DocumentRepository(EntityManager entities) {
@@ -94,7 +97,7 @@ public class DocumentRepository {
         KeysetClause keyset = KeysetClause.of(request);
         TypedQuery<Document> query = entities.createQuery("SELECT d FROM Document d WHERE d.scopeId = :scope"
                 + " AND d.folder = :folder" + keyset.where("d") + keyset.order("d"), Document.class)
-            .setParameter("scope", scopeId).setParameter("folder", folder).setMaxResults(keyset.fetch());
+            .setParameter(SCOPE, scopeId).setParameter(FOLDER, folder).setMaxResults(keyset.fetch());
         keyset.bind(query);
         return query.getResultList();
     }
@@ -104,7 +107,7 @@ public class DocumentRepository {
     public Optional<Document> find(UUID scopeId, UUID id) {
         return entities.createQuery("SELECT d FROM Document d WHERE d.scopeId = :scope AND d.id = :id",
                 Document.class)
-            .setParameter("scope", scopeId).setParameter("id", id).getResultStream().findFirst();
+            .setParameter(SCOPE, scopeId).setParameter("id", id).getResultStream().findFirst();
     }
 
     /** Stores a new document. */
@@ -118,7 +121,7 @@ public class DocumentRepository {
     private TypedQuery<Document> byAddress(UUID scopeId, String folder, String slug) {
         return entities.createQuery("SELECT d FROM Document d WHERE d.scopeId = :scope AND d.folder = :folder"
                 + " AND d.slug = :slug", Document.class)
-            .setParameter("scope", scopeId).setParameter("folder", folder).setParameter("slug", slug);
+            .setParameter(SCOPE, scopeId).setParameter(FOLDER, folder).setParameter("slug", slug);
     }
 
     private Document underLock(Document document) {

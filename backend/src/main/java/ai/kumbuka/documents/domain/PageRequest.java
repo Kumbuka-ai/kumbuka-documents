@@ -26,8 +26,8 @@ public record PageRequest(int size, SortKey sort, boolean descending, Optional<P
     public static final int MAXIMUM_SIZE = 200;
 
     /** The direction of a listing from the first to the last, as spelled. */
-    public static final String ASCENDING = "asc";
+    public static final String DIRECTION_ASCENDING = "asc";
 
     /** The direction of a listing from the last to the first, as spelled. */
-    public static final String DESCENDING = "desc";
+    public static final String DIRECTION_DESCENDING = "desc";
 }

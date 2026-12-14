@@ -73,6 +73,10 @@ import java.util.Optional;
 public class DocumentResource {
 
     private static final String SURFACE_HEADER = "Kumbuka-Surface";
+    private static final String SCOPE = "scope";
+    private static final String FOLDER = "folder";
+    private static final String ADDRESS = "address";
+    private static final String IDEMPOTENCY_KEY = "idempotency_key";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final VerbSurface surface;
@@ -136,7 +140,7 @@ public class DocumentResource {
         call.caller(caller);
         String[] segments = path.isEmpty() ? new String[0] : path.split("/", -1);
         if (segments.length >= 1 && AddressParser.reserved(segments[0])) {
-            throw SurfaceException.offenders(RefusalCode.ADDRESS_MALFORMED, List.of("scope")).beforeTheRoute();
+            throw SurfaceException.offenders(RefusalCode.ADDRESS_MALFORMED, List.of(SCOPE)).beforeTheRoute();
         }
         Route route = route(method, segments)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
@@ -235,20 +239,20 @@ public class DocumentResource {
         switch (verb) {
             case CREATE -> {
                 bodyMembers(verb, body, List.of("slug", "fields"), arguments);
-                arguments.put("scope", route.scope());
-                arguments.put("folder", route.rest().get(0));
-                arguments.put("idempotency_key", headers.getHeaderString("Idempotency-Key"));
+                arguments.put(SCOPE, route.scope());
+                arguments.put(FOLDER, route.rest().get(0));
+                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString("Idempotency-Key"));
             }
-            case READ -> arguments.put("address", address(route));
+            case READ -> arguments.put(ADDRESS, address(route));
             case EDIT -> {
                 bodyMembers(verb, body, List.of("fields"), arguments);
-                arguments.put("address", address(route));
+                arguments.put(ADDRESS, address(route));
                 arguments.put("conflict_token", token(headers.getHeaderString("If-Match")));
-                arguments.put("idempotency_key", headers.getHeaderString("Idempotency-Key"));
+                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString("Idempotency-Key"));
             }
             case QUERY -> {
-                arguments.put("scope", route.scope());
-                arguments.put("folder", route.rest().get(0));
+                arguments.put(SCOPE, route.scope());
+                arguments.put(FOLDER, route.rest().get(0));
             }
         }
         return arguments;
