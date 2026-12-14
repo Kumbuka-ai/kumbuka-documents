@@ -31,7 +31,8 @@
 #     policy of V1. The service's migration creates none of it;
 #   - Keycloak with a realm of this script, whose token the service accepts:
 #     the declaration is served to an authenticated caller only (C5.2), so the
-#     declaration cannot be asked for without an issuer.
+#     declaration cannot be asked for without an issuer. Its user holds the
+#     realm role owner, from which the service takes its permissions.
 # The image is started with the variables DOCUMENTS_* the configuration reads
 # (backend/src/main/resources/application.properties). Every password here is
 # a test credential of this script.
@@ -171,6 +172,7 @@ cat > "$workdir/realm.json" <<EOF
   "realm": "$realm",
   "enabled": true,
   "sslRequired": "none",
+  "roles": { "realm": [ { "name": "owner" } ] },
   "clients": [
     {
       "clientId": "$client",
@@ -202,6 +204,7 @@ cat > "$workdir/realm.json" <<EOF
       "lastName": "Probe",
       "enabled": true,
       "requiredActions": [],
+      "realmRoles": ["owner"],
       "credentials": [ { "type": "password", "value": "$user_password", "temporary": false } ]
     }
   ]
@@ -302,10 +305,17 @@ jq -e --arg service "$SERVICE" '.service == $service and .scheme == $service' <<
 
 # A document laid down and read back by the started image, through the scope of
 # the substrate: the migration, the policies, the grants and the read contract
-# under the real roles. The token's subject is made a member of the tenant.
+# under the real roles. The token's subject is made a member of the tenant, and
+# its realm role owner, the system role platform.SystemRoles maps to the two
+# permissions of the service, must be in the token.
 subject="$(printf '%s' "$token" | cut -d. -f2 | tr '_-' '/+' | awk '{ while (length($0) % 4) $0 = $0 "="; print }' \
   | base64 -d 2>/dev/null | jq -r '.sub // empty')"
 [ -n "$subject" ] || { echo "::error::the token carries no subject"; exit 1; }
+roles="$(printf '%s' "$token" | cut -d. -f2 | tr '_-' '/+' | awk '{ while (length($0) % 4) $0 = $0 "="; print }' \
+  | base64 -d 2>/dev/null | jq -c '.realm_access.roles // []')"
+echo "token: realm roles $roles"
+jq -e 'index("owner") != null' <<<"$roles" >/dev/null \
+  || { echo "::error::the token carries no realm role owner"; exit 1; }
 docker exec "$database" psql -v ON_ERROR_STOP=1 -U postgres -d "$SERVICE" -c "
   INSERT INTO platform.user_account (tenant_id, subject) VALUES ('$tenant', '$subject')" >/dev/null
 created="$(ask "/api/$scope/default" --header "Authorization: Bearer $token" \

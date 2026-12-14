@@ -59,6 +59,12 @@ public class DocumentService {
      * down while that document stands (C10.4); an occupied address is refused
      * and never numbered, and keeps answering its first document (DEC-0013).
      *
+     * <p>Two creates at the same moment are serialised, not raced: the key is
+     * read under its lock and the address under its own, always in this order,
+     * so the second call reads what the first committed and is answered as a
+     * repeat, as {@code IDEMPOTENCY_KEY_REUSED} or as {@code ADDRESS_OCCUPIED},
+     * never with a broken constraint.
+     *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
      * @param draft          what the call lays down
@@ -70,6 +76,7 @@ public class DocumentService {
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         String fingerprint = draft.fingerprint(scope);
         if (idempotencyKey.isPresent()) {
+            keys.lockKeyUse(caller, idempotencyKey.get());
             keys.removeExpired(caller, now.minus(IdempotencyKey.HELD));
             Optional<IdempotencyKey> spent = keys.spent(caller, idempotencyKey.get());
             if (spent.isPresent()) {
@@ -81,6 +88,7 @@ public class DocumentService {
                     .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED));
             }
         }
+        documents.lockAddress(target.id(), draft.folder(), draft.slug());
         Optional<Document> occupant = documents.find(target.id(), draft.folder(), draft.slug());
         if (occupant.isPresent()) {
             throw DocumentsException.occupied(DocumentView.of(scope, occupant.get()));

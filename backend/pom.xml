@@ -15,13 +15,14 @@
         The build of the documents service (C23.1: one Maven module backend/,
         Java 21, the Quarkus BOM of the platform).
 
-        A SKELETON ON THE GUARD KIT, WITHOUT A KIND OF OBJECT. The classes every
-        service carries (C2.4), the log facade, the message bundles and the
-        copies of the canonical sources are written from the skeleton of the
-        conformance kit; the skeleton's example object and its migration are
-        not taken over. The service carries no migration, no table and no
-        domain logic yet: its physical schema and its core arrive in later
-        steps, each with the code that needs it.
+        THE DOCUMENT ON THE GUARD KIT. The classes every service carries
+        (C2.4), the log facade, the message bundles and the copies of the
+        canonical sources are written from the skeleton of the conformance kit;
+        the skeleton's example object, the note, is replaced by the service's
+        own: the document, with its migration V1 (the relation document and the
+        idempotency ledger) and the two calls create and read. Sections, the
+        further calls and the other relations arrive in later steps, each with
+        the code that needs it.
 
         THE KIT. The conformance kit kumbuka-guards is pinned as one profile
         artefact, kumbuka-guards-service, in test scope (ADR-0027 C9). Its
@@ -42,8 +43,8 @@
                                  target/kumbuka-guards/board-entry.json
 
         The black-box probes of the kit (Failsafe over kumbuka-guards-probes)
-        are not run yet; they need a kind of object and its probe fixture, and
-        arrive in a step of their own.
+        are not run yet; they need their probe fixture, which arrives with them
+        in a step of their own.
 
         -DskipITs skips everything that needs Docker (the integration tests, the
         probes that read what they write, and the board entry) together; the
@@ -412,8 +413,8 @@
                 the version of the kit on the test class path.
 
                 WITHOUT THE OPTION "check" IN THIS STEP. The black-box probes of the
-                kit do not run yet (they need a kind of object and its probe
-                fixture), so the entry names them as failing, having left no report;
+                kit do not run yet (they need their probe fixture, which arrives with
+                them), so the entry names them as failing, having left no report;
                 with the option the build would fail on probes it does not run. The
                 entry is written; the option comes with the black-box probes.
             -->

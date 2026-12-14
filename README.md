@@ -41,7 +41,10 @@ declaration at `GET /api/declaration` and the caller's view at
 `GET /api/whoami`.
 
 The service resolves scopes against the platform's read contract, the view
-`platform.scope_access`, and keeps no scope table of its own. The platform's
+`platform.scope_access`, and keeps no scope table of its own. The permissions
+come from the system roles of the token: `owner` grants both permissions of the
+table above; a caller without a role of the service sees no scope of it. A
+write to a locked or archived scope is refused with `SCOPE_LOCKED`. The platform's
 schema and view stand before the service's first migration runs: the runtime
 role `kumbuka_documents` holds `USAGE` on the schema `platform` and `SELECT` on
 the view, and the migrator holds `USAGE` on the schema, because the policy of

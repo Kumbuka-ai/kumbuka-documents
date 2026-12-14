@@ -112,7 +112,7 @@ public class McpAdapter {
         if (verb.isEmpty()) {
             return failure(id, -32602, messages.toolUnknown(), new McpPayloads.Accepts(McpTools.names()));
         }
-        Caller caller = new Caller(identity.getPrincipal().getName(), true);
+        Caller caller = new Caller(identity.getPrincipal().getName(), identity.getRoles(), true);
         try {
             if (params.get(ARGUMENTS) != null && !(params.get(ARGUMENTS) instanceof Map<?, ?>)) {
                 throw SurfaceException.of(RefusalCode.PAYLOAD_MALFORMED);

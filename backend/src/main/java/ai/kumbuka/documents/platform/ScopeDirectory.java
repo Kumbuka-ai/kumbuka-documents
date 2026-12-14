@@ -7,37 +7,32 @@
  */
 package ai.kumbuka.documents.platform;
 
-import ai.kumbuka.documents.domain.DocumentService;
-import ai.kumbuka.documents.domain.Scope;
 import ai.kumbuka.documents.domain.ScopePermission;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.transaction.Transactional;
 
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * The platform's answer to two questions about a scope: whether a subject sees
- * it, and which permissions of this service the subject holds in it. Both are
- * read from the platform's read contract, {@code platform.scope_access}, under
- * the bound tenant and subject (REA-0001 S2); nothing is read from the token
- * (C15.3).
+ * The platform's answer to two questions about a scope: whether a caller sees
+ * it, and whether the caller holds a permission of this service there.
  *
- * <p><strong>The permissions of the community edition.</strong> The community
- * edition has no role source: the view is its one statement of what a subject
- * may do in a scope. A subject that sees a scope -- the view answers its row --
- * holds the read permission there, {@value DocumentService#PERMISSION_READ}; a subject
- * that sees none holds no permission of this service, and a call naming the
- * scope answers {@code NOT_FOUND}, never a permission refusal (REQ-0017, C8.7).
- * The create permission, {@value DocumentService#PERMISSION_CREATE}, is the platform's
- * write right, {@code can_write}. The view derives that right as "not locked and
- * not muted", so in a locked scope it is false for every subject; the lock is
- * an object rule the service decides after the permission (C8.7), so in a
- * locked scope the permission is granted to a subject that sees the scope and
- * the write is then refused with {@code SCOPE_LOCKED}. A muted member in an
- * unlocked scope holds the read permission alone and is refused with
- * {@code SCOPE_READ_ONLY}.
+ * <p>The two halves come from two places, as in kumbuka-memory. Which scopes a
+ * subject may enter is read from the platform's read contract,
+ * {@code platform.scope_access}, under the bound tenant and subject
+ * (REA-0001 S2). Which permissions of this service the caller holds comes from
+ * the system roles of its token through the fixed mapping {@link SystemRoles}.
+ * The write right the view publishes ({@code can_write}) decides nothing in
+ * this service; the lock and the retirement of a scope are object rules the
+ * domain service decides after the permission ({@code SCOPE_LOCKED}, C8.7).
+ *
+ * <p>A caller sees a scope where the view answers it and the caller holds a
+ * permission of this service; a caller that holds none sees no scope of it,
+ * and a call naming one answers {@code NOT_FOUND}, never a permission refusal
+ * (REQ-0017, C8.7).
  */
 @ApplicationScoped
 public class ScopeDirectory {
@@ -48,26 +43,24 @@ public class ScopeDirectory {
         this.scopes = scopes;
     }
 
-    /** The scope named {@code slug}, where {@code subject} sees it. */
+    /** The scope named {@code slug}, where the caller -- {@code subject} with {@code roles} -- sees it. */
     @Transactional
-    public Optional<VisibleScope> visible(String subject, String slug) {
+    public Optional<VisibleScope> visible(String subject, Collection<String> roles, String slug) {
+        if (SystemRoles.permissionsOf(roles).isEmpty()) {
+            return Optional.empty();
+        }
         scopes.bindSubject(subject);
         return scopes.find(slug).map(scope -> new VisibleScope(scope.id(), scope.slug()));
     }
 
-    /** Whether {@code subject} holds {@code permission} in the scope it names. */
+    /** Whether the caller -- {@code subject} with {@code roles} -- holds {@code permission} in the scope it names. */
     @Transactional
-    public boolean permits(String subject, ScopePermission permission) {
-        scopes.bindSubject(subject);
-        Optional<Scope> scope = scopes.find(permission.scope());
-        if (scope.isEmpty()) {
+    public boolean permits(String subject, Collection<String> roles, ScopePermission permission) {
+        if (!SystemRoles.permissionsOf(roles).contains(permission.getName())) {
             return false;
         }
-        return switch (permission.getName()) {
-            case DocumentService.PERMISSION_READ -> true;
-            case DocumentService.PERMISSION_CREATE -> scope.get().canWrite() || scope.get().locked();
-            default -> false;
-        };
+        scopes.bindSubject(subject);
+        return scopes.find(permission.scope()).isPresent();
     }
 
     /**

@@ -125,7 +125,7 @@ public class DocumentResource {
         if (identity.isAnonymous()) {
             return RestCall.challenge();
         }
-        Caller caller = new Caller(identity.getPrincipal().getName(), assistant(headers));
+        Caller caller = new Caller(identity.getPrincipal().getName(), identity.getRoles(), assistant(headers));
         call.caller(caller);
         String[] segments = path.isEmpty() ? new String[0] : path.split("/", -1);
         if (segments.length >= 1 && AddressParser.reserved(segments[0])) {

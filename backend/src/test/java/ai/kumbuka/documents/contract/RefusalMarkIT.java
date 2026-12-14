@@ -42,7 +42,7 @@ class RefusalMarkIT {
     private static final String FOLDER = "/api/" + DatabaseResource.VISIBLE + "/default";
 
     @Test
-    @TestSecurity(user = DatabaseResource.WRITER, augmentors = CallerPermissions.class)
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void no_refusal_of_the_writer_gives_the_marked_value_back() {
         String document = created("mark-first", "first", "mark-key");
 
@@ -75,12 +75,6 @@ class RefusalMarkIT {
         } finally {
             DatabaseResource.execute("GRANT SELECT ON documents.document TO " + DatabaseResource.RUNTIME);
         }
-    }
-
-    @Test
-    @TestSecurity(user = DatabaseResource.MUTED, augmentors = CallerPermissions.class)
-    void no_refusal_of_a_reader_gives_the_marked_value_back() {
-        refused(RefusalCode.SCOPE_READ_ONLY, json().body(body("mark-read-only", MARK)).post(FOLDER));
     }
 
     /** Lays down a document as the caller, and answers its REST path. */

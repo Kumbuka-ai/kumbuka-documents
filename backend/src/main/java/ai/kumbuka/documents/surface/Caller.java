@@ -8,16 +8,22 @@
 package ai.kumbuka.documents.surface;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * Who calls, and in which names the answer speaks.
  *
  * @param subject   the token's subject, the acting identity (C15.1)
+ * @param roles     the system roles the token carries, which {@code platform.SystemRoles} maps
  * @param assistant whether the answer names calls as the MCP adapter does: on
  *                  MCP, and on REST under {@code Kumbuka-Surface: assistant}
  *                  (C6.2, C14.4)
  */
-public record Caller(String subject, boolean assistant) {
+public record Caller(String subject, Set<String> roles, boolean assistant) {
+
+    public Caller {
+        roles = Set.copyOf(roles);
+    }
 
     /** The name of {@code verb} on this caller's surface. */
     public VerbName name(Verb verb) {

@@ -34,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SurfaceIT {
 
     @Test
-    @TestSecurity(user = DatabaseResource.WRITER, augmentors = CallerPermissions.class)
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void the_mcp_protocol_answers_its_methods_and_lists_the_two_tools() {
         Response initialized = rpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}");
         assertThat(initialized.jsonPath().getString("result.protocolVersion")).isEqualTo("2025-06-18");
@@ -64,7 +64,7 @@ class SurfaceIT {
     }
 
     @Test
-    @TestSecurity(user = DatabaseResource.WRITER, augmentors = CallerPermissions.class)
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void the_literal_paths_carry_their_get_alone() {
         Response whoami = given().get("/api/whoami");
         assertThat(whoami.statusCode()).as(whoami.asString()).isEqualTo(200);
@@ -86,7 +86,7 @@ class SurfaceIT {
     }
 
     @Test
-    @TestSecurity(user = DatabaseResource.WRITER, augmentors = CallerPermissions.class)
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void a_route_the_service_does_not_carry_names_what_it_does_carry() {
         String folder = "/api/" + DatabaseResource.VISIBLE + "/default";
         Response list = given().get(folder);
@@ -105,7 +105,7 @@ class SurfaceIT {
     }
 
     @Test
-    @TestSecurity(user = DatabaseResource.WRITER, augmentors = CallerPermissions.class)
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void the_assistant_surface_names_the_calls_by_their_tools_on_rest() {
         Response created = given().contentType("application/json").header("Kumbuka-Surface", "assistant")
             .body("{\"slug\":\"surface-assistant\",\"fields\":{\"title\":\"t\",\"purpose\":\"p\",\"language\":\"en\"}}")

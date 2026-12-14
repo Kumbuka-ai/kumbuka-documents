@@ -29,8 +29,9 @@ import java.util.UUID;
  *
  * <p>Immutable: the service reads the contract and writes nothing to it.
  * {@code archived} and {@code locked} are the platform's axes of the scope,
- * read on every write; {@code canWrite} is the subject's write right as the
- * platform publishes it.
+ * read on every write. The view also publishes {@code kind} and
+ * {@code can_write}; neither decides anything in this service, so neither is
+ * mapped.
  */
 @Entity
 @Immutable
@@ -54,9 +55,6 @@ public class Scope {
 
     @Column(name = "locked", nullable = false)
     private boolean locked;
-
-    @Column(name = "can_write", nullable = false)
-    private boolean canWrite;
 
     /** For the ORM. */
     protected Scope() {
@@ -84,12 +82,4 @@ public class Scope {
         return locked;
     }
 
-    /**
-     * Whether the platform grants the bound subject the write right here. The
-     * view derives it as not locked and not muted, so a locked scope answers
-     * false for every subject.
-     */
-    public boolean canWrite() {
-        return canWrite;
-    }
 }

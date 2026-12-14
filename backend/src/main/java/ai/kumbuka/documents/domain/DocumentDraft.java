@@ -25,8 +25,19 @@ public record DocumentDraft(String folder, String slug, String title, String pur
     /** The most characters a purpose holds (the sections concept, provisional until measured). */
     public static final int PURPOSE_MAXIMUM = 1500;
 
-    /** The fingerprint of the call, which a repeated idempotency key is held against (C10.4). */
+    /**
+     * The fingerprint of the call, which a repeated idempotency key is held
+     * against (C10.4): every part written as its length, a colon and the part,
+     * so that two calls whose parts differ never share a fingerprint, whatever
+     * characters a title or a purpose carries. A separator alone would not
+     * hold: a line break moved from the end of the title to the start of the
+     * purpose would leave a joined text unchanged.
+     */
     String fingerprint(String scope) {
-        return String.join("\n", scope, folder, slug, title, purpose, language);
+        StringBuilder text = new StringBuilder();
+        for (String part : new String[] {scope, folder, slug, title, purpose, language}) {
+            text.append(part.length()).append(':').append(part);
+        }
+        return text.toString();
     }
 }

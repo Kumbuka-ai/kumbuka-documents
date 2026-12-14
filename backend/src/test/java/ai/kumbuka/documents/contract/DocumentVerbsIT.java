@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
 @TestProfile(WithoutRealm.class)
-@TestSecurity(user = DatabaseResource.WRITER, augmentors = CallerPermissions.class)
+@TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
 class DocumentVerbsIT {
 
     private static final String FOLDER = "/api/" + DatabaseResource.VISIBLE + "/default";
@@ -108,6 +108,21 @@ class DocumentVerbsIT {
         assertThat(DatabaseResource.asRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER,
             "SELECT count(*) FROM document WHERE slug = 'verbs-occupied'"))
             .as("one document at the address, never a numbered second").isEqualTo(1);
+    }
+
+    @Test
+    void a_key_repeated_with_a_line_break_moved_from_the_title_to_the_purpose_is_refused() {
+        Response first = given().contentType("application/json").header("Idempotency-Key", "verbs-moved")
+            .body("{\"slug\":\"verbs-moved\",\"fields\":{\"title\":\"Notes\\nfor\",\"purpose\":\"the team\","
+                + "\"language\":\"en\"}}").post(FOLDER);
+        assertThat(first.statusCode()).as(first.asString()).isEqualTo(201);
+
+        Response second = given().contentType("application/json").header("Idempotency-Key", "verbs-moved")
+            .body("{\"slug\":\"verbs-moved\",\"fields\":{\"title\":\"Notes\",\"purpose\":\"for\\nthe team\","
+                + "\"language\":\"en\"}}").post(FOLDER);
+        assertThat(second.statusCode()).as("other arguments under one key (C10.4): " + second.asString())
+            .isEqualTo(409);
+        assertThat(second.jsonPath().getString("reason")).isEqualTo("IDEMPOTENCY_KEY_REUSED");
     }
 
     @Test

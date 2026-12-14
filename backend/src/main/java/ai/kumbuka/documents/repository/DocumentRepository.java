@@ -21,6 +21,7 @@ import java.util.UUID;
  * (C17.1), bound to the tenant and in a transaction on every public method
  * (C19.3). The runtime role holds SELECT and INSERT on the table and nothing
  * else, so a document is laid down and read, and never changed, in this step.
+ * An address is laid down under a lock of its own ({@link #lockAddress}).
  */
 @ApplicationScoped
 @TenantBound
@@ -30,6 +31,23 @@ public class DocumentRepository {
 
     public DocumentRepository(EntityManager entities) {
         this.entities = entities;
+    }
+
+    /**
+     * Takes the lock of one address, held until the transaction ends, and
+     * waits while another transaction holds it: a transaction-bound advisory
+     * lock of PostgreSQL over the scope, the folder and the slug, the parts
+     * of {@code uq_document_address} (the scope's identity names its tenant).
+     * No row lock can serialise two creates on a free address, since neither
+     * finds a row; under this lock the second looks for the occupant only once
+     * the first has committed, and finds it.
+     */
+    @Transactional
+    public void lockAddress(UUID scopeId, String folder, String slug) {
+        entities.createNativeQuery("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended("
+                + "CAST(:lock AS text), 0))) AS held")
+            .setParameter("lock", LockText.of("address", scopeId.toString(), folder, slug))
+            .getSingleResult();
     }
 
     /** The document at {@code folder}/{@code slug} of the scope {@code scopeId}. */

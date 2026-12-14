@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -27,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /** The form checks of the two calls (C1.2): closed against the declaration, in their declared form. */
 class ArgumentFormTest {
 
-    private static final Caller ASSISTANT = new Caller("probe-writer", true);
+    private static final Caller ASSISTANT = new Caller("probe-writer", Set.of("owner"), true);
 
     @Test
     void a_create_in_its_declared_form_is_read_into_its_draft() {
@@ -130,7 +131,7 @@ class ArgumentFormTest {
                 assertThat(refused.accepts()).containsExactly("documents_create");
             });
         assertThatThrownBy(() -> ArgumentForm.close(Verb.READ, Map.of("address", "documents://probe-documents",
-                "include", "meta"), new Caller("probe-writer", false)))
+                "include", "meta"), new Caller("probe-writer", Set.of("owner"), false)))
             .isInstanceOfSatisfying(SurfaceException.class, refused -> {
                 assertThat(refused.code()).isEqualTo(RefusalCode.ADDRESS_TRUNCATED);
                 assertThat(refused.accepts()).isEmpty();

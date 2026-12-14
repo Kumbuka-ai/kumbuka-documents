@@ -120,6 +120,36 @@ class DocumentServiceModuleTest {
     }
 
     @Test
+    void a_key_repeated_with_a_line_break_moved_between_title_and_purpose_is_refused() {
+        DocumentDraft first = new DocumentDraft("default", "guide", "Notes\nfor", "the team", "en");
+        DocumentDraft moved = new DocumentDraft("default", "guide", "Notes", "for\nthe team", "en");
+        IdempotencyKey spent = new IdempotencyKey(SCOPE_ID, "probe-writer", "key-1",
+            first.fingerprint("probe-documents"), UUID.randomUUID(), NOW);
+        when(keys.spent("probe-writer", "key-1")).thenReturn(Optional.of(spent));
+
+        assertThat(String.join("\n", "probe-documents", "default", "guide", first.title(), first.purpose(), "en"))
+            .as("joined by a line break alone, the two calls would share one fingerprint")
+            .isEqualTo(String.join("\n", "probe-documents", "default", "guide", moved.title(), moved.purpose(), "en"));
+        assertThat(moved.fingerprint("probe-documents")).isNotEqualTo(first.fingerprint("probe-documents"));
+        assertThatThrownBy(() -> service.create("probe-documents", "probe-writer", moved, Optional.of("key-1")))
+            .isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED));
+        verify(documents, never()).insert(any());
+    }
+
+    @Test
+    void the_key_is_locked_before_the_address() {
+        service.create("probe-documents", "probe-writer", DRAFT, Optional.of("key-3"));
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(keys, documents);
+        order.verify(keys).lockKeyUse("probe-writer", "key-3");
+        order.verify(keys).spent("probe-writer", "key-3");
+        order.verify(documents).lockAddress(SCOPE_ID, "default", "guide");
+        order.verify(documents).find(SCOPE_ID, "default", "guide");
+        order.verify(documents).insert(any());
+    }
+
+    @Test
     void a_spent_key_is_recorded_with_the_document_it_laid_down() {
         DocumentView created = service.create("probe-documents", "probe-writer", DRAFT, Optional.of("key-2"));
 

@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
 @TestProfile(WithoutRealm.class)
-@TestSecurity(user = WRITER, augmentors = CallerPermissions.class)
+@TestSecurity(user = WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
 class WriteGuardIT {
 
     @Test

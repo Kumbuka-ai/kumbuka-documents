@@ -73,7 +73,7 @@ public class VerbSurface {
     }
 
     private ScopeDirectory.VisibleScope visible(String slug, Caller caller) {
-        return directory.visible(caller.subject(), slug)
+        return directory.visible(caller.subject(), caller.roles(), slug)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
     }
 

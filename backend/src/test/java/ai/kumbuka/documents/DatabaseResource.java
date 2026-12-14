@@ -44,7 +44,9 @@ import java.util.Map;
  * <p><strong>The population.</strong> In the tenant the service is bound to:
  * the visible scope, a locked one, an archived one, and a private scope of
  * another member, which the writer does not see; the writer, a second member
- * and a muted member. In the other tenant: one scope and its member, whom no
+ * and a muted member. Which permissions of this service a caller holds is not
+ * the substrate's: the tests give their callers system roles with
+ * {@code @TestSecurity}. In the other tenant: one scope and its member, whom no
  * call of the bound tenant may reach.
  */
 public class DatabaseResource implements QuarkusTestResourceLifecycleManager {
@@ -81,8 +83,14 @@ public class DatabaseResource implements QuarkusTestResourceLifecycleManager {
     /** The second active member, the author of the private scope. */
     public static final String SECOND = "probe-second";
 
-    /** A muted member, who reads and may not write outside a private scope. */
+    /** A muted member; the view's write right, which muting withdraws, decides nothing in this service. */
     public static final String MUTED = "probe-muted";
+
+    /** The system role that grants the permissions of this service (platform.SystemRoles). */
+    public static final String OWNER = "owner";
+
+    /** A system role of another service, which grants no permission of this one. */
+    public static final String FOREIGN_ROLE = "memory-reader";
 
     /** The member of the other tenant. */
     public static final String OTHER_MEMBER = "other-member";

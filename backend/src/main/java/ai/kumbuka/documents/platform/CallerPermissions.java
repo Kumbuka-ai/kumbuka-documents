@@ -15,12 +15,15 @@ import io.quarkus.security.runtime.QuarkusSecurityIdentity;
 import io.smallrye.mutiny.Uni;
 import jakarta.enterprise.context.ApplicationScoped;
 
+import java.util.Set;
+
 /**
  * The permission check of the community edition: gives every authenticated
  * identity the check the security layer runs for a {@link ScopePermission}
  * before a gate's method body (ADR-0053, DEC-0054), answered by the scope
- * directory from the platform's read contract when the gate is called; the
- * community edition has no role source.
+ * directory when the gate is called: the scope from the platform's read
+ * contract, the permission from the system roles of the token through
+ * {@link SystemRoles}.
  *
  * <p>It stands in for the check of the platform's security library, which this
  * service does not take in yet; a service that embeds the library removes
@@ -41,9 +44,10 @@ public class CallerPermissions implements SecurityIdentityAugmentor {
             return Uni.createFrom().item(identity);
         }
         String subject = identity.getPrincipal().getName();
+        Set<String> roles = identity.getRoles();
         return Uni.createFrom().item(QuarkusSecurityIdentity.builder(identity)
             .addPermissionChecker(permission -> Uni.createFrom().item(() ->
-                permission instanceof ScopePermission scoped && directory.permits(subject, scoped)))
+                permission instanceof ScopePermission scoped && directory.permits(subject, roles, scoped)))
             .build());
     }
 }

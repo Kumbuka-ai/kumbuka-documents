@@ -1,0 +1,60 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.platform;
+
+import ai.kumbuka.documents.domain.DocumentService;
+
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * The community edition's mapping from the platform's system roles to this
+ * service's permissions: code, not configuration, as kumbuka-memory keeps it.
+ *
+ * <p>The community edition knows the fixed system roles of the token and
+ * nothing else: no role of a tenant's own, no role per scope. A role this
+ * mapping names grants its permissions tenant-wide; which scopes a call may
+ * address is the other half, read from the platform's read contract
+ * ({@link ScopeDirectory}). Every role this mapping does not name grants
+ * nothing here -- the roles of the other services and the administration role
+ * among them.
+ *
+ * <p>{@code owner} holds every permission of the platform's registry, so it
+ * holds the two this service declares (REA-0001 A2). The platform's catalogue
+ * names no role of this service beyond it, so the mapping names none: a
+ * reader or an author role of documents comes with the catalogue first, then
+ * here and in the profile's table together ({@code PermissionConformanceProbe}).
+ */
+public final class SystemRoles {
+
+    private static final Map<String, Set<String>> PERMISSIONS = mapping();
+
+    private SystemRoles() {
+    }
+
+    private static Map<String, Set<String>> mapping() {
+        Map<String, Set<String>> roles = new LinkedHashMap<>();
+        roles.put("owner", Set.of(DocumentService.PERMISSION_READ, DocumentService.PERMISSION_CREATE));
+        return Map.copyOf(roles);
+    }
+
+    /** The roles this mapping grants a permission for. */
+    public static Set<String> mapped() {
+        return PERMISSIONS.keySet();
+    }
+
+    /** The permissions a set of roles grants: the union over the roles this mapping names. */
+    public static Set<String> permissionsOf(Collection<String> roles) {
+        Set<String> granted = new TreeSet<>();
+        roles.forEach(role -> granted.addAll(PERMISSIONS.getOrDefault(role, Set.of())));
+        return Set.copyOf(granted);
+    }
+}
