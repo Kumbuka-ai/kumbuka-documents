@@ -230,15 +230,26 @@
         CENTRAL FIRST, AND WITH THE ID `central`, the arrangement of
         kumbuka-memory: the runner image mirrors exactly that id onto the build
         host's read-through cache of Maven Central, so the id must not change.
-        The scaffold resolves nothing from GitHub Packages; the repository that
-        will carry a published library is added with the first dependency on
-        one.
+
+        GITHUB PACKAGES SECOND, WITH THE ID `github`: the guard kit
+        (ai.kumbuka:kumbuka-guards-*) is published there and nowhere else, and
+        GitHub Packages asks for a login even for a public package. The id is
+        the one distributionManagement below names, so the credentials the CI
+        and the release workflows already write for `github` cover the read as
+        well, and no second server entry is needed.
     -->
     <repositories>
         <repository>
             <id>central</id>
             <name>Maven Central</name>
             <url>https://repo.maven.apache.org/maven2</url>
+            <releases><enabled>true</enabled></releases>
+            <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+        <repository>
+            <id>github</id>
+            <name>GitHub Packages — Kumbuka-ai/kumbuka-guards</name>
+            <url>https://maven.pkg.github.com/Kumbuka-ai/kumbuka-guards</url>
             <releases><enabled>true</enabled></releases>
             <snapshots><enabled>false</enabled></snapshots>
         </repository>
