@@ -1,0 +1,115 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.contract;
+
+import ai.kumbuka.documents.DatabaseResource;
+import ai.kumbuka.documents.WithoutRealm;
+import ai.kumbuka.documents.platform.CallerPermissions;
+import ai.kumbuka.documents.surface.RefusalCode;
+import io.quarkus.test.common.WithTestResource;
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.TestProfile;
+import io.quarkus.test.security.TestSecurity;
+import io.restassured.response.Response;
+import io.restassured.specification.RequestSpecification;
+import org.junit.jupiter.api.Test;
+
+import static io.restassured.RestAssured.given;
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The marked test of C8.8: every code of the catalogue that a call of the
+ * service raises is raised on the wire, each with the marked value
+ * {@link #MARK} in what the call sends, and no answer gives the value back
+ * (DEC-0043 R18). Against the running service and PostgreSQL under the real
+ * roles, with the platform's read contract staged (C22.3); the callers are
+ * carried by {@code @TestSecurity}, with the permission check of the service.
+ * The codes no call of this step raises are declared in the guard profile,
+ * each with the call that brings it.
+ */
+@QuarkusTest
+@WithTestResource(DatabaseResource.class)
+@TestProfile(WithoutRealm.class)
+class RefusalMarkIT {
+
+    static final String MARK = "marked7f3a";
+
+    private static final String FOLDER = "/api/" + DatabaseResource.VISIBLE + "/default";
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    void no_refusal_of_the_writer_gives_the_marked_value_back() {
+        String document = created("mark-first", "first", "mark-key");
+
+        refused(RefusalCode.PAYLOAD_MALFORMED, json().body("{" + MARK).post(FOLDER));
+        refused(RefusalCode.ADDRESS_MALFORMED, given().get("/api/declaration/" + MARK));
+        refused(RefusalCode.ADDRESS_TRUNCATED, mcp("documents_read", "{\"address\":\"documents://"
+            + DatabaseResource.VISIBLE + "/" + MARK + "\",\"include\":\"meta\"}"));
+        refused(RefusalCode.ARGUMENT_UNKNOWN, json().queryParam(MARK, "1").body(body("mark-unknown", "t"))
+            .post(FOLDER));
+        refused(RefusalCode.ARGUMENT_MISSING, mcp("documents_create", "{\"scope\":\"" + DatabaseResource.VISIBLE
+            + "\",\"slug\":\"mark-missing\",\"fields\":{\"title\":\"" + MARK + "\",\"purpose\":\"p\","
+            + "\"language\":\"en\"}}"));
+        refused(RefusalCode.ARGUMENT_INVALID, json().body("{\"slug\":\"mark-invalid\",\"fields\":{\"title\":\""
+            + MARK + "\",\"purpose\":7,\"language\":\"en\"}}").post(FOLDER));
+        refused(RefusalCode.HEADER_INVALID, given().header("Kumbuka-Surface", MARK).get(document));
+        refused(RefusalCode.SELECTOR_UNDECLARED, json().body(body("mark-folder", "t"))
+            .post("/api/" + DatabaseResource.VISIBLE + "/" + MARK));
+        refused(RefusalCode.VERB_NOT_CARRIED, json().body(MARK).put(document));
+        refused(RefusalCode.ADDRESS_OCCUPIED, json().body(body("mark-first", MARK)).post(FOLDER));
+        refused(RefusalCode.IDEMPOTENCY_KEY_REUSED, json().header("Idempotency-Key", "mark-key")
+            .body(body("mark-second", MARK)).post(FOLDER));
+        refused(RefusalCode.SCOPE_LOCKED, json().body(body("mark-locked", MARK))
+            .post("/api/" + DatabaseResource.LOCKED + "/default"));
+        refused(RefusalCode.NOT_FOUND, given().queryParam("include", "meta")
+            .get("/api/" + MARK + "/default/mark-absent"));
+        DatabaseResource.execute("REVOKE SELECT ON documents.document FROM " + DatabaseResource.RUNTIME);
+        try {
+            refused(RefusalCode.UNEXPECTED_FAILURE, given().header("Kumbuka-Request-Id", MARK)
+                .queryParam("include", "meta").get(document));
+        } finally {
+            DatabaseResource.execute("GRANT SELECT ON documents.document TO " + DatabaseResource.RUNTIME);
+        }
+    }
+
+    /** Lays down a document as the caller, and answers its REST path. */
+    private static String created(String slug, String title, String idempotencyKey) {
+        Response answer = json().header("Idempotency-Key", idempotencyKey).body(body(slug, title)).post(FOLDER);
+        assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(201);
+        String address = answer.jsonPath().getString("address");
+        return "/api/" + address.substring(address.indexOf("://") + 3);
+    }
+
+    /** That {@code answer} is the refusal {@code code}, on its surface, and gives the marked value back nowhere. */
+    private static void refused(RefusalCode code, Response answer) {
+        String body = answer.asString();
+        if (body.contains("\"jsonrpc\"")) {
+            assertThat(answer.jsonPath().getBoolean("result.isError")).as(body).isTrue();
+            assertThat(answer.jsonPath().getString("result.structuredContent.reason")).as(body).isEqualTo(code.name());
+        } else {
+            assertThat(answer.statusCode()).as(body).isEqualTo(code.status());
+            assertThat(answer.jsonPath().getString("reason")).as(body).isEqualTo(code.name());
+        }
+        assertThat(body).as("the answer to %s", code).doesNotContain(MARK);
+        assertThat(answer.headers().toString()).as("the headers of the answer to %s", code).doesNotContain(MARK);
+    }
+
+    private static Response mcp(String tool, String arguments) {
+        return json().body("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool
+            + "\",\"arguments\":" + arguments + "}}").post("/mcp");
+    }
+
+    private static RequestSpecification json() {
+        return given().contentType("application/json");
+    }
+
+    private static String body(String slug, String title) {
+        return "{\"slug\":\"" + slug + "\",\"fields\":{\"title\":\"" + title + "\",\"purpose\":\"A probe.\","
+            + "\"language\":\"en\"}}";
+    }
+}

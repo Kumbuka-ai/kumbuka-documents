@@ -1,0 +1,132 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.contract;
+
+import ai.kumbuka.documents.DatabaseResource;
+import ai.kumbuka.documents.WithoutRealm;
+import ai.kumbuka.documents.platform.CallerPermissions;
+import io.quarkus.test.common.WithTestResource;
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.TestProfile;
+import io.quarkus.test.security.TestSecurity;
+import io.restassured.response.Response;
+import org.junit.jupiter.api.Test;
+
+import static io.restassured.RestAssured.given;
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The surfaces around the two calls, against the running service: the MCP
+ * protocol of C4 (initialize, ping, the tool list generated from the
+ * declaration, the protocol errors, a notification), the literal paths of C3.2,
+ * the routes the service does not carry (C3.3), the header
+ * {@code Kumbuka-Surface} (C14.4), and the challenge to an anonymous call
+ * (C15.4).
+ */
+@QuarkusTest
+@WithTestResource(DatabaseResource.class)
+@TestProfile(WithoutRealm.class)
+class SurfaceIT {
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    void the_mcp_protocol_answers_its_methods_and_lists_the_two_tools() {
+        Response initialized = rpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}");
+        assertThat(initialized.jsonPath().getString("result.protocolVersion")).isEqualTo("2025-06-18");
+        assertThat(initialized.jsonPath().getString("result.serverInfo.name")).isEqualTo("documents");
+        assertThat(rpc("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}").jsonPath().getMap("result")).isEmpty();
+
+        Response tools = rpc("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}");
+        assertThat(tools.jsonPath().getList("result.tools.name")).containsExactly("documents_create", "documents_read");
+        assertThat(tools.jsonPath().getList("result.tools[0].inputSchema.required"))
+            .containsExactly("scope", "folder", "slug", "fields");
+        assertThat(tools.jsonPath().getList("result.tools[1].inputSchema.properties.include.enum"))
+            .containsExactly("meta");
+
+        assertThat(rpc("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"resources/list\"}").jsonPath().getInt("error.code"))
+            .isEqualTo(-32601);
+        assertThat(rpc("{\"jsonrpc\":").jsonPath().getInt("error.code")).isEqualTo(-32700);
+        assertThat(rpc("[1]").jsonPath().getInt("error.code")).isEqualTo(-32600);
+        Response unknown = rpc("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":"
+            + "\"documents_query\"}}");
+        assertThat(unknown.jsonPath().getInt("error.code")).isEqualTo(-32602);
+        assertThat(unknown.jsonPath().getList("error.data.accepts")).containsExactly("documents_create",
+            "documents_read");
+        Response notArguments = rpc("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":"
+            + "\"documents_read\",\"arguments\":7}}");
+        assertThat(notArguments.jsonPath().getString("result.structuredContent.reason")).isEqualTo("PAYLOAD_MALFORMED");
+        assertThat(rpc("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}").statusCode()).isEqualTo(202);
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    void the_literal_paths_carry_their_get_alone() {
+        Response whoami = given().get("/api/whoami");
+        assertThat(whoami.statusCode()).as(whoami.asString()).isEqualTo(200);
+        assertThat(whoami.asString()).contains(DatabaseResource.WRITER, DatabaseResource.TENANT);
+
+        for (String path : new String[] {"/api/whoami", "/api/declaration"}) {
+            for (Response refused : new Response[] {given().body("{}").post(path), given().body("{}").patch(path),
+                    given().body("{}").put(path), given().delete(path)}) {
+                assertThat(refused.statusCode()).as(path + ": " + refused.asString()).isEqualTo(405);
+                assertThat(refused.header("Allow")).isEqualTo("GET");
+            }
+            for (Response refused : new Response[] {given().get(path + "/x"), given().body("{}").post(path + "/x"),
+                    given().body("{}").patch(path + "/x"), given().body("{}").put(path + "/x"),
+                    given().delete(path + "/x")}) {
+                assertThat(refused.statusCode()).as(path + "/x: " + refused.asString()).isEqualTo(400);
+                assertThat(refused.jsonPath().getString("reason")).isEqualTo("ADDRESS_MALFORMED");
+            }
+        }
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    void a_route_the_service_does_not_carry_names_what_it_does_carry() {
+        String folder = "/api/" + DatabaseResource.VISIBLE + "/default";
+        Response list = given().get(folder);
+        assertThat(list.statusCode()).as(list.asString()).isEqualTo(405);
+        assertThat(list.header("Allow")).isEqualTo("POST");
+        assertThat(list.jsonPath().getList("data.accepts")).containsExactly("create");
+
+        Response change = given().body("{}").patch(folder + "/any");
+        assertThat(change.statusCode()).as(change.asString()).isEqualTo(405);
+        assertThat(change.header("Allow")).isEqualTo("GET");
+        assertThat(given().body("{}").post(folder + "/any:trash").statusCode()).isEqualTo(405);
+        assertThat(given().delete(folder + "/any").statusCode()).isEqualTo(405);
+        assertThat(given().get("/api/" + DatabaseResource.VISIBLE).statusCode()).isEqualTo(404);
+        assertThat(given().get("/api/" + DatabaseResource.VISIBLE + "/default/a/b/c").statusCode()).isEqualTo(404);
+        assertThat(given().queryParam("include", "meta").get(folder + "/any/section").statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    void the_assistant_surface_names_the_calls_by_their_tools_on_rest() {
+        Response created = given().contentType("application/json").header("Kumbuka-Surface", "assistant")
+            .body("{\"slug\":\"surface-assistant\",\"fields\":{\"title\":\"t\",\"purpose\":\"p\",\"language\":\"en\"}}")
+            .post("/api/" + DatabaseResource.VISIBLE + "/default");
+
+        assertThat(created.statusCode()).as(created.asString()).isEqualTo(201);
+        assertThat(created.jsonPath().getList("next.call")).containsExactly("documents_read");
+    }
+
+    @Test
+    void an_anonymous_call_is_answered_with_the_challenge() {
+        for (Response anonymous : new Response[] {given().get("/api/whoami"), given().get("/api/declaration"),
+                given().body("{}").post("/api/whoami"), given().get("/api/whoami/x"),
+                given().get("/api/" + DatabaseResource.VISIBLE + "/default/any"),
+                given().body("{}").post("/mcp")}) {
+            assertThat(anonymous.statusCode()).as(anonymous.asString()).isEqualTo(401);
+            assertThat(anonymous.header("WWW-Authenticate")).isEqualTo("Bearer");
+        }
+    }
+
+    private static Response rpc(String body) {
+        return given().contentType("application/json").body(body).post("/mcp");
+    }
+}

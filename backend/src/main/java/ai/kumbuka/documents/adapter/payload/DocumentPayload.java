@@ -1,0 +1,35 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.adapter.payload;
+
+import ai.kumbuka.documents.surface.Answer;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The answer about one document (C6.1, C7.1): {@code address}, {@code fields},
+ * {@code conflict_token} and {@code next}.
+ *
+ * @param address       its complete address
+ * @param fields        its fields, the members without a value absent
+ * @param conflictToken its conflict token (C10.1)
+ * @param next          the calls open to the caller
+ */
+public record DocumentPayload(@JsonProperty("address") String address,
+                              @JsonProperty("fields") Map<String, Object> fields,
+                              @JsonProperty("conflict_token") String conflictToken,
+                              @JsonProperty("next") List<StepPayload> next) {
+
+    /** The payload of an answer. */
+    public static DocumentPayload of(Answer answer) {
+        return new DocumentPayload(answer.address(), answer.view().fields(), answer.view().token(),
+            answer.next().stream().map(StepPayload::of).toList());
+    }
+}

@@ -1,0 +1,90 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.adapter.mcp;
+
+import ai.kumbuka.documents.adapter.payload.McpPayloads;
+import ai.kumbuka.documents.surface.SurfaceDeclaration;
+import ai.kumbuka.documents.surface.Verb;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * The tools of {@code tools/list}, generated from the declaration (C4.2): one
+ * per call, named by its identity, its arguments a JSON Schema closed at every
+ * level, every fixed value of an argument enumerated as the declaration
+ * declares it (C4.7).
+ */
+public final class McpTools {
+
+    private static final String DESCRIPTION = "description";
+    private static final String ARGUMENTS = "arguments";
+
+    private McpTools() {
+    }
+
+    /** The tool names, in the order of the declaration. */
+    public static List<String> names() {
+        return Verb.tools();
+    }
+
+    /** The tools of the declaration. */
+    @SuppressWarnings("unchecked")
+    public static List<McpPayloads.Tool> list(SurfaceDeclaration declaration) {
+        List<McpPayloads.Tool> tools = new ArrayList<>();
+        for (Map<String, Object> call : (List<Map<String, Object>>) Objects.requireNonNull(
+                declaration.document().get("calls"), "calls")) {
+            tools.add(new McpPayloads.Tool((String) Objects.requireNonNull(call.get("identity"), "identity"),
+                (String) Objects.requireNonNull(call.get(DESCRIPTION), DESCRIPTION),
+                schema((List<Map<String, Object>>) Objects.requireNonNull(call.get(ARGUMENTS), ARGUMENTS),
+                    declaration.fieldsDescription())));
+        }
+        return tools;
+    }
+
+    private static Map<String, Object> schema(List<Map<String, Object>> arguments, String fieldsDescription) {
+        Map<String, Object> top = new LinkedHashMap<>();
+        List<String> required = new ArrayList<>();
+        Map<String, Object> fields = new LinkedHashMap<>();
+        List<String> requiredFields = new ArrayList<>();
+        for (Map<String, Object> argument : arguments) {
+            Map<String, Object> property = new LinkedHashMap<>();
+            property.put("type", argument.get("type"));
+            property.put(DESCRIPTION, argument.get(DESCRIPTION));
+            if (argument.get("values") != null) {
+                property.put("enum", argument.get("values"));
+            }
+            boolean underFields = "FIELDS".equals(argument.get("placement"));
+            (underFields ? fields : top).put((String) argument.get("name"), property);
+            if (Boolean.TRUE.equals(argument.get("required"))) {
+                (underFields ? requiredFields : required).add((String) argument.get("name"));
+            }
+        }
+        if (!fields.isEmpty()) {
+            Map<String, Object> object = closed(fields, requiredFields);
+            object.put(DESCRIPTION, fieldsDescription);
+            top.put("fields", object);
+            if (!requiredFields.isEmpty()) {
+                required.add("fields");
+            }
+        }
+        return closed(top, required);
+    }
+
+    private static Map<String, Object> closed(Map<String, Object> properties, List<String> required) {
+        Map<String, Object> schema = new LinkedHashMap<>();
+        schema.put("type", "object");
+        schema.put("properties", properties);
+        schema.put("required", required);
+        schema.put("additionalProperties", false);
+        return schema;
+    }
+}

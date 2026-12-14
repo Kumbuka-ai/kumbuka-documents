@@ -1,0 +1,70 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.surface;
+
+import ai.kumbuka.documents.domain.DocumentsException;
+
+/**
+ * The catalogue of the codes the service answers with, each with its HTTP
+ * status (C8.5): the rows of the shared table of C8.7 whose condition the
+ * service has. A domain reason maps to its code by one exhaustive switch.
+ */
+public enum RefusalCode {
+    PAYLOAD_MALFORMED,
+    ADDRESS_MALFORMED,
+    ADDRESS_TRUNCATED,
+    ARGUMENT_UNKNOWN,
+    ARGUMENT_MISSING,
+    ARGUMENT_INVALID,
+    HEADER_INVALID,
+    SELECTOR_UNDECLARED,
+    VERB_NOT_CARRIED,
+    CONFLICT_TOKEN_MISSING,
+    CONFLICT_TOKEN_STALE,
+    ADDRESS_OCCUPIED,
+    IDEMPOTENCY_KEY_REUSED,
+    SCOPE_READ_ONLY,
+    SCOPE_LOCKED,
+    PAGE_SIZE_REJECTED,
+    CURSOR_FOREIGN,
+    CURSOR_MALFORMED,
+    SORT_UNDECLARED,
+    NOT_FOUND,
+    UNEXPECTED_FAILURE;
+
+    /**
+     * The HTTP status the code answers with, by one exhaustive switch: the
+     * constants carry no value, so that a log line may name them (C13.2).
+     */
+    public int status() {
+        return switch (this) {
+            case PAYLOAD_MALFORMED, ADDRESS_MALFORMED, ARGUMENT_UNKNOWN, ARGUMENT_MISSING, ARGUMENT_INVALID,
+                HEADER_INVALID, PAGE_SIZE_REJECTED, CURSOR_FOREIGN, CURSOR_MALFORMED, SORT_UNDECLARED -> 400;
+            case SCOPE_READ_ONLY -> 403;
+            case NOT_FOUND -> 404;
+            case SELECTOR_UNDECLARED -> 422;
+            case ADDRESS_TRUNCATED, VERB_NOT_CARRIED -> 405;
+            case ADDRESS_OCCUPIED, IDEMPOTENCY_KEY_REUSED, SCOPE_LOCKED -> 409;
+            case CONFLICT_TOKEN_STALE -> 412;
+            case CONFLICT_TOKEN_MISSING -> 428;
+            case UNEXPECTED_FAILURE -> 500;
+        };
+    }
+
+    /** The code of a domain reason. */
+    public static RefusalCode of(DocumentsException.Reason reason) {
+        return switch (reason) {
+            case NOT_FOUND -> NOT_FOUND;
+            case SELECTOR_UNDECLARED -> SELECTOR_UNDECLARED;
+            case SCOPE_READ_ONLY -> SCOPE_READ_ONLY;
+            case SCOPE_LOCKED -> SCOPE_LOCKED;
+            case ADDRESS_OCCUPIED -> ADDRESS_OCCUPIED;
+            case IDEMPOTENCY_KEY_REUSED -> IDEMPOTENCY_KEY_REUSED;
+        };
+    }
+}

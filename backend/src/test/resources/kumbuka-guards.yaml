@@ -1,0 +1,154 @@
+# Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+# SPDX-License-Identifier: AGPL-3.0-only
+# This file is part of Kumbuka and is licensed under the GNU Affero
+# General Public License v3.0 only. See the LICENSE file in the
+# repository root for the full licence text.
+
+# The guard profile of the documents service: what the service is, the
+# departures it declares, each with its reason, and the settings of the probes
+# that read them (kumbuka-guards, README "How a service uses it"). A departure
+# that the service no longer makes is reported by its probe; a departure is
+# never the way to make a probe green that the service can hold.
+profile: service
+service: documents
+basePackage: ai.kumbuka.documents
+exceptions:
+  # The copies of the canonical tenancy template (C19.1) make these departures in
+  # every service that carries them; the kit's catalogue lists them. They are
+  # permanent for as long as the template has its present form: each falls only
+  # with a release of the kit whose template no longer makes it, or with a change
+  # of the contract's rule it departs from, and then by TemplateSync, never by hand.
+  - guard: RawSqlArchitectureProbe
+    target: ai.kumbuka.documents.tenancy.TenantDatabaseBinding native 1
+    reason: The transaction-local binding is set_config, a function call JPQL has no form for (C17.2, C19.4). Permanent; it falls only if C17.2 names TenantDatabaseBinding as a place of native SQL that needs no count, or the kit's template binds the tenant without native SQL.
+  - guard: RawSqlArchitectureProbe
+    target: ai.kumbuka.documents.tenancy.TenantMigrationCallback native 1
+    reason: The binding before a migration is set_config on Flyway's connection, outside any entity manager (C17.2, C18.1). Permanent; it falls only if C17.2 names TenantMigrationCallback as a place of native SQL that needs no count, or the kit's template binds the tenant before a migration otherwise.
+  - guard: RefusalCatchProbe
+    target: ai.kumbuka.documents.tenancy.TenantRequestFilter
+    reason: AutoCloseable.close declares Exception; a failed unbind is turned into a failure of the request, not swallowed. Permanent; it falls when the kit's template unbinds through a handle whose close declares no checked exception, or C8.2 admits this catch by name.
+  - guard: PersistenceBoundaryProbe
+    target: ai.kumbuka.documents.tenancy.StringUuidConverter
+    reason: The tenant converter is a class of the tenancy template (C19.1), which C17.1 does not name; a known gap of the contract. Permanent until C17.1 names the converter of the tenancy template beside TenantDatabaseBinding and TenantMigrationCallback, which falls this line.
+  # The read of the platform's read contract (REA-0001 S2). The view itself is read
+  # through the immutable entity domain.Scope; the two statements here are the
+  # subject's transaction-local binding (set_config) and the check that both
+  # settings are bound before the view is read (current_setting), functions JPQL
+  # has no form for (C17.2).
+  - guard: RawSqlArchitectureProbe
+    target: ai.kumbuka.documents.repository.ScopeAccessRepository native 2
+    reason: The subject is bound with set_config and the binding of app.tenant_id and app.subject is checked with current_setting before every read of platform.scope_access, so that an unbound session fails loudly instead of reading as no scope; JPQL has no form for either function (C17.2, REA-0001 S2). Permanent while the service reads the platform's read contract itself; it falls when the platform's security library, which binds the session for every service, replaces platform.ScopeDirectory and this repository.
+  # Two creates at the same moment are serialised by transaction-bound advisory
+  # locks, the mechanism kumbuka-memory uses: one over a caller's key, one over an
+  # address. pg_advisory_xact_lock is a function JPQL has no form for (C17.2).
+  - guard: RawSqlArchitectureProbe
+    target: ai.kumbuka.documents.repository.IdempotencyRepository native 1
+    reason: The use of an idempotency key is serialised by pg_advisory_xact_lock over the tenant, the caller and the key, since no row exists to lock before the first call has laid it down (C10.4); JPQL has no form for the function (C17.2). Permanent while the ledger is the service's own; it falls when the contract names a shared idempotency mechanism that serialises the use of a key without native SQL in the service.
+  - guard: RawSqlArchitectureProbe
+    target: ai.kumbuka.documents.repository.DocumentRepository native 1
+    reason: Two creates on one free address are serialised by pg_advisory_xact_lock over the scope, the folder and the slug, since no row exists to lock before the first has laid it down (REA-0001 S4, DEC-0013); JPQL has no form for the function (C17.2). Permanent while an address is allocated by the writer; it falls when the contract or a later step answers a broken uq_document_address as ADDRESS_OCCUPIED without a lock, which would replace this statement.
+  # The rows of the shared code table whose condition this service does not have
+  # (C8.7, the rows bound "conditional"). A service that gains the condition
+  # carries the code and removes the line.
+  - guard: SharedCodeTableProbe
+    target: VALUE_UNDECLARED not carried
+    reason: No argument takes a value from a scope's vocabulary; the folder is a selector, refused as SELECTOR_UNDECLARED. Falls with the first argument whose value a scope declares, the declared fields of a folder (REA-0002), which carry the code.
+  - guard: SharedCodeTableProbe
+    target: PREDICATE_UNKNOWN not carried
+    reason: No call takes a filter on declared fields; the filter comes with query and the folder declarations of later steps.
+  - guard: SharedCodeTableProbe
+    target: SELECTOR_WITHDRAWN not carried
+    reason: No scope declares a folder in this step (default is a constant of the service, REA-0001 D8), so none is withdrawn; the code comes with the folder declarations.
+  - guard: SharedCodeTableProbe
+    target: CLAIM_HELD not carried
+    reason: No call holds a document. Permanent by design of the service, which has no claim, lease or hold of an editor (REA-0001); it falls only with a verb that holds a document, which the concept would have to introduce first.
+  - guard: SharedCodeTableProbe
+    target: CLAIM_ABSENT not carried
+    reason: No call needs a hold. Permanent by design of the service, which has no claim (REA-0001); it falls only with a verb that holds a document, which the concept would have to introduce first.
+  - guard: SharedCodeTableProbe
+    target: RECEIPT_WRONG not carried
+    reason: No call takes a receipt. Permanent by design of the service, which issues no receipt because it has no claim (REA-0001); it falls only with a verb that holds a document.
+  - guard: SharedCodeTableProbe
+    target: DRAW_EMPTY not carried
+    reason: No call draws. Permanent by design of the service, which hands out no next object of a queue (REA-0001); it falls only with a drawing verb, which the concept would have to introduce first.
+  - guard: SharedCodeTableProbe
+    target: TRANSITION_REFUSED not carried
+    reason: Every document of this step is live and no call moves it to another state or writes to one in another; the code comes with trash, restore and the write on a trashed document.
+  - guard: SharedCodeTableProbe
+    target: ROLE_INSUFFICIENT not carried
+    reason: Measured after the permissions moved to the system roles of the token. The one role that grants a permission of this service, owner, grants both of them (platform.SystemRoles), and a caller that holds none sees no scope (NOT_FOUND, C8.7), so no caller holds a permission of the service other than the one a call declares. Falls when the platform's catalogue names a role of documents that holds a write permission without documents.document.create, as the section and edit permissions of later steps will (REA-0001 A2).
+  - guard: SharedCodeTableProbe
+    target: PROCESS_RULE_VIOLATED not carried
+    reason: The service carries no process rule (DEC-0054). Permanent, since process rules are the process engine's and this service decides none; it falls only if the contract gives a documents verb a process rule of the instance.
+  - guard: SharedCodeTableProbe
+    target: ACTOR_DELEGATED not carried
+    reason: No call of this step is reserved for a person acting directly; restore, empty and export, which are, come with the administration surface.
+  # THE LISTING. The classes of C2.4 whose subject is the read of a set -- a page,
+  # its cursor, its sort key, the keyset clause -- have no subject before the
+  # service lists anything. They come with query, which falls these lines; they
+  # are not carried as empty shells until then.
+  - guard: SharedClassNamesProbe
+    target: PageRequest
+    reason: A page is asked for by a read over a set of documents, which comes with query; until then the service reads one document at a time.
+  - guard: SharedClassNamesProbe
+    target: PageCursor
+    reason: A cursor continues a read over a set of documents, which comes with query; until then the service reads one document at a time.
+  - guard: SharedClassNamesProbe
+    target: SortKey
+    reason: A sort key orders a read over a set of documents, which comes with query; until then the service reads one document at a time.
+  - guard: SharedClassNamesProbe
+    target: KeysetClause
+    reason: The keyset clause pages a read over a set of documents, which comes with query; until then the service reads one document at a time.
+  # The codes of the catalogue that no call of this step raises (C8.8): the
+  # catalogue carries them, as C8.7 gives them to every service, and the call
+  # that raises each comes in a later step, which falls its line.
+  - guard: RefusalCoverageProbe
+    target: CONFLICT_TOKEN_MISSING
+    reason: Only a change of a document needs its conflict token, and no call of this step changes one; the code comes with edit and write.
+  - guard: RefusalCoverageProbe
+    target: CONFLICT_TOKEN_STALE
+    reason: Only a change of a document presents a conflict token, and no call of this step changes one; the code comes with edit and write.
+  - guard: RefusalCoverageProbe
+    target: SCOPE_READ_ONLY
+    reason: No call can raise it while owner is the one role of this service and grants both permissions; a caller without a role of the service sees no scope and is answered NOT_FOUND (C8.7). It falls when the platform's catalogue names a role of documents that grants documents.content.read without documents.document.create; that role comes into the mapping and the marked test raises the code.
+  - guard: RefusalCoverageProbe
+    target: PAGE_SIZE_REJECTED
+    reason: Only a read over a set takes a page size, and that comes with query.
+  - guard: RefusalCoverageProbe
+    target: CURSOR_FOREIGN
+    reason: Only a read over a set hands out a cursor, and that comes with query.
+  - guard: RefusalCoverageProbe
+    target: CURSOR_MALFORMED
+    reason: Only a read over a set takes a cursor, and that comes with query.
+  - guard: RefusalCoverageProbe
+    target: SORT_UNDECLARED
+    reason: Only a read over a set takes a sort key, and that comes with query.
+settings:
+  ClockUsageProbe:
+    tokenColumns: document.conflict_token, document.updated_at, document.created_at, document.trashed_at
+  # Just below the count of the instructing texts the bundles hold (C12.5).
+  PositivePhrasingLintProbe:
+    floor: 38
+  # The gates of the service: the database guards under architecture, each with
+  # its red state observed on every build (C22.4).
+  RedStateAnnotationProbe:
+    minimumGates: 2
+  RefusalCoverageProbe:
+    marked: contract/RefusalMarkIT.java
+    marker: MARK
+    raised: '\brefused\(\s*RefusalCode\.([A-Z_]+)'
+  # No repository takes a row lock: no call of this step changes a row that stands,
+  # so no write depends on the current row (C11.1). The floor rises with edit and
+  # write, the first calls that lock a document.
+  LockedReadRefreshProbe:
+    minimumLocking: 0
+  # The gates of the calls and the rows of the permission catalogue for them
+  # (REA-0001 A2), and the community edition's role source, platform.SystemRoles:
+  # owner, which holds every permission of the platform's registry, grants the two
+  # of this service; every other system role of the platform grants none of them.
+  PermissionConformanceProbe:
+    gates: domain.DocumentService
+    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read
+    roleSource: platform.SystemRoles
+    roles: owner=documents.content.read documents.document.create
+    rolesWithoutPermission: administration, memory-reader, memory-author, memory-curator, worklist-reader, worklist-item-author, worklist-planner, dispatch-reader, dispatch-commissioner, dispatch-decider, dispatch-executor, platform-tag-steward
