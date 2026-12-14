@@ -108,15 +108,14 @@ public class Document {
     }
 
     /** A new document, live, at version 1, its conflict token the moment it is laid down. */
-    Document(UUID id, UUID scopeId, String folder, String slug, String title, String purpose, String language,
-             Instant now) {
+    Document(UUID id, UUID scopeId, DocumentDraft draft, Instant now) {
         this.id = id;
         this.scopeId = scopeId;
-        this.folder = folder;
-        this.slug = slug;
-        this.title = title;
-        this.purpose = purpose;
-        this.language = language;
+        this.folder = draft.folder();
+        this.slug = draft.slug();
+        this.title = draft.title();
+        this.purpose = draft.purpose();
+        this.language = draft.language();
         this.existence = LIVE;
         this.version = 1;
         this.conflictToken = now;

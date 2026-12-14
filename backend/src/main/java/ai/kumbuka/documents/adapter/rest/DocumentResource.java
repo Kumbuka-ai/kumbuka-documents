@@ -65,7 +65,7 @@ import java.util.Optional;
 @Path("/api")
 public class DocumentResource {
 
-    private static final String SURFACE = "Kumbuka-Surface";
+    private static final String SURFACE_HEADER = "Kumbuka-Surface";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final VerbSurface surface;
@@ -159,7 +159,7 @@ public class DocumentResource {
      */
     private static boolean assistant(HttpHeaders headers) {
         List<String> values = new ArrayList<>();
-        for (String value : Optional.ofNullable(headers.getRequestHeader(SURFACE)).orElse(List.of())) {
+        for (String value : Optional.ofNullable(headers.getRequestHeader(SURFACE_HEADER)).orElse(List.of())) {
             for (String part : value.split(",", -1)) {
                 values.add(part.strip());
             }
@@ -180,25 +180,22 @@ public class DocumentResource {
         }
         List<String> rest = List.of(segments).subList(1, segments.length);
         boolean colon = rest.stream().anyMatch(segment -> segment.contains(":"));
-        List<Verb> carried = segments.length == 2 ? List.of(Verb.CREATE) : List.of(Verb.READ);
-        String carrying = segments.length == 2 ? "POST" : "GET";
-        Verb verb = !colon && method.equals(carrying) ? carried.get(0) : null;
-        return Optional.of(new Route(verb, carried, segments[0], rest));
+        Verb carried = segments.length == 2 ? Verb.CREATE : Verb.READ;
+        Verb verb = !colon && method.equals(method(carried)) ? carried : null;
+        return Optional.of(new Route(verb, List.of(carried), segments[0], rest));
     }
 
     /** The methods that carry {@code verbs}, for {@code Allow} (C3.3). */
     private static String allow(List<Verb> verbs) {
-        List<String> methods = new ArrayList<>();
-        for (Verb verb : verbs) {
-            String method = switch (verb) {
-                case READ -> "GET";
-                case CREATE -> "POST";
-            };
-            if (!methods.contains(method)) {
-                methods.add(method);
-            }
-        }
-        return String.join(", ", methods);
+        return String.join(", ", verbs.stream().map(DocumentResource::method).distinct().toList());
+    }
+
+    /** The method that carries {@code verb}. */
+    private static String method(Verb verb) {
+        return switch (verb) {
+            case READ -> "GET";
+            case CREATE -> "POST";
+        };
     }
 
     /** The arguments of the call: the address from the path, the query, the body and the idempotency key. */

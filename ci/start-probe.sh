@@ -162,7 +162,7 @@ owner="$(docker exec "$database" psql -At -U postgres -d "$SERVICE" -c "
   SELECT r.rolname || ' ' || r.rolsuper || ' ' || r.rolbypassrls FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
   WHERE c.oid = 'platform.scope_access'::regclass")"
 echo "substrate: platform.scope_access, owner $owner (name, superuser, bypassrls)"
-[ "$owner" = "kumbuka f f" ] \
+[ "$owner" = "kumbuka false false" ] \
   || { echo "::error::the view platform.scope_access is owned by '$owner', not by kumbuka without superuser and bypassrls"; exit 1; }
 
 # --- the issuer ---------------------------------------------------------------

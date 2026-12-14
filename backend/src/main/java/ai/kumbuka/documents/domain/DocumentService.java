@@ -34,10 +34,10 @@ import java.util.UUID;
 public class DocumentService {
 
     /** The permission to read the content of a scope, as the permission catalogue names it. */
-    public static final String READ = "documents.content.read";
+    public static final String PERMISSION_READ = "documents.content.read";
 
     /** The permission to lay down a document in a scope. */
-    public static final String CREATE = "documents.document.create";
+    public static final String PERMISSION_CREATE = "documents.document.create";
 
     private final DocumentRepository documents;
     private final IdempotencyRepository keys;
@@ -64,7 +64,7 @@ public class DocumentService {
      * @param draft          what the call lays down
      * @param idempotencyKey the idempotency key, where the call sends one
      */
-    @PermissionsAllowed(value = CREATE, permission = ScopePermission.class, params = "scope")
+    @PermissionsAllowed(value = PERMISSION_CREATE, permission = ScopePermission.class, params = "scope")
     public DocumentView create(String scope, String caller, DocumentDraft draft, Optional<String> idempotencyKey) {
         Scope target = writable(scope, caller);
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
@@ -85,8 +85,7 @@ public class DocumentService {
         if (occupant.isPresent()) {
             throw DocumentsException.occupied(DocumentView.of(scope, occupant.get()));
         }
-        Document document = documents.insert(new Document(UUID.randomUUID(), target.id(), draft.folder(), draft.slug(),
-            draft.title(), draft.purpose(), draft.language(), now));
+        Document document = documents.insert(new Document(UUID.randomUUID(), target.id(), draft, now));
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
         return DocumentView.of(scope, document);
@@ -100,7 +99,7 @@ public class DocumentService {
      * @param folder  the folder
      * @param slug    the slug
      */
-    @PermissionsAllowed(value = READ, permission = ScopePermission.class, params = "scope")
+    @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
     public DocumentView read(String scope, UUID scopeId, String folder, String slug) {
         return documents.find(scopeId, folder, slug).map(document -> DocumentView.of(scope, document))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));

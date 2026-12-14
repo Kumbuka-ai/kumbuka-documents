@@ -25,6 +25,9 @@ import java.util.Objects;
  */
 public final class McpTools {
 
+    private static final String DESCRIPTION = "description";
+    private static final String ARGUMENTS = "arguments";
+
     private McpTools() {
     }
 
@@ -40,8 +43,8 @@ public final class McpTools {
         for (Map<String, Object> call : (List<Map<String, Object>>) Objects.requireNonNull(
                 declaration.document().get("calls"), "calls")) {
             tools.add(new McpPayloads.Tool((String) Objects.requireNonNull(call.get("identity"), "identity"),
-                (String) Objects.requireNonNull(call.get("description"), "description"),
-                schema((List<Map<String, Object>>) Objects.requireNonNull(call.get("arguments"), "arguments"),
+                (String) Objects.requireNonNull(call.get(DESCRIPTION), DESCRIPTION),
+                schema((List<Map<String, Object>>) Objects.requireNonNull(call.get(ARGUMENTS), ARGUMENTS),
                     declaration.fieldsDescription())));
         }
         return tools;
@@ -55,7 +58,7 @@ public final class McpTools {
         for (Map<String, Object> argument : arguments) {
             Map<String, Object> property = new LinkedHashMap<>();
             property.put("type", argument.get("type"));
-            property.put("description", argument.get("description"));
+            property.put(DESCRIPTION, argument.get(DESCRIPTION));
             if (argument.get("values") != null) {
                 property.put("enum", argument.get("values"));
             }
@@ -67,7 +70,7 @@ public final class McpTools {
         }
         if (!fields.isEmpty()) {
             Map<String, Object> object = closed(fields, requiredFields);
-            object.put("description", fieldsDescription);
+            object.put(DESCRIPTION, fieldsDescription);
             top.put("fields", object);
             if (!requiredFields.isEmpty()) {
                 required.add("fields");

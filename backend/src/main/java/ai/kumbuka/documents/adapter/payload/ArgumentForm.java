@@ -35,8 +35,19 @@ import java.util.regex.Pattern;
  */
 public final class ArgumentForm {
 
+    private static final String SCOPE = "scope";
+    private static final String FOLDER = "folder";
+    private static final String SLUG = "slug";
+    private static final String FIELDS = "fields";
+    private static final String FIELD = "fields.";
+    private static final String IDEMPOTENCY_KEY = "idempotency_key";
+    private static final String ADDRESS = "address";
+    private static final String INCLUDE = "include";
+    private static final String TITLE = "title";
+    private static final String PURPOSE = "purpose";
+    private static final String LANGUAGE_FIELD = "language";
     private static final Pattern KEY = Pattern.compile("[\\x20-\\x7E]{1,255}");
-    private static final Pattern LANGUAGE = Pattern.compile("[a-z]{2,3}(-[A-Za-z0-9]{1,8})*");
+    private static final Pattern LANGUAGE = Pattern.compile("[a-z]{2,3}+(?:-[A-Za-z0-9]{1,8}+)*+");
     private static final int LANGUAGE_MAXIMUM = 35;
 
     private ArgumentForm() {
@@ -56,35 +67,35 @@ public final class ArgumentForm {
     }
 
     private static Arguments create(Map<String, Object> arguments, Map<String, Object> fields) {
-        required(arguments, "scope", "folder", "slug", "fields");
-        text(arguments, "scope", "folder", "slug", "idempotency_key");
+        required(arguments, SCOPE, FOLDER, SLUG, FIELDS);
+        text(arguments, SCOPE, FOLDER, SLUG, IDEMPOTENCY_KEY);
         List<String> missing = verbFields(fields);
         if (!missing.isEmpty()) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, missing);
         }
-        String title = bounded(fields, "title", DocumentDraft.TITLE_MAXIMUM);
-        String purpose = bounded(fields, "purpose", DocumentDraft.PURPOSE_MAXIMUM);
-        String language = bounded(fields, "language", LANGUAGE_MAXIMUM);
+        String title = bounded(fields, TITLE, DocumentDraft.TITLE_MAXIMUM);
+        String purpose = bounded(fields, PURPOSE, DocumentDraft.PURPOSE_MAXIMUM);
+        String language = bounded(fields, LANGUAGE_FIELD, LANGUAGE_MAXIMUM);
         if (!LANGUAGE.matcher(language).matches()) {
-            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of("fields.language"));
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FIELD + LANGUAGE_FIELD));
         }
-        String scope = AddressParser.scope(given(arguments, "scope"));
-        String folder = AddressParser.folder(given(arguments, "folder"));
-        String slug = AddressParser.slug(given(arguments, "slug"));
-        Optional<String> key = Optional.ofNullable((String) arguments.get("idempotency_key"));
+        String scope = AddressParser.scope(given(arguments, SCOPE));
+        String folder = AddressParser.folder(given(arguments, FOLDER));
+        String slug = AddressParser.slug(given(arguments, SLUG));
+        Optional<String> key = Optional.ofNullable((String) arguments.get(IDEMPOTENCY_KEY));
         if (key.isPresent() && !KEY.matcher(key.get()).matches()) {
-            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of("idempotency_key"));
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(IDEMPOTENCY_KEY));
         }
         return Arguments.create(scope, new DocumentDraft(folder, slug, title, purpose, language), key);
     }
 
     private static Arguments read(Map<String, Object> arguments, Caller caller) {
-        required(arguments, "address", "include");
-        text(arguments, "address", "include");
-        if (!SurfaceDeclaration.INCLUDE_META.equals(arguments.get("include"))) {
-            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of("include"));
+        required(arguments, ADDRESS, INCLUDE);
+        text(arguments, ADDRESS, INCLUDE);
+        if (!SurfaceDeclaration.INCLUDE_META.equals(arguments.get(INCLUDE))) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(INCLUDE));
         }
-        String text = given(arguments, "address");
+        String text = given(arguments, ADDRESS);
         Optional<List<Verb>> carried = AddressParser.truncated(text);
         if (carried.isPresent()) {
             throw SurfaceException.accepts(RefusalCode.ADDRESS_TRUNCATED, caller.names(carried.get()));
@@ -106,17 +117,17 @@ public final class ArgumentForm {
     /** The members of {@code fields}, closed against the declaration; {@code null} is an absent member. */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> fields(Verb verb, Map<String, Object> arguments) {
-        Object given = arguments.get("fields");
+        Object given = arguments.get(FIELDS);
         if (given == null) {
             return Map.of();
         }
         if (!(given instanceof Map<?, ?> members)) {
-            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of("fields"));
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FIELDS));
         }
         Map<String, Object> fields = present((Map<String, Object>) members);
         if (fields.keySet().stream().anyMatch(name -> !verb.fields().contains(name))) {
             throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN,
-                verb.fields().stream().map(name -> "fields." + name).toList());
+                verb.fields().stream().map(name -> FIELD + name).toList());
         }
         return fields;
     }
@@ -124,7 +135,7 @@ public final class ArgumentForm {
     /** The members of {@code fields} a create requires and that are missing, as paths. */
     private static List<String> verbFields(Map<String, Object> fields) {
         return Verb.CREATE.fields().stream().filter(name -> !fields.containsKey(name))
-            .map(name -> "fields." + name).toList();
+            .map(name -> FIELD + name).toList();
     }
 
     private static void required(Map<String, Object> arguments, String... names) {
@@ -150,7 +161,7 @@ public final class ArgumentForm {
     /** The text of the field {@code name}: present, a text, not blank, and at most {@code maximum} characters. */
     private static String bounded(Map<String, Object> fields, String name, int maximum) {
         if (!(fields.get(name) instanceof String text) || text.isBlank() || text.length() > maximum) {
-            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of("fields." + name));
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FIELD + name));
         }
         return text;
     }

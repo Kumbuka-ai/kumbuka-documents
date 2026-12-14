@@ -27,10 +27,10 @@ import java.util.UUID;
  * <p><strong>The permissions of the community edition.</strong> The community
  * edition has no role source: the view is its one statement of what a subject
  * may do in a scope. A subject that sees a scope -- the view answers its row --
- * holds the read permission there, {@value DocumentService#READ}; a subject
+ * holds the read permission there, {@value DocumentService#PERMISSION_READ}; a subject
  * that sees none holds no permission of this service, and a call naming the
  * scope answers {@code NOT_FOUND}, never a permission refusal (REQ-0017, C8.7).
- * The create permission, {@value DocumentService#CREATE}, is the platform's
+ * The create permission, {@value DocumentService#PERMISSION_CREATE}, is the platform's
  * write right, {@code can_write}. The view derives that right as "not locked and
  * not muted", so in a locked scope it is false for every subject; the lock is
  * an object rule the service decides after the permission (C8.7), so in a
@@ -64,8 +64,8 @@ public class ScopeDirectory {
             return false;
         }
         return switch (permission.getName()) {
-            case DocumentService.READ -> true;
-            case DocumentService.CREATE -> scope.get().canWrite() || scope.get().locked();
+            case DocumentService.PERMISSION_READ -> true;
+            case DocumentService.PERMISSION_CREATE -> scope.get().canWrite() || scope.get().locked();
             default -> false;
         };
     }

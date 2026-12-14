@@ -11,7 +11,6 @@ import ai.kumbuka.documents.domain.DocumentDraft;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.enterprise.context.ApplicationScoped;
-import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -43,6 +42,9 @@ public class SurfaceDeclaration {
     /** The budget of a description (C5.6). */
     public static final int DESCRIPTION_BUDGET = 500;
 
+    private static final String DESCRIPTION = "description";
+    private static final String VERSION = "version";
+
     /** The one value of {@code include} this step carries. */
     public static final String INCLUDE_META = "meta";
 
@@ -50,7 +52,7 @@ public class SurfaceDeclaration {
     private final ArgumentDescriptions arguments;
     private final ValueDescriptions values;
     private final RefusalTexts refusals;
-    private volatile @Nullable Map<String, Object> document;
+    private final Map<String, Object> document;
 
     public SurfaceDeclaration(ToolDescriptions tools, ArgumentDescriptions arguments, ValueDescriptions values,
                               RefusalTexts refusals) {
@@ -58,21 +60,17 @@ public class SurfaceDeclaration {
         this.arguments = arguments;
         this.values = values;
         this.refusals = refusals;
+        this.document = build();
     }
 
     /** The declaration, as the route serves it: a map of maps, lists and values, in its order. */
     public Map<String, Object> document() {
-        Map<String, Object> built = document;
-        if (built == null) {
-            built = build();
-            document = built;
-        }
-        return built;
+        return document;
     }
 
     /** The version of the declaration, {@code sha256:} and the hex digest of its canonical form. */
     public String version() {
-        return (String) Objects.requireNonNull(document().get("version"), "version");
+        return (String) Objects.requireNonNull(document().get(VERSION), VERSION);
     }
 
     /** The declaration as JSON text, as the route serves it. */
@@ -135,7 +133,7 @@ public class SurfaceDeclaration {
         }
         declaration.put("reasons", reasons);
         Map<String, Object> versioned = new LinkedHashMap<>();
-        versioned.put("version", CanonicalJson.version(declaration));
+        versioned.put(VERSION, CanonicalJson.version(declaration));
         versioned.putAll(declaration);
         return versioned;
     }
@@ -156,7 +154,7 @@ public class SurfaceDeclaration {
         call.put("call", verb.tool());
         call.put("rest_name", verb.rest());
         call.put("effect_class", verb.effectClass());
-        call.put("description", description);
+        call.put(DESCRIPTION, description);
         call.put("arguments", arguments);
         call.put("answer", Map.of("shape", "object"));
         call.put("refusals", refusals);
@@ -169,7 +167,7 @@ public class SurfaceDeclaration {
         argument.put("type", "string");
         argument.put("required", required);
         argument.put("placement", "TOP");
-        argument.put("description", description);
+        argument.put(DESCRIPTION, description);
         return argument;
     }
 
@@ -185,7 +183,7 @@ public class SurfaceDeclaration {
         argument.put("values", List.of(INCLUDE_META));
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("value", INCLUDE_META);
-        meta.put("description", values.includeMeta());
+        meta.put(DESCRIPTION, values.includeMeta());
         argument.put("value_descriptions", List.of(meta));
         return argument;
     }

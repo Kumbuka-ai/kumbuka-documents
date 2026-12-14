@@ -51,6 +51,9 @@ public class McpAdapter {
     /** The protocol version of MCP. */
     static final String PROTOCOL = "2025-06-18";
 
+    /** The member of {@code tools/call} that carries the arguments of the call. */
+    private static final String ARGUMENTS = "arguments";
+
     private final VerbSurface surface;
     private final SurfaceDeclaration declaration;
     private final Envelopes envelopes;
@@ -111,10 +114,10 @@ public class McpAdapter {
         }
         Caller caller = new Caller(identity.getPrincipal().getName(), true);
         try {
-            if (params.get("arguments") != null && !(params.get("arguments") instanceof Map<?, ?>)) {
+            if (params.get(ARGUMENTS) != null && !(params.get(ARGUMENTS) instanceof Map<?, ?>)) {
                 throw SurfaceException.of(RefusalCode.PAYLOAD_MALFORMED);
             }
-            Map<String, Object> sent = params.get("arguments") instanceof Map<?, ?> arguments
+            Map<String, Object> sent = params.get(ARGUMENTS) instanceof Map<?, ?> arguments
                 ? new LinkedHashMap<>((Map<String, Object>) arguments) : new LinkedHashMap<>();
             Arguments arguments = ArgumentForm.close(verb.get(), sent, caller);
             Object answer = switch (verb.get()) {

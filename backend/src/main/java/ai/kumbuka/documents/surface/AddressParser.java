@@ -34,8 +34,8 @@ public final class AddressParser {
     public static final int SLUG_MAXIMUM = 63;
 
     private static final String PREFIX = SurfaceDeclaration.SERVICE + "://";
-    private static final Pattern SCOPE = Pattern.compile("[a-z0-9]+(-[a-z0-9]+)*");
-    private static final Pattern SELECTOR = Pattern.compile("[a-z][a-z0-9_-]*");
+    private static final Pattern SCOPE = Pattern.compile("[a-z0-9]++(?:-[a-z0-9]++)*+");
+    private static final Pattern SELECTOR = Pattern.compile("[a-z][a-z0-9_-]*+");
     private static final int SCOPE_MAXIMUM = 63;
     private static final int FOLDER_MAXIMUM = 63;
     private static final List<String> RESERVED = List.of("declaration", "whoami");

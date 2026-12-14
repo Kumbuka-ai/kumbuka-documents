@@ -81,7 +81,7 @@ class DocumentServiceModuleTest {
 
     @Test
     void an_occupied_address_is_refused_naming_its_document_and_never_numbered() {
-        Document first = new Document(UUID.randomUUID(), SCOPE_ID, "default", "guide", "First", "p", "en", NOW);
+        Document first = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "guide", "First", "p", "en"), NOW);
         when(documents.find(SCOPE_ID, "default", "guide")).thenReturn(Optional.of(first));
 
         assertThatThrownBy(() -> service.create("probe-documents", "probe-writer", DRAFT, Optional.empty()))
@@ -94,8 +94,7 @@ class DocumentServiceModuleTest {
 
     @Test
     void a_repeated_key_answers_the_first_document_and_lays_down_none() {
-        Document first = new Document(UUID.randomUUID(), SCOPE_ID, "default", "guide", "The guide",
-            "How to begin", "en", NOW);
+        Document first = new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, NOW);
         IdempotencyKey spent = new IdempotencyKey(SCOPE_ID, "probe-writer", "key-1",
             DRAFT.fingerprint("probe-documents"), first.id(), NOW);
         when(keys.spent("probe-writer", "key-1")).thenReturn(Optional.of(spent));
