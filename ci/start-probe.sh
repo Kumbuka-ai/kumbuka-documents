@@ -207,12 +207,16 @@ cat > "$workdir/realm.json" <<EOF
   ]
 }
 EOF
-docker create --name "$issuer_host" --network "$network" \
+# The image has no import directory before its first start, so docker cp has no
+# place to put the realm; the container writes it there itself, from the
+# variable, and then starts the issuer with the import.
+docker run -d --name "$issuer_host" --network "$network" \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=start-probe-test-only-admin \
   -e KC_HOSTNAME="http://$issuer_host:8080" \
-  "$KEYCLOAK_IMAGE" start-dev --import-realm --http-port=8080 >/dev/null
-docker cp "$workdir/realm.json" "$issuer_host:/opt/keycloak/data/import/$realm.json"
-docker start "$issuer_host" >/dev/null
+  -e START_PROBE_REALM="$(cat "$workdir/realm.json")" \
+  --entrypoint /bin/bash "$KEYCLOAK_IMAGE" -c \
+  "mkdir -p /opt/keycloak/data/import && printf '%s' \"\$START_PROBE_REALM\" > /opt/keycloak/data/import/$realm.json \
+   && exec /opt/keycloak/bin/kc.sh start-dev --import-realm --http-port=8080" >/dev/null
 ISSUER="http://$issuer_host:8080/realms/$realm"
 
 # fetch <container> <url> [wget option]...: prints the HTTP status code on the
