@@ -247,7 +247,8 @@ public class DocumentResource {
             case EDIT -> {
                 bodyMembers(verb, body, List.of("fields"), arguments);
                 arguments.put(ADDRESS, address(route));
-                arguments.put("conflict_token", token(headers.getHeaderString("If-Match")));
+                token(headers.getHeaderString("If-Match"))
+                    .ifPresent(token -> arguments.put("conflict_token", token));
                 arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString("Idempotency-Key"));
             }
             case QUERY -> {
@@ -284,10 +285,15 @@ public class DocumentResource {
         }
     }
 
-    /** The conflict token of {@code If-Match}: the entity tag without its quotes and its weak mark (C10.3). */
-    private static @Nullable String token(@Nullable String ifMatch) {
+    /**
+     * The conflict token of {@code If-Match}: the entity tag without its quotes
+     * and its weak mark (C10.3); empty where the header is absent or blank, so
+     * that the call carries no token and the object rule answers
+     * {@code CONFLICT_TOKEN_MISSING}.
+     */
+    static Optional<String> token(@Nullable String ifMatch) {
         if (ifMatch == null || ifMatch.isBlank()) {
-            return null;
+            return Optional.empty();
         }
         String token = ifMatch.strip();
         if (token.startsWith("W/")) {
@@ -296,7 +302,7 @@ public class DocumentResource {
         if (token.length() >= 2 && token.startsWith("\"") && token.endsWith("\"")) {
             token = token.substring(1, token.length() - 1);
         }
-        return token;
+        return Optional.of(token);
     }
 
     @SuppressWarnings("unchecked")
