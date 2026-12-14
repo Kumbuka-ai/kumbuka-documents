@@ -45,6 +45,10 @@ public final class CanonicalJson {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /** The kinds of member that are written as they are: texts, booleans and the numbers finite by their type. */
+    private static final List<Class<?>> SCALARS = List.of(String.class, Boolean.class, Integer.class, Long.class,
+        Short.class, Byte.class, BigInteger.class, BigDecimal.class);
+
     private CanonicalJson() {
     }
 
@@ -78,16 +82,10 @@ public final class CanonicalJson {
     }
 
     private static void check(Object value, String where) {
+        if (scalar(value)) {
+            return;
+        }
         switch (value) {
-            case null -> { }
-            case String text -> { }
-            case Boolean flag -> { }
-            case Integer number -> { }
-            case Long number -> { }
-            case Short number -> { }
-            case Byte number -> { }
-            case BigInteger number -> { }
-            case BigDecimal number -> { }
             case Double number -> finite(number, where);
             case Float number -> finite(number.doubleValue(), where);
             case Map<?, ?> map -> map.forEach((key, member) -> {
@@ -104,6 +102,11 @@ public final class CanonicalJson {
             default -> throw new IllegalArgumentException(where + " is a "
                 + value.getClass().getSimpleName() + ", which is no member of a JSON document");
         }
+    }
+
+    /** Whether a value is null or of a kind that is written as it is, with nothing to check. */
+    private static boolean scalar(Object value) {
+        return value == null || SCALARS.stream().anyMatch(kind -> kind.isInstance(value));
     }
 
     private static void finite(double number, String where) {
