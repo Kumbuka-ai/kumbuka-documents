@@ -80,13 +80,6 @@
     </dependencyManagement>
 
     <dependencies>
-        <!-- THROWAWAY: proves the guard kit resolves in CI; reverted. -->
-        <dependency>
-            <groupId>ai.kumbuka</groupId>
-            <artifactId>kumbuka-guards-service</artifactId>
-            <version>0.1.0</version>
-            <scope>test</scope>
-        </dependency>
         <dependency>
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-arc</artifactId>
