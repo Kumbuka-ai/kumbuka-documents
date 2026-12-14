@@ -8,6 +8,10 @@
 package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.DocumentDraft;
+import ai.kumbuka.documents.domain.DocumentEdit;
+import ai.kumbuka.documents.domain.DocumentService;
+import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.SortKey;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -17,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * The declaration of the service (C5.3, C5.4, C5.5, C5.8): the document
@@ -25,8 +30,8 @@ import java.util.Objects;
  * is a hash over its canonical form (C7.1). The tool list is generated from it
  * (C4.2).
  *
- * <p>The calls are those of the document in this step, {@code create} and
- * {@code read}. A folder is a selector a scope declares (ADR-0012), so the
+ * <p>The calls are those of the document in this step: {@code create},
+ * {@code read}, {@code edit} and {@code query}. A folder is a selector a scope declares (ADR-0012), so the
  * declaration names no fixed value for it (C5.4); the service decides it in its
  * check order. The catalogue of the refusals is declared in full.
  */
@@ -44,6 +49,8 @@ public class SurfaceDeclaration {
 
     private static final String DESCRIPTION = "description";
     private static final String VERSION = "version";
+    private static final String ANSWER_OBJECT = "object";
+    private static final String ANSWER_PAGE = "page";
 
     /** The one value of {@code include} this step carries. */
     public static final String INCLUDE_META = "meta";
@@ -105,20 +112,43 @@ public class SurfaceDeclaration {
         declaration.put("effect_classes", effects);
         declaration.put("rule_carrying", List.of());
         declaration.put("calls", List.of(
-            call(Verb.CREATE, tools.create(), List.of(
+            call(Verb.CREATE, tools.create(), ANSWER_OBJECT, List.of(
                 argument("scope", true, arguments.scope()),
                 argument("folder", true, arguments.folder()),
                 argument("slug", true, arguments.slug(Bound.of(AddressParser.SLUG_MAXIMUM))),
                 argument("idempotency_key", false, arguments.idempotencyKey()),
-                field("title", arguments.title(Bound.of(DocumentDraft.TITLE_MAXIMUM))),
-                field("purpose", arguments.purpose(Bound.of(DocumentDraft.PURPOSE_MAXIMUM))),
-                field("language", arguments.language())),
+                field("title", true, arguments.title(Bound.of(DocumentDraft.TITLE_MAXIMUM))),
+                field("purpose", true, arguments.purpose(Bound.of(DocumentDraft.PURPOSE_MAXIMUM))),
+                field("language", true, arguments.language())),
                 codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
                     RefusalCode.ADDRESS_OCCUPIED, RefusalCode.IDEMPOTENCY_KEY_REUSED)),
-            call(Verb.READ, tools.read(), List.of(
+            call(Verb.READ, tools.read(), ANSWER_OBJECT, List.of(
                 argument("address", true, arguments.address()),
                 include()),
-                codes(common, RefusalCode.ADDRESS_TRUNCATED))));
+                codes(common, RefusalCode.ADDRESS_TRUNCATED)),
+            call(Verb.EDIT, tools.edit(), ANSWER_OBJECT, List.of(
+                argument("address", true, arguments.address()),
+                argument("conflict_token", false, arguments.conflictToken()),
+                argument("idempotency_key", false, arguments.idempotencyKey()),
+                field("title", false, arguments.titleChange(Bound.of(DocumentDraft.TITLE_MAXIMUM))),
+                field("purpose", false, arguments.purposeChange(Bound.of(DocumentDraft.PURPOSE_MAXIMUM))),
+                field("summary", false, arguments.summaryChange(Bound.of(DocumentEdit.SUMMARY_MAXIMUM)))),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
+                    RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+            call(Verb.QUERY, tools.query(), ANSWER_PAGE, List.of(
+                argument("scope", true, arguments.scope()),
+                argument("folder", true, arguments.listedFolder()),
+                target(),
+                pageSize(),
+                argument("after", false, arguments.after()),
+                fixed(argument("sort", false, arguments.sort()), SortKey.SLUG.value(), SortKey.spellings(),
+                    List.of(values.sortSlug(), values.sortCreatedAt())),
+                fixed(argument("direction", false, arguments.direction()), PageRequest.DIRECTION_ASCENDING,
+                    List.of(PageRequest.DIRECTION_ASCENDING, PageRequest.DIRECTION_DESCENDING),
+                    List.of(values.directionAscending(), values.directionDescending()))),
+                codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.PAGE_SIZE_REJECTED,
+                    RefusalCode.CURSOR_FOREIGN, RefusalCode.CURSOR_MALFORMED, RefusalCode.SORT_UNDECLARED))));
         List<Map<String, Object>> reasons = new ArrayList<>();
         for (RefusalCode code : RefusalCode.values()) {
             Map<String, Object> reason = new LinkedHashMap<>();
@@ -147,8 +177,8 @@ public class SurfaceDeclaration {
         return codes;
     }
 
-    private static Map<String, Object> call(Verb verb, String description, List<Map<String, Object>> arguments,
-                                            List<String> refusals) {
+    private static Map<String, Object> call(Verb verb, String description, String shape,
+                                            List<Map<String, Object>> arguments, List<String> refusals) {
         Map<String, Object> call = new LinkedHashMap<>();
         call.put("identity", verb.tool());
         call.put("call", verb.tool());
@@ -156,35 +186,80 @@ public class SurfaceDeclaration {
         call.put("effect_class", verb.effectClass());
         call.put(DESCRIPTION, description);
         call.put("arguments", arguments);
-        call.put("answer", Map.of("shape", "object"));
+        call.put("answer", Map.of("shape", shape));
         call.put("refusals", refusals);
         return call;
     }
 
     private static Map<String, Object> argument(String name, boolean required, String description) {
+        return argument(name, "string", required, description);
+    }
+
+    private static Map<String, Object> argument(String name, String type, boolean required, String description) {
         Map<String, Object> argument = new LinkedHashMap<>();
         argument.put("name", name);
-        argument.put("type", "string");
+        argument.put("type", type);
         argument.put("required", required);
         argument.put("placement", "TOP");
         argument.put(DESCRIPTION, description);
         return argument;
     }
 
-    private static Map<String, Object> field(String name, String description) {
-        Map<String, Object> argument = argument(name, true, description);
+    private static Map<String, Object> field(String name, boolean required, String description) {
+        Map<String, Object> argument = argument(name, required, description);
         argument.put("placement", "FIELDS");
         return argument;
     }
 
+    /**
+     * An argument of fixed values, each with its description in the same
+     * order, and the value it takes where the call leaves it out, where it has
+     * one (C5.4).
+     */
+    private static Map<String, Object> fixed(Map<String, Object> argument, Optional<String> fallback,
+                                             List<String> values, List<String> descriptions) {
+        fallback.ifPresent(value -> argument.put("default", value));
+        argument.put("values", values);
+        List<Map<String, Object>> described = new ArrayList<>();
+        for (int i = 0; i < values.size(); i++) {
+            Map<String, Object> value = new LinkedHashMap<>();
+            value.put("value", values.get(i));
+            value.put(DESCRIPTION, descriptions.get(i));
+            described.add(value);
+        }
+        argument.put("value_descriptions", described);
+        return argument;
+    }
+
+    private static Map<String, Object> fixed(Map<String, Object> argument, String fallback, List<String> values,
+                                             List<String> descriptions) {
+        return fixed(argument, Optional.of(fallback), values, descriptions);
+    }
+
     /** {@code include}, required and of one value in this step; further values come additively (REA-0001 S8). */
     private Map<String, Object> include() {
-        Map<String, Object> argument = argument("include", true, arguments.include());
-        argument.put("values", List.of(INCLUDE_META));
-        Map<String, Object> meta = new LinkedHashMap<>();
-        meta.put("value", INCLUDE_META);
-        meta.put(DESCRIPTION, values.includeMeta());
-        argument.put("value_descriptions", List.of(meta));
+        return fixed(argument("include", true, arguments.include()), Optional.empty(), List.of(INCLUDE_META),
+            List.of(values.includeMeta()));
+    }
+
+    /**
+     * {@code target}, required and without a default (DEC-0023): it says which
+     * kind of object the listing holds, and with the sections a second kind
+     * comes, so a default would answer documents to a caller who meant
+     * sections. One value in this step (REA-0001 S8).
+     */
+    private Map<String, Object> target() {
+        return fixed(argument("target", true, arguments.target()), Optional.empty(),
+            List.of(DocumentService.TARGET_DOCUMENT), List.of(values.targetDocument()));
+    }
+
+    /** {@code page_size}, a whole number from 1 to 200, 50 where the call leaves it out (ADR-0049 C3). */
+    private Map<String, Object> pageSize() {
+        Map<String, Object> argument = argument("page_size", "integer", false, arguments.pageSize(Bound.of(1),
+            Bound.of(PageRequest.MAXIMUM_SIZE), Bound.of(PageRequest.DEFAULT_SIZE)));
+        argument.put("default", PageRequest.DEFAULT_SIZE);
+        argument.put("minimum", 1);
+        argument.put("maximum", PageRequest.MAXIMUM_SIZE);
         return argument;
     }
 }

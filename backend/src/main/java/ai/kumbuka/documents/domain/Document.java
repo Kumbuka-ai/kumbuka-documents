@@ -17,6 +17,7 @@ import org.hibernate.annotations.TenantId;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -27,10 +28,10 @@ import java.util.UUID;
  * per scope and folder. The time is read from the injected clock, and the
  * conflict token is the moment of the last change (C10.1).
  *
- * <p>No call of this step changes a document once it stands, so the entity has
- * no method that does; the columns of the trash ({@code trashed_by},
- * {@code trashed_at}) and the summary stay empty until the calls that write
- * them arrive.
+ * <p>An edit changes the head -- title, purpose and summary -- through
+ * {@link #change}; the slug, the folder and the language stay as laid down.
+ * The columns of the trash ({@code trashed_by}, {@code trashed_at}) stay empty
+ * until the calls that write them arrive.
  */
 @Entity
 @Table(name = "document")
@@ -121,6 +122,33 @@ public class Document {
         this.conflictToken = now;
         this.createdAt = now;
         this.updatedAt = now;
+    }
+
+    /**
+     * Changes the head to {@code edit}, where the edit changes anything: the
+     * fields it sends take their new values, the version rises by one, and the
+     * time of the change becomes the conflict token and {@code updated_at}
+     * (REA-0001 S6, C10.1). An edit whose every field equals what stands
+     * changes nothing, neither the version nor the time nor the token.
+     *
+     * @param edit what the call sends
+     * @param at   the time of the change, never earlier than the token it replaces
+     * @return whether the head changed
+     */
+    boolean change(DocumentEdit edit, Instant at) {
+        boolean changes = edit.title().filter(text -> !text.equals(title)).isPresent()
+            || edit.purpose().filter(text -> !text.equals(purpose)).isPresent()
+            || edit.summary().filter(text -> !Objects.equals(text, summary)).isPresent();
+        if (!changes) {
+            return false;
+        }
+        edit.title().ifPresent(text -> this.title = text);
+        edit.purpose().ifPresent(text -> this.purpose = text);
+        edit.summary().ifPresent(text -> this.summary = text);
+        this.version = version + 1;
+        this.conflictToken = at;
+        this.updatedAt = at;
+        return true;
     }
 
     /** Its internal identity, which no address names. */

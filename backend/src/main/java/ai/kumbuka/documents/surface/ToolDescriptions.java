@@ -19,4 +19,10 @@ public interface ToolDescriptions {
 
     @Message
     String read();
+
+    @Message
+    String edit();
+
+    @Message
+    String query();
 }

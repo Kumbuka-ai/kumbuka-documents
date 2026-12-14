@@ -9,6 +9,7 @@ package ai.kumbuka.documents.adapter.rest;
 
 import ai.kumbuka.documents.adapter.payload.ArgumentForm;
 import ai.kumbuka.documents.adapter.payload.DocumentPayload;
+import ai.kumbuka.documents.adapter.payload.PagePayload;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Answer;
@@ -51,21 +52,31 @@ import java.util.Optional;
  * the rest. A refusal travels to {@link RefusalMapper}, which answers it at the
  * edge (C8.2).
  *
- * <p>Routes: {@code POST /api/{scope}/{folder}} lays down a document, its slug
- * and its fields in the body and its idempotency key in
- * {@code Idempotency-Key} (C10.4); {@code GET /api/{scope}/{folder}/{document}}
- * reads it, {@code include} a query parameter. The folder path is the create
+ * <p>Routes (REA-0001 D9): {@code POST /api/{scope}/{folder}} lays down a
+ * document, its slug and its fields in the body and its idempotency key in
+ * {@code Idempotency-Key} (C10.4); {@code GET /api/{scope}/{folder}} lists the
+ * documents of the folder, its arguments in the query; {@code GET
+ * /api/{scope}/{folder}/{document}} reads a document, {@code include} a query
+ * parameter; {@code PATCH /api/{scope}/{folder}/{document}} edits it, its
+ * fields in the body, its conflict token in {@code If-Match} (C10.3) and its
+ * idempotency key in {@code Idempotency-Key}. The folder path is the create
  * path because C3.1 makes the collection the place a create posts to, and
  * because a create never replaces what stands at an address, which a
- * {@code PUT} on the document path would suggest; {@code GET} on the folder
- * path is the listing of a later step and is not carried yet. A section path,
- * one segment more, reads as a section address, which names nothing in this
- * step.
+ * {@code PUT} on the document path would suggest. An edit is a {@code PATCH}
+ * on the object because it changes some fields of the object at its address
+ * and leaves the rest standing, which is what {@code PATCH} says, and because
+ * C3.1 and D9 keep the colon segment for a verb that is not plain CRUD. A
+ * section path, one segment more, reads as a section address, which names
+ * nothing in this step.
  */
 @Path("/api")
 public class DocumentResource {
 
     private static final String SURFACE_HEADER = "Kumbuka-Surface";
+    private static final String SCOPE = "scope";
+    private static final String FOLDER = "folder";
+    private static final String ADDRESS = "address";
+    private static final String IDEMPOTENCY_KEY = "idempotency_key";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final VerbSurface surface;
@@ -118,7 +129,7 @@ public class DocumentResource {
      * One route: the verb it carries for the method, the verbs carried at its
      * address, and its segments after the scope.
      */
-    private record Route(@Nullable Verb verb, List<Verb> carried, String scope, List<String> rest) {
+    private record Route(Optional<Verb> verb, List<Verb> carried, String scope, List<String> rest) {
     }
 
     private Response handle(String method, String path, HttpHeaders headers, UriInfo uri, @Nullable String body) {
@@ -129,21 +140,24 @@ public class DocumentResource {
         call.caller(caller);
         String[] segments = path.isEmpty() ? new String[0] : path.split("/", -1);
         if (segments.length >= 1 && AddressParser.reserved(segments[0])) {
-            throw SurfaceException.offenders(RefusalCode.ADDRESS_MALFORMED, List.of("scope")).beforeTheRoute();
+            throw SurfaceException.offenders(RefusalCode.ADDRESS_MALFORMED, List.of(SCOPE)).beforeTheRoute();
         }
         Route route = route(method, segments)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
-        Verb verb = route.verb();
-        if (verb == null) {
+        if (route.verb().isEmpty()) {
             call.allow(allow(route.carried()));
             throw SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED, caller.names(route.carried()))
                 .beforeTheRoute();
         }
+        Verb verb = route.verb().get();
         call.attempted(caller.name(verb));
         Arguments arguments = ArgumentForm.close(verb, arguments(verb, route, headers, uri, body), caller);
         return switch (verb) {
             case CREATE -> object(201, surface.create(arguments, caller));
             case READ -> object(200, surface.read(arguments, caller));
+            case EDIT -> object(200, surface.edit(arguments, caller));
+            case QUERY -> Response.ok(PagePayload.of(surface.query(arguments, caller)), MediaType.APPLICATION_JSON)
+                .build();
         };
     }
 
@@ -180,9 +194,10 @@ public class DocumentResource {
         }
         List<String> rest = List.of(segments).subList(1, segments.length);
         boolean colon = rest.stream().anyMatch(segment -> segment.contains(":"));
-        Verb carried = segments.length == 2 ? Verb.CREATE : Verb.READ;
-        Verb verb = !colon && method.equals(method(carried)) ? carried : null;
-        return Optional.of(new Route(verb, List.of(carried), segments[0], rest));
+        List<Verb> carried = segments.length == 2 ? List.of(Verb.CREATE, Verb.QUERY) : List.of(Verb.READ, Verb.EDIT);
+        Optional<Verb> verb = colon ? Optional.empty()
+            : carried.stream().filter(candidate -> method.equals(method(candidate))).findFirst();
+        return Optional.of(new Route(verb, carried, segments[0], rest));
     }
 
     /** The methods that carry {@code verbs}, for {@code Allow} (C3.3). */
@@ -193,41 +208,101 @@ public class DocumentResource {
     /** The method that carries {@code verb}. */
     private static String method(Verb verb) {
         return switch (verb) {
-            case READ -> "GET";
+            case READ, QUERY -> "GET";
             case CREATE -> "POST";
+            case EDIT -> "PATCH";
         };
     }
 
-    /** The arguments of the call: the address from the path, the query, the body and the idempotency key. */
+    /**
+     * The arguments of the call: the address from the path, the query, the
+     * body, the conflict token and the idempotency key. A page size in the
+     * query is handed on as a number where it reads as one, and as the text
+     * otherwise, so that the form check refuses it with
+     * {@code PAGE_SIZE_REJECTED}.
+     */
     private static Map<String, Object> arguments(Verb verb, Route route, HttpHeaders headers, UriInfo uri,
                                                  @Nullable String body) {
-        List<String> queryNames = verb == Verb.READ ? List.of("include") : List.of();
+        List<String> queryNames = switch (verb) {
+            case READ -> List.of("include");
+            case QUERY -> List.of("target", "page_size", "after", "sort", "direction");
+            case CREATE, EDIT -> List.of();
+        };
         Map<String, Object> arguments = new LinkedHashMap<>();
         for (Map.Entry<String, List<String>> parameter : uri.getQueryParameters().entrySet()) {
             if (!queryNames.contains(parameter.getKey())) {
                 throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, verb.top());
             }
-            arguments.put(parameter.getKey(), parameter.getValue().get(0));
+            String value = parameter.getValue().get(0);
+            arguments.put(parameter.getKey(), parameter.getKey().equals("page_size") ? number(value) : value);
         }
         switch (verb) {
             case CREATE -> {
-                for (Map.Entry<String, Object> member : members(body).entrySet()) {
-                    if (!member.getKey().equals("slug") && !member.getKey().equals("fields")) {
-                        if (member.getValue() != null) {
-                            throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, verb.top());
-                        }
-                        continue;
-                    }
-                    arguments.put(member.getKey(), member.getValue());
-                }
-                arguments.put("scope", route.scope());
-                arguments.put("folder", route.rest().get(0));
-                arguments.put("idempotency_key", headers.getHeaderString("Idempotency-Key"));
+                bodyMembers(verb, body, List.of("slug", "fields"), arguments);
+                arguments.put(SCOPE, route.scope());
+                arguments.put(FOLDER, route.rest().get(0));
+                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString("Idempotency-Key"));
             }
-            case READ -> arguments.put("address", SurfaceDeclaration.SERVICE + "://" + route.scope() + "/"
-                + String.join("/", route.rest()));
+            case READ -> arguments.put(ADDRESS, address(route));
+            case EDIT -> {
+                bodyMembers(verb, body, List.of("fields"), arguments);
+                arguments.put(ADDRESS, address(route));
+                token(headers.getHeaderString("If-Match"))
+                    .ifPresent(token -> arguments.put("conflict_token", token));
+                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString("Idempotency-Key"));
+            }
+            case QUERY -> {
+                arguments.put(SCOPE, route.scope());
+                arguments.put(FOLDER, route.rest().get(0));
+            }
         }
         return arguments;
+    }
+
+    /** The members of the body the call takes; any other member that carries a value is refused (C7.8). */
+    private static void bodyMembers(Verb verb, @Nullable String body, List<String> taken,
+                                    Map<String, Object> arguments) {
+        for (Map.Entry<String, Object> member : members(body).entrySet()) {
+            if (!taken.contains(member.getKey())) {
+                if (member.getValue() != null) {
+                    throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, verb.top());
+                }
+                continue;
+            }
+            arguments.put(member.getKey(), member.getValue());
+        }
+    }
+
+    private static String address(Route route) {
+        return SurfaceDeclaration.SERVICE + "://" + route.scope() + "/" + String.join("/", route.rest());
+    }
+
+    private static Object number(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException notANumber) {
+            return value;
+        }
+    }
+
+    /**
+     * The conflict token of {@code If-Match}: the entity tag without its quotes
+     * and its weak mark (C10.3); empty where the header is absent or blank, so
+     * that the call carries no token and the object rule answers
+     * {@code CONFLICT_TOKEN_MISSING}.
+     */
+    static Optional<String> token(@Nullable String ifMatch) {
+        if (ifMatch == null || ifMatch.isBlank()) {
+            return Optional.empty();
+        }
+        String token = ifMatch.strip();
+        if (token.startsWith("W/")) {
+            token = token.substring(2);
+        }
+        if (token.length() >= 2 && token.startsWith("\"") && token.endsWith("\"")) {
+            token = token.substring(1, token.length() - 1);
+        }
+        return Optional.of(token);
     }
 
     @SuppressWarnings("unchecked")

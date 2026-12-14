@@ -12,12 +12,16 @@ import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.domain.Folders;
+import ai.kumbuka.documents.domain.Page;
+import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.platform.ScopeDirectory;
 import ai.kumbuka.documents.tenancy.TenantBound;
+import ai.kumbuka.documents.tenancy.TenantContext;
 import io.quarkus.security.ForbiddenException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.transaction.Transactional;
 
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -29,6 +33,13 @@ import java.util.function.Supplier;
  * the call -- checked by the security layer on the domain service, before its
  * body -- and the object rules the domain service holds. The transaction opens
  * on its public methods (C1.4), with the tenant bound (C19.3).
+ *
+ * <p>An edit resolves its document through the read before its own permission
+ * is checked, so that an absent document answers {@code NOT_FOUND} to every
+ * caller who sees the scope, and a reader is refused {@code SCOPE_READ_ONLY}
+ * only for a document that stands (C8.7, status class 403). A query decides a
+ * foreign cursor before the scope, as every refusal of a paging argument is
+ * decided without knowing the scope (C1.3).
  */
 @ApplicationScoped
 @Transactional
@@ -38,11 +49,14 @@ public class VerbSurface {
     private final DocumentService documents;
     private final ScopeDirectory directory;
     private final AnswerShape shape;
+    private final TenantContext tenants;
 
-    public VerbSurface(DocumentService documents, ScopeDirectory directory, AnswerShape shape) {
+    public VerbSurface(DocumentService documents, ScopeDirectory directory, AnswerShape shape,
+                       TenantContext tenants) {
         this.documents = documents;
         this.directory = directory;
         this.shape = shape;
+        this.tenants = tenants;
     }
 
     public Answer create(Arguments arguments, Caller caller) {
@@ -70,6 +84,47 @@ public class VerbSurface {
             throw new DocumentsException(DocumentsException.Reason.NOT_FOUND);
         }
         return shape.of(document, caller);
+    }
+
+    /**
+     * Changes the head of a document under its conflict token. A section
+     * address names nothing in this step and answers {@code NOT_FOUND}, as on
+     * a read.
+     */
+    public Answer edit(Arguments arguments, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        AddressParser.Address address = arguments.target();
+        permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+        if (address.section().isPresent()) {
+            throw new DocumentsException(DocumentsException.Reason.NOT_FOUND);
+        }
+        DocumentView document = permitted(() -> documents.edit(scope.slug(), caller.subject(), address.folder(),
+            address.slug(), arguments.conflictToken(), arguments.changed(), arguments.idempotencyKey()));
+        PlatformLog.written(Verb.EDIT.name(false), PlatformLog.TechnicalAddress.of(document),
+            PlatformLog.ScopeId.of(scope));
+        return shape.of(document, caller);
+    }
+
+    /**
+     * One page of the document heads of a folder. A cursor handed out by
+     * another listing -- another tenant, scope, folder, target, sort or
+     * direction -- is refused before the scope is looked at; a scope the caller
+     * does not see answers {@code NOT_FOUND}, never an empty page; a folder the
+     * scope has not declared is refused as on a create.
+     */
+    public Listing query(Arguments arguments, Caller caller) {
+        Arguments.Query listed = arguments.listed();
+        PageRequest page = listed.page();
+        boolean foreign = page.after().map(cursor -> !cursor.belongsTo(tenants.current(), arguments.scope(),
+            listed.folder(), DocumentService.TARGET_DOCUMENT, page.sort(), page.descending())).orElse(false);
+        if (foreign) {
+            throw SurfaceException.offenders(RefusalCode.CURSOR_FOREIGN, List.of("after"));
+        }
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        Folders.requireDeclared(listed.folder());
+        Page<DocumentView> found = permitted(() -> documents.query(scope.slug(), scope.id(), listed.folder(), page));
+        return new Listing(found.objects().stream().map(document -> shape.of(document, caller)).toList(),
+            found.nextCursor());
     }
 
     private ScopeDirectory.VisibleScope visible(String slug, Caller caller) {

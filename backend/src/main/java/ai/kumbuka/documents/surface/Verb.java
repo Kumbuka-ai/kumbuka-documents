@@ -21,7 +21,11 @@ public enum Verb {
 
     CREATE("create", "ITEM_CREATE", List.of("scope", "folder", "slug", "fields", "idempotency_key"),
         List.of("title", "purpose", "language")),
-    READ("read", "ITEM_READ", List.of("address", "include"), List.of());
+    READ("read", "ITEM_READ", List.of("address", "include"), List.of()),
+    EDIT("edit", "ITEM_UPDATE", List.of("address", "conflict_token", "fields", "idempotency_key"),
+        List.of("title", "purpose", "summary")),
+    QUERY("query", "COLLECTION_READ", List.of("scope", "folder", "target", "page_size", "after", "sort", "direction"),
+        List.of());
 
     private final String rest;
     private final String effectClass;

@@ -86,8 +86,11 @@ public class DatabaseResource implements QuarkusTestResourceLifecycleManager {
     /** A muted member; the view's write right, which muting withdraws, decides nothing in this service. */
     public static final String MUTED = "probe-muted";
 
-    /** The system role that grants the permissions of this service (platform.SystemRoles). */
+    /** The system role that grants every permission of this service (platform.SystemRoles). */
     public static final String OWNER = "owner";
+
+    /** The system role that grants the read permission of this service alone (platform.SystemRoles). */
+    public static final String READER = "documents-reader";
 
     /** A system role of another service, which grants no permission of this one. */
     public static final String FOREIGN_ROLE = "memory-reader";
@@ -203,6 +206,36 @@ public class DatabaseResource implements QuarkusTestResourceLifecycleManager {
      * of the rows it changed.
      */
     public static long asRuntime(String tenant, String subject, String statement) {
+        return inRuntimeTransaction(tenant, subject, run -> {
+            if (run.execute(statement)) {
+                try (ResultSet rows = run.getResultSet()) {
+                    return rows.next() ? rows.getLong(1) : 0L;
+                }
+            }
+            return (long) run.getUpdateCount();
+        });
+    }
+
+    /**
+     * Runs the query {@code statement} as the runtime role as {@link #asRuntime}
+     * does, and answers the first column of its first row as text, empty where
+     * it answers no row or no value.
+     */
+    public static String textAsRuntime(String tenant, String subject, String statement) {
+        return inRuntimeTransaction(tenant, subject, run -> {
+            try (ResultSet rows = run.executeQuery(statement)) {
+                return rows.next() && rows.getString(1) != null ? rows.getString(1) : "";
+            }
+        });
+    }
+
+    /** One step of work on a statement of the runtime role. */
+    private interface RuntimeWork<T> {
+        T on(Statement statement) throws SQLException;
+    }
+
+    /** Does {@code work} as the runtime role in one transaction that is rolled back, with the bindings given. */
+    private static <T> T inRuntimeTransaction(String tenant, String subject, RuntimeWork<T> work) {
         try (Connection connection = DriverManager.getConnection(database.getJdbcUrl(), RUNTIME, RUNTIME_PASSWORD)) {
             connection.setAutoCommit(false);
             try (Statement bind = connection.createStatement()) {
@@ -214,18 +247,33 @@ public class DatabaseResource implements QuarkusTestResourceLifecycleManager {
                     bind.execute("SELECT set_config('app.subject', '" + subject + "', true)");
                 }
             }
-            long answer;
+            T answer;
             try (Statement run = connection.createStatement()) {
-                if (run.execute(statement)) {
-                    try (ResultSet rows = run.getResultSet()) {
-                        answer = rows.next() ? rows.getLong(1) : 0;
-                    }
-                } else {
-                    answer = run.getUpdateCount();
-                }
+                answer = work.on(run);
             }
             connection.rollback();
             return answer;
+        } catch (SQLException e) {
+            throw new IllegalStateException(e.getMessage(), e);
+        }
+    }
+
+    /**
+     * A connection as the runtime role, outside autocommit, with
+     * {@code app.tenant_id} and {@code app.subject} bound for its first
+     * transaction: for a test that holds a transaction open beside a call of
+     * the service, such as a row lock. The caller closes it.
+     */
+    public static Connection openAsRuntime(String tenant, String subject) {
+        try {
+            Connection connection = DriverManager.getConnection(database.getJdbcUrl(), RUNTIME, RUNTIME_PASSWORD);
+            connection.setAutoCommit(false);
+            try (Statement bind = connection.createStatement()) {
+                bind.execute("SET search_path TO documents");
+                bind.execute("SELECT set_config('app.tenant_id', '" + tenant + "', true)");
+                bind.execute("SELECT set_config('app.subject', '" + subject + "', true)");
+            }
+            return connection;
         } catch (SQLException e) {
             throw new IllegalStateException(e.getMessage(), e);
         }

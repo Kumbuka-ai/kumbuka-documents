@@ -43,4 +43,34 @@ public interface ArgumentDescriptions {
 
     @Message
     String include();
+
+    @Message
+    String conflictToken();
+
+    @Message
+    String titleChange(Bound maximum);
+
+    @Message
+    String purposeChange(Bound maximum);
+
+    @Message
+    String summaryChange(Bound maximum);
+
+    @Message
+    String listedFolder();
+
+    @Message
+    String target();
+
+    @Message
+    String pageSize(Bound minimum, Bound maximum, Bound standard);
+
+    @Message
+    String after();
+
+    @Message
+    String sort();
+
+    @Message
+    String direction();
 }

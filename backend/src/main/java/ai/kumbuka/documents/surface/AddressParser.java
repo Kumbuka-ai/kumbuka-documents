@@ -73,8 +73,8 @@ public final class AddressParser {
     /**
      * The verbs carried at {@code text} where it names a scope, or a scope and a
      * folder, and no document: a truncated address. A folder carries the create
-     * call; a scope alone carries none in this step. Empty where {@code text} is
-     * no truncated address.
+     * and the query call; a scope alone carries none in this step. Empty where
+     * {@code text} is no truncated address.
      */
     public static Optional<List<Verb>> truncated(String text) {
         Optional<List<String>> parts = parts(text.endsWith("/") ? text.substring(0, text.length() - 1) : text);
@@ -84,7 +84,7 @@ public final class AddressParser {
         if (parts.get().size() == 1) {
             return Optional.of(List.of());
         }
-        return isFolder(parts.get().get(1)) ? Optional.of(List.of(Verb.CREATE)) : Optional.empty();
+        return isFolder(parts.get().get(1)) ? Optional.of(List.of(Verb.CREATE, Verb.QUERY)) : Optional.empty();
     }
 
     /** The name of a scope, or the refusal {@code ADDRESS_MALFORMED} naming {@code scope}. */

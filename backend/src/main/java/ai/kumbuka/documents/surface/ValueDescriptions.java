@@ -16,4 +16,19 @@ public interface ValueDescriptions {
 
     @Message
     String includeMeta();
+
+    @Message
+    String targetDocument();
+
+    @Message
+    String sortSlug();
+
+    @Message
+    String sortCreatedAt();
+
+    @Message
+    String directionAscending();
+
+    @Message
+    String directionDescending();
 }

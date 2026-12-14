@@ -28,12 +28,20 @@ import java.util.TreeSet;
  * among them.
  *
  * <p>{@code owner} holds every permission of the platform's registry, so it
- * holds the two this service declares (REA-0001 A2). The platform's catalogue
- * names no role of this service beyond it, so the mapping names none: a
- * reader or an author role of documents comes with the catalogue first, then
- * here and in the profile's table together ({@code PermissionConformanceProbe}).
+ * holds the three this service declares (REA-0001 A2). {@code documents-reader}
+ * holds {@code documents.content.read} alone: it reads and lists, and every
+ * write it attempts in a scope it sees is refused with {@code SCOPE_READ_ONLY}
+ * (REA-0001 S9, C8.7). Its name follows the reader roles of the other
+ * services ({@code memory-reader}, {@code worklist-reader},
+ * {@code dispatch-reader}); the platform's catalogue does not name it yet, and
+ * its registration there is a later step. Every further role of documents
+ * comes with the catalogue first, then here and in the profile's table
+ * together ({@code PermissionConformanceProbe}).
  */
 public final class SystemRoles {
+
+    /** The role that reads the documents of a scope and writes none. */
+    public static final String READER = "documents-reader";
 
     private static final Map<String, Set<String>> PERMISSIONS = mapping();
 
@@ -42,7 +50,9 @@ public final class SystemRoles {
 
     private static Map<String, Set<String>> mapping() {
         Map<String, Set<String>> roles = new LinkedHashMap<>();
-        roles.put("owner", Set.of(DocumentService.PERMISSION_READ, DocumentService.PERMISSION_CREATE));
+        roles.put("owner", Set.of(DocumentService.PERMISSION_READ, DocumentService.PERMISSION_CREATE,
+            DocumentService.PERMISSION_EDIT));
+        roles.put(READER, Set.of(DocumentService.PERMISSION_READ));
         return Map.copyOf(roles);
     }
 

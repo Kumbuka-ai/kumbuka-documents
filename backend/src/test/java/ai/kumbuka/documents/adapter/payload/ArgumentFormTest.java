@@ -8,6 +8,10 @@
 package ai.kumbuka.documents.adapter.payload;
 
 import ai.kumbuka.documents.domain.DocumentDraft;
+import ai.kumbuka.documents.domain.DocumentEdit;
+import ai.kumbuka.documents.domain.PageCursor;
+import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Caller;
 import ai.kumbuka.documents.surface.RefusalCode;
@@ -16,16 +20,18 @@ import ai.kumbuka.documents.surface.Verb;
 import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** The form checks of the two calls (C1.2): closed against the declaration, in their declared form. */
+/** The form checks of the four calls (C1.2): closed against the declaration, in their declared form. */
 class ArgumentFormTest {
 
     private static final Caller ASSISTANT = new Caller("probe-writer", Set.of("owner"), true);
@@ -128,7 +134,7 @@ class ArgumentFormTest {
                 "documents://probe-documents/default", "include", "meta"), ASSISTANT))
             .isInstanceOfSatisfying(SurfaceException.class, refused -> {
                 assertThat(refused.code()).isEqualTo(RefusalCode.ADDRESS_TRUNCATED);
-                assertThat(refused.accepts()).containsExactly("documents_create");
+                assertThat(refused.accepts()).containsExactly("documents_create", "documents_query");
             });
         assertThatThrownBy(() -> ArgumentForm.close(Verb.READ, Map.of("address", "documents://probe-documents",
                 "include", "meta"), new Caller("probe-writer", Set.of("owner"), false)))
@@ -162,5 +168,182 @@ class ArgumentFormTest {
         sent.put("idempotency_key", null);
 
         assertThat(ArgumentForm.close(Verb.CREATE, sent, ASSISTANT).idempotencyKey()).isEqualTo(Optional.empty());
+    }
+
+    @Test
+    void an_edit_in_its_declared_form_is_read_into_its_change() {
+        Arguments arguments = ArgumentForm.close(Verb.EDIT, edit(Map.of("title", "New", "summary", "In short")),
+            ASSISTANT);
+
+        assertThat(arguments.scope()).isEqualTo("probe-documents");
+        assertThat(arguments.target().slug()).isEqualTo("guide");
+        assertThat(arguments.conflictToken()).contains("2026-12-14T06:00:00.123456Z");
+        assertThat(arguments.changed()).isEqualTo(new DocumentEdit(Optional.of("New"), Optional.empty(),
+            Optional.of("In short")));
+        assertThat(arguments.idempotencyKey()).contains("edit-1");
+    }
+
+    @Test
+    void an_edit_without_a_field_or_with_every_field_null_is_missing_its_fields() {
+        Map<String, Object> nulls = new HashMap<>();
+        nulls.put("title", null);
+        nulls.put("summary", null);
+        for (Map<String, Object> fields : List.<Map<String, Object>>of(Map.of(), nulls)) {
+            refused(() -> ArgumentForm.close(Verb.EDIT, edit(fields), ASSISTANT), RefusalCode.ARGUMENT_MISSING,
+                List.of("fields"));
+        }
+        Map<String, Object> sent = edit(Map.of("title", "t"));
+        sent.remove("fields");
+        refused(() -> ArgumentForm.close(Verb.EDIT, sent, ASSISTANT), RefusalCode.ARGUMENT_MISSING,
+            List.of("fields"));
+    }
+
+    @Test
+    void a_null_summary_on_an_edit_is_left_out_and_removes_nothing() {
+        Map<String, Object> fields = new HashMap<>();
+        fields.put("title", "New");
+        fields.put("summary", null);
+
+        assertThat(ArgumentForm.close(Verb.EDIT, edit(fields), ASSISTANT).changed().summary()).isEmpty();
+    }
+
+    @Test
+    void an_edit_of_the_language_or_the_slug_is_an_unknown_argument() {
+        assertThatThrownBy(() -> ArgumentForm.close(Verb.EDIT, edit(Map.of("language", "de")), ASSISTANT))
+            .isInstanceOfSatisfying(SurfaceException.class, refused -> {
+                assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_UNKNOWN);
+                assertThat(refused.accepts()).containsExactly("fields.title", "fields.purpose", "fields.summary");
+            });
+        Map<String, Object> sent = edit(Map.of("title", "t"));
+        sent.put("slug", "renamed");
+        assertThatThrownBy(() -> ArgumentForm.close(Verb.EDIT, sent, ASSISTANT))
+            .isInstanceOfSatisfying(SurfaceException.class, refused -> {
+                assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_UNKNOWN);
+                assertThat(refused.accepts()).isEqualTo(Verb.EDIT.top());
+            });
+    }
+
+    @Test
+    void an_edited_field_holds_its_bound_and_is_not_blank() {
+        refused(() -> ArgumentForm.close(Verb.EDIT, edit(Map.of("title", "t".repeat(201))), ASSISTANT),
+            RefusalCode.ARGUMENT_INVALID, List.of("fields.title"));
+        refused(() -> ArgumentForm.close(Verb.EDIT, edit(Map.of("summary", "s".repeat(1501))), ASSISTANT),
+            RefusalCode.ARGUMENT_INVALID, List.of("fields.summary"));
+        refused(() -> ArgumentForm.close(Verb.EDIT, edit(Map.of("purpose", " ")), ASSISTANT),
+            RefusalCode.ARGUMENT_INVALID, List.of("fields.purpose"));
+        assertThat(ArgumentForm.close(Verb.EDIT, edit(Map.of("summary", "s".repeat(1500))), ASSISTANT).changed()
+            .summary()).map(String::length).contains(1500);
+    }
+
+    @Test
+    void an_edit_without_a_conflict_token_passes_the_form_and_leaves_it_to_the_object_rule() {
+        Map<String, Object> sent = edit(Map.of("title", "t"));
+        sent.remove("conflict_token");
+
+        assertThat(ArgumentForm.close(Verb.EDIT, sent, ASSISTANT).conflictToken()).isEmpty();
+    }
+
+    @Test
+    void an_edit_of_a_truncated_address_is_refused_with_the_calls_carried_there() {
+        Map<String, Object> sent = edit(Map.of("title", "t"));
+        sent.put("address", "documents://probe-documents/default");
+
+        assertThatThrownBy(() -> ArgumentForm.close(Verb.EDIT, sent, ASSISTANT))
+            .isInstanceOfSatisfying(SurfaceException.class, refused -> {
+                assertThat(refused.code()).isEqualTo(RefusalCode.ADDRESS_TRUNCATED);
+                assertThat(refused.accepts()).containsExactly("documents_create", "documents_query");
+            });
+    }
+
+    @Test
+    void a_query_without_paging_arguments_asks_for_the_first_page_of_50_by_slug_ascending() {
+        Arguments arguments = ArgumentForm.close(Verb.QUERY, query(), ASSISTANT);
+
+        assertThat(arguments.scope()).isEqualTo("probe-documents");
+        assertThat(arguments.listed().folder()).isEqualTo("default");
+        assertThat(arguments.listed().page()).isEqualTo(new PageRequest(50, SortKey.SLUG, false, Optional.empty()));
+    }
+
+    @Test
+    void a_query_takes_its_declared_paging_arguments() {
+        PageCursor cursor = new PageCursor(UUID.fromString("00000000-0000-4000-8000-000000000001"),
+            "probe-documents", "default", "document", SortKey.CREATED_AT, true,
+            Instant.parse("2026-12-14T06:00:00.123456Z"), "guide");
+        Map<String, Object> sent = query();
+        sent.put("page_size", 200);
+        sent.put("sort", "created_at");
+        sent.put("direction", "desc");
+        sent.put("after", cursor.write());
+
+        assertThat(ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed().page())
+            .isEqualTo(new PageRequest(200, SortKey.CREATED_AT, true, Optional.of(cursor)));
+    }
+
+    @Test
+    void a_query_requires_its_scope_folder_and_target_and_takes_no_other_target() {
+        Map<String, Object> sent = query();
+        sent.remove("target");
+        refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.ARGUMENT_MISSING,
+            List.of("target"));
+        sent.put("target", "section");
+        refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.ARGUMENT_INVALID,
+            List.of("target"));
+        sent.remove("folder");
+        sent.remove("scope");
+        sent.put("target", "document");
+        refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.ARGUMENT_MISSING,
+            List.of("scope", "folder"));
+    }
+
+    @Test
+    void a_page_size_outside_1_to_200_or_not_a_whole_number_is_rejected_and_never_capped() {
+        for (Object size : new Object[] {0, 201, -1, 2.5, "50", 10_000_000_000L}) {
+            Map<String, Object> sent = query();
+            sent.put("page_size", size);
+            refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.PAGE_SIZE_REJECTED,
+                List.of("page_size"));
+        }
+        Map<String, Object> sent = query();
+        sent.put("page_size", 1);
+        assertThat(ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed().page().size()).isEqualTo(1);
+    }
+
+    @Test
+    void an_undeclared_sort_key_and_an_unknown_direction_are_refused() {
+        Map<String, Object> sent = query();
+        sent.put("sort", "title");
+        refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.SORT_UNDECLARED,
+            List.of("sort"));
+        sent.put("sort", "slug");
+        sent.put("direction", "up");
+        refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.ARGUMENT_INVALID,
+            List.of("direction"));
+    }
+
+    @Test
+    void an_unreadable_cursor_is_malformed_and_named_by_its_argument_alone() {
+        for (String after : new String[] {"not a cursor", "bWFya2VkN2YzYQ", ""}) {
+            Map<String, Object> sent = query();
+            sent.put("after", after);
+            refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.CURSOR_MALFORMED,
+                List.of("after"));
+        }
+    }
+
+    private static Map<String, Object> edit(Map<String, Object> fields) {
+        Map<String, Object> sent = new HashMap<>();
+        sent.put("address", "documents://probe-documents/default/guide");
+        sent.put("conflict_token", "2026-12-14T06:00:00.123456Z");
+        sent.put("fields", fields);
+        sent.put("idempotency_key", "edit-1");
+        return sent;
+    }
+
+    private static Map<String, Object> query() {
+        Map<String, Object> sent = new HashMap<>();
+        sent.put("scope", "probe-documents");
+        sent.put("folder", "default");
+        sent.put("target", "document");
+        return sent;
     }
 }

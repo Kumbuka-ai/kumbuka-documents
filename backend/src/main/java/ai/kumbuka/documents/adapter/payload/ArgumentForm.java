@@ -8,6 +8,11 @@
 package ai.kumbuka.documents.adapter.payload;
 
 import ai.kumbuka.documents.domain.DocumentDraft;
+import ai.kumbuka.documents.domain.DocumentEdit;
+import ai.kumbuka.documents.domain.DocumentService;
+import ai.kumbuka.documents.domain.PageCursor;
+import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Caller;
@@ -31,7 +36,9 @@ import java.util.regex.Pattern;
  * into their declared form, the parts of an address held against its grammar.
  * Every refusal here is decided before any scope is looked at (C1.3): a missing
  * folder is {@code ARGUMENT_MISSING}, never a default (ADR-0012 C11), and an
- * upper-case part of an address is refused, never folded (REA-0001 S4).
+ * upper-case part of an address is refused, never folded (REA-0001 S4). The
+ * paging arguments of a query are decided here too, the cursor's form among
+ * them (C1.3, ADR-0049 C4, C16).
  */
 public final class ArgumentForm {
 
@@ -46,6 +53,13 @@ public final class ArgumentForm {
     private static final String TITLE = "title";
     private static final String PURPOSE = "purpose";
     private static final String LANGUAGE_FIELD = "language";
+    private static final String SUMMARY = "summary";
+    private static final String CONFLICT_TOKEN = "conflict_token";
+    private static final String TARGET = "target";
+    private static final String PAGE_SIZE = "page_size";
+    private static final String AFTER = "after";
+    private static final String SORT = "sort";
+    private static final String DIRECTION = "direction";
     private static final Pattern KEY = Pattern.compile("[\\x20-\\x7E]{1,255}");
     private static final Pattern LANGUAGE = Pattern.compile("[a-z]{2,3}+(?:-[A-Za-z0-9]{1,8}+)*+");
     private static final int LANGUAGE_MAXIMUM = 35;
@@ -63,6 +77,8 @@ public final class ArgumentForm {
         return switch (verb) {
             case CREATE -> create(arguments, fields);
             case READ -> read(arguments, caller);
+            case EDIT -> edit(arguments, fields, caller);
+            case QUERY -> query(arguments);
         };
     }
 
@@ -101,6 +117,79 @@ public final class ArgumentForm {
             throw SurfaceException.accepts(RefusalCode.ADDRESS_TRUNCATED, caller.names(carried.get()));
         }
         return Arguments.read(AddressParser.read(text));
+    }
+
+    /**
+     * The arguments of an edit. At least one of its fields is sent: an edit
+     * without one, or with every one {@code null} (C7.4), is missing its
+     * {@code fields}, refused with {@code ARGUMENT_MISSING} naming
+     * {@code fields}. A field it sends holds its bound and is not blank, since
+     * a blank value would remove what stands, and removing is no form of this
+     * step (C7.7). The conflict token is not required here: a missing token is
+     * the object rule {@code CONFLICT_TOKEN_MISSING}, decided once the
+     * document is resolved (C8.7).
+     */
+    private static Arguments edit(Map<String, Object> arguments, Map<String, Object> fields, Caller caller) {
+        required(arguments, ADDRESS);
+        text(arguments, ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY);
+        if (fields.isEmpty()) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(FIELDS));
+        }
+        Optional<String> title = optionalBounded(fields, TITLE, DocumentDraft.TITLE_MAXIMUM);
+        Optional<String> purpose = optionalBounded(fields, PURPOSE, DocumentDraft.PURPOSE_MAXIMUM);
+        Optional<String> summary = optionalBounded(fields, SUMMARY, DocumentEdit.SUMMARY_MAXIMUM);
+        String text = given(arguments, ADDRESS);
+        Optional<List<Verb>> carried = AddressParser.truncated(text);
+        if (carried.isPresent()) {
+            throw SurfaceException.accepts(RefusalCode.ADDRESS_TRUNCATED, caller.names(carried.get()));
+        }
+        Optional<String> key = Optional.ofNullable((String) arguments.get(IDEMPOTENCY_KEY));
+        if (key.isPresent() && !KEY.matcher(key.get()).matches()) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(IDEMPOTENCY_KEY));
+        }
+        return Arguments.edit(AddressParser.read(text), Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
+            new DocumentEdit(title, purpose, summary), key);
+    }
+
+    /**
+     * The arguments of a query: the scope, the folder and the target required,
+     * the target of its one value; the page size a whole number from 1 to 200,
+     * 50 where the call leaves it out, refused with {@code PAGE_SIZE_REJECTED}
+     * and never capped (ADR-0049 C4); the sort one of the declared keys,
+     * {@code slug} where the call leaves it out, else {@code SORT_UNDECLARED};
+     * the direction {@code asc} or {@code desc}, {@code asc} where left out;
+     * and the cursor readable, else {@code CURSOR_MALFORMED}.
+     */
+    private static Arguments query(Map<String, Object> arguments) {
+        required(arguments, SCOPE, FOLDER, TARGET);
+        text(arguments, SCOPE, FOLDER, TARGET, AFTER, SORT, DIRECTION);
+        String scope = AddressParser.scope(given(arguments, SCOPE));
+        String folder = AddressParser.folder(given(arguments, FOLDER));
+        if (!DocumentService.TARGET_DOCUMENT.equals(arguments.get(TARGET))) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(TARGET));
+        }
+        Object size = arguments.getOrDefault(PAGE_SIZE, PageRequest.DEFAULT_SIZE);
+        if (!(size instanceof Integer number) || number < 1 || number > PageRequest.MAXIMUM_SIZE) {
+            throw SurfaceException.offenders(RefusalCode.PAGE_SIZE_REJECTED, List.of(PAGE_SIZE));
+        }
+        SortKey sort = SortKey.spelled((String) arguments.getOrDefault(SORT, SortKey.SLUG.value()))
+            .orElseThrow(() -> SurfaceException.offenders(RefusalCode.SORT_UNDECLARED, List.of(SORT)));
+        String direction = (String) arguments.getOrDefault(DIRECTION, PageRequest.DIRECTION_ASCENDING);
+        if (!direction.equals(PageRequest.DIRECTION_ASCENDING) && !direction.equals(PageRequest.DIRECTION_DESCENDING)) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(DIRECTION));
+        }
+        Optional<PageCursor> after = Optional.ofNullable((String) arguments.get(AFTER)).map(ArgumentForm::cursor);
+        return Arguments.query(scope, folder, new PageRequest(number, sort,
+            direction.equals(PageRequest.DIRECTION_DESCENDING), after));
+    }
+
+    /** The cursor {@code text} spells, or {@code CURSOR_MALFORMED} naming {@code after}, never the cursor. */
+    private static PageCursor cursor(String text) {
+        try {
+            return PageCursor.read(text);
+        } catch (IllegalArgumentException unreadable) {
+            throw SurfaceException.offenders(RefusalCode.CURSOR_MALFORMED, List.of(AFTER));
+        }
     }
 
     /** The arguments that carry a value: {@code null} is an absent argument (C7.4). */
@@ -164,6 +253,11 @@ public final class ArgumentForm {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FIELD + name));
         }
         return text;
+    }
+
+    /** The text of the field {@code name} where the call sends it, held as {@link #bounded} holds it. */
+    private static Optional<String> optionalBounded(Map<String, Object> fields, String name, int maximum) {
+        return fields.containsKey(name) ? Optional.of(bounded(fields, name, maximum)) : Optional.empty();
     }
 
     /** A text argument {@link #required} has found present and {@link #text} a text. */

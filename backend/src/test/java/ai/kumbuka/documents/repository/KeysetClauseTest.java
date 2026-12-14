@@ -1,0 +1,61 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.repository;
+
+import ai.kumbuka.documents.domain.PageCursor;
+import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.SortKey;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The keyset clause of a page (C9.3, ADR-0049 C11, C17): one more row than the
+ * page, no condition on the first page, and after the cursor by the sort key
+ * with the slug as the last key, in the direction asked for.
+ */
+class KeysetClauseTest {
+
+    private static final PageCursor AFTER = new PageCursor(UUID.fromString("00000000-0000-4000-8000-000000000001"),
+        "probe-documents", "default", "document", SortKey.SLUG, false, Instant.parse("2026-12-14T06:00:00Z"),
+        "guide");
+
+    @Test
+    void the_first_page_has_no_condition_and_fetches_one_more_than_it_holds() {
+        KeysetClause clause = KeysetClause.of(new PageRequest(50, SortKey.SLUG, false, Optional.empty()));
+
+        assertThat(clause.where("d")).isEmpty();
+        assertThat(clause.fetch()).isEqualTo(51);
+        assertThat(clause.order("d")).isEqualTo(" ORDER BY d.slug ASC");
+    }
+
+    @Test
+    void by_slug_the_page_goes_on_after_the_slug_of_the_cursor() {
+        assertThat(KeysetClause.of(new PageRequest(3, SortKey.SLUG, false, Optional.of(AFTER))).where("d"))
+            .isEqualTo(" AND d.slug > :afterSlug");
+        KeysetClause descending = KeysetClause.of(new PageRequest(3, SortKey.SLUG, true, Optional.of(AFTER)));
+        assertThat(descending.where("d")).isEqualTo(" AND d.slug < :afterSlug");
+        assertThat(descending.order("d")).isEqualTo(" ORDER BY d.slug DESC");
+    }
+
+    @Test
+    void by_creation_time_the_slug_breaks_every_tie() {
+        KeysetClause ascending = KeysetClause.of(new PageRequest(3, SortKey.CREATED_AT, false, Optional.of(AFTER)));
+        assertThat(ascending.where("d")).isEqualTo(" AND (d.createdAt > :afterCreated OR (d.createdAt = :afterCreated"
+            + " AND d.slug > :afterSlug))");
+        assertThat(ascending.order("d")).isEqualTo(" ORDER BY d.createdAt ASC, d.slug ASC");
+        KeysetClause descending = KeysetClause.of(new PageRequest(3, SortKey.CREATED_AT, true, Optional.of(AFTER)));
+        assertThat(descending.where("d")).isEqualTo(" AND (d.createdAt < :afterCreated OR (d.createdAt = :afterCreated"
+            + " AND d.slug < :afterSlug))");
+        assertThat(descending.order("d")).isEqualTo(" ORDER BY d.createdAt DESC, d.slug DESC");
+    }
+}
