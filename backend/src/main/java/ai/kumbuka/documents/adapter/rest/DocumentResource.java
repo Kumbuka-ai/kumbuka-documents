@@ -66,8 +66,11 @@ import java.util.Optional;
  * on the object because it changes some fields of the object at its address
  * and leaves the rest standing, which is what {@code PATCH} says, and because
  * C3.1 and D9 keep the colon segment for a verb that is not plain CRUD. A
- * section path, one segment more, reads as a section address, which names
- * nothing in this step.
+ * section path, one segment more, is no route in this step, which holds no
+ * section: it answers {@code NOT_FOUND} as any path no route carries does,
+ * before its arguments are read (C8.3, C8.4); its route comes with the
+ * sections. A section address named in an MCP call is read by the verb surface
+ * and names nothing either.
  */
 @Path("/api")
 public class DocumentResource {
@@ -187,9 +190,12 @@ public class DocumentResource {
         throw SurfaceException.of(RefusalCode.HEADER_INVALID).beforeTheRoute();
     }
 
-    /** The route a method and a path stand for; empty where no route of the service is at the path. */
+    /**
+     * The route a method and a path stand for; empty where no route of the
+     * service is at the path: a folder (two segments) and a document (three).
+     */
     private static Optional<Route> route(String method, String[] segments) {
-        if (segments.length < 2 || segments.length > 4) {
+        if (segments.length < 2 || segments.length > 3) {
             return Optional.empty();
         }
         List<String> rest = List.of(segments).subList(1, segments.length);

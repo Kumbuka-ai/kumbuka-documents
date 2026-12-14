@@ -113,6 +113,12 @@ class SurfaceIT {
         assertThat(given().get("/api/" + DatabaseResource.VISIBLE).statusCode()).isEqualTo(404);
         assertThat(given().get("/api/" + DatabaseResource.VISIBLE + "/default/a/b/c").statusCode()).isEqualTo(404);
         assertThat(given().queryParam("include", "meta").get(folder + "/any/section").statusCode()).isEqualTo(404);
+        // A path below a document is no route: NOT_FOUND without data, before its arguments are read (C8.4).
+        Response below = given().get(folder + "/any/section");
+        assertThat(below.statusCode()).as(below.asString()).isEqualTo(404);
+        assertThat(below.jsonPath().getString("reason")).isEqualTo("NOT_FOUND");
+        assertThat(below.jsonPath().getMap("data")).isNull();
+        assertThat(given().body("{}").put(folder + "/any/section").statusCode()).isEqualTo(404);
     }
 
     @Test

@@ -47,6 +47,19 @@ exceptions:
   - guard: RawSqlArchitectureProbe
     target: ai.kumbuka.documents.repository.DocumentRepository native 1
     reason: Two creates on one free address are serialised by pg_advisory_xact_lock over the scope, the folder and the slug, since no row exists to lock before the first has laid it down (REA-0001 S4, DEC-0013); JPQL has no form for the function (C17.2). Permanent while an address is allocated by the writer; it falls when the contract or a later step answers a broken uq_document_address as ADDRESS_OCCUPIED without a lock, which would replace this statement.
+  # The table document carries, beside its tenant policy, the restrictive policy
+  # document_scope_visible of V1 (FOR INSERT), which keeps a document inside a
+  # scope the bound tenant and subject see. PostgreSQL admits no USING on a
+  # policy for INSERT, so the probe, which asks USING of every policy but those
+  # for SELECT and DELETE, finds none there; and its WITH CHECK keys on the scope
+  # through platform.scope_access, whose own definition carries the tenant
+  # predicate on app.tenant_id, not on tenant_id directly. The tenant policy
+  # document_tenant_isolation keys on tenant_id against app.tenant_id for USING
+  # and WITH CHECK, and RowLevelSecurityProbe and FailClosedProbe hold the
+  # separation of the table without a departure.
+  - guard: TenancyCompletenessProbe
+    target: documents.document
+    reason: The restrictive policy document_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition (REA-0001 S2, V1); the tenant policy document_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policy because the platform's security library takes over the check of the scope.
   # The rows of the shared code table whose condition this service does not have
   # (C8.7, the rows bound "conditional"). A service that gains the condition
   # carries the code and removes the line.
