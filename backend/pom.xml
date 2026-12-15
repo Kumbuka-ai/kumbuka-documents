@@ -38,17 +38,21 @@
           pre-integration-test   the probe of the packaged program (ADR-0027 C9)
           integration-test       the service's own *IT, which write
                                  target/declaration.json and target/tools.json from
-                                 the running application
+                                 the running application, and the black-box probes
+                                 of the kit against the image built from
+                                 target/quarkus-app
           post-integration-test  the probes of the declaration, then the board entry
-                                 target/kumbuka-guards/board-entry.json
+                                 target/kumbuka-guards/board-entry.json, which fails
+                                 the build where a probe the profile binds is red or
+                                 left no report
 
-        The black-box probes of the kit (Failsafe over kumbuka-guards-probes)
-        are not run yet; they need their probe fixture, which arrives with them
-        in a step of their own.
+        The black-box probes read the probe fixture
+        src/test/resources/kumbuka-guards-probe.yaml beside the profile.
 
         -DskipITs skips everything that needs Docker (the integration tests, the
-        probes that read what they write, and the board entry) together; the
-        static probes and the probe of the packaged program still run.
+        black-box probes, the probes that read what they write, and the board
+        entry) together; the static probes and the probe of the packaged program
+        still run.
 
         DELIBERATELY ONE MODULE, as in the other services: ee-documents
         consumes the whole jar at a pinned released version and composes on
@@ -89,7 +93,7 @@
         <quarkus.platform.version>3.33.4</quarkus.platform.version>
 
         <!-- The conformance kit, pinned; raised by a change of this line and nothing else. -->
-        <kumbuka-guards.version>0.1.3</kumbuka-guards.version>
+        <kumbuka-guards.version>0.1.4</kumbuka-guards.version>
 
         <jacoco-plugin.version>0.8.12</jacoco-plugin.version>
         <surefire-plugin.version>3.5.0</surefire-plugin.version>
@@ -406,17 +410,43 @@
                             <goal>verify</goal>
                         </goals>
                     </execution>
+                    <!--
+                        The black-box probes of the kit (kumbuka-guards README, "The
+                        black-box probes: Failsafe scans the probes artefact"): each
+                        starts the image the profile names, built from
+                        target/quarkus-app, which package has written, beside
+                        PostgreSQL 16 and Keycloak, and drives it as the probe fixture
+                        says.
+                    -->
+                    <execution>
+                        <id>kumbuka-guards-probes</id>
+                        <phase>integration-test</phase>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                        <configuration>
+                            <dependenciesToScan>
+                                <dependency>ai.kumbuka:kumbuka-guards-probes</dependency>
+                            </dependenciesToScan>
+                            <includes>
+                                <include>ai/kumbuka/guards/probes/wire/*Probe.class</include>
+                                <include>ai/kumbuka/guards/probes/isolation/*Probe.class</include>
+                            </includes>
+                        </configuration>
+                    </execution>
                 </executions>
             </plugin>
             <!--
                 The board entry, after the probes: from their reports, the profile and
                 the version of the kit on the test class path.
 
-                WITHOUT THE OPTION "check" IN THIS STEP. The black-box probes of the
-                kit do not run yet (they need their probe fixture, which arrives with
-                them), so the entry names them as failing, having left no report;
-                with the option the build would fail on probes it does not run. The
-                entry is written; the option comes with the black-box probes.
+                WITH THE OPTION "check". Every probe the profile service binds runs in
+                this build: the static ones in test, the packaged one before the
+                integration tests, the black-box ones in the Failsafe execution
+                kumbuka-guards-probes, the declaration ones after them. The entry is
+                written first, and the build then fails where a bound probe is red or
+                left no report of this build. Skipped with the integration tests.
             -->
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
@@ -438,6 +468,7 @@
                                 <argument>Kumbuka-ai/kumbuka-documents</argument>
                                 <argument>--base</argument>
                                 <argument>${project.basedir}</argument>
+                                <argument>--check</argument>
                             </arguments>
                         </configuration>
                     </execution>
