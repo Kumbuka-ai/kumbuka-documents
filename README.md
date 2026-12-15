@@ -1,118 +1,318 @@
 <!--
-  Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
-  SPDX-License-Identifier: AGPL-3.0-only
-  This file is part of Kumbuka and is licensed under the GNU Affero
-  General Public License v3.0 only. See the LICENSE file in the
-  repository root for the full licence text.
+Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+SPDX-License-Identifier: AGPL-3.0-only
+This file is part of Kumbuka and is licensed under the GNU Affero
+General Public License v3.0 only. See the LICENSE file in the
+repository root for the full licence text.
 -->
-# kumbuka-documents
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Kumbuka-ai/kumbuka-designsystem/main/assets/brand/kumbuka-logo-white.svg">
+    <img src="https://raw.githubusercontent.com/Kumbuka-ai/kumbuka-designsystem/main/assets/brand/kumbuka-logo-navy.svg" alt="kumbuka.ai" width="200">
+  </picture>
+</p>
 
-The documents service of Kumbuka.
+<h1 align="center">kumbuka-documents</h1>
 
-## State: documents in the folder default, created, read, edited and listed
+<p align="center">
+  <b>Governed documents, on infrastructure you control.</b><br>
+  The documents service of Kumbuka: documents filed in the folders of a scope, reachable over REST and MCP, isolated per tenant in the database.
+</p>
 
-The service holds documents. A single Quarkus module under `backend/`,
-written from the service skeleton of the conformance kit
-[kumbuka-guards](https://github.com/Kumbuka-ai/kumbuka-guards) and checked by
-it:
+<p align="center">
+  <a href="https://github.com/Kumbuka-ai/kumbuka-documents/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Kumbuka-ai/kumbuka-documents/ci.yml?branch=main&style=flat-square&label=CI&color=FF5B1F" alt="CI"></a>
+  <a href="https://github.com/Kumbuka-ai/kumbuka-documents/releases"><img src="https://img.shields.io/github/v/release/Kumbuka-ai/kumbuka-documents?style=flat-square&color=15233F&label=release" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-FF5B1F?style=flat-square" alt="License: AGPL-3.0-only"></a>
+  <a href="backend/pom.xml"><img src="https://img.shields.io/badge/Java-21-15233F?style=flat-square&logo=openjdk&logoColor=white" alt="Java 21"></a>
+  <a href="backend/pom.xml"><img src="https://img.shields.io/badge/Quarkus-3.33-15233F?style=flat-square&logo=quarkus&logoColor=white" alt="Quarkus 3.33"></a>
+  <a href="https://sonarcloud.io/summary/new_code?id=Kumbuka-ai_kumbuka-documents"><img src="https://sonarcloud.io/api/project_badges/measure?project=Kumbuka-ai_kumbuka-documents&metric=alert_status" alt="Quality gate"></a>
+  <a href="#tenant-isolation"><img src="https://img.shields.io/badge/tenant%20isolation-row--level%20security-15233F?style=flat-square&labelColor=FF5B1F" alt="Tenant isolation: row-level security"></a>
+</p>
 
-- the kit is pinned in test scope (`backend/pom.xml`, `kumbuka-guards.version`)
-  and never reaches the image;
-- the guard profile `backend/src/test/resources/kumbuka-guards.yaml` says what
-  the service is and declares every departure with its reason;
-- the code every service must carry alike (the tenancy template, the page,
-  the canonical JSON form of the declaration's version, the types of the log
-  facades) is a copy written by the kit's sync tool, and the kit's drift probe
-  compares it with the kit.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#the-four-calls">The four calls</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#development">Development</a> ·
+  <a href="#license">License</a>
+</p>
 
-A document lies in a folder of a scope, at the address
-`documents://<scope>/<folder>/<document>`. Every scope has the folder
-`default`; further folders come later. Four calls, the same on REST and MCP:
+---
 
-| Call | REST | MCP | Permission |
-|---|---|---|---|
-| create | `POST /api/{scope}/{folder}` with `slug` and `fields` (`title`, `purpose`, `language`) in the body, `Idempotency-Key` optional | `documents_create` | `documents.document.create` |
-| read | `GET /api/{scope}/{folder}/{document}?include=meta` | `documents_read` | `documents.content.read` |
-| edit | `PATCH /api/{scope}/{folder}/{document}` with `fields` (`title`, `purpose`, `summary`, at least one) in the body, the conflict token in `If-Match`, `Idempotency-Key` optional | `documents_edit`, the token as `conflict_token` | `documents.document.edit` |
-| query | `GET /api/{scope}/{folder}?target=document`, with `page_size` (1 to 200, default 50), `sort` (`slug`, the default, or `created_at`), `direction` (`asc`, the default, or `desc`) and `after` | `documents_query` | `documents.content.read` |
+> [!NOTE]
+> This service is young (latest release `v0.0.1`). This README describes what
+> is on `main` today: one kind of object, the document, in one folder per
+> scope, with four calls.
 
-A slug is unique per scope and folder and fixed once the document stands; a
-second create on an occupied address is refused with `ADDRESS_OCCUPIED`. An
-edit changes the head of a document under its conflict token: without one it
-is refused with `CONFLICT_TOKEN_MISSING`, with one that is no longer current
-with `CONFLICT_TOKEN_STALE`, which carries the document as it stands. An edit
-that changes something raises the version and moves `updated_at` and the
-token; one that changes nothing moves none of them. The slug and the language
-are not changed by an edit, and `null` removes nothing. A query answers one
-page `{objects, next_cursor}`; `next_cursor` is absent on the last page, and a
-cursor is accepted only by the listing that handed it out.
+## What it is
 
-Beside them the service serves its health routes under `/q/health`, its
-declaration at `GET /api/declaration` and the caller's view at
-`GET /api/whoami`.
+`kumbuka-documents` holds documents for a team and its assistants. A document
+lies in a folder of a scope, at the address
+`documents://<scope>/<folder>/<document>`, and carries its metadata: a
+`title`, a `purpose`, a `language` and an optional `summary`, with a version,
+a conflict token and its creation and change times. Every scope has the folder
+`default`, which is the only folder today.
 
-The service resolves scopes against the platform's read contract, the view
-`platform.scope_access`, and keeps no scope table of its own. The permissions
-come from the system roles of the token: `owner` grants the three permissions
-of the table above; `documents-reader` grants `documents.content.read` alone,
-so its holder reads and lists, and a create or an edit of it in a scope it sees
-is refused with `SCOPE_READ_ONLY`; a caller without a role of the service sees
-no scope of it. A write to a locked or archived scope by a caller who may write
-is refused with `SCOPE_LOCKED`. The platform's
-schema and view stand before the service's first migration runs: the runtime
-role `kumbuka_documents` holds `USAGE` on the schema `platform` and `SELECT` on
-the view, and the migrator holds `USAGE` on the schema, because the policy of
-the first migration names the view.
+The same four calls are reachable on a REST surface under `/api` and on an
+MCP surface at `/mcp`, so a person, a router or an assistant can use them.
+Every call is decided against the caller's bearer token, and every row is
+held inside its tenant by PostgreSQL row-level security.
 
-## Build and run
+The service is built from the service skeleton of the conformance kit
+[kumbuka-guards](https://github.com/Kumbuka-ai/kumbuka-guards) and is checked
+by it on every build.
 
+## Highlights
+
+| | |
+|---|---|
+| **Four calls, two surfaces** | `create`, `read`, `edit`, `query`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
+| **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
+| **Scopes from the platform** | Scopes are read from the platform's view `platform.scope_access`; the service keeps no scope table of its own. |
+| **Optimistic concurrency** | `edit` requires the current conflict token; a stale one is refused with the document as it stands. |
+| **Idempotent writes** | `create` and `edit` accept an idempotency key; a reused key with a different request is refused. |
+| **One declaration** | Tools, schemas and refusal reasons are served from one declaration at `GET /api/declaration`. |
+| **Checked by the conformance kit** | Static, packaged-program, declaration and black-box probes run in every `mvn verify`. |
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["Assistant (MCP client)"] -->|"POST /mcp · JSON-RPC 2.0"| M[MCP adapter]
+    R["Router or HTTP client"] -->|"/api/..."| E[REST adapter]
+    M --> V["Verb surface · one declaration"]
+    E --> V
+    V --> P["Permission check · token roles"]
+    P --> S[Document service]
+    S --> DB[("PostgreSQL · schema documents · row-level security")]
+    S -.->|reads| SA[("platform.scope_access")]
 ```
+
+<a id="tenant-isolation"></a>
+**Tenant isolation.** Each deployment serves one tenant, named by
+`DOCUMENTS_TENANT_ID`. Hibernate filters every statement on the tenant column,
+and the policies of `V1__create_documents.sql` bind every role to the tenant
+bound for the transaction. A restrictive policy additionally admits a new
+document only into a scope the bound caller sees in `platform.scope_access`.
+The first migration refuses to run when the migrating role or the runtime role
+`kumbuka_documents` carries superuser or `BYPASSRLS`.
+
+**Permissions.** They come from the realm roles of the token:
+
+| Role | Grants | Effect |
+|---|---|---|
+| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit` | Reads, lists, creates and edits. |
+| `documents-reader` | `documents.content.read` | Reads and lists; a create or edit in a scope it sees is refused with `SCOPE_READ_ONLY`. |
+
+A caller without either role sees no scope of this service. A write to a
+locked or archived scope by a caller who may write is refused with
+`SCOPE_LOCKED`.
+
+## The four calls
+
+| Call | REST | MCP tool | Permission |
+|---|---|---|---|
+| create | `POST /api/{scope}/{folder}` | `documents_create` | `documents.document.create` |
+| read | `GET /api/{scope}/{folder}/{document}?include=meta` | `documents_read` | `documents.content.read` |
+| edit | `PATCH /api/{scope}/{folder}/{document}` | `documents_edit` | `documents.document.edit` |
+| query | `GET /api/{scope}/{folder}?target=document` | `documents_query` | `documents.content.read` |
+
+<details>
+<summary><b>Arguments and behaviour</b></summary>
+
+- **create** takes `slug` and `fields` (`title`, `purpose`, `language`) in the
+  body, and an optional `Idempotency-Key` header (`idempotency_key` on MCP).
+  A slug is unique per scope and folder and fixed once the document stands; a
+  second create on an occupied address is refused with `ADDRESS_OCCUPIED`.
+- **read** takes `include=meta`, which is required and today the only value.
+- **edit** takes `fields` (`title`, `purpose`, `summary`, at least one) in the
+  body and the conflict token in `If-Match` (`conflict_token` on MCP), with an
+  optional idempotency key. Without a token it is refused with
+  `CONFLICT_TOKEN_MISSING`; with one that is no longer current with
+  `CONFLICT_TOKEN_STALE`, which carries the document as it stands. An edit
+  that changes something raises the version and moves `updated_at` and the
+  token; one that changes nothing moves none of them. The slug and the
+  language are not changed by an edit, and `null` removes nothing.
+- **query** takes `page_size` (1 to 200, default 50), `sort` (`slug`, the
+  default, or `created_at`), `direction` (`asc`, the default, or `desc`) and
+  `after`. It answers one page `{objects, next_cursor}`; `next_cursor` is
+  absent on the last page, and a cursor is accepted only by the listing that
+  handed it out.
+
+</details>
+
+<details>
+<summary><b>Other routes and the MCP protocol</b></summary>
+
+- `GET /api/declaration` serves the declaration of the service.
+- `GET /api/whoami` answers the caller's own view.
+- `/q/health/live` and `/q/health/ready` serve health for the orchestrator.
+- The MCP surface is JSON-RPC 2.0 at `POST /mcp`, protocol version
+  `2025-06-18`, with the methods `initialize`, `ping`, `tools/list` and
+  `tools/call`. A refused call is a tool result with `isError` carrying
+  `{ reason, message, data }`.
+
+</details>
+
+## Quick start
+
+The image is published on GHCR. It needs:
+
+- a **PostgreSQL** database in which the platform's schema `platform` and its
+  view `platform.scope_access` already stand, and in which the runtime role
+  `kumbuka_documents` already exists, with `USAGE` on the schema `platform`
+  and `SELECT` on the view; the migrating role needs `USAGE` on the schema
+  `platform`. Neither role may carry superuser or `BYPASSRLS`;
+- an **OpenID Connect issuer** whose tokens carry the configured audience and
+  the realm roles above.
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e DOCUMENTS_TENANT_ID=<tenant-uuid> \
+  -e DOCUMENTS_DB_JDBC_URL=jdbc:postgresql://<db-host>:5432/<database> \
+  -e DOCUMENTS_DB_PASSWORD=<runtime-role-password> \
+  -e DOCUMENTS_MIGRATOR_USERNAME=<migrator-role> \
+  -e DOCUMENTS_MIGRATOR_PASSWORD=<migrator-password> \
+  -e DOCUMENTS_OIDC_ISSUER=https://<issuer>/realms/<realm> \
+  -e DOCUMENTS_OIDC_AUDIENCE=<audience> \
+  ghcr.io/kumbuka-ai/kumbuka-documents:latest
+
+curl -s http://localhost:8080/q/health/ready
+```
+
+The container listens on port 8080 only, serves plain HTTP and runs as a
+non-root user; terminate TLS in front of it. Images are tagged `vX.Y.Z`,
+`X.Y.Z` and `latest`. [`ci/start-probe.sh`](ci/start-probe.sh) starts the
+image this way beside a database and an issuer and drives a document through
+create, read, edit and query.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DOCUMENTS_TENANT_ID` | none, **required** | The tenant this deployment serves. |
+| `DOCUMENTS_DB_JDBC_URL` | `jdbc:postgresql://localhost:5432/documents` | The database, used by both connections. |
+| `DOCUMENTS_DB_USERNAME` | `kumbuka_documents` | The runtime role. |
+| `DOCUMENTS_DB_PASSWORD` | `change-me-documents` | The runtime role's password. |
+| `DOCUMENTS_MIGRATOR_USERNAME` | `documents_migrator` | The role Flyway migrates as; it owns the `documents` schema. |
+| `DOCUMENTS_MIGRATOR_PASSWORD` | `change-me-documents-migrator` | The migrating role's password. |
+| `DOCUMENTS_OIDC_ISSUER` | none, **required** | The issuer whose tokens are accepted. |
+| `DOCUMENTS_OIDC_AUDIENCE` | none, **required** | The audience a token must carry. |
+
+The OIDC client id is `documents`, and the acting identity is the token's
+`sub` claim (`backend/src/main/resources/application.properties`).
+
+## Development
+
+Requirements: JDK 21, Maven 3.9, and Docker for the integration tests and
+probes.
+
+```bash
 cd backend
 mvn -B -ntp verify
 ```
 
-`mvn verify` runs the service's own tests, the static probes of the kit, the
-probe of the packaged program and, where Docker is reachable, the integration
-tests, the black-box probes of the kit and the probes of the declaration.
-`-DskipITs` leaves out what needs Docker.
+The conformance kit is resolved from GitHub Packages, which asks for a login
+even for a public package: add a server `github` with a token that has
+`read:packages` to your `~/.m2/settings.xml` (the repository `github` in
+`backend/pom.xml`).
 
-The black-box probes run in the Failsafe execution `kumbuka-guards-probes`
-after `package`. Each builds the image from `backend/src/main/docker/Dockerfile`
-and `target/quarkus-app`, starts it beside PostgreSQL 16 and Keycloak with the
+| Phase | What runs |
+|---|---|
+| `test` | The service's own `*Test`, then the kit's static probes. |
+| `pre-integration-test` | The kit's probe of the packaged program in `target/quarkus-app`. |
+| `integration-test` | The service's own `*IT` against PostgreSQL 16 under Testcontainers, and the kit's black-box probes (Failsafe execution `kumbuka-guards-probes`). |
+| `post-integration-test` | The kit's declaration probes, then the board entry `target/kumbuka-guards/board-entry.json`, written with `--check`. |
+
+`-DskipITs` leaves out everything that needs Docker; the static probes and the
+probe of the packaged program still run.
+
+<details>
+<summary><b>The black-box probes and the kit's copies</b></summary>
+
+Each black-box probe builds the image from `backend/src/main/docker/Dockerfile`
+and `target/quarkus-app`, starts it beside PostgreSQL and Keycloak with the
 kit's test realms, and drives it over REST and MCP; the database probes read
 what the image migrated. What they need of this service stands in the profile
-(`settings.Image`, `Environment`, `Identity`, `Database`) and in the probe
-fixture `backend/src/test/resources/kumbuka-guards-probe.yaml`: the calls, the
-scopes, the grants of the runtime role, and the SQL under `probe/` that lays
-down the roles, the platform's read contract and the seed. They need Docker;
-without it each is reported as skipped. After them the board entry
-`target/kumbuka-guards/board-entry.json` is written with `--check`, which fails
-the build where a probe the profile binds is red or left no report.
+`backend/src/test/resources/kumbuka-guards.yaml` and in the probe fixture
+`backend/src/test/resources/kumbuka-guards-probe.yaml`, with the SQL under
+`backend/src/test/resources/probe/` that lays down the roles and the platform's
+read contract. Without Docker each is reported as skipped. The board entry
+fails the build where a probe the profile binds is red or left no report.
 
-The copies of the canonical sources are written, never edited by hand:
+The code every service carries alike (the tenancy template, the page, the
+canonical JSON form of the declaration's version, the types of the log
+facades) is a copy written by the kit's sync tool, and the kit's drift probe
+compares it with the kit. Regenerate the copies, never edit them by hand:
 
-```
+```bash
 mvn org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
     -Dexec.mainClass=ai.kumbuka.guards.templates.TemplateSync \
     -Dexec.classpathScope=test
 ```
 
-The kit is resolved from GitHub Packages, which asks for a login even for a
-public package (the repository `github` in `backend/pom.xml`).
+</details>
 
-The image needs PostgreSQL with the platform's read contract, the service's
-two database roles and an OIDC issuer, all named by environment variables
-`DOCUMENTS_*`
-(`backend/src/main/resources/application.properties`); `ci/start-probe.sh`
-starts it that way and asks it. The container listens on port 8080 only and
-runs as a non-root user. TLS terminates in front of it.
+<details>
+<summary><b>CI and releases</b></summary>
 
-## Release
+- **`ci.yml`**: `mvn verify`, a Docker build from the tested build output, a
+  start-file check, `ci/start-probe.sh` against the built image, a Trivy image
+  scan and the SonarQube Cloud analysis.
+- **`security.yml`**: the shared security gates.
+- **`release.yml`**: on a `vX.Y.Z` tag, refuses a version already on GHCR,
+  re-runs the suite at the tag, builds and scans the image, pushes
+  `ghcr.io/kumbuka-ai/kumbuka-documents:{vX.Y.Z, X.Y.Z, latest}`, deploys the
+  library `ai.kumbuka:kumbuka-documents:X.Y.Z` to GitHub Packages, and creates
+  the GitHub release.
+- **`docs-fragment-check.yml`**: checks the documentation fragment the release
+  publishes.
 
-A tag `vX.Y.Z` releases the library `ai.kumbuka:kumbuka-documents:X.Y.Z` to
-GitHub Packages and the image `ghcr.io/kumbuka-ai/kumbuka-documents:vX.Y.Z`
-to GHCR (`.github/workflows/release.yml`).
+</details>
 
-## Licence
+## Project layout
 
-GNU Affero General Public License v3.0 only; see `LICENSE`.
+```text
+backend/
+├── Dockerfile                       the published image (JRE 21, port 8080)
+├── pom.xml
+└── src/
+    ├── main/
+    │   ├── docker/Dockerfile        image from target/quarkus-app, used by the probes
+    │   ├── java/ai/kumbuka/documents/
+    │   │   ├── adapter/             REST (rest/), MCP (mcp/) and their payloads
+    │   │   ├── surface/             verbs, declaration, refusal catalogue, start guards
+    │   │   ├── domain/              the document, its service, paging
+    │   │   ├── repository/          persistence
+    │   │   ├── platform/            scope directory and role mapping
+    │   │   └── tenancy/             tenant resolution and binding
+    │   └── resources/
+    │       ├── application.properties
+    │       ├── db/migration/        Flyway migrations
+    │       └── messages/            every caller-facing text
+    └── test/resources/              kit profile, probe fixture, probe SQL
+ci/start-probe.sh                    starts the built image and drives it
+.github/workflows/                   ci, release, security, docs-fragment-check
+```
+
+## Part of Kumbuka
+
+| Repository | What it is |
+|---|---|
+| [kumbuka](https://github.com/Kumbuka-ai/kumbuka) | Start here: what Kumbuka is, its concepts and documentation |
+| [kumbuka-server](https://github.com/Kumbuka-ai/kumbuka-server) | The core management service: scopes, members, settings and the tenancy directory |
+| [kumbuka-memory](https://github.com/Kumbuka-ai/kumbuka-memory) | Memory service: curated rules, decisions and conventions |
+| [kumbuka-dispatch](https://github.com/Kumbuka-ai/kumbuka-dispatch) | Dispatch service: commissioned work and its returns |
+| [kumbuka-worklist](https://github.com/Kumbuka-ai/kumbuka-worklist) | Worklist service: the inventory of what is to be done |
+| [kumbuka-documents](https://github.com/Kumbuka-ai/kumbuka-documents) | Documents service: documents filed in the folders of a scope **(this repository)** |
+| [kumbuka-guards](https://github.com/Kumbuka-ai/kumbuka-guards) | Conformance kit: one set of guards run against every service |
+| [kumbuka-designsystem](https://github.com/Kumbuka-ai/kumbuka-designsystem) | Design tokens, components and rules for the Kumbuka interfaces |
+| [cimd-proxy](https://github.com/Kumbuka-ai/cimd-proxy) | OAuth 2.1 server that lets MCP clients connect by URL alone |
+| [workflows](https://github.com/Kumbuka-ai/workflows) | Shared CI security gates as reusable GitHub workflows |
+
+## License
+
+Licensed under the [GNU Affero General Public License v3.0 only](LICENSE)
+(`AGPL-3.0-only`).
+
+© 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
