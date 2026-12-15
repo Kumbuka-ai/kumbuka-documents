@@ -52,7 +52,9 @@
         -DskipITs skips everything that needs Docker (the integration tests, the
         black-box probes, the probes that read what they write, and the board
         entry) together; the static probes and the probe of the packaged program
-        still run.
+        still run. -Dmaven.test.skip=true sets skipITs as well (the profile
+        skip-its-without-tests below), so a call that runs no test runs no board
+        entry either.
 
         DELIBERATELY ONE MODULE, as in the other services: ee-documents
         consumes the whole jar at a pinned released version and composes on
@@ -531,6 +533,27 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!--
+            A call with -Dmaven.test.skip=true runs no probe, so it leaves no report
+            of its own build that the board entry could check; the release job checks
+            them in the `mvn verify` that precedes its deploy. This profile therefore
+            sets skipITs with maven.test.skip, and every other call is unchanged.
+        -->
+        <profile>
+            <id>skip-its-without-tests</id>
+            <activation>
+                <property>
+                    <name>maven.test.skip</name>
+                    <value>true</value>
+                </property>
+            </activation>
+            <properties>
+                <skipITs>true</skipITs>
+            </properties>
+        </profile>
+    </profiles>
 
     <!--
         CENTRAL FIRST, AND WITH THE ID `central`, the arrangement of
