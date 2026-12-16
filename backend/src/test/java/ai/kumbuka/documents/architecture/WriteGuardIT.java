@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The guards of a write (REA-0001 S2, S4): a locked or a retired scope takes no
+ * The guards of a write: a locked or a retired scope takes no
  * document, decided after the permission and read from the platform's read
  * contract on every write; and the database holds one document per address,
  * whatever the application does. Each guard is observed red on every build:

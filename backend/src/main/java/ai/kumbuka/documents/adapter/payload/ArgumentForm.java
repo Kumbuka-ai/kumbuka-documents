@@ -35,10 +35,10 @@ import java.util.regex.Pattern;
  * at every depth (C7.8), {@code null} is an absent argument (C7.4) -- and read
  * into their declared form, the parts of an address held against its grammar.
  * Every refusal here is decided before any scope is looked at (C1.3): a missing
- * folder is {@code ARGUMENT_MISSING}, never a default (ADR-0012 C11), and an
- * upper-case part of an address is refused, never folded (REA-0001 S4). The
+ * folder is {@code ARGUMENT_MISSING}, never a default, and an
+ * upper-case part of an address is refused, never folded. The
  * paging arguments of a query are decided here too, the cursor's form among
- * them (C1.3, ADR-0049 C4, C16).
+ * them.
  */
 public final class ArgumentForm {
 
@@ -155,7 +155,7 @@ public final class ArgumentForm {
      * The arguments of a query: the scope, the folder and the target required,
      * the target of its one value; the page size a whole number from 1 to 200,
      * 50 where the call leaves it out, refused with {@code PAGE_SIZE_REJECTED}
-     * and never capped (ADR-0049 C4); the sort one of the declared keys,
+     * and never capped; the sort one of the declared keys,
      * {@code slug} where the call leaves it out, else {@code SORT_UNDECLARED};
      * the direction {@code asc} or {@code desc}, {@code asc} where left out;
      * and the cursor readable, else {@code CURSOR_MALFORMED}.

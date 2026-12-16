@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * A page: exactly {@code {objects, next_cursor}} (C9.2, ADR-0049 C7 to C9),
+ * A page: exactly {@code {objects, next_cursor}},
  * each object in the form of an answer about one document (C6.1).
  *
  * @param objects    the answers about the documents of the page

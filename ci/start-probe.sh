@@ -346,7 +346,7 @@ read_token="$(jq -r '.conflict_token' <<<"$body")"
   || { echo "::error::the document read back carries no conflict token"; exit 1; }
 
 # The document edited under the token read: the version rises to 2, the title is
-# the new one, and the token moves (REA-0001 S6, C10.1).
+# the new one, and the token moves.
 edit_request="$(jq -cn --arg address "$address" --arg token "$read_token" '{jsonrpc: "2.0", id: 1,
   method: "tools/call", params: {name: "documents_edit", arguments: {address: $address, conflict_token: $token,
   fields: {title: "Start probe, edited"}}}}')"

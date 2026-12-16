@@ -19,7 +19,7 @@ import java.util.Optional;
  * the last document of the page before by the sort key and the slug, in the
  * direction asked for, and one more than the page holds, so that a further
  * page is known to exist. The slug is unique in its scope and folder, so it
- * ends every order and makes it total (ADR-0049 C17, C20); a sort by
+ * ends every order and makes it total; a sort by
  * {@code slug} is served by {@code uq_document_address}, a sort by
  * {@code created_at} by {@code idx_document_folder_created_at}.
  *

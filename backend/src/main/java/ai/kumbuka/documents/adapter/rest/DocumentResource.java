@@ -45,14 +45,14 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * The REST adapter of the verbs (C3.1, REA-0001 D9): every route under
+ * The REST adapter of the verbs: every route under
  * {@code /api} but the two literal paths, read by hand so that this class keeps
  * the order of C14.5 and C1.3 -- authentication, the header
  * {@code Kumbuka-Surface}, the route, the arguments; the verb surface decides
  * the rest. A refusal travels to {@link RefusalMapper}, which answers it at the
  * edge (C8.2).
  *
- * <p>Routes (REA-0001 D9): {@code POST /api/{scope}/{folder}} lays down a
+ * <p>Routes: {@code POST /api/{scope}/{folder}} lays down a
  * document, its slug and its fields in the body and its idempotency key in
  * {@code Idempotency-Key} (C10.4); {@code GET /api/{scope}/{folder}} lists the
  * documents of the folder, its arguments in the query; {@code GET

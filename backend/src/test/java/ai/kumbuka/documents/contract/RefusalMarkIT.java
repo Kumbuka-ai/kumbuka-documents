@@ -25,8 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The marked test of C8.8: every code of the catalogue that a call of the
  * service raises is raised on the wire, each with the marked value
- * {@link #MARK} in what the call sends, and no answer gives the value back
- * (DEC-0043 R18). Against the running service and PostgreSQL under the real
+ * {@link #MARK} in what the call sends, and no answer gives the value back.
+ * Against the running service and PostgreSQL under the real
  * roles, with the platform's read contract staged (C22.3); the callers are
  * carried by {@code @TestSecurity}, with the permission check of the service:
  * the writer holds {@code owner}, the reader {@code documents-reader}. Every

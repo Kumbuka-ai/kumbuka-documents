@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The cursor of a listing (ADR-0049 C12, C13, C16): opaque and versioned, read
+ * The cursor of a listing: opaque and versioned, read
  * back as written, bound to the tenant, the scope, the folder, the target, the
  * sort and the direction, and refused as unreadable for every text it did not
  * write.

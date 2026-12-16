@@ -15,8 +15,8 @@ import java.util.Optional;
  * The domain refusal of the service (C8.1): one reason, and the document the
  * refusal concerns where it names one -- for an occupied address the document
  * that occupies it, so that the refusal can name the read of it under
- * {@code next} (C8.7, DEC-0043 R18), and for a stale conflict token the
- * document as the caller's own read answers it (DEC-0041). {@code surface.RefusalCode}
+ * {@code next}, and for a stale conflict token the
+ * document as the caller's own read answers it. {@code surface.RefusalCode}
  * maps every reason to its code by one exhaustive switch (C8.5); the adapters
  * answer it at the edge (C8.2).
  */

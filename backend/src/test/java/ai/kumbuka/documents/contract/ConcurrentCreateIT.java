@@ -34,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Two creates started at the same moment, against PostgreSQL under the runtime
- * role (C10.4, REA-0001 S4): the loser is answered as the contract answers a
+ * role: the loser is answered as the contract answers a
  * second call, never with a broken constraint. Two calls on one address with
  * different keys: one document, the other {@code ADDRESS_OCCUPIED} with the
  * read under {@code next}. One key with the same arguments: one document, both

@@ -23,7 +23,7 @@ import java.util.UUID;
  * A scope as the platform's read contract answers it for the bound tenant and
  * subject: one row of the view {@code platform.scope_access}, which the
  * platform publishes and on which the runtime role holds {@code SELECT} and
- * nothing else (REA-0001 S2). The service holds no scope table of its own and
+ * nothing else. The service holds no scope table of its own and
  * never reads the platform's base tables; the view answers whether the bound
  * subject may enter the scope, and a scope it may not enter is no row at all.
  *
@@ -72,7 +72,7 @@ public class Scope {
         return slug;
     }
 
-    /** Whether the scope is retired; it takes no write (REA-0001 S2, SCOPE_LOCKED). */
+    /** Whether the scope is retired; it takes no write (refused as SCOPE_LOCKED). */
     public boolean archived() {
         return archived;
     }

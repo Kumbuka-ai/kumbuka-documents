@@ -15,7 +15,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** The grammar of an address and of its parts (ADR-0009, C3.2, REA-0001 S4). */
+/** The grammar of an address and of its parts. */
 class AddressParserTest {
 
     @Test

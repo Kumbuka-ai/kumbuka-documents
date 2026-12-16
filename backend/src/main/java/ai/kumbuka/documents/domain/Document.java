@@ -23,7 +23,7 @@ import java.util.UUID;
 
 /**
  * A document: the head of the first kind of object of the service, as the
- * community edition holds it (the data model of both editions). Its address is
+ * this service holds it. Its address is
  * the scope, the folder and the slug; the slug is frozen at creation and unique
  * per scope and folder. The time is read from the injected clock, and the
  * conflict token is the moment of the last change (C10.1).
@@ -127,8 +127,8 @@ public class Document {
     /**
      * Changes the head to {@code edit}, where the edit changes anything: the
      * fields it sends take their new values, the version rises by one, and the
-     * time of the change becomes the conflict token and {@code updated_at}
-     * (REA-0001 S6, C10.1). An edit whose every field equals what stands
+     * time of the change becomes the conflict token and {@code updated_at}.
+     * An edit whose every field equals what stands
      * changes nothing, neither the version nor the time nor the token.
      *
      * @param edit what the call sends

@@ -25,8 +25,8 @@
         the code that needs it.
 
         THE KIT. The conformance kit kumbuka-guards is pinned as one profile
-        artefact, kumbuka-guards-service, in test scope (ADR-0027 C9). Its
-        probes are never copied into this tree (ADR-0027 C11): Surefire finds
+        artefact, kumbuka-guards-service, in test scope. Its
+        probes are never copied into this tree: Surefire finds
         them in the artefact with dependenciesToScan, in the executions below,
         and the profile src/test/resources/kumbuka-guards.yaml says what this
         service is and which departures it declares.
@@ -35,7 +35,7 @@
           test                   the service's own *Test, then every static probe
                                  but those of the declaration and the packaged program
           package                the application into target/quarkus-app
-          pre-integration-test   the probe of the packaged program (ADR-0027 C9)
+          pre-integration-test   the probe of the packaged program
           integration-test       the service's own *IT, which write
                                  target/declaration.json and target/tools.json from
                                  the running application, and the black-box probes
@@ -56,8 +56,8 @@
         skip-its-without-tests below), so a call that runs no test runs no board
         entry either.
 
-        DELIBERATELY ONE MODULE, as in the other services: ee-documents
-        consumes the whole jar at a pinned released version and composes on
+        DELIBERATELY ONE MODULE, as in the other services: a downstream composition
+        build consumes the whole jar at a pinned released version and composes on
         top of it instead of forking the core.
     -->
 
@@ -171,7 +171,7 @@
             <artifactId>jspecify</artifactId>
         </dependency>
 
-        <!-- The conformance kit: one profile artefact, test scope (ADR-0027 C9). -->
+        <!-- The conformance kit: one profile artefact, test scope. -->
         <dependency>
             <groupId>ai.kumbuka</groupId>
             <artifactId>kumbuka-guards-service</artifactId>
@@ -586,7 +586,7 @@
 
     <!--
         Where the library jar goes. The release workflow deploys here beside the
-        image push; ee-documents pins ai.kumbuka:kumbuka-documents at a released
+        image push; a downstream composition build pins ai.kumbuka:kumbuka-documents at a released
         version and resolves it from this repository.
 
         The `github` id is what actions/setup-java authenticates with the

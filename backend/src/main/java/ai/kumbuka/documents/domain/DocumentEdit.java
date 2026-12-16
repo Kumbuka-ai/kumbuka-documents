@@ -14,7 +14,7 @@ import java.util.Optional;
  * the arguments have passed the form checks of the adapters (C1.2). A field the
  * call leaves out stays as it is; {@code null} is a field left out (C7.4), so
  * an edit removes nothing. The slug is frozen and the language is no field an
- * edit changes (REA-0001 S4, S6).
+ * edit changes.
  *
  * @param title   the new title, where the call sends one
  * @param purpose the new purpose, where the call sends one

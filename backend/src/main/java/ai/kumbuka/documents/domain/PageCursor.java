@@ -16,7 +16,7 @@ import java.util.UUID;
 /**
  * Where a listing goes on: opaque to the caller, versioned, and bound to the
  * tenant, the scope, the folder, the target, the sort and the direction of the
- * listing that handed it out (ADR-0049 C12, C13, C16; C9.1), so that it opens
+ * listing that handed it out, so that it opens
  * nothing for another query (C19.4). It carries the sort values of the last
  * document of its page: the time it was laid down and its slug.
  *
@@ -24,7 +24,7 @@ import java.util.UUID;
  * skeleton binds it: a cursor of another query is refused with
  * {@code CURSOR_FOREIGN} before the scope is resolved (C1.3), so the decision
  * cannot read the scope's technical identity; the name is unique within its
- * tenant, and the tenant is bound beside it (ADR-0049 C14).
+ * tenant, and the tenant is bound beside it.
  *
  * @param tenant      the tenant of the listing
  * @param scope       the name of the scope listed

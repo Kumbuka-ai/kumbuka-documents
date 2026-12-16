@@ -18,7 +18,7 @@ import java.util.Optional;
 
 /**
  * The read of the platform's read contract, the view
- * {@code platform.scope_access} (REA-0001 S2). The relation is not this
+ * {@code platform.scope_access}. The relation is not this
  * service's: the platform publishes it, the runtime role holds {@code SELECT}
  * on it and nothing else, and it answers for two transaction-local settings,
  * {@code app.tenant_id}, which the tenancy template binds, and

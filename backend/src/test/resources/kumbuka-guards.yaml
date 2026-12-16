@@ -30,14 +30,14 @@ exceptions:
   - guard: PersistenceBoundaryProbe
     target: ai.kumbuka.documents.tenancy.StringUuidConverter
     reason: The tenant converter is a class of the tenancy template (C19.1), which C17.1 does not name; a known gap of the contract. Permanent until C17.1 names the converter of the tenancy template beside TenantDatabaseBinding and TenantMigrationCallback, which falls this line.
-  # The read of the platform's read contract (REA-0001 S2). The view itself is read
+  # The read of the platform's read contract. The view itself is read
   # through the immutable entity domain.Scope; the two statements here are the
   # subject's transaction-local binding (set_config) and the check that both
   # settings are bound before the view is read (current_setting), functions JPQL
   # has no form for (C17.2).
   - guard: RawSqlArchitectureProbe
     target: ai.kumbuka.documents.repository.ScopeAccessRepository native 2
-    reason: The subject is bound with set_config and the binding of app.tenant_id and app.subject is checked with current_setting before every read of platform.scope_access, so that an unbound session fails loudly instead of reading as no scope; JPQL has no form for either function (C17.2, REA-0001 S2). Permanent while the service reads the platform's read contract itself; it falls when the platform's security library, which binds the session for every service, replaces platform.ScopeDirectory and this repository.
+    reason: The subject is bound with set_config and the binding of app.tenant_id and app.subject is checked with current_setting before every read of platform.scope_access, so that an unbound session fails loudly instead of reading as no scope; JPQL has no form for either function. Permanent while the service reads the platform's read contract itself; it falls when the platform's security library, which binds the session for every service, replaces platform.ScopeDirectory and this repository.
   # Two creates at the same moment are serialised by transaction-bound advisory
   # locks, the mechanism kumbuka-memory uses: one over a caller's key, one over an
   # address. pg_advisory_xact_lock is a function JPQL has no form for (C17.2).
@@ -46,7 +46,7 @@ exceptions:
     reason: The use of an idempotency key is serialised by pg_advisory_xact_lock over the tenant, the caller and the key, since no row exists to lock before the first call has laid it down (C10.4); JPQL has no form for the function (C17.2). Permanent while the ledger is the service's own; it falls when the contract names a shared idempotency mechanism that serialises the use of a key without native SQL in the service.
   - guard: RawSqlArchitectureProbe
     target: ai.kumbuka.documents.repository.DocumentRepository native 1
-    reason: Two creates on one free address are serialised by pg_advisory_xact_lock over the scope, the folder and the slug, since no row exists to lock before the first has laid it down (REA-0001 S4, DEC-0013); JPQL has no form for the function (C17.2). Permanent while an address is allocated by the writer; it falls when the contract or a later step answers a broken uq_document_address as ADDRESS_OCCUPIED without a lock, which would replace this statement.
+    reason: Two creates on one free address are serialised by pg_advisory_xact_lock over the scope, the folder and the slug, since no row exists to lock before the first has laid it down; JPQL has no form for the function (C17.2). Permanent while an address is allocated by the writer; it falls when the contract or a later step answers a broken uq_document_address as ADDRESS_OCCUPIED without a lock, which would replace this statement.
   # The table document carries, beside its tenant policy, the restrictive policy
   # document_scope_visible of V1 (FOR INSERT), which keeps a document inside a
   # scope the bound tenant and subject see. PostgreSQL admits no USING on a
@@ -59,40 +59,40 @@ exceptions:
   # separation of the table without a departure.
   - guard: TenancyCompletenessProbe
     target: documents.document
-    reason: The restrictive policy document_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition (REA-0001 S2, V1); the tenant policy document_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policy because the platform's security library takes over the check of the scope.
+    reason: The restrictive policy document_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition; the tenant policy document_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policy because the platform's security library takes over the check of the scope.
   # The rows of the shared code table whose condition this service does not have
   # (C8.7, the rows bound "conditional"). A service that gains the condition
   # carries the code and removes the line.
   - guard: SharedCodeTableProbe
     target: VALUE_UNDECLARED not carried
-    reason: No argument takes a value from a scope's vocabulary; the folder is a selector, refused as SELECTOR_UNDECLARED. Falls with the first argument whose value a scope declares, the declared fields of a folder (REA-0002), which carry the code.
+    reason: No argument takes a value from a scope's vocabulary; the folder is a selector, refused as SELECTOR_UNDECLARED. Falls with the first argument whose value a scope declares, the declared fields of a folder, which carry the code.
   - guard: SharedCodeTableProbe
     target: PREDICATE_UNKNOWN not carried
-    reason: No call takes a filter on declared fields; query lists a folder without filter in this step (REA-0001 S8), and the filter comes with a later step of query, together with the fields a folder declares (REA-0002), which falls this line.
+    reason: No call takes a filter on declared fields; query lists a folder without filter in this step, and the filter comes with a later step of query, together with the fields a folder declares, which falls this line.
   - guard: SharedCodeTableProbe
     target: SELECTOR_WITHDRAWN not carried
-    reason: No scope declares a folder in this step (default is a constant of the service, REA-0001 D8), so none is withdrawn; the code comes with the folder declarations.
+    reason: No scope declares a folder in this step (default is a constant of the service), so none is withdrawn; the code comes with the folder declarations.
   - guard: SharedCodeTableProbe
     target: CLAIM_HELD not carried
-    reason: No call holds a document. Permanent by design of the service, which has no claim, lease or hold of an editor (REA-0001); it falls only with a verb that holds a document, which the concept would have to introduce first.
+    reason: No call holds a document. Permanent by design of the service, which has no claim, lease or hold of an editor; it falls only with a verb that holds a document, which the concept would have to introduce first.
   - guard: SharedCodeTableProbe
     target: CLAIM_ABSENT not carried
-    reason: No call needs a hold. Permanent by design of the service, which has no claim (REA-0001); it falls only with a verb that holds a document, which the concept would have to introduce first.
+    reason: No call needs a hold. Permanent by design of the service, which has no claim; it falls only with a verb that holds a document, which the concept would have to introduce first.
   - guard: SharedCodeTableProbe
     target: RECEIPT_WRONG not carried
-    reason: No call takes a receipt. Permanent by design of the service, which issues no receipt because it has no claim (REA-0001); it falls only with a verb that holds a document.
+    reason: No call takes a receipt. Permanent by design of the service, which issues no receipt because it has no claim; it falls only with a verb that holds a document.
   - guard: SharedCodeTableProbe
     target: DRAW_EMPTY not carried
-    reason: No call draws. Permanent by design of the service, which hands out no next object of a queue (REA-0001); it falls only with a drawing verb, which the concept would have to introduce first.
+    reason: No call draws. Permanent by design of the service, which hands out no next object of a queue; it falls only with a drawing verb, which the concept would have to introduce first.
   - guard: SharedCodeTableProbe
     target: TRANSITION_REFUSED not carried
     reason: Every document of this step is live and no call moves it to another state or writes to one in another; the code comes with trash, restore and the write on a trashed document.
   - guard: SharedCodeTableProbe
     target: ROLE_INSUFFICIENT not carried
-    reason: Measured again with edit, query and the reader role (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all three (documents.content.read, documents.document.create, documents.document.edit) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create and edit (C8.7); a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. Falls with the first role that grants a write permission without another, as the section permissions of the next steps will (documents.section.write without documents.document.edit, REA-0001 A2).
+    reason: Measured again with edit, query and the reader role (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all three (documents.content.read, documents.document.create, documents.document.edit) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create and edit (C8.7); a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. Falls with the first role that grants a write permission without another, as the section permissions of the next steps will (documents.section.write without documents.document.edit).
   - guard: SharedCodeTableProbe
     target: PROCESS_RULE_VIOLATED not carried
-    reason: The service carries no process rule (DEC-0054). Permanent, since process rules are the process engine's and this service decides none; it falls only if the contract gives a documents verb a process rule of the instance.
+    reason: The service carries no process rule. Permanent, since process rules are the process engine's and this service decides none; it falls only if the contract gives a documents verb a process rule of the instance.
   - guard: SharedCodeTableProbe
     target: ACTOR_DELEGATED not carried
     reason: No call of this step is reserved for a person acting directly; restore, empty and export, which are, come with the administration surface.
@@ -115,11 +115,11 @@ settings:
   # under the lock (C11.1).
   LockedReadRefreshProbe:
     minimumLocking: 1
-  # The gates of the calls and the rows of the permission catalogue for them
-  # (REA-0001 A2), and the community edition's role source, platform.SystemRoles:
+  # The gates of the calls and the rows of the permission catalogue for them,
+  # and this service's role source, platform.SystemRoles:
   # owner, which holds every permission of the platform's registry, grants the three
   # of this service; documents-reader grants documents.content.read alone, so that
-  # a caller who reads and never writes exists (REA-0001 S9); every other system
+  # a caller who reads and never writes exists; every other system
   # role of the platform grants none of them.
   PermissionConformanceProbe:
     gates: domain.DocumentService

@@ -16,10 +16,10 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * The community edition's mapping from the platform's system roles to this
+ * This service's mapping from the platform's system roles to this
  * service's permissions: code, not configuration, as kumbuka-memory keeps it.
  *
- * <p>The community edition knows the fixed system roles of the token and
+ * <p>This service knows the fixed system roles of the token and
  * nothing else: no role of a tenant's own, no role per scope. A role this
  * mapping names grants its permissions tenant-wide; which scopes a call may
  * address is the other half, read from the platform's read contract
@@ -28,10 +28,10 @@ import java.util.TreeSet;
  * among them.
  *
  * <p>{@code owner} holds every permission of the platform's registry, so it
- * holds the three this service declares (REA-0001 A2). {@code documents-reader}
+ * holds the three this service declares. {@code documents-reader}
  * holds {@code documents.content.read} alone: it reads and lists, and every
- * write it attempts in a scope it sees is refused with {@code SCOPE_READ_ONLY}
- * (REA-0001 S9, C8.7). Its name follows the reader roles of the other
+ * write it attempts in a scope it sees is refused with {@code SCOPE_READ_ONLY}.
+ * Its name follows the reader roles of the other
  * services ({@code memory-reader}, {@code worklist-reader},
  * {@code dispatch-reader}); the platform's catalogue does not name it yet, and
  * its registration there is a later step. Every further role of documents
