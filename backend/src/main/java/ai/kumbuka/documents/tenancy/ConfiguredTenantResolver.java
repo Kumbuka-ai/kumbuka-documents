@@ -19,8 +19,8 @@ import java.util.UUID;
  *
  * <p>The service authenticates against the tenant realm, so an authenticated
  * caller is by construction a caller of this deployment's tenant. Deriving a
- * per-request tenant from an organisation claim is the business of a
- * multi-tenant composition and is deliberately absent here: the substrate establishes the
+ * per-request tenant from an organisation claim is the multi-tenant edition's
+ * business and is deliberately absent here: the substrate establishes the
  * axis and its enforcement, not the directory that populates it. Everything
  * downstream — the ORM filter, the GUC, the policy — is indifferent to which
  * of the two produced the value, which is why the second can be added later
