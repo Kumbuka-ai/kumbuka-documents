@@ -33,8 +33,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * running service and PostgreSQL under the real roles, with the platform's
  * read contract staged (C22.3): a first page without a cursor that says
  * whether more follows, a walk over several pages without gap and without
- * repeat in the order the store holds, in both directions and by both sorts
- * (ADR-0049), the refusals of the paging arguments, a scope without a
+ * repeat in the order the store holds, in both directions and by both sorts,
+ * the refusals of the paging arguments, a scope without a
  * permission of the service answered {@code NOT_FOUND} and never an empty
  * page, and no row of another tenant.
  */

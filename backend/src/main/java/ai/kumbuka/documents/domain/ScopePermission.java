@@ -13,8 +13,7 @@ import java.util.Objects;
 /**
  * A permission of this service over the scope a call addresses: what a method
  * of a domain service declares with {@code @PermissionsAllowed}, checked
- * before its body runs (ADR-0053, DEC-0054; C8.7, "permission before object
- * rules").
+ * before its body runs, and so before any rule about the object.
  *
  * <p>It stands in for the permission over a scope of the platform's security
  * library, which a service of the platform embeds and which this service

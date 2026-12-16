@@ -25,8 +25,8 @@ import java.util.UUID;
  * The domain service of the documents, the gate of every call on them.
  *
  * <p>Each public method declares the one permission the platform's permission
- * catalogue gives its call (REA-0001 A2), over the scope it addresses, and the
- * security layer checks it before the body runs (ADR-0053, DEC-0054). The
+ * catalogue gives its call, over the scope it addresses, and the
+ * security layer checks it before the body runs. The
  * object rules -- the lock and the retirement of the scope, the idempotency
  * key, the occupied address, the conflict token -- are decided in the body,
  * after the permission and never instead of it (C8.7, "permission before object
@@ -44,7 +44,7 @@ public class DocumentService {
     /** The permission to change the head of a document: its title, its purpose and its summary. */
     public static final String PERMISSION_EDIT = "documents.document.edit";
 
-    /** The one kind of object a listing of this step lists; sections come with the sections (REA-0001 S8). */
+    /** The one kind of object a listing of this step lists; sections come with the sections. */
     public static final String TARGET_DOCUMENT = "document";
 
     private final DocumentRepository documents;
@@ -67,7 +67,7 @@ public class DocumentService {
      * scope are read now, from the platform's read contract; either refuses the
      * write. A repeated idempotency key answers the document its first call laid
      * down while that document stands (C10.4); an occupied address is refused
-     * and never numbered, and keeps answering its first document (DEC-0013).
+     * and never numbered, and keeps answering its first document.
      *
      * <p>Two creates at the same moment are serialised, not raced: the key is
      * read under its lock and the address under its own, always in this order,
@@ -118,7 +118,7 @@ public class DocumentService {
 
     /**
      * Changes the head of the document at {@code folder}/{@code slug} of
-     * {@code scope} under its conflict token (REA-0001 S6, ADR-0017). The lock
+     * {@code scope} under its conflict token. The lock
      * and the retirement of the scope are read now, as for a create. The
      * document is locked and read again under the lock before its token is
      * compared (C10.2, C11.1), so that of two writers with one token exactly one
@@ -173,7 +173,7 @@ public class DocumentService {
 
     /**
      * One page of the documents of {@code folder} of {@code scope}, by keyset
-     * on the sort asked for (ADR-0049): at most {@code request.size()} heads,
+     * on the sort asked for: at most {@code request.size()} heads,
      * and the cursor of the next page where one more stands, bound to this
      * listing (C9.1).
      *
@@ -225,7 +225,7 @@ public class DocumentService {
     /**
      * The scope a write goes to, read again from the platform's read contract:
      * a locked or a retired scope takes no write, an object rule decided after
-     * the permission (C8.7, REA-0001 S2). A scope the subject no longer sees
+     * the permission. A scope the subject no longer sees
      * answers {@code NOT_FOUND}.
      */
     private Scope writable(String scope, String caller) {

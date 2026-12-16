@@ -12,25 +12,25 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * The grammar of an address, {@code documents://<scope>/<folder>/<document>}
- * (ADR-0009, REA-0001 S4), and of its parts. The scope is a domain label of at
+ * The grammar of an address, {@code documents://<scope>/<folder>/<document>},
+ * and of its parts. The scope is a domain label of at
  * most 63 characters; the folder and the slug of a document follow the
  * selector grammar -- a lower-case letter, then lower-case letters, digits,
- * hyphens and underscores -- and the slug holds at most 63 characters
- * (REA-0001 A4). An upper-case part is refused, never folded. The literal paths
+ * hyphens and underscores -- and the slug holds at most 63 characters.
+ * An upper-case part is refused, never folded. The literal paths
  * {@code declaration} and {@code whoami} are reserved and never the name of a
  * scope (C3.2).
  *
  * <p>A section address, one segment more, is in the grammar; the service holds
  * no section in this step, so it names nothing. An address that names a scope
- * or a folder and no document is truncated (REA-0001 S4).
+ * or a folder and no document is truncated.
  */
 public final class AddressParser {
 
     /** The form of an address, as the declaration states it. */
     public static final String FORM = SurfaceDeclaration.SERVICE + "://<scope>/<folder>/<document>";
 
-    /** The most characters a slug holds (REA-0001 A4). */
+    /** The most characters a slug holds. */
     public static final int SLUG_MAXIMUM = 63;
 
     private static final String PREFIX = SurfaceDeclaration.SERVICE + "://";

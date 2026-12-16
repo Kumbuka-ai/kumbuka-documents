@@ -13,7 +13,7 @@ import java.util.Optional;
 
 /**
  * The verbs of the service, once for both surfaces: the REST name, the tool
- * name {@code <service>_<verb>} (C4.2, DEC-0043 R2), the effect class, and the
+ * name {@code <service>_<verb>}, the effect class, and the
  * arguments each takes at the top level and under {@code fields}. The
  * declaration, the tool list and the closing of the arguments read them here.
  */

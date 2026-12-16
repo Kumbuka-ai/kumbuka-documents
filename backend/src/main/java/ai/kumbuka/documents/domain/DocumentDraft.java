@@ -19,7 +19,7 @@ package ai.kumbuka.documents.domain;
  */
 public record DocumentDraft(String folder, String slug, String title, String purpose, String language) {
 
-    /** The most characters a title holds (REA-0001 A4, provisional until measured). */
+    /** The most characters a title holds (provisional until measured). */
     public static final int TITLE_MAXIMUM = 200;
 
     /** The most characters a purpose holds (the sections concept, provisional until measured). */

@@ -11,7 +11,7 @@
 # platform's read contract and the seed, and the grants of the runtime role,
 # which the probes hold in both directions.
 #
-# The calls are those of the service, on its one folder default (REA-0001 D8).
+# The calls are those of the service, on its one folder default.
 # A create needs the slug and the three fields title, purpose and language; the
 # probe's {unique} (u and twelve hex digits) is a valid slug. A read names
 # include=meta, which the call requires, and a list target=document; the kit

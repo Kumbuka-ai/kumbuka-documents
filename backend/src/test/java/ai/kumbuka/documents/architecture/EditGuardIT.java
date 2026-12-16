@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The guards of an edit (REA-0001 S6, C10.2, C11.1), each observed red on every
+ * The guards of an edit, each observed red on every
  * build: the runtime role changes a document only through the UPDATE grant of
  * V2, which is revoked for one call; a stale conflict token changes nothing,
  * and the same call goes through once the store holds the token it presents;

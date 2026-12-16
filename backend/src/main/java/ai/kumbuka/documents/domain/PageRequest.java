@@ -10,7 +10,7 @@ package ai.kumbuka.documents.domain;
 import java.util.Optional;
 
 /**
- * The request of one page of a listing (ADR-0049, C9.1).
+ * The request of one page of a listing.
  *
  * @param size       how many objects the page holds, 1 to {@value #MAXIMUM_SIZE}
  * @param sort       the key the listing sorts by

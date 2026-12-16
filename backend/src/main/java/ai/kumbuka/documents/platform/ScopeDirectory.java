@@ -22,8 +22,8 @@ import java.util.UUID;
  *
  * <p>The two halves come from two places, as in kumbuka-memory. Which scopes a
  * subject may enter is read from the platform's read contract,
- * {@code platform.scope_access}, under the bound tenant and subject
- * (REA-0001 S2). Which permissions of this service the caller holds comes from
+ * {@code platform.scope_access}, under the bound tenant and subject.
+ * Which permissions of this service the caller holds comes from
  * the system roles of its token through the fixed mapping {@link SystemRoles}.
  * The write right the view publishes ({@code can_write}) decides nothing in
  * this service; the lock and the retirement of a scope are object rules the
@@ -31,8 +31,7 @@ import java.util.UUID;
  *
  * <p>A caller sees a scope where the view answers it and the caller holds a
  * permission of this service; a caller that holds none sees no scope of it,
- * and a call naming one answers {@code NOT_FOUND}, never a permission refusal
- * (REQ-0017, C8.7).
+ * and a call naming one answers {@code NOT_FOUND}, never a permission refusal.
  */
 @ApplicationScoped
 public class ScopeDirectory {

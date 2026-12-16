@@ -9,10 +9,10 @@ package ai.kumbuka.documents.domain;
 
 /**
  * The folders of a scope. {@code default} exists in every scope as a constant
- * of the service, without a stored row (REA-0001 D8); a scope declares no
+ * of the service, without a stored row; a scope declares no
  * further folder in this step, so every other name is a selector the scope has
  * not declared (C8.7, {@code SELECTOR_UNDECLARED}). The reserved selectors
- * {@code trash} and {@code admin} can never be declared (REA-0001 S4), so they
+ * {@code trash} and {@code admin} can never be declared, so they
  * are refused alike. Declared folders come additively, through the
  * administration of a scope's vocabulary.
  */

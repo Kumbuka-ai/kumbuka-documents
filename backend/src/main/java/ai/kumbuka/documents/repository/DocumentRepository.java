@@ -90,7 +90,7 @@ public class DocumentRepository {
     /**
      * At most {@code request.size() + 1} documents of {@code folder} of the
      * scope {@code scopeId} after the cursor, in the order asked for, cut by
-     * keyset in the store (ADR-0049 C11, C9.3).
+     * keyset in the store.
      */
     @Transactional
     public List<Document> page(UUID scopeId, String folder, PageRequest request) {

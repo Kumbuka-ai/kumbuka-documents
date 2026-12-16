@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The isolation the database holds under the runtime role, not only the
- * application (REA-0001 S2, S3; C19.4): a session of one tenant reads no row of
+ * application: a session of one tenant reads no row of
  * another, an unbound session fails loudly instead of reading as empty, and a
  * document is refused by the policy where it would lie in a scope the bound
  * subject does not see. Each guard is observed red on every build: the

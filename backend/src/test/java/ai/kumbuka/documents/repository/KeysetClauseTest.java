@@ -19,7 +19,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The keyset clause of a page (C9.3, ADR-0049 C11, C17): one more row than the
+ * The keyset clause of a page: one more row than the
  * page, no condition on the first page, and after the cursor by the sort key
  * with the slug as the last key, in the direction asked for.
  */

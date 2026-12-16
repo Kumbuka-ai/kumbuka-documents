@@ -18,9 +18,9 @@ import jakarta.enterprise.context.ApplicationScoped;
 import java.util.Set;
 
 /**
- * The permission check of the community edition: gives every authenticated
+ * The permission check of this service: gives every authenticated
  * identity the check the security layer runs for a {@link ScopePermission}
- * before a gate's method body (ADR-0053, DEC-0054), answered by the scope
+ * before a gate's method body, answered by the scope
  * directory when the gate is called: the scope from the platform's read
  * contract, the permission from the system roles of the token through
  * {@link SystemRoles}.

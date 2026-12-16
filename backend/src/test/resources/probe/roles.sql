@@ -6,7 +6,7 @@
 
 -- What the platform lays down for the documents service before its first start,
 -- as ci/start-probe.sh lays it down: the two roles of the service and the
--- platform's read contract the service resolves its scopes against (REA-0001 S2).
+-- platform's read contract the service resolves its scopes against.
 -- Run by the kit before the service starts, as the owner of the database.
 --
 -- THE ROLES. The migrator documents_migrator, which owns the schema documents

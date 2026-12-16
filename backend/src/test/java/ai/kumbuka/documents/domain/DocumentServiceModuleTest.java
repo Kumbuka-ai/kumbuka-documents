@@ -34,8 +34,8 @@ import static org.mockito.Mockito.when;
  * The rules of the domain service of the documents against mocked
  * repositories, with the clock standing still: the lock and the retirement of
  * the scope, the occupied address, the idempotency key (C10.4), the conflict
- * token and the three outcomes of an edit (REA-0001 S6, C10.1), the page and
- * its cursor (ADR-0049), and the time from the clock (C20.1). The paths
+ * token and the three outcomes of an edit, the page and
+ * its cursor, and the time from the clock (C20.1). The paths
  * through the store are the integration tests'.
  */
 class DocumentServiceModuleTest {

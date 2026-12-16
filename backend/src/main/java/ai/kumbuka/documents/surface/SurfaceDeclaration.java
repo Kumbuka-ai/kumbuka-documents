@@ -31,7 +31,7 @@ import java.util.Optional;
  * (C4.2).
  *
  * <p>The calls are those of the document in this step: {@code create},
- * {@code read}, {@code edit} and {@code query}. A folder is a selector a scope declares (ADR-0012), so the
+ * {@code read}, {@code edit} and {@code query}. A folder is a selector a scope declares, so the
  * declaration names no fixed value for it (C5.4); the service decides it in its
  * check order. The catalogue of the refusals is declared in full.
  */
@@ -236,24 +236,24 @@ public class SurfaceDeclaration {
         return fixed(argument, Optional.of(fallback), values, descriptions);
     }
 
-    /** {@code include}, required and of one value in this step; further values come additively (REA-0001 S8). */
+    /** {@code include}, required and of one value in this step; further values come additively. */
     private Map<String, Object> include() {
         return fixed(argument("include", true, arguments.include()), Optional.empty(), List.of(INCLUDE_META),
             List.of(values.includeMeta()));
     }
 
     /**
-     * {@code target}, required and without a default (DEC-0023): it says which
+     * {@code target}, required and without a default: it says which
      * kind of object the listing holds, and with the sections a second kind
      * comes, so a default would answer documents to a caller who meant
-     * sections. One value in this step (REA-0001 S8).
+     * sections. One value in this step.
      */
     private Map<String, Object> target() {
         return fixed(argument("target", true, arguments.target()), Optional.empty(),
             List.of(DocumentService.TARGET_DOCUMENT), List.of(values.targetDocument()));
     }
 
-    /** {@code page_size}, a whole number from 1 to 200, 50 where the call leaves it out (ADR-0049 C3). */
+    /** {@code page_size}, a whole number from 1 to 200, 50 where the call leaves it out. */
     private Map<String, Object> pageSize() {
         Map<String, Object> argument = argument("page_size", "integer", false, arguments.pageSize(Bound.of(1),
             Bound.of(PageRequest.MAXIMUM_SIZE), Bound.of(PageRequest.DEFAULT_SIZE)));

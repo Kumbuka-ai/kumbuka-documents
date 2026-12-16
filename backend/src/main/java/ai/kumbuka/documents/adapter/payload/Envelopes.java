@@ -31,7 +31,7 @@ import java.util.Optional;
  * {@code NOT_FOUND} carries no {@code data} and is the same for every cause
  * (C8.4); an occupied address names the read of the document that occupies it
  * under {@code next} (C8.7); a stale conflict token carries the document as the
- * caller's own read answers it (DEC-0041); an unexpected failure is reported by
+ * caller's own read answers it; an unexpected failure is reported by
  * {@code UnexpectedFailures}, which mints its reference (C8.3).
  */
 @ApplicationScoped

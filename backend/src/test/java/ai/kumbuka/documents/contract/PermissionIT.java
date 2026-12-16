@@ -22,7 +22,7 @@ import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The permission before the object rule (C8.7, REA-0001 S2 and S9): the
+ * The permission before the object rule: the
  * permissions come from the system roles of the token (platform.SystemRoles),
  * the scopes from the platform's read contract. A caller with the role that
  * writes is refused by the lock and the retirement of a scope with
@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * locked scope too, since the permission is decided before the lock. A caller
  * who is a member of the tenant, and so in the view, but holds no role of this
  * service, holds no permission of it in any scope and is answered
- * {@code NOT_FOUND} on every call (C8.7, REQ-0017), never {@code SCOPE_LOCKED}.
+ * {@code NOT_FOUND} on every call, never {@code SCOPE_LOCKED}.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

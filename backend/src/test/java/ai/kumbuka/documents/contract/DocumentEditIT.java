@@ -25,11 +25,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The edit of a document on REST and on MCP, against the running service and
  * PostgreSQL under the real roles, with the platform's read contract staged
- * (C22.3): the three outcomes of a write (REA-0001 S6) -- an effective change
+ * (C22.3): the three outcomes of a write -- an effective change
  * raises the version and moves the time and the token, a change of nothing
  * moves none of them, a stale token changes nothing and is answered with what
- * holds (DEC-0041) -- the token required on both surfaces (C10.3), null as
- * absence (C7.4), the fields an edit does not change (REA-0001 S4, S6), and a
+ * holds -- the token required on both surfaces (C10.3), null as
+ * absence (C7.4), the fields an edit does not change, and a
  * repeated idempotency key (C10.4).
  */
 @QuarkusTest
