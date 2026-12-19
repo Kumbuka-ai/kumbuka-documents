@@ -49,8 +49,9 @@ exceptions:
     reason: Two creates on one free address are serialised by pg_advisory_xact_lock over the scope, the folder and the slug, since no row exists to lock before the first has laid it down (REA-0001 S4, DEC-0013); JPQL has no form for the function (C17.2). Permanent while an address is allocated by the writer; it falls when the contract or a later step answers a broken uq_document_address as ADDRESS_OCCUPIED without a lock, which would replace this statement.
   # The table document carries, beside its tenant policy, the restrictive policy
   # document_scope_visible of V1 (FOR INSERT), and the tables section, folder and
-  # tag_attachment carry its like from V3, which keeps a document inside a
-  # scope the bound tenant and subject see. PostgreSQL admits no USING on a
+  # tag_attachment carry its like from V3, and the tables edge,
+  # attachment_reference, redirect and export_job from V4, which keeps a row
+  # inside a scope the bound tenant and subject see. PostgreSQL admits no USING on a
   # policy for INSERT, so the probe, which asks USING of every policy but those
   # for SELECT and DELETE, finds none there; and its WITH CHECK keys on the scope
   # through platform.scope_access, whose own definition carries the tenant
@@ -58,7 +59,7 @@ exceptions:
   # document_tenant_isolation keys on tenant_id against app.tenant_id for USING
   # and WITH CHECK, and RowLevelSecurityProbe and FailClosedProbe hold the
   # separation of the table without a departure. The same holds for each tenant
-  # policy of V3.
+  # policy of V3 and V4.
   - guard: TenancyCompletenessProbe
     target: documents.document
     reason: The restrictive policy document_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition (REA-0001 S2, V1); the tenant policy document_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policy because the platform's security library takes over the check of the scope.
@@ -71,6 +72,18 @@ exceptions:
   - guard: TenancyCompletenessProbe
     target: documents.tag_attachment
     reason: The restrictive policy tag_attachment_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition (REA-0001 S2, S3, V3); the tenant policy tag_attachment_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policy because the platform's security library takes over the check of the scope.
+  - guard: TenancyCompletenessProbe
+    target: documents.edge
+    reason: The restrictive policy edge_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition (REA-0001 S2, S3, V4); the tenant policy edge_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policy because the platform's security library takes over the check of the scope.
+  - guard: TenancyCompletenessProbe
+    target: documents.attachment_reference
+    reason: The restrictive policy attachment_reference_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition (REA-0001 S2, S3, V4); the tenant policy attachment_reference_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policy because the platform's security library takes over the check of the scope.
+  - guard: TenancyCompletenessProbe
+    target: documents.redirect
+    reason: The restrictive policy redirect_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition (REA-0001 S2, S3, V4); the tenant policy redirect_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policy because the platform's security library takes over the check of the scope.
+  - guard: TenancyCompletenessProbe
+    target: documents.export_job
+    reason: The restrictive policy export_job_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition (REA-0001 S2, S3, V4); the tenant policy export_job_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policy because the platform's security library takes over the check of the scope.
   # The rows of the shared code table whose condition this service does not have
   # (C8.7, the rows bound "conditional"). A service that gains the condition
   # carries the code and removes the line.
@@ -109,7 +122,7 @@ exceptions:
     reason: No call of this step is reserved for a person acting directly; restore, empty and export, which are, come with the administration surface.
 settings:
   ClockUsageProbe:
-    tokenColumns: document.conflict_token, document.updated_at, document.created_at, document.trashed_at, section.conflict_token, section.created_at, section.updated_at, folder.conflict_token, folder.created_at, folder.updated_at, tag_attachment.created_at
+    tokenColumns: document.conflict_token, document.updated_at, document.created_at, document.trashed_at, section.conflict_token, section.created_at, section.updated_at, folder.conflict_token, folder.created_at, folder.updated_at, tag_attachment.created_at, edge.created_at, attachment_reference.created_at, redirect.created_at, redirect.updated_at, export_job.created_at, export_job.started_at, export_job.finished_at
   # Just below the count of the instructing texts the bundles hold (C12.5).
   PositivePhrasingLintProbe:
     floor: 55
@@ -117,7 +130,7 @@ settings:
   # schema guards under schema (named *GuardIT, so the gate word finds them),
   # each with its red state observed on every build (C22.4).
   RedStateAnnotationProbe:
-    minimumGates: 8
+    minimumGates: 13
   RefusalCoverageProbe:
     marked: contract/RefusalMarkIT.java
     marker: MARK

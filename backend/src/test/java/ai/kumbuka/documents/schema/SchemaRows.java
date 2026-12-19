@@ -22,7 +22,10 @@ import java.util.UUID;
  *
  * <p>Every row a test commits is marked -- a document in the folder
  * {@link #FOLDER}, a section slug and a tag token beginning {@link #MARK}, a
- * folder row with the purpose {@link #FOLDER} -- and {@link #clear()} removes
+ * folder row with the purpose {@link #FOLDER}, the target address of an edge,
+ * the former and current address of a redirect and the requester of an export
+ * job beginning {@link #MARK}, and an attachment reference on a marked section
+ * -- and {@link #clear()} removes
  * the marked rows after each test, so that the other integration tests, which
  * list the documents of the folder default and count those of the other
  * tenant, see none of them.
@@ -32,7 +35,10 @@ final class SchemaRows {
     /** The folder of every document and the purpose of every folder row a schema test lays down. */
     static final String FOLDER = "schema-probe";
 
-    /** The prefix of every section slug and tag token a schema test lays down. */
+    /**
+     * The prefix of every section slug, tag token, edge target address, redirect
+     * address and export requester a schema test lays down.
+     */
     static final String MARK = "schema-";
 
     static final String TIME = "'2026-12-19T06:00:00Z'";
@@ -79,6 +85,61 @@ final class SchemaRows {
             + literal(section) + ", '" + MARK + token + "', " + TIME + ")";
     }
 
+    /**
+     * An edge from a document or a section, the other source given as null, to
+     * the target address {@link #MARK} followed by {@code target}; origin,
+     * field definition and state are given as SQL literals.
+     */
+    static String edge(String id, String tenant, String scope, String document, String section, String origin,
+                       String fieldDefinition, String state, String target) {
+        return "INSERT INTO documents.edge (id, tenant_id, scope_id, document_id, section_id, origin, "
+            + "field_definition_id, target_address, target_scope, state, created_at) VALUES ('" + id + "', '" + tenant
+            + "', '" + scope + "', " + literal(document) + ", " + literal(section) + ", " + origin + ", "
+            + fieldDefinition + ", '" + MARK + target + "', 'probe-documents', " + state + ", " + TIME + ")";
+    }
+
+    /** A prose edge from a document or a section, the other source given as null, stored unresolved. */
+    static String edge(String id, String tenant, String scope, String document, String section, String target) {
+        return edge(id, tenant, scope, document, section, "'prose'", "NULL", "'unresolved'", target);
+    }
+
+    /** A reference of a section to an object of the attachment store, kind and digest given as SQL literals. */
+    static String reference(String id, String tenant, String scope, String section, String kind, String sha256) {
+        return "INSERT INTO documents.attachment_reference (id, tenant_id, scope_id, section_id, kind, sha256, "
+            + "created_at) VALUES ('" + id + "', '" + tenant + "', '" + scope + "', '" + section + "', " + kind + ", "
+            + sha256 + ", " + TIME + ")";
+    }
+
+    /** A lower-case SHA-256 digest of 64 hexadecimal digits, distinct per {@code seed}. */
+    static String digest(char seed) {
+        return "'" + String.valueOf(seed).repeat(64) + "'";
+    }
+
+    /** A redirect from {@link #MARK} followed by {@code former} to {@link #MARK} followed by {@code current}. */
+    static String redirect(String id, String tenant, String scope, String former, String current) {
+        return "INSERT INTO documents.redirect (id, tenant_id, scope_id, former_address, current_address, created_at, "
+            + "updated_at) VALUES ('" + id + "', '" + tenant + "', '" + scope + "', '" + MARK + former + "', '" + MARK
+            + current + "', " + TIME + ", " + TIME + ")";
+    }
+
+    /**
+     * An export job of the whole scope, requested by {@link #MARK} followed by
+     * {@code requester}; state, the times started and finished, error and
+     * archive digest given as SQL literals. It is created at {@link #TIME}.
+     */
+    static String export(String id, String tenant, String scope, String requester, String state, String startedAt,
+                         String finishedAt, String error, String archiveDigest) {
+        return "INSERT INTO documents.export_job (id, tenant_id, scope_id, state, selection, requested_by, "
+            + "created_at, started_at, finished_at, error, archive_digest) VALUES ('" + id + "', '" + tenant + "', '"
+            + scope + "', " + state + ", NULL, '" + MARK + requester + "', " + TIME + ", " + startedAt + ", "
+            + finishedAt + ", " + error + ", " + archiveDigest + ")";
+    }
+
+    /** A waiting export job of the whole scope, as a start lays it down. */
+    static String queued(String id, String tenant, String scope, String requester) {
+        return export(id, tenant, scope, requester, "'queued'", "NULL", "NULL", "NULL", "NULL");
+    }
+
     private static String literal(String uuid) {
         return uuid == null ? "NULL" : "'" + uuid + "'";
     }
@@ -86,6 +147,9 @@ final class SchemaRows {
     /** Removes every row a schema test committed, past every policy. */
     static void clear() {
         DatabaseResource.execute(
+            "DELETE FROM documents.edge WHERE target_address LIKE '" + MARK + "%'",
+            "DELETE FROM documents.redirect WHERE former_address LIKE '" + MARK + "%'",
+            "DELETE FROM documents.export_job WHERE requested_by LIKE '" + MARK + "%'",
             "DELETE FROM documents.tag_attachment WHERE token LIKE '" + MARK + "%'",
             "DELETE FROM documents.section WHERE slug LIKE '" + MARK + "%'",
             "DELETE FROM documents.document WHERE folder = '" + FOLDER + "'",

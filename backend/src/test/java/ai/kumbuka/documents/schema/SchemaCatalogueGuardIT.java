@@ -48,9 +48,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>The privileges are read from {@code pg_catalog} with
  * {@code has_table_privilege} in a session of the runtime role. Their red state
- * is a change of the grants by the migrator, one privilege granted beyond the
- * verbs and one withdrawn that a verb needs, each put back in a finally and the
- * reading observed as before again. Each guard is observed red on every build
+ * is a change of the grants by the migrator, privileges granted beyond the
+ * verbs and privileges withdrawn that a verb needs, each put back in a finally
+ * and the reading observed as before again. Each guard is observed red on every build
  * (C22.4).
  */
 @QuarkusTest
@@ -86,11 +86,15 @@ class SchemaCatalogueGuardIT {
      * a document, and no DELETE until the verb empty (V1, V2); the idempotency
      * ledger (V1); write, the edit of the order, curate, protect and remove on a
      * section; the read of the folder row, whose write is folder
-     * administration; tag_attach and tag_detach (V3).
+     * administration; tag_attach and tag_detach (V3); the edges and attachment
+     * references write derives anew, read and replaced, never updated; the
+     * redirects move leaves, collapses and replaces; the export job started,
+     * read, advanced and deleted (V4).
      */
-    private static final String GRANTED = "document=SELECT INSERT UPDATE; folder=SELECT; "
-        + "idempotency_key=SELECT INSERT DELETE; section=SELECT INSERT UPDATE DELETE; "
-        + "tag_attachment=SELECT INSERT DELETE";
+    private static final String GRANTED = "attachment_reference=SELECT INSERT DELETE; "
+        + "document=SELECT INSERT UPDATE; edge=SELECT INSERT DELETE; export_job=SELECT INSERT UPDATE DELETE; "
+        + "folder=SELECT; idempotency_key=SELECT INSERT DELETE; redirect=SELECT INSERT UPDATE DELETE; "
+        + "section=SELECT INSERT UPDATE DELETE; tag_attachment=SELECT INSERT DELETE";
 
     @Test
     void every_time_column_holds_an_instant_in_utc() throws SQLException {
@@ -127,31 +131,40 @@ class SchemaCatalogueGuardIT {
         assertThat(privileges()).as("the privileges of the runtime role, relation by relation").isEqualTo(GRANTED);
 
         DatabaseResource.asMigrator("GRANT UPDATE ON documents.folder TO " + DatabaseResource.RUNTIME,
-            "GRANT DELETE ON documents.document TO " + DatabaseResource.RUNTIME);
+            "GRANT DELETE ON documents.document TO " + DatabaseResource.RUNTIME,
+            "GRANT UPDATE ON documents.edge TO " + DatabaseResource.RUNTIME);
         try {
             assertThat(privileges())
-                .as("RED STATE: a privilege beyond the verbs, UPDATE on the folder row and DELETE on a document, is "
-                    + "found by the reading")
-                .isEqualTo("document=SELECT INSERT UPDATE DELETE; folder=SELECT UPDATE; "
-                    + "idempotency_key=SELECT INSERT DELETE; section=SELECT INSERT UPDATE DELETE; "
+                .as("RED STATE: a privilege beyond the verbs, UPDATE on the folder row, DELETE on a document and "
+                    + "UPDATE on an edge, is found by the reading")
+                .isEqualTo("attachment_reference=SELECT INSERT DELETE; document=SELECT INSERT UPDATE DELETE; "
+                    + "edge=SELECT INSERT UPDATE DELETE; export_job=SELECT INSERT UPDATE DELETE; "
+                    + "folder=SELECT UPDATE; idempotency_key=SELECT INSERT DELETE; "
+                    + "redirect=SELECT INSERT UPDATE DELETE; section=SELECT INSERT UPDATE DELETE; "
                     + "tag_attachment=SELECT INSERT DELETE");
         } finally {
             DatabaseResource.asMigrator("REVOKE UPDATE ON documents.folder FROM " + DatabaseResource.RUNTIME,
-                "REVOKE DELETE ON documents.document FROM " + DatabaseResource.RUNTIME);
+                "REVOKE DELETE ON documents.document FROM " + DatabaseResource.RUNTIME,
+                "REVOKE UPDATE ON documents.edge FROM " + DatabaseResource.RUNTIME);
         }
         assertThat(privileges()).as("the grants are back as the verbs need them").isEqualTo(GRANTED);
 
         DatabaseResource.asMigrator("REVOKE DELETE ON documents.section FROM " + DatabaseResource.RUNTIME,
-            "REVOKE INSERT ON documents.tag_attachment FROM " + DatabaseResource.RUNTIME);
+            "REVOKE INSERT ON documents.tag_attachment FROM " + DatabaseResource.RUNTIME,
+            "REVOKE UPDATE ON documents.redirect FROM " + DatabaseResource.RUNTIME);
         try {
             assertThat(privileges())
-                .as("RED STATE: a privilege a verb needs and the role lacks, DELETE on a section for remove and "
-                    + "INSERT on an attachment for tag_attach, is found by the reading")
-                .isEqualTo("document=SELECT INSERT UPDATE; folder=SELECT; idempotency_key=SELECT INSERT DELETE; "
+                .as("RED STATE: a privilege a verb needs and the role lacks, DELETE on a section for remove, "
+                    + "INSERT on an attachment for tag_attach and UPDATE on a redirect for move, is found by the "
+                    + "reading")
+                .isEqualTo("attachment_reference=SELECT INSERT DELETE; document=SELECT INSERT UPDATE; "
+                    + "edge=SELECT INSERT DELETE; export_job=SELECT INSERT UPDATE DELETE; folder=SELECT; "
+                    + "idempotency_key=SELECT INSERT DELETE; redirect=SELECT INSERT DELETE; "
                     + "section=SELECT INSERT UPDATE; tag_attachment=SELECT DELETE");
         } finally {
             DatabaseResource.asMigrator("GRANT DELETE ON documents.section TO " + DatabaseResource.RUNTIME,
-                "GRANT INSERT ON documents.tag_attachment TO " + DatabaseResource.RUNTIME);
+                "GRANT INSERT ON documents.tag_attachment TO " + DatabaseResource.RUNTIME,
+                "GRANT UPDATE ON documents.redirect TO " + DatabaseResource.RUNTIME);
         }
         assertThat(privileges()).as("the grants are back as the verbs need them").isEqualTo(GRANTED);
     }
