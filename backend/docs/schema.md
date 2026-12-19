@@ -466,10 +466,18 @@ observes sound rows admitted, as a control, before it observes the forbidden
 state refused keeps to that form. The tests below depart from it as stated:
 
 - `SectionGuardIT.a_second_section_on_the_same_ordinal_is_refused_at_the_end_of_the_transaction`
-  observes the refusal at the commit, not at the statement.
+  observes the refusal at the commit, not at the statement. Its red state
+  commits the second section; the row is removed as the superuser in the
+  `finally`, before the constraint is put back.
 - `SectionGuardIT.two_sections_swap_their_ordinals_in_one_transaction` begins
   with no refusal: it observes the swap succeed. Its red state replaces the
   deferred constraint by one checked at once, under which the swap is refused.
+- `SectionGuardIT.an_unknown_existence_state_is_refused_on_section_and_document`
+  takes two guards away, one after the other. It first observes both
+  refusals, `ck_section_existence` on a section and `ck_document_existence` on
+  a document. It then takes `ck_section_existence` away, observes the section
+  laid down, puts the check back in a `finally` and observes it in force again;
+  then it does the same with `ck_document_existence` and the document.
 - `SectionGuardIT.a_removed_section_takes_its_tag_attachments_with_it` and
   `SectionGuardIT.an_emptied_document_takes_its_sections_and_attachments_with_it`
   begin with no refusal: they observe the deletion take the dependent rows with
@@ -486,6 +494,17 @@ state refused keeps to that form. The tests below depart from it as stated:
   write them, follows the common form, and revokes the grant in a `finally`.
   `RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`
   grants and revokes `INSERT` the same way, without the first assertion.
+- `RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another`
+  and
+  `RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_edge_reference_redirect_or_export_job_of_another`
+  take one guard away per relation, one after the other: the row level
+  security of `section`, `folder` and `tag_attachment`, and of `edge`,
+  `attachment_reference`, `redirect` and `export_job`, in that order. For each
+  relation the test observes the row of the other tenant in a session of that
+  tenant, observes no row of it in a session of the bound tenant, disables the
+  row level security of that relation as the migrator, observes the row read,
+  enables it again in a `finally` and observes no row again, before it turns to
+  the next relation.
 - `SchemaCatalogueGuardIT.every_time_column_holds_an_instant_in_utc` and
   `SchemaCatalogueGuardIT.the_existence_state_is_held_on_the_document_and_the_section_alone`
   begin with no refusal: they read `information_schema.columns` as the migrator,
@@ -517,6 +536,16 @@ state refused keeps to that form. The tests below depart from it as stated:
   nothing: it observes under the runtime role that a row of each state with
   its columns is admitted, so that the checks of the other tests refuse no
   sound row. It has no red state.
+- `ExportJobGuardIT.a_job_has_started_exactly_when_it_no_longer_waits`,
+  `ExportJobGuardIT.a_job_carries_an_error_exactly_when_it_failed` and
+  `ExportJobGuardIT.the_times_of_a_job_follow_its_lifecycle` each take their
+  one check away twice, one after the other, once for each of two forbidden
+  rows: `ck_export_job_started` for a waiting job that has started, then for a
+  running job that has not; `ck_export_job_error` for a failed job without its
+  error, then for a waiting job with one; `ck_export_job_time_order` for a job
+  started before it was created, then for a job finished before it started.
+  Each time the row is refused, laid down with the check gone, and refused
+  again once the check is put back in a `finally`.
 - `DeletionGuardIT.a_removed_section_takes_its_edges_and_references_with_it`
   and `DeletionGuardIT.an_emptied_document_takes_its_edges_with_it` begin with
   no refusal: they observe the deletion take the dependent rows with it, in a
