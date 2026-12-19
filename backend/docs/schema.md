@@ -56,7 +56,10 @@ It admits a new row only into a scope the bound tenant and subject see.
 Restrictive, it narrows the tenant policy and never widens it.
 
 Every time is an instant, `timestamptz`, written by the service from its
-clock. No column has a default, so no column takes a time of the database.
+clock. No time column has a default, so no column takes a time of the
+database. The one default in the schema is that of `idempotency_key.id`, a
+`bigserial` (`V1__create_documents.sql`, line 88), which takes `nextval` of the
+sequence `idempotency_key_id_seq`.
 
 ## Relations
 
@@ -265,12 +268,51 @@ removed section and an emptied document leave nothing behind in this edition.
 
 ## Invariants and the tests that prove them
 
-Every test below runs against PostgreSQL 16 under the runtime role, with the
-platform's read contract staged beside the schema (`DatabaseResource`). Each
-test first observes the database refuse the forbidden state. It then removes
-the one guard as the migrator, observes the same statement succeed (the
-assertion marked `RED STATE`), puts the guard back in a `finally`, and observes
-it in force again. The tests are in `backend/src/test/java/ai/kumbuka/documents/`.
+Every test below runs against PostgreSQL 16, with the platform's read
+contract staged beside the schema (`DatabaseResource`). The tests are in
+`backend/src/test/java/ai/kumbuka/documents/`.
+
+The common form: the test lays down the rows it needs as the superuser, past
+every policy, runs the statement it judges under the runtime role, observes
+the database refuse the forbidden state (or, for a read across tenants, show no
+row of the other tenant), takes the one guard away as the migrator, observes
+the same statement succeed (the assertion marked `RED STATE`), puts the guard
+back in a `finally`, and observes it in force again. The tests below depart
+from that form as stated:
+
+- `SectionGuardIT.a_second_section_on_the_same_ordinal_is_refused_at_the_end_of_the_transaction`
+  observes the refusal at the commit, not at the statement.
+- `SectionGuardIT.two_sections_swap_their_ordinals_in_one_transaction` begins
+  with no refusal: it observes the swap succeed. Its red state replaces the
+  deferred constraint by one checked at once, under which the swap is refused.
+- `SectionGuardIT.a_removed_section_takes_its_tag_attachments_with_it` and
+  `SectionGuardIT.an_emptied_document_takes_its_sections_and_attachments_with_it`
+  begin with no refusal: they observe the deletion take the dependent rows with
+  it. Their red state replaces the foreign key by one without
+  `ON DELETE CASCADE`, under which the deletion is refused. The emptied document
+  is deleted as the migrator bound to the tenant, not as the runtime role,
+  which holds no `DELETE` on a document.
+- `TagAttachmentGuardIT.a_token_is_attached_once_per_owner` takes two guards
+  away together, the uniqueness on the document and on the section, and
+  observes each red and each back in force.
+- `FolderGuardIT`, both tests: the first assertion observes the insert of the
+  runtime role refused by the missing `INSERT` privilege. The test then grants
+  `INSERT` for the test alone, so the checks are judged under the role that will
+  write them, follows the common form, and revokes the grant in a `finally`.
+  `RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`
+  grants and revokes `INSERT` the same way, without the first assertion.
+- `SchemaCatalogueGuardIT.every_time_column_holds_an_instant_in_utc` and
+  `SchemaCatalogueGuardIT.the_existence_state_is_held_on_the_document_and_the_section_alone`
+  begin with no refusal: they read `information_schema.columns` as the migrator,
+  the owner of every relation. Their red state is a table planted in a
+  transaction of the migrator and read in it before the transaction is rolled
+  back. Both readings leave out `flyway_schema_history`, Flyway's own table,
+  which the service neither reads nor writes.
+- `SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_verbs_need`
+  begins with no refusal: it reads the privileges of the runtime role from
+  `pg_catalog` with `has_table_privilege`, in a session of the runtime role.
+  Its red state is a change of the grants by the migrator, once an extra
+  privilege and once a withdrawn one, each put back in a `finally`.
 
 | Invariant | Database rule | Test |
 |---|---|---|
@@ -287,20 +329,11 @@ it in force again. The tests are in `backend/src/test/java/ai/kumbuka/documents/
 | Expired is never stored | `ck_section_availability` | `schema/SectionGuardIT.expired_is_never_stored_as_an_availability` |
 | Existence holds the states of both editions | `ck_section_existence`, `ck_document_existence` | `schema/SectionGuardIT.an_unknown_existence_state_is_refused_on_section_and_document` |
 | One lifecycle state, on the object | `existence` only on `document` and `section` | `schema/SchemaCatalogueGuardIT.the_existence_state_is_held_on_the_document_and_the_section_alone` |
-| A tenant reads no row of another | the tenant policies, forced | `architecture/TenancyGuardIT` (V1), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another` |
-| No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT` (V1), `schema/RelationTenancyGuardIT` (one test per V3 relation) |
+| A tenant reads no row of another | the tenant policies, forced | `architecture/TenancyGuardIT.a_session_of_one_tenant_reads_no_row_of_another` (V1), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another` |
+| No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_refused_by_the_database` (V1), `schema/RelationTenancyGuardIT` (one test per V3 relation) |
 | A removed section takes its attachments | `fk_tag_attachment_section_scope ... ON DELETE CASCADE` | `schema/SectionGuardIT.a_removed_section_takes_its_tag_attachments_with_it` |
 | An emptied document takes its sections and attachments | `fk_section_document_scope ... ON DELETE CASCADE` | `schema/SectionGuardIT.an_emptied_document_takes_its_sections_and_attachments_with_it` |
 | The runtime role holds what the verbs need, no more and no less | the `GRANT`s of V1 to V3 | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_verbs_need` |
-
-The runtime role holds no `INSERT` on `folder`. The folder tests grant it for
-the test alone, so the checks are judged under the role that will write them,
-and revoke it in a `finally`. The grants test reads the grants back.
-
-The catalogue tests read `information_schema` and `pg_catalog` as the migrator
-and leave out `flyway_schema_history`, Flyway's own table, which the service
-neither reads nor writes. Their red state is a planted table, created and read
-in one transaction that is rolled back.
 
 The conformance kit checks the same schema from outside on every build:
 forced row level security and policies on every relation, failing closed

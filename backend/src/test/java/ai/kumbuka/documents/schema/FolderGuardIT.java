@@ -87,6 +87,10 @@ class FolderGuardIT {
         String admin = folder(id(), TENANT, VISIBLE_ID, "admin");
         String trash = folder(id(), TENANT, VISIBLE_ID, "trash");
 
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, admin))
+            .as("under the grants of this step, the runtime role writes no folder row")
+            .hasMessageContaining("permission denied");
+
         DatabaseResource.asMigrator("GRANT INSERT ON " + TABLE + " TO " + DatabaseResource.RUNTIME);
         try {
             assertThat(DatabaseResource.asRuntime(TENANT, WRITER, folder(id(), TENANT, VISIBLE_ID, "default")))

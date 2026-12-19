@@ -31,14 +31,32 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The invariants of the section that the database holds under the runtime role
- * (V3; the data model of both editions, sections 1, 3 and 4; REA-0001 S3, A5,
- * S12): no section under a document of another scope, one slug and one ordinal
- * per document with a reorder admitted inside a transaction, a half-open
- * validity window, the stored lifecycle values, and the deletion of a section's
- * tag attachments with it. Each guard is observed red on every build: the one
- * protection is taken away by the migrator, the same statement then succeeds,
- * and the protection is put back and observed in force again (C22.4).
+ * The invariants of the section that the database holds (V3; the data model of
+ * both editions, sections 1, 3 and 4; REA-0001 S3, A5, S12): no section under a
+ * document of another scope, one slug and one ordinal per document with a
+ * reorder admitted inside a transaction, a half-open validity window, the
+ * stored lifecycle values, the deletion of a section's tag attachments with it,
+ * and the deletion of a document's sections and attachments with it.
+ *
+ * <p>Most tests run their statements under the runtime role, observe first
+ * that the database refuses the forbidden state, then take the one protection
+ * away as the migrator, observe the same statement succeed, and put the
+ * protection back in a finally and observe it in force again (C22.4). Where a
+ * test departs from that form, it says so:
+ *
+ * <ul>
+ *   <li>the ordinal test observes the refusal at the commit, not at the
+ *       statement;</li>
+ *   <li>the reorder test observes first that the swap succeeds; its red state
+ *       replaces the deferred constraint by one checked at once, under which
+ *       the swap is refused;</li>
+ *   <li>the two cascade tests observe first that the deletion takes the
+ *       dependent rows with it; their red state replaces the foreign key by one
+ *       without ON DELETE CASCADE, under which the deletion is refused;</li>
+ *   <li>the test of the emptied document deletes as the migrator bound to the
+ *       tenant, since the runtime role holds no DELETE on a document until the
+ *       verb empty.</li>
+ * </ul>
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

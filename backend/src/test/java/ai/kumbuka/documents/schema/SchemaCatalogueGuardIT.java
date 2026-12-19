@@ -37,12 +37,21 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>The migration history {@code flyway_schema_history} lies in the schema
  * as well; it is Flyway's table, which the service neither writes nor reads,
- * and is left out of every reading. The catalogue is read as the migrator, the
+ * and is left out of every reading. None of the three tests begins with a
+ * refusal: each first reads the catalogue as it stands.
+ *
+ * <p>The columns are read from {@code information_schema} as the migrator, the
  * owner of every relation, since {@code information_schema} shows a role only
- * the columns it holds a privilege on. A red state of a catalogue reading is
- * planted in a transaction of the migrator and read in it before it is rolled
- * back, so that nothing of it outlives the test. Each guard is observed red on
- * every build (C22.4).
+ * the columns it holds a privilege on. The red state of these two readings is a
+ * table planted in a transaction of the migrator and read in it before it is
+ * rolled back, so that nothing of it outlives the test.
+ *
+ * <p>The privileges are read from {@code pg_catalog} with
+ * {@code has_table_privilege} in a session of the runtime role. Their red state
+ * is a change of the grants by the migrator, one privilege granted beyond the
+ * verbs and one withdrawn that a verb needs, each put back in a finally and the
+ * reading observed as before again. Each guard is observed red on every build
+ * (C22.4).
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

@@ -23,9 +23,9 @@ import java.util.UUID;
  * <p>Every row a test commits is marked -- a document in the folder
  * {@link #FOLDER}, a section slug and a tag token beginning {@link #MARK}, a
  * folder row with the purpose {@link #FOLDER} -- and {@link #clear()} removes
- * the marked rows after each test, so that the tests of the contract, which
- * count the documents of the folder default and of the other tenant, see none
- * of them.
+ * the marked rows after each test, so that the other integration tests, which
+ * list the documents of the folder default and count those of the other
+ * tenant, see none of them.
  */
 final class SchemaRows {
 
@@ -92,7 +92,10 @@ final class SchemaRows {
             "DELETE FROM documents.folder WHERE purpose = '" + FOLDER + "'");
     }
 
-    /** Runs {@code statements} on {@code connection} and answers the first column of the last one's first row. */
+    /**
+     * Runs {@code statements} on {@code connection} and answers the first column
+     * of the first row of the last statement that answers rows, empty where none does.
+     */
     static String query(Connection connection, String... statements) throws SQLException {
         String answer = "";
         try (Statement statement = connection.createStatement()) {
