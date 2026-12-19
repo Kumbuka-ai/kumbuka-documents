@@ -48,10 +48,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * waiting. The test of a done job beside a running one first observes the
  * admission; its red state replaces the partial index by one of the same name
  * on (tenant_id, scope_id) without the condition on the state, under which the
- * done job is refused, and it puts the index of V4 back verbatim. The running
- * job it seeds is the one committed row of its scope, so that the replacement
- * index can be built. Every other test lays the rows it needs down as the superuser, runs
- * the statement it judges under the runtime role and observes the database
+ * done job is refused, and it puts back the partial index with the name,
+ * columns and condition of V4. The running job it seeds is the one committed
+ * row of its scope, so that the replacement index can be built. Every other
+ * test lays the rows it needs down as the superuser, runs the statement it
+ * judges under the runtime role and observes the database
  * refuse it, takes the one protection away as the migrator, observes the same
  * statement succeed under the runtime role, and puts the protection back in a
  * finally and observes it in force again (C22.4). Each row such a test judges

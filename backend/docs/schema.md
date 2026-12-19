@@ -461,8 +461,9 @@ every policy, runs the statement it judges under the runtime role, observes
 the database refuse the forbidden state (or, for a read across tenants, show no
 row of the other tenant), takes the one guard away as the migrator, observes
 the same statement succeed (the assertion marked `RED STATE`), puts the guard
-back in a `finally`, and observes it in force again. The tests below depart
-from that form as stated:
+back in a `finally`, and observes it in force again. A test that first
+observes sound rows admitted, as a control, before it observes the forbidden
+state refused keeps to that form. The tests below depart from it as stated:
 
 - `SectionGuardIT.a_second_section_on_the_same_ordinal_is_refused_at_the_end_of_the_transaction`
   observes the refusal at the commit, not at the statement.
@@ -503,6 +504,15 @@ from that form as stated:
   refused once the first commits. Its red state drops the index, under which
   both commit without waiting; the rows are removed before the index is put
   back.
+- `ExportJobGuardIT.a_done_job_is_admitted_beside_a_running_one` begins with
+  no refusal: it observes, under the runtime role, a done job admitted beside a
+  running one that is committed in the same tenant and scope. Its red state
+  replaces `uq_export_job_one_running` by a unique index of the same name on
+  `(tenant_id, scope_id)` without the condition on the state, under which the
+  done job is refused; the partial index is then put back with the name,
+  columns and condition of V4, and the admission observed again. The running
+  job is laid down as the superuser and is the one committed row of its scope,
+  so that the replacement index can be built.
 - `ExportJobGuardIT.every_state_of_a_job_is_admitted_with_its_columns` guards
   nothing: it observes under the runtime role that a row of each state with
   its columns is admitted, so that the checks of the other tests refuse no
@@ -561,6 +571,7 @@ from that form as stated:
 | An export job carries an error exactly when it failed | `ck_export_job_error` | `schema/ExportJobGuardIT.a_job_carries_an_error_exactly_when_it_failed` |
 | An export job is created, started and finished in this order | `ck_export_job_time_order` | `schema/ExportJobGuardIT.the_times_of_a_job_follow_its_lifecycle` |
 | One waiting or running export job per scope | `uq_export_job_one_running` (partial) | `schema/ExportJobGuardIT.one_job_waits_or_runs_per_scope` |
+| A done export job beside a running one is admitted | `uq_export_job_one_running` (partial, the condition on the state) | `schema/ExportJobGuardIT.a_done_job_is_admitted_beside_a_running_one` |
 | One waiting job of two starts at the same time | `uq_export_job_one_running` (partial) | `schema/ExportJobGuardIT.two_starts_at_the_same_time_leave_one_waiting_job` |
 | A removed section takes its edges and attachment references | `fk_edge_section_scope`, `fk_attachment_reference_section_scope ... ON DELETE CASCADE` | `schema/DeletionGuardIT.a_removed_section_takes_its_edges_and_references_with_it` |
 | An emptied document takes its edges | `fk_edge_document_scope ... ON DELETE CASCADE` | `schema/DeletionGuardIT.an_emptied_document_takes_its_edges_with_it` (as the migrator) |
