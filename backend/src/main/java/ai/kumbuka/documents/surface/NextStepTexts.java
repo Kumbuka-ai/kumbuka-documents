@@ -16,4 +16,7 @@ public interface NextStepTexts {
 
     @Message
     String read();
+
+    @Message
+    String readSection();
 }

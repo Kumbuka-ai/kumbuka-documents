@@ -7,20 +7,30 @@
  */
 package ai.kumbuka.documents.domain;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
- * What an edit call changes on the head of a document, in its declared form:
- * the arguments have passed the form checks of the adapters (C1.2). A field the
+ * What an edit call changes on a document, in its declared form: the
+ * arguments have passed the form checks of the adapters (C1.2). A field the
  * call leaves out stays as it is; {@code null} is a field left out (C7.4), so
  * an edit removes nothing. The slug is frozen and the language is no field an
- * edit changes (REA-0001 S4, S6).
+ * edit changes (REA-0001 S4, S6). The order names the slugs of all sections of
+ * the document in their new order; that it names each of them once is an
+ * object rule, decided against the sections that stand.
  *
  * @param title   the new title, where the call sends one
  * @param purpose the new purpose, where the call sends one
  * @param summary the new summary, where the call sends one
+ * @param order   the new order of the sections, where the call sends one
  */
-public record DocumentEdit(Optional<String> title, Optional<String> purpose, Optional<String> summary) {
+public record DocumentEdit(Optional<String> title, Optional<String> purpose, Optional<String> summary,
+                           Optional<List<String>> order) {
+
+    /** An edit of the head alone, without an order. */
+    public DocumentEdit(Optional<String> title, Optional<String> purpose, Optional<String> summary) {
+        this(title, purpose, summary, Optional.empty());
+    }
 
     /** The most characters a summary holds (the sections concept, provisional until measured). */
     public static final int SUMMARY_MAXIMUM = 1500;
@@ -30,7 +40,9 @@ public record DocumentEdit(Optional<String> title, Optional<String> purpose, Opt
      * against (C10.4): every part written as its length, a colon and the part,
      * a field left out as {@code -} and a field sent as {@code =} and its text,
      * so that two calls that differ never share a fingerprint, and a create
-     * never shares one with an edit.
+     * never shares one with an edit. An order is a last part, written only
+     * where the call sends one, so that an edit without an order keeps the
+     * fingerprint it had before the order was a field.
      */
     String fingerprint(String scope, String folder, String slug, String conflictToken) {
         StringBuilder text = new StringBuilder();
@@ -38,6 +50,14 @@ public record DocumentEdit(Optional<String> title, Optional<String> purpose, Opt
                 sent(summary)}) {
             text.append(part.length()).append(':').append(part);
         }
+        order.map(slugs -> "=" + listed(slugs)).ifPresent(part -> text.append(part.length()).append(':').append(part));
+        return text.toString();
+    }
+
+    /** The slugs of an order, each as its length, a colon and the slug. */
+    private static String listed(List<String> slugs) {
+        StringBuilder text = new StringBuilder();
+        slugs.forEach(slug -> text.append(slug.length()).append(':').append(slug));
         return text.toString();
     }
 

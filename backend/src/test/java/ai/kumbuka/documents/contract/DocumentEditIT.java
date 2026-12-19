@@ -151,7 +151,7 @@ class DocumentEditIT {
         assertThat(language.statusCode()).as(language.asString()).isEqualTo(400);
         assertThat(language.jsonPath().getString("reason")).isEqualTo("ARGUMENT_UNKNOWN");
         assertThat(language.jsonPath().getList("data.accepts"))
-            .containsExactly("fields.title", "fields.purpose", "fields.summary");
+            .containsExactly("fields.title", "fields.purpose", "fields.summary", "fields.order");
         Response slug = edit("edit-frozen", token, "{\"slug\":\"renamed\",\"fields\":{\"title\":\"t\"}}");
         assertThat(slug.statusCode()).as(slug.asString()).isEqualTo(400);
         assertThat(slug.jsonPath().getString("reason")).isEqualTo("ARGUMENT_UNKNOWN");
@@ -185,13 +185,20 @@ class DocumentEditIT {
     }
 
     @Test
-    void an_absent_document_and_a_section_address_answer_not_found_and_put_is_not_carried() {
+    void an_absent_document_answers_not_found_and_a_section_address_and_put_carry_no_edit() {
         Response absent = edit("edit-absent", "2026-12-14T06:00:00Z", "{\"fields\":{\"title\":\"t\"}}");
         assertThat(absent.statusCode()).as(absent.asString()).isEqualTo(404);
         String token = created("edit-sections").getString("conflict_token");
         Response section = json().header("If-Match", "\"" + token + "\"").body("{\"fields\":{\"title\":\"t\"}}")
             .patch(FOLDER + "/edit-sections/intro");
-        assertThat(section.statusCode()).as(section.asString()).isEqualTo(404);
+        assertThat(section.statusCode()).as(section.asString()).isEqualTo(405);
+        assertThat(section.jsonPath().getList("data.accepts")).containsExactly("read", "write", "remove");
+        Response tool = mcp("documents_edit", "{\"address\":\"documents://" + DatabaseResource.VISIBLE
+            + "/default/edit-sections/intro\",\"conflict_token\":\"" + token + "\",\"fields\":{\"title\":\"t\"}}");
+        assertThat(tool.jsonPath().getString("result.structuredContent.reason")).as(tool.asString())
+            .isEqualTo("VERB_NOT_CARRIED");
+        assertThat(tool.jsonPath().getList("result.structuredContent.data.accepts"))
+            .containsExactly("documents_read", "documents_write", "documents_remove");
         Response put = json().body("{\"fields\":{\"title\":\"t\"}}").put(FOLDER + "/edit-sections");
         assertThat(put.statusCode()).as(put.asString()).isEqualTo(405);
         assertThat(put.header("Allow")).isEqualTo("GET, PATCH");

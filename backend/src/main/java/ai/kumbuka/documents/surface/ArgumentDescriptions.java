@@ -42,6 +42,24 @@ public interface ArgumentDescriptions {
     String address();
 
     @Message
+    String readAddress();
+
+    @Message
+    String sectionAddress();
+
+    @Message
+    String sectionConflictToken();
+
+    @Message
+    String sectionTitle(Bound maximum);
+
+    @Message
+    String sectionBody(Bound maximum, Bound guidance);
+
+    @Message
+    String order();
+
+    @Message
     String include();
 
     @Message

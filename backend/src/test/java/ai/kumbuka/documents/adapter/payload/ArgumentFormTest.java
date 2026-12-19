@@ -31,7 +31,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** The form checks of the four calls (C1.2): closed against the declaration, in their declared form. */
+/** The form checks of create, read, edit and query (C1.2): closed against the declaration, in their declared form. */
 class ArgumentFormTest {
 
     private static final Caller ASSISTANT = new Caller("probe-writer", Set.of("owner"), true);
@@ -212,7 +212,8 @@ class ArgumentFormTest {
         assertThatThrownBy(() -> ArgumentForm.close(Verb.EDIT, edit(Map.of("language", "de")), ASSISTANT))
             .isInstanceOfSatisfying(SurfaceException.class, refused -> {
                 assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_UNKNOWN);
-                assertThat(refused.accepts()).containsExactly("fields.title", "fields.purpose", "fields.summary");
+                assertThat(refused.accepts()).containsExactly("fields.title", "fields.purpose", "fields.summary",
+                    "fields.order");
             });
         Map<String, Object> sent = edit(Map.of("title", "t"));
         sent.put("slug", "renamed");

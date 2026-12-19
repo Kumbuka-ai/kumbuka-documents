@@ -28,8 +28,10 @@ import java.util.UUID;
  * per scope and folder. The time is read from the injected clock, and the
  * conflict token is the moment of the last change (C10.1).
  *
- * <p>An edit changes the head -- title, purpose and summary -- through
- * {@link #change}; the slug, the folder and the language stay as laid down.
+ * <p>An edit changes the head -- title, purpose and summary -- and the order
+ * of the sections through {@link #change}; the slug, the folder and the
+ * language stay as laid down. A section appended or removed changes the
+ * outline, which is data of the document, through {@link #touch}.
  * The columns of the trash ({@code trashed_by}, {@code trashed_at}) stay empty
  * until the calls that write them arrive.
  */
@@ -39,6 +41,9 @@ public class Document {
 
     /** The existence of a document that stands; the one state this step writes. */
     public static final String LIVE = "live";
+
+    /** The existence of a document in the trash, which takes no write of its sections (REA-0001 S6). */
+    public static final String TRASHED = "trashed";
 
     @Id
     @Column(name = "id", nullable = false, updatable = false)
@@ -128,15 +133,17 @@ public class Document {
      * Changes the head to {@code edit}, where the edit changes anything: the
      * fields it sends take their new values, the version rises by one, and the
      * time of the change becomes the conflict token and {@code updated_at}
-     * (REA-0001 S6, C10.1). An edit whose every field equals what stands
-     * changes nothing, neither the version nor the time nor the token.
+     * (REA-0001 S6, C10.1). An edit whose every field equals what stands, and
+     * whose order of the sections, where it sends one, is the order that
+     * stands, changes nothing, neither the version nor the time nor the token.
      *
-     * @param edit what the call sends
-     * @param at   the time of the change, never earlier than the token it replaces
-     * @return whether the head changed
+     * @param edit      what the call sends
+     * @param reordered whether the edit gives the sections another order, which the caller has already placed
+     * @param at        the time of the change, never earlier than the token it replaces
+     * @return whether the document changed
      */
-    boolean change(DocumentEdit edit, Instant at) {
-        boolean changes = edit.title().filter(text -> !text.equals(title)).isPresent()
+    boolean change(DocumentEdit edit, boolean reordered, Instant at) {
+        boolean changes = reordered || edit.title().filter(text -> !text.equals(title)).isPresent()
             || edit.purpose().filter(text -> !text.equals(purpose)).isPresent()
             || edit.summary().filter(text -> !Objects.equals(text, summary)).isPresent();
         if (!changes) {
@@ -149,6 +156,24 @@ public class Document {
         this.conflictToken = at;
         this.updatedAt = at;
         return true;
+    }
+
+    /**
+     * Records a change of the outline that changes no field of the document --
+     * a section appended by a write or taken out by a remove: the time and the
+     * token move, the version stays, since no field of the document changed
+     * (REA-0001 S6, the sections concept, section 8).
+     *
+     * @param at the time of the change, never earlier than the token it replaces
+     */
+    void touch(Instant at) {
+        this.conflictToken = at;
+        this.updatedAt = at;
+    }
+
+    /** Whether it lies in the trash. */
+    boolean trashed() {
+        return TRASHED.equals(existence);
     }
 
     /** Its internal identity, which no address names. */

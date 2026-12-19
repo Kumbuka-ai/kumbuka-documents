@@ -16,6 +16,11 @@ import java.util.Optional;
  * name {@code <service>_<verb>} (C4.2, DEC-0043 R2), the effect class, and the
  * arguments each takes at the top level and under {@code fields}. The
  * declaration, the tool list and the closing of the arguments read them here.
+ *
+ * <p>{@code write} is {@code ITEM_UPDATE}, the effect class of a write in place
+ * at an address the caller names: on a free section address it lays the
+ * section down, and the caller, not the service, chose that address
+ * (REA-0001 D7). {@code remove} is {@code ITEM_DELETE}: the section is gone.
  */
 public enum Verb {
 
@@ -23,9 +28,12 @@ public enum Verb {
         List.of("title", "purpose", "language")),
     READ("read", "ITEM_READ", List.of("address", "include"), List.of()),
     EDIT("edit", "ITEM_UPDATE", List.of("address", "conflict_token", "fields", "idempotency_key"),
-        List.of("title", "purpose", "summary")),
+        List.of("title", "purpose", "summary", "order")),
     QUERY("query", "COLLECTION_READ", List.of("scope", "folder", "target", "page_size", "after", "sort", "direction"),
-        List.of());
+        List.of()),
+    WRITE("write", "ITEM_UPDATE", List.of("address", "conflict_token", "fields", "idempotency_key"),
+        List.of("title", "body")),
+    REMOVE("remove", "ITEM_DELETE", List.of("address", "conflict_token", "idempotency_key"), List.of());
 
     private final String rest;
     private final String effectClass;

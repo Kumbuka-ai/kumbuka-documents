@@ -7,7 +7,6 @@
  */
 package ai.kumbuka.documents.adapter.payload;
 
-import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.surface.Answer;
 import ai.kumbuka.documents.surface.AnswerShape;
@@ -30,8 +29,12 @@ import java.util.Optional;
  * falls once the route stands names the call as {@code attempted} (C6.2);
  * {@code NOT_FOUND} carries no {@code data} and is the same for every cause
  * (C8.4); an occupied address names the read of the document that occupies it
- * under {@code next} (C8.7); a stale conflict token carries the document as the
- * caller's own read answers it (DEC-0041); an unexpected failure is reported by
+ * under {@code next} (C8.7); a stale conflict token carries the document or
+ * the section as the caller's own read answers it (DEC-0041), and nothing
+ * beyond {@code attempted} where the section it was read from no longer
+ * stands; a malformed body is answered with the message of its violation; an
+ * object rule on an argument names it under {@code offenders}; an unexpected
+ * failure is reported by
  * {@code UnexpectedFailures}, which mints its reference (C8.3).
  */
 @ApplicationScoped
@@ -48,9 +51,11 @@ public class Envelopes {
     /** The envelope of a refusal of grammar or transport; {@code attempted} is empty before the route stands. */
     public RefusalPayload of(SurfaceException refused, Optional<VerbName> attempted) {
         Optional<String> named = refused.isBeforeTheRoute() ? Optional.empty() : attempted.map(VerbName::toString);
-        return envelope(refused.code(), new RefusalDataPayload(named, emptyAsAbsent(refused.offenders()),
+        RefusalDataPayload data = new RefusalDataPayload(named, emptyAsAbsent(refused.offenders()),
             emptyAsAbsent(refused.accepts()), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty()));
+            Optional.empty(), Optional.empty());
+        return envelope(refused.code(), refused.violation().map(texts::message)
+            .orElseGet(() -> texts.message(refused.code())), data);
     }
 
     /** The envelope of a domain refusal of the call {@code attempted}. */
@@ -60,17 +65,19 @@ public class Envelopes {
             return notFound();
         }
         Optional<String> named = Optional.of(attempted.toString());
-        Optional<DocumentView> current = refused.current();
+        Optional<Answer> current = refused.current().map(document -> shape.of(document, caller))
+            .or(() -> refused.currentSection().map(section -> shape.of(section, caller, false)));
         if (current.isPresent()) {
-            Answer standing = shape.of(current.get(), caller);
-            return envelope(code, new RefusalDataPayload(named, Optional.empty(), Optional.empty(),
-                Optional.of(standing.address()), Optional.of(standing.view().token()),
-                Optional.of(standing.view().fields()), Optional.of(SurfaceDeclaration.SERVICE),
+            Answer standing = current.get();
+            return envelope(code, texts.message(code), new RefusalDataPayload(named, Optional.empty(),
+                Optional.empty(), Optional.of(standing.address()), Optional.of(standing.token()),
+                Optional.of(standing.fields()), Optional.of(SurfaceDeclaration.SERVICE),
                 Optional.of(steps(standing)), Optional.empty()));
         }
         Optional<List<StepPayload>> next = refused.occupant().map(occupant -> steps(shape.of(occupant, caller)));
-        return envelope(code, new RefusalDataPayload(named, Optional.empty(), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty(), Optional.empty(), next, Optional.empty()));
+        return envelope(code, texts.message(code), new RefusalDataPayload(named, emptyAsAbsent(refused.offenders()),
+            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), next,
+            Optional.empty()));
     }
 
     /** The envelope of {@code NOT_FOUND}: the same for an absent, an invisible and an unroutable address. */
@@ -89,10 +96,9 @@ public class Envelopes {
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(reference))));
     }
 
-    private RefusalPayload envelope(RefusalCode code, RefusalDataPayload data) {
+    private static RefusalPayload envelope(RefusalCode code, String message, RefusalDataPayload data) {
         PlatformLog.refused(code);
-        return new RefusalPayload(code.name(), texts.message(code),
-            data.empty() ? Optional.empty() : Optional.of(data));
+        return new RefusalPayload(code.name(), message, data.empty() ? Optional.empty() : Optional.of(data));
     }
 
     private static List<StepPayload> steps(Answer answer) {

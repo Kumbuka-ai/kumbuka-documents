@@ -104,6 +104,9 @@
         <!-- Not in the Quarkus BOM: the versions the kit names. -->
         <java-json-canonicalization.version>1.1</java-json-canonicalization.version>
         <assertj.version>3.27.7</assertj.version>
+        <!-- The parser of the Markdown a section body is held against: the
+             current release of commonmark-java on Maven Central, pinned. -->
+        <commonmark.version>0.33.0</commonmark.version>
         <!-- null inside the service: NullAway on every main source (C7.5). -->
         <compiler-plugin.version>3.14.1</compiler-plugin.version>
         <errorprone.version>2.50.0</errorprone.version>
@@ -169,6 +172,18 @@
         <dependency>
             <groupId>org.jspecify</groupId>
             <artifactId>jspecify</artifactId>
+        </dependency>
+        <!-- CommonMark with the GFM table extension: the Markdown a section
+             body is held against before a write is taken (REA-0001 S6). -->
+        <dependency>
+            <groupId>org.commonmark</groupId>
+            <artifactId>commonmark</artifactId>
+            <version>${commonmark.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.commonmark</groupId>
+            <artifactId>commonmark-ext-gfm-tables</artifactId>
+            <version>${commonmark.version}</version>
         </dependency>
 
         <!-- The conformance kit: one profile artefact, test scope (ADR-0027 C9). -->

@@ -12,6 +12,7 @@ import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.PageCursor;
 import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.SectionWrite;
 import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Arguments;
@@ -21,6 +22,7 @@ import ai.kumbuka.documents.surface.SurfaceDeclaration;
 import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.Verb;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,7 +40,8 @@ import java.util.regex.Pattern;
  * folder is {@code ARGUMENT_MISSING}, never a default (ADR-0012 C11), and an
  * upper-case part of an address is refused, never folded (REA-0001 S4). The
  * paging arguments of a query are decided here too, the cursor's form among
- * them (C1.3, ADR-0049 C4, C16).
+ * them (C1.3, ADR-0049 C4, C16), and the body of a section: its bound in bytes
+ * and the Markdown it is held against (REA-0001 S6).
  */
 public final class ArgumentForm {
 
@@ -54,6 +57,8 @@ public final class ArgumentForm {
     private static final String PURPOSE = "purpose";
     private static final String LANGUAGE_FIELD = "language";
     private static final String SUMMARY = "summary";
+    private static final String BODY = "body";
+    private static final String ORDER = "order";
     private static final String CONFLICT_TOKEN = "conflict_token";
     private static final String TARGET = "target";
     private static final String PAGE_SIZE = "page_size";
@@ -79,6 +84,8 @@ public final class ArgumentForm {
             case READ -> read(arguments, caller);
             case EDIT -> edit(arguments, fields, caller);
             case QUERY -> query(arguments);
+            case WRITE -> write(arguments, fields, caller);
+            case REMOVE -> remove(arguments, caller);
         };
     }
 
@@ -98,25 +105,28 @@ public final class ArgumentForm {
         String scope = AddressParser.scope(given(arguments, SCOPE));
         String folder = AddressParser.folder(given(arguments, FOLDER));
         String slug = AddressParser.slug(given(arguments, SLUG));
-        Optional<String> key = Optional.ofNullable((String) arguments.get(IDEMPOTENCY_KEY));
-        if (key.isPresent() && !KEY.matcher(key.get()).matches()) {
-            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(IDEMPOTENCY_KEY));
-        }
-        return Arguments.create(scope, new DocumentDraft(folder, slug, title, purpose, language), key);
+        return Arguments.create(scope, new DocumentDraft(folder, slug, title, purpose, language), key(arguments));
     }
 
+    /**
+     * The arguments of a read: {@code include=meta} on a document and on a
+     * section, {@code include=body} on a section alone; on a document address
+     * it is refused with {@code ARGUMENT_INVALID} naming {@code include}, as
+     * every value this step does not carry is.
+     */
     private static Arguments read(Map<String, Object> arguments, Caller caller) {
         required(arguments, ADDRESS, INCLUDE);
         text(arguments, ADDRESS, INCLUDE);
-        if (!SurfaceDeclaration.INCLUDE_META.equals(arguments.get(INCLUDE))) {
+        Object include = arguments.get(INCLUDE);
+        boolean withBody = SurfaceDeclaration.INCLUDE_BODY.equals(include);
+        if (!withBody && !SurfaceDeclaration.INCLUDE_META.equals(include)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(INCLUDE));
         }
-        String text = given(arguments, ADDRESS);
-        Optional<List<Verb>> carried = AddressParser.truncated(text);
-        if (carried.isPresent()) {
-            throw SurfaceException.accepts(RefusalCode.ADDRESS_TRUNCATED, caller.names(carried.get()));
+        AddressParser.Address address = complete(given(arguments, ADDRESS), caller);
+        if (withBody && address.section().isEmpty()) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(INCLUDE));
         }
-        return Arguments.read(AddressParser.read(text));
+        return Arguments.read(address, withBody);
     }
 
     /**
@@ -127,7 +137,10 @@ public final class ArgumentForm {
      * a blank value would remove what stands, and removing is no form of this
      * step (C7.7). The conflict token is not required here: a missing token is
      * the object rule {@code CONFLICT_TOKEN_MISSING}, decided once the
-     * document is resolved (C8.7).
+     * document is resolved (C8.7). An order is a list of slugs; that it names
+     * every section once is decided against the sections that stand. A
+     * section address carries no edit: it is refused with
+     * {@code VERB_NOT_CARRIED}, naming the calls it carries, as on REST.
      */
     private static Arguments edit(Map<String, Object> arguments, Map<String, Object> fields, Caller caller) {
         required(arguments, ADDRESS);
@@ -138,17 +151,111 @@ public final class ArgumentForm {
         Optional<String> title = optionalBounded(fields, TITLE, DocumentDraft.TITLE_MAXIMUM);
         Optional<String> purpose = optionalBounded(fields, PURPOSE, DocumentDraft.PURPOSE_MAXIMUM);
         Optional<String> summary = optionalBounded(fields, SUMMARY, DocumentEdit.SUMMARY_MAXIMUM);
-        String text = given(arguments, ADDRESS);
+        Optional<List<String>> order = fields.containsKey(ORDER) ? Optional.of(order(fields.get(ORDER)))
+            : Optional.empty();
+        AddressParser.Address address = complete(given(arguments, ADDRESS), caller);
+        if (address.section().isPresent()) {
+            throw SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED,
+                caller.names(List.of(Verb.READ, Verb.WRITE, Verb.REMOVE)));
+        }
+        return Arguments.edit(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
+            new DocumentEdit(title, purpose, summary, order), key(arguments));
+    }
+
+    /**
+     * The arguments of a write. At least one of its fields is sent, as for an
+     * edit; that a write on a free address sends both is decided once the
+     * section is looked for (REA-0001 D7). A title holds its bound and is not
+     * blank. A body is held, in this order, against its bound of 65536 bytes
+     * in UTF-8 ({@code BODY_OVERSIZE}), never cut and never split, and against
+     * the Markdown a section takes ({@code BODY_MALFORMED}, naming the
+     * violation); the guidance of 32 KB refuses nothing. The address names a
+     * section: a document address is truncated for a write, as an address
+     * that names a scope or a folder is for every call on an object.
+     */
+    private static Arguments write(Map<String, Object> arguments, Map<String, Object> fields, Caller caller) {
+        required(arguments, ADDRESS);
+        text(arguments, ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY);
+        if (fields.isEmpty()) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(FIELDS));
+        }
+        Optional<String> title = optionalBounded(fields, TITLE, SectionWrite.TITLE_MAXIMUM);
+        Optional<String> body = fields.containsKey(BODY) ? Optional.of(body(fields.get(BODY))) : Optional.empty();
+        AddressParser.Address address = section(given(arguments, ADDRESS), caller);
+        return Arguments.write(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
+            new SectionWrite(title, body), key(arguments));
+    }
+
+    /**
+     * The arguments of a remove: the address of a section, as for a write. The
+     * conflict token is not required here: a missing token is the object rule
+     * {@code CONFLICT_TOKEN_MISSING} (C8.7).
+     */
+    private static Arguments remove(Map<String, Object> arguments, Caller caller) {
+        required(arguments, ADDRESS);
+        text(arguments, ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY);
+        AddressParser.Address address = section(given(arguments, ADDRESS), caller);
+        return Arguments.remove(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
+            key(arguments));
+    }
+
+    /**
+     * The address {@code text} spells, of a document or a section: an address
+     * that names a scope, or a scope and a folder, is refused with
+     * {@code ADDRESS_TRUNCATED}, naming the calls carried there; any other
+     * address outside the grammar with {@code ADDRESS_MALFORMED}.
+     */
+    private static AddressParser.Address complete(String text, Caller caller) {
         Optional<List<Verb>> carried = AddressParser.truncated(text);
         if (carried.isPresent()) {
             throw SurfaceException.accepts(RefusalCode.ADDRESS_TRUNCATED, caller.names(carried.get()));
         }
+        return AddressParser.read(text);
+    }
+
+    /**
+     * The address of a section {@code text} spells: a document address is
+     * truncated for a call on a section, refused with {@code ADDRESS_TRUNCATED}
+     * naming the calls a document address carries.
+     */
+    private static AddressParser.Address section(String text, Caller caller) {
+        AddressParser.Address address = complete(text, caller);
+        if (address.section().isEmpty()) {
+            throw SurfaceException.accepts(RefusalCode.ADDRESS_TRUNCATED, caller.names(List.of(Verb.READ, Verb.EDIT)));
+        }
+        return address;
+    }
+
+    /** The body of a section, held against its bound in bytes and then against its Markdown. */
+    private static String body(Object sent) {
+        if (!(sent instanceof String body)) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FIELD + BODY));
+        }
+        if (body.getBytes(StandardCharsets.UTF_8).length > SectionWrite.BODY_MAXIMUM) {
+            throw SurfaceException.offenders(RefusalCode.BODY_OVERSIZE, List.of(FIELD + BODY));
+        }
+        MarkdownForm.violation(body).ifPresent(violation -> {
+            throw SurfaceException.malformedBody(FIELD + BODY, violation);
+        });
+        return body;
+    }
+
+    /** The order of an edit: a list of slugs, else {@code ARGUMENT_INVALID} naming {@code fields.order}. */
+    private static List<String> order(Object sent) {
+        if (!(sent instanceof List<?> slugs)
+                || !slugs.stream().allMatch(slug -> slug instanceof String text && AddressParser.isSlug(text))) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FIELD + ORDER));
+        }
+        return slugs.stream().map(String.class::cast).toList();
+    }
+
+    /** The idempotency key, where the call sends one: 1 to 255 printable characters, else refused. */
+    private static Optional<String> key(Map<String, Object> arguments) {
         Optional<String> key = Optional.ofNullable((String) arguments.get(IDEMPOTENCY_KEY));
         if (key.isPresent() && !KEY.matcher(key.get()).matches()) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(IDEMPOTENCY_KEY));
         }
-        return Arguments.edit(AddressParser.read(text), Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
-            new DocumentEdit(title, purpose, summary), key);
+        return key;
     }
 
     /**

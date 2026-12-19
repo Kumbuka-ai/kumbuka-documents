@@ -17,7 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * A counter-probe of the catalogue: the codes the service answers with and
- * their statuses, written here from the contract (C8.7) and compared by name,
+ * their statuses, written here from the contract (C8.7) and, for the two codes
+ * of the service's own, from REA-0001 A3, and compared by name,
  * so that the expectation does not come from the class it checks.
  */
 @CounterProbe
@@ -25,8 +26,10 @@ class RefusalCatalogueTest {
 
     private static final List<String> CODES = List.of("PAYLOAD_MALFORMED=400", "ADDRESS_MALFORMED=400",
         "ADDRESS_TRUNCATED=405", "ARGUMENT_UNKNOWN=400", "ARGUMENT_MISSING=400", "ARGUMENT_INVALID=400",
-        "HEADER_INVALID=400", "SELECTOR_UNDECLARED=422", "VERB_NOT_CARRIED=405", "CONFLICT_TOKEN_MISSING=428",
-        "CONFLICT_TOKEN_STALE=412", "ADDRESS_OCCUPIED=409", "IDEMPOTENCY_KEY_REUSED=409", "SCOPE_READ_ONLY=403", "SCOPE_LOCKED=409", "PAGE_SIZE_REJECTED=400",
+        "BODY_OVERSIZE=400", "BODY_MALFORMED=400", "HEADER_INVALID=400", "SELECTOR_UNDECLARED=422",
+        "VERB_NOT_CARRIED=405", "CONFLICT_TOKEN_MISSING=428", "CONFLICT_TOKEN_STALE=412", "ADDRESS_OCCUPIED=409",
+        "IDEMPOTENCY_KEY_REUSED=409", "TRANSITION_REFUSED=409", "SCOPE_READ_ONLY=403", "SCOPE_LOCKED=409",
+        "PAGE_SIZE_REJECTED=400",
         "CURSOR_FOREIGN=400", "CURSOR_MALFORMED=400", "SORT_UNDECLARED=400", "NOT_FOUND=404",
         "UNEXPECTED_FAILURE=500");
 

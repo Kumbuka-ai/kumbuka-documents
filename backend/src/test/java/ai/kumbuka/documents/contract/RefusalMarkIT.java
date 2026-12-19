@@ -31,7 +31,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * carried by {@code @TestSecurity}, with the permission check of the service:
  * the writer holds {@code owner}, the reader {@code documents-reader}. Every
  * code of the catalogue is raised here; the codes of the shared table the
- * service does not carry are declared in the guard profile.
+ * service does not carry are declared in the guard profile. The document in
+ * the trash that {@code TRANSITION_REFUSED} needs is set there by the migrator,
+ * since no call of this step moves a document to the trash.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -70,6 +72,16 @@ class RefusalMarkIT {
         refused(RefusalCode.CONFLICT_TOKEN_MISSING, json().body(edit(MARK)).patch(document));
         refused(RefusalCode.CONFLICT_TOKEN_STALE, json().header("If-Match", "\"2026-01-01T00:00:00Z\"")
             .body(edit(MARK)).patch(document));
+        String oversize = "a".repeat(65_537 - MARK.length()) + MARK;
+        refused(RefusalCode.BODY_OVERSIZE, json().body("{\"fields\":{\"title\":\"t\",\"body\":\"" + oversize + "\"}}")
+            .put(document + "/mark-section"));
+        refused(RefusalCode.BODY_MALFORMED, json().body("{\"fields\":{\"title\":\"t\",\"body\":\"<div>" + MARK
+            + "</div>\"}}").put(document + "/mark-section"));
+        String trashed = created("mark-trashed", "trashed", "mark-key-3");
+        DatabaseResource.asMigratorInTenant("UPDATE documents.document SET existence = 'trashed', trashed_by = '"
+            + DatabaseResource.WRITER + "', trashed_at = updated_at WHERE slug = 'mark-trashed'");
+        refused(RefusalCode.TRANSITION_REFUSED, json().body("{\"fields\":{\"title\":\"" + MARK
+            + "\",\"body\":\"b\"}}").put(trashed + "/mark-section"));
         created("mark-second", "second", "mark-key-2");
         refused(RefusalCode.PAGE_SIZE_REJECTED, given().queryParam("target", "document")
             .queryParam("page_size", MARK).get(FOLDER));

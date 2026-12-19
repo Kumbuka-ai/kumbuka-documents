@@ -10,6 +10,7 @@ package ai.kumbuka.documents.surface;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.SectionWrite;
 
 import java.util.Optional;
 
@@ -19,15 +20,18 @@ import java.util.Optional;
  * have passed (C1.2).
  *
  * @param scope          the slug of the scope the call addresses
- * @param address        the address of the document, for a read and an edit
+ * @param address        the address of the document or the section, for a read, an edit, a write and a remove
  * @param draft          what a create lays down
  * @param edit           what an edit changes
- * @param conflictToken  the conflict token an edit presents, where it sends one (C10.3)
- * @param idempotencyKey the idempotency key, where a create or an edit sends one (C10.4)
+ * @param write          what a write writes
+ * @param withBody       whether a read of a section reads its body ({@code include=body})
+ * @param conflictToken  the conflict token an edit, a write or a remove presents, where it sends one (C10.3)
+ * @param idempotencyKey the idempotency key, where a writing call sends one (C10.4)
  * @param listing        what a query lists
  */
 public record Arguments(String scope, Optional<AddressParser.Address> address, Optional<DocumentDraft> draft,
-                        Optional<DocumentEdit> edit, Optional<String> conflictToken, Optional<String> idempotencyKey,
+                        Optional<DocumentEdit> edit, Optional<SectionWrite> write, boolean withBody,
+                        Optional<String> conflictToken, Optional<String> idempotencyKey,
                         Optional<Query> listing) {
 
     /**
@@ -41,32 +45,56 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
 
     /** The arguments of a create. */
     public static Arguments create(String scope, DocumentDraft draft, Optional<String> idempotencyKey) {
-        return new Arguments(scope, Optional.empty(), Optional.of(draft), Optional.empty(), Optional.empty(),
-            idempotencyKey, Optional.empty());
+        return new Arguments(scope, Optional.empty(), Optional.of(draft), Optional.empty(), Optional.empty(), false,
+            Optional.empty(), idempotencyKey, Optional.empty());
     }
 
-    /** The arguments of a read. */
-    public static Arguments read(AddressParser.Address address) {
+    /** The arguments of a read, of the body too where {@code withBody} asks for it. */
+    public static Arguments read(AddressParser.Address address, boolean withBody) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty(), Optional.empty());
+            Optional.empty(), withBody, Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     /** The arguments of an edit. */
     public static Arguments edit(AddressParser.Address address, Optional<String> conflictToken, DocumentEdit edit,
                                  Optional<String> idempotencyKey) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.of(edit),
-            conflictToken, idempotencyKey, Optional.empty());
+            Optional.empty(), false, conflictToken, idempotencyKey, Optional.empty());
+    }
+
+    /** The arguments of a write. */
+    public static Arguments write(AddressParser.Address address, Optional<String> conflictToken, SectionWrite write,
+                                  Optional<String> idempotencyKey) {
+        return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
+            Optional.of(write), false, conflictToken, idempotencyKey, Optional.empty());
+    }
+
+    /** The arguments of a remove. */
+    public static Arguments remove(AddressParser.Address address, Optional<String> conflictToken,
+                                   Optional<String> idempotencyKey) {
+        return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
+            Optional.empty(), false, conflictToken, idempotencyKey, Optional.empty());
     }
 
     /** The arguments of a query. */
     public static Arguments query(String scope, String folder, PageRequest page) {
-        return new Arguments(scope, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.of(new Query(folder, page)));
+        return new Arguments(scope, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), false,
+            Optional.empty(), Optional.empty(), Optional.of(new Query(folder, page)));
     }
 
-    /** The address a read or an edit names. */
+    /** The address a read, an edit, a write or a remove names. */
     public AddressParser.Address target() {
         return address.orElseThrow(() -> new IllegalStateException("the call addresses no document"));
+    }
+
+    /** The slug of the section a write or a remove names, which the form check has found present. */
+    public String section() {
+        return target().section().orElseThrow(() -> new IllegalStateException("the call addresses no section"));
+    }
+
+    /** What a write writes. */
+    public SectionWrite written() {
+        return write.orElseThrow(() -> new IllegalStateException("the call writes no section"));
     }
 
     /** What a create lays down. */

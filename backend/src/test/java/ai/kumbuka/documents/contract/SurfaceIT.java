@@ -21,7 +21,7 @@ import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The surfaces around the four calls, against the running service: the MCP
+ * The surfaces around the calls, against the running service: the MCP
  * protocol of C4 (initialize, ping, the tool list generated from the
  * declaration, the protocol errors, a notification), the literal paths of C3.2,
  * the routes the service does not carry (C3.3), the header
@@ -35,7 +35,7 @@ class SurfaceIT {
 
     @Test
     @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
-    void the_mcp_protocol_answers_its_methods_and_lists_the_four_tools() {
+    void the_mcp_protocol_answers_its_methods_and_lists_the_six_tools() {
         Response initialized = rpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}");
         assertThat(initialized.jsonPath().getString("result.protocolVersion")).isEqualTo("2025-06-18");
         assertThat(initialized.jsonPath().getString("result.serverInfo.name")).isEqualTo("documents");
@@ -43,14 +43,23 @@ class SurfaceIT {
 
         Response tools = rpc("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}");
         assertThat(tools.jsonPath().getList("result.tools.name")).containsExactly("documents_create", "documents_read",
-            "documents_edit", "documents_query");
+            "documents_edit", "documents_query", "documents_write", "documents_remove");
         assertThat(tools.jsonPath().getList("result.tools[0].inputSchema.required"))
             .containsExactly("scope", "folder", "slug", "fields");
         assertThat(tools.jsonPath().getList("result.tools[1].inputSchema.properties.include.enum"))
-            .containsExactly("meta");
+            .containsExactly("meta", "body");
         assertThat(tools.jsonPath().getList("result.tools[2].inputSchema.required")).containsExactly("address");
         assertThat(tools.jsonPath().getMap("result.tools[2].inputSchema.properties.fields.properties").keySet())
-            .containsExactlyInAnyOrder("title", "purpose", "summary");
+            .containsExactlyInAnyOrder("title", "purpose", "summary", "order");
+        assertThat(tools.jsonPath().getString("result.tools[2].inputSchema.properties.fields.properties.order.type"))
+            .isEqualTo("array");
+        assertThat(tools.jsonPath().getString("result.tools[2].inputSchema.properties.fields.properties.order.items"
+            + ".pattern")).isEqualTo("^[a-z][a-z0-9_-]*$");
+        assertThat(tools.jsonPath().getList("result.tools[4].inputSchema.required")).containsExactly("address");
+        assertThat(tools.jsonPath().getMap("result.tools[4].inputSchema.properties.fields.properties").keySet())
+            .containsExactlyInAnyOrder("title", "body");
+        assertThat(tools.jsonPath().getMap("result.tools[5].inputSchema.properties").keySet())
+            .containsExactlyInAnyOrder("address", "conflict_token", "idempotency_key");
         assertThat(tools.jsonPath().getList("result.tools[3].inputSchema.required"))
             .containsExactly("scope", "folder", "target");
         assertThat(tools.jsonPath().getString("result.tools[3].inputSchema.properties.page_size.type"))
@@ -66,7 +75,7 @@ class SurfaceIT {
             + "\"documents_trash\"}}");
         assertThat(unknown.jsonPath().getInt("error.code")).isEqualTo(-32602);
         assertThat(unknown.jsonPath().getList("error.data.accepts")).containsExactly("documents_create",
-            "documents_read", "documents_edit", "documents_query");
+            "documents_read", "documents_edit", "documents_query", "documents_write", "documents_remove");
         Response notArguments = rpc("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":"
             + "\"documents_read\",\"arguments\":7}}");
         assertThat(notArguments.jsonPath().getString("result.structuredContent.reason")).isEqualTo("PAYLOAD_MALFORMED");
@@ -113,12 +122,16 @@ class SurfaceIT {
         assertThat(given().get("/api/" + DatabaseResource.VISIBLE).statusCode()).isEqualTo(404);
         assertThat(given().get("/api/" + DatabaseResource.VISIBLE + "/default/a/b/c").statusCode()).isEqualTo(404);
         assertThat(given().queryParam("include", "meta").get(folder + "/any/section").statusCode()).isEqualTo(404);
-        // A path below a document is no route: NOT_FOUND without data, before its arguments are read (C8.4).
-        Response below = given().get(folder + "/any/section");
+        // A path below a section is no route: NOT_FOUND without data, before its arguments are read (C8.4).
+        Response below = given().get(folder + "/any/section/more");
         assertThat(below.statusCode()).as(below.asString()).isEqualTo(404);
         assertThat(below.jsonPath().getString("reason")).isEqualTo("NOT_FOUND");
         assertThat(below.jsonPath().getMap("data")).isNull();
-        assertThat(given().body("{}").put(folder + "/any/section").statusCode()).isEqualTo(404);
+        assertThat(given().body("{}").put(folder + "/any/section/more").statusCode()).isEqualTo(404);
+        Response section = given().body("{}").patch(folder + "/any/section");
+        assertThat(section.statusCode()).as(section.asString()).isEqualTo(405);
+        assertThat(section.header("Allow")).isEqualTo("GET, PUT, POST");
+        assertThat(section.jsonPath().getList("data.accepts")).containsExactly("read", "write", "remove");
     }
 
     @Test

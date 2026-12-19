@@ -7,17 +7,18 @@
  */
 package ai.kumbuka.documents.surface;
 
-import ai.kumbuka.documents.domain.DocumentView;
-
 import java.util.List;
+import java.util.Map;
 
 /**
- * The answer about one object (C6.1): its complete address, the object, and
- * the calls open from it, named on the caller's surface.
+ * The answer about one object, a document or a section (C6.1): its complete
+ * address, its fields, its conflict token, and the calls open from it, named
+ * on the caller's surface.
  *
  * @param address the complete address, accepted unchanged by {@code read} (C6.4)
- * @param view    the document as the caller reads it
+ * @param fields  the object as the caller reads it, the members without a value absent (C7.2)
+ * @param token   its conflict token (C10.1)
  * @param next    the calls open to the caller
  */
-public record Answer(String address, DocumentView view, List<Step> next) {
+public record Answer(String address, Map<String, Object> fields, String token, List<Step> next) {
 }
