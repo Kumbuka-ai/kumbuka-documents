@@ -19,6 +19,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static ai.kumbuka.documents.DatabaseResource.LOCKED_ID;
 import static ai.kumbuka.documents.DatabaseResource.TENANT;
@@ -206,11 +207,13 @@ class ExportJobGuardIT {
                     return e.getMessage();
                 }
             });
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-            while (!second.isDone() && System.nanoTime() < deadline) {
-                Thread.sleep(20);
+            boolean waited;
+            try {
+                second.get(2, TimeUnit.SECONDS);
+                waited = false;
+            } catch (TimeoutException stillWaiting) {
+                waited = true;
             }
-            boolean waited = !second.isDone();
             first.commit();
             return "waited=" + waited + "; " + second.get(10, TimeUnit.SECONDS);
         }
