@@ -11,8 +11,9 @@ The physical schema of the documents service as the migrations under
 `backend/src/main/resources/db/migration/` lay it down: `V1__create_documents.sql`,
 `V2__edit_and_query_documents.sql` and `V3__sections_folders_and_tags.sql`. The
 migrations are the source; this file describes them and names, for each
-invariant the database holds, the test that proves it against PostgreSQL under
-the runtime role.
+invariant the database holds, the test that proves it against PostgreSQL:
+under the runtime role, except where the section "Invariants and the tests that
+prove them" names another role for the test.
 
 Migrations are additive and N-1 compatible: an applied migration is never
 edited, and a change is a new migration.
@@ -330,7 +331,7 @@ from that form as stated:
 | Existence holds the states of both editions | `ck_section_existence`, `ck_document_existence` | `schema/SectionGuardIT.an_unknown_existence_state_is_refused_on_section_and_document` |
 | One lifecycle state, on the object | `existence` only on `document` and `section` | `schema/SchemaCatalogueGuardIT.the_existence_state_is_held_on_the_document_and_the_section_alone` |
 | A tenant reads no row of another | the tenant policies, forced | `architecture/TenancyGuardIT.a_session_of_one_tenant_reads_no_row_of_another` (V1), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another` |
-| No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_refused_by_the_database` (V1), `schema/RelationTenancyGuardIT` (one test per V3 relation) |
+| No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_refused_by_the_database` (V1), `schema/RelationTenancyGuardIT.a_section_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_attachment_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused` |
 | A removed section takes its attachments | `fk_tag_attachment_section_scope ... ON DELETE CASCADE` | `schema/SectionGuardIT.a_removed_section_takes_its_tag_attachments_with_it` |
 | An emptied document takes its sections and attachments | `fk_section_document_scope ... ON DELETE CASCADE` | `schema/SectionGuardIT.an_emptied_document_takes_its_sections_and_attachments_with_it` |
 | The runtime role holds what the verbs need, no more and no less | the `GRANT`s of V1 to V3 | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_verbs_need` |
