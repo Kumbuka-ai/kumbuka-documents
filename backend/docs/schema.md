@@ -22,7 +22,7 @@ edited, and a change is a new migration.
 
 | Role | What it is |
 |---|---|
-| `documents_migrator` | Runs the migrations and owns the schema and every relation in it. No superuser, no `BYPASSRLS`; V1 refuses to run otherwise. |
+| `documents_migrator` | Runs the migrations and owns the schema and every relation of the service in it. No superuser, no `BYPASSRLS`; V1 refuses to run otherwise. |
 | `kumbuka_documents` | The runtime role the service's pool connects as. No superuser, no `BYPASSRLS`; V1 refuses to run otherwise. Holds `USAGE` on the schema and the table privileges listed per relation below, and nothing that creates. |
 
 The scopes are the platform's. The service reads them from the view
@@ -33,7 +33,16 @@ the view.
 
 ## Common shape
 
-Every relation of the schema carries `tenant_id uuid NOT NULL` and
+The relations of the service are the nine below: `document`,
+`idempotency_key`, `section`, `folder`, `tag_attachment`, `edge`,
+`attachment_reference`, `redirect` and `export_job`. The schema `documents`
+holds one relation more, Flyway's migration history `flyway_schema_history`.
+It is Flyway's table, which the service neither writes nor reads, so the
+statements of this file about the relations of the service do not cover it,
+and `SchemaCatalogueGuardIT` leaves it out of every reading for the same
+reason.
+
+Every relation of the service carries `tenant_id uuid NOT NULL` and
 `scope_id uuid NOT NULL`, has row level security enabled and forced, and
 carries a tenant policy of this exact form, named `<table>_tenant_isolation`:
 
@@ -57,8 +66,9 @@ It admits a new row only into a scope the bound tenant and subject see.
 Restrictive, it narrows the tenant policy and never widens it.
 
 Every time is an instant, `timestamptz`, written by the service from its
-clock. No time column has a default, so no column takes a time of the
-database. The one default in the schema is that of `idempotency_key.id`, a
+clock. No time column of a relation of the service has a default, so no such
+column takes a time of the database. The one default among the relations of
+the service is that of `idempotency_key.id`, a
 `bigserial` (`V1__create_documents.sql`, line 88), which takes `nextval` of the
 sequence `idempotency_key_id_seq`.
 
@@ -478,7 +488,7 @@ from that form as stated:
 - `SchemaCatalogueGuardIT.every_time_column_holds_an_instant_in_utc` and
   `SchemaCatalogueGuardIT.the_existence_state_is_held_on_the_document_and_the_section_alone`
   begin with no refusal: they read `information_schema.columns` as the migrator,
-  the owner of every relation. Their red state is a table planted in a
+  the owner of every relation of the service. Their red state is a table planted in a
   transaction of the migrator and read in it before the transaction is rolled
   back. Both readings leave out `flyway_schema_history`, Flyway's own table,
   which the service neither reads nor writes.
@@ -525,7 +535,7 @@ from that form as stated:
 | A selector once per scope | `uq_folder_selector` | `schema/FolderGuardIT.a_second_row_for_a_selector_in_a_scope_is_refused` |
 | `admin` and `trash` take no folder row | `ck_folder_selector_reserved` | `schema/FolderGuardIT.the_reserved_selectors_take_no_row` |
 | A validity window is half open | `ck_section_validity_window` | `schema/SectionGuardIT.a_validity_window_that_does_not_open_before_it_closes_is_refused` |
-| Every instant in UTC | every date or time column is `timestamptz` | `schema/SchemaCatalogueGuardIT.every_time_column_holds_an_instant_in_utc` |
+| Every instant in UTC | every date or time column of a relation of the service is `timestamptz` | `schema/SchemaCatalogueGuardIT.every_time_column_holds_an_instant_in_utc` |
 | Expired is never stored | `ck_section_availability` | `schema/SectionGuardIT.expired_is_never_stored_as_an_availability` |
 | Existence holds the states of both editions | `ck_section_existence`, `ck_document_existence` | `schema/SectionGuardIT.an_unknown_existence_state_is_refused_on_section_and_document` |
 | One lifecycle state, on the object | `existence` only on `document` and `section` | `schema/SchemaCatalogueGuardIT.the_existence_state_is_held_on_the_document_and_the_section_alone` |
@@ -549,7 +559,7 @@ from that form as stated:
 | An export job has finished exactly when it is done or failed | `ck_export_job_finished` | `schema/ExportJobGuardIT.a_job_has_finished_exactly_when_it_is_done_or_failed` |
 | An export job carries an archive exactly when it is done | `ck_export_job_archive` | `schema/ExportJobGuardIT.a_done_job_carries_its_archive` |
 | An export job carries an error exactly when it failed | `ck_export_job_error` | `schema/ExportJobGuardIT.a_job_carries_an_error_exactly_when_it_failed` |
-| An export job is created, started and finished in this order | `ck_export_job_time_order` | `schema/ExportJobGuardIT.a_job_is_created_started_and_finished_in_this_order` |
+| An export job is created, started and finished in this order | `ck_export_job_time_order` | `schema/ExportJobGuardIT.the_times_of_a_job_follow_its_lifecycle` |
 | One waiting or running export job per scope | `uq_export_job_one_running` (partial) | `schema/ExportJobGuardIT.one_job_waits_or_runs_per_scope` |
 | One waiting job of two starts at the same time | `uq_export_job_one_running` (partial) | `schema/ExportJobGuardIT.two_starts_at_the_same_time_leave_one_waiting_job` |
 | A removed section takes its edges and attachment references | `fk_edge_section_scope`, `fk_attachment_reference_section_scope ... ON DELETE CASCADE` | `schema/DeletionGuardIT.a_removed_section_takes_its_edges_and_references_with_it` |
@@ -557,11 +567,12 @@ from that form as stated:
 | A redirect stays when its document is emptied | no foreign key on `redirect` | `schema/DeletionGuardIT.a_redirect_stays_when_its_document_is_emptied` (as the migrator) |
 | The runtime role holds what the verbs need, no more and no less | the `GRANT`s of V1 to V4 | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_verbs_need` |
 
-The conformance kit checks the same schema from outside on every build:
-forced row level security and policies on every relation, failing closed
+The conformance kit checks the relations of the service from outside on every
+build: forced row level security and policies on each of them, failing closed
 without a binding, and the runtime role's grants in both directions against
 `database.grants` of `backend/src/test/resources/kumbuka-guards-probe.yaml`.
-The seed `probe/directory.sql` puts rows of both tenants into every relation.
+The seed `probe/directory.sql` puts rows of both tenants into each of the nine
+relations of the service.
 
 ## What the database deliberately does not hold
 

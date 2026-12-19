@@ -45,7 +45,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * the same time commits both starts under the runtime role, each in a
  * transaction of its own, the second while the first is still open; its red
  * state is the index dropped, under which both commit without the second
- * waiting. Every other test lays the rows it needs down as the superuser, runs
+ * waiting. The test of a done job beside a running one first observes the
+ * admission; its red state replaces the partial index by one of the same name
+ * on (tenant_id, scope_id) without the condition on the state, under which the
+ * done job is refused, and it puts the index of V4 back verbatim. The running
+ * job it seeds is the one committed row of its scope, so that the replacement
+ * index can be built. Every other test lays the rows it needs down as the superuser, runs
  * the statement it judges under the runtime role and observes the database
  * refuse it, takes the one protection away as the migrator, observes the same
  * statement succeed under the runtime role, and puts the protection back in a
@@ -124,7 +129,7 @@ class ExportJobGuardIT {
     }
 
     @Test
-    void a_job_is_created_started_and_finished_in_this_order() {
+    void the_times_of_a_job_follow_its_lifecycle() {
         String definition = "CHECK ((started_at IS NULL OR created_at <= started_at) AND (finished_at IS NULL OR "
             + "started_at IS NULL OR started_at <= finished_at))";
         assertGuard(running("order", BEFORE), "ck_export_job_time_order", definition,
@@ -164,6 +169,31 @@ class ExportJobGuardIT {
             .as("the index is back in force, a second waiting job").hasMessageContaining(index);
         assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, runningBeside))
             .as("the index is back in force, a running job beside").hasMessageContaining(index);
+    }
+
+    @Test
+    void a_done_job_is_admitted_beside_a_running_one() {
+        DatabaseResource.execute(running("beside-running", STARTED));
+        String doneBeside = export(id(), TENANT, VISIBLE_ID, "beside-running", "'done'", STARTED, FINISHED, "NULL",
+            ARCHIVE);
+        String index = "uq_export_job_one_running";
+        String partial = "CREATE UNIQUE INDEX " + index + " ON " + TABLE + " (tenant_id, scope_id) "
+            + "WHERE state IN ('queued', 'running')";
+
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, doneBeside))
+            .as("a done job beside a committed running one in the same scope").isEqualTo(1);
+
+        DatabaseResource.asMigrator("DROP INDEX documents." + index,
+            "CREATE UNIQUE INDEX " + index + " ON " + TABLE + " (tenant_id, scope_id)");
+        try {
+            assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, doneBeside))
+                .as("RED STATE: with " + index + " unique on the scope for every state, a done job beside a "
+                    + "running one is refused").hasMessageContaining(index);
+        } finally {
+            DatabaseResource.asMigrator("DROP INDEX IF EXISTS documents." + index, partial);
+        }
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, doneBeside))
+            .as("the partial index is back, a done job beside a running one is admitted again").isEqualTo(1);
     }
 
     @Test
