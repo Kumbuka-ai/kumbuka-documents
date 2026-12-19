@@ -287,7 +287,7 @@ class SectionWriteIT {
         refusedTransition(SectionCalls.write("write-frozen", "intro", token, Map.of("body", "x")));
         refusedTransition(SectionCalls.write("write-frozen", "other", null, Map.of("title", "t", "body", "b")));
 
-        assertThat(count("SELECT version FROM section s JOIN document d ON d.id = s.document_id WHERE d.slug = "
+        assertThat(count("SELECT s.version FROM section s JOIN document d ON d.id = s.document_id WHERE d.slug = "
             + "'write-frozen' AND s.slug = 'intro'")).as("nothing written").isEqualTo(1);
         assertThat(count("SELECT count(*) FROM section s JOIN document d ON d.id = s.document_id WHERE d.slug = "
             + "'write-frozen'")).as("nothing laid down").isEqualTo(1);
