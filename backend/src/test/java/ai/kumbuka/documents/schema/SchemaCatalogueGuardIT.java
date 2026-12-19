@@ -1,0 +1,184 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.schema;
+
+import ai.kumbuka.documents.DatabaseResource;
+import ai.kumbuka.documents.WithoutRealm;
+import io.quarkus.test.common.WithTestResource;
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.TestProfile;
+import org.junit.jupiter.api.Test;
+
+import java.sql.Connection;
+import java.sql.SQLException;
+
+import static ai.kumbuka.documents.DatabaseResource.TENANT;
+import static ai.kumbuka.documents.DatabaseResource.WRITER;
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * What the catalogue of the schema documents holds, read relation by relation
+ * so that a relation a later migration adds is judged on the day it ships
+ * (the data model of both editions, section 4; C19.4, C20.1):
+ *
+ * <ul>
+ *   <li>every column of a date or time type is {@code timestamptz}, an instant
+ *       in UTC;</li>
+ *   <li>the existence state lies in {@code document.existence} and
+ *       {@code section.existence} and in no other column;</li>
+ *   <li>the runtime role holds on each relation exactly the privileges the
+ *       verbs need, in both directions, and no DELETE on a document.</li>
+ * </ul>
+ *
+ * <p>The migration history {@code flyway_schema_history} lies in the schema
+ * as well; it is Flyway's table, which the service neither writes nor reads,
+ * and is left out of every reading. None of the three tests begins with a
+ * refusal: each first reads the catalogue as it stands.
+ *
+ * <p>The columns are read from {@code information_schema} as the migrator, the
+ * owner of every relation, since {@code information_schema} shows a role only
+ * the columns it holds a privilege on. The red state of these two readings is a
+ * table planted in a transaction of the migrator and read in it before it is
+ * rolled back, so that nothing of it outlives the test.
+ *
+ * <p>The privileges are read from {@code pg_catalog} with
+ * {@code has_table_privilege} in a session of the runtime role. Their red state
+ * is a change of the grants by the migrator, one privilege granted beyond the
+ * verbs and one withdrawn that a verb needs, each put back in a finally and the
+ * reading observed as before again. Each guard is observed red on every build
+ * (C22.4).
+ */
+@QuarkusTest
+@WithTestResource(DatabaseResource.class)
+@TestProfile(WithoutRealm.class)
+class SchemaCatalogueGuardIT {
+
+    private static final String HISTORY = "flyway_schema_history";
+
+    private static final String TIME_COLUMNS_NOT_UTC = "SELECT coalesce(string_agg(table_name || '.' || column_name "
+        + "|| ' ' || data_type, ', ' ORDER BY table_name, column_name), '') FROM information_schema.columns "
+        + "WHERE table_schema = 'documents' AND table_name <> '" + HISTORY + "' AND data_type IN ('date', "
+        + "'timestamp without time zone', 'time without time zone', 'time with time zone')";
+
+    private static final String UTC_COLUMNS = "SELECT string_agg(table_name || '.' || column_name, ', ' "
+        + "ORDER BY table_name, column_name) FROM information_schema.columns WHERE table_schema = 'documents' "
+        + "AND table_name <> '" + HISTORY + "' AND data_type = 'timestamp with time zone'";
+
+    private static final String EXISTENCE_COLUMNS = "SELECT string_agg(table_name || '.' || column_name, ', ' "
+        + "ORDER BY table_name, column_name) FROM information_schema.columns WHERE table_schema = 'documents' "
+        + "AND table_name <> '" + HISTORY + "' AND column_name = 'existence'";
+
+    /** Each relation of the schema with the table privileges the runtime role holds on it. */
+    private static final String PRIVILEGES = "SELECT string_agg(c.relname || '=' || coalesce((SELECT string_agg(p, "
+        + "' ' ORDER BY o) FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', "
+        + "'TRIGGER']) WITH ORDINALITY AS privilege(p, o) WHERE has_table_privilege('" + DatabaseResource.RUNTIME
+        + "', c.oid, p)), ''), '; ' ORDER BY c.relname) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n "
+        + "ON n.oid = c.relnamespace WHERE n.nspname = 'documents' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') "
+        + "AND c.relname <> '" + HISTORY + "'";
+
+    /**
+     * The privileges the verbs need, relation by relation: create and edit on
+     * a document, and no DELETE until the verb empty (V1, V2); the idempotency
+     * ledger (V1); write, the edit of the order, curate, protect and remove on a
+     * section; the read of the folder row, whose write is folder
+     * administration; tag_attach and tag_detach (V3).
+     */
+    private static final String GRANTED = "document=SELECT INSERT UPDATE; folder=SELECT; "
+        + "idempotency_key=SELECT INSERT DELETE; section=SELECT INSERT UPDATE DELETE; "
+        + "tag_attachment=SELECT INSERT DELETE";
+
+    @Test
+    void every_time_column_holds_an_instant_in_utc() throws SQLException {
+        assertThat(catalogue(UTC_COLUMNS))
+            .as("the reading finds the time columns of the schema")
+            .contains("section.valid_from", "section.valid_until", "section.conflict_token", "folder.created_at",
+                "tag_attachment.created_at", "document.trashed_at");
+        assertThat(catalogue(TIME_COLUMNS_NOT_UTC)).as("a column of a date or time type other than timestamptz")
+            .isEmpty();
+
+        assertThat(planted("CREATE TABLE documents.schema_red_time (id uuid, tenant_id uuid, stamped timestamp)",
+                TIME_COLUMNS_NOT_UTC))
+            .as("RED STATE: a planted column of type timestamp without time zone is found by the reading")
+            .isEqualTo("schema_red_time.stamped timestamp without time zone");
+        assertThat(catalogue(TIME_COLUMNS_NOT_UTC)).as("the plant is rolled back, the schema is clean again")
+            .isEmpty();
+    }
+
+    @Test
+    void the_existence_state_is_held_on_the_document_and_the_section_alone() throws SQLException {
+        assertThat(catalogue(EXISTENCE_COLUMNS)).as("the columns that hold an existence state")
+            .isEqualTo("document.existence, section.existence");
+
+        assertThat(planted("CREATE TABLE documents.schema_red_state (id uuid, tenant_id uuid, existence text)",
+                EXISTENCE_COLUMNS))
+            .as("RED STATE: a planted second place of the existence state is found by the reading")
+            .isEqualTo("document.existence, schema_red_state.existence, section.existence");
+        assertThat(catalogue(EXISTENCE_COLUMNS)).as("the plant is rolled back, the state is held once again")
+            .isEqualTo("document.existence, section.existence");
+    }
+
+    @Test
+    void the_runtime_role_holds_exactly_what_the_verbs_need() {
+        assertThat(privileges()).as("the privileges of the runtime role, relation by relation").isEqualTo(GRANTED);
+
+        DatabaseResource.asMigrator("GRANT UPDATE ON documents.folder TO " + DatabaseResource.RUNTIME,
+            "GRANT DELETE ON documents.document TO " + DatabaseResource.RUNTIME);
+        try {
+            assertThat(privileges())
+                .as("RED STATE: a privilege beyond the verbs, UPDATE on the folder row and DELETE on a document, is "
+                    + "found by the reading")
+                .isEqualTo("document=SELECT INSERT UPDATE DELETE; folder=SELECT UPDATE; "
+                    + "idempotency_key=SELECT INSERT DELETE; section=SELECT INSERT UPDATE DELETE; "
+                    + "tag_attachment=SELECT INSERT DELETE");
+        } finally {
+            DatabaseResource.asMigrator("REVOKE UPDATE ON documents.folder FROM " + DatabaseResource.RUNTIME,
+                "REVOKE DELETE ON documents.document FROM " + DatabaseResource.RUNTIME);
+        }
+        assertThat(privileges()).as("the grants are back as the verbs need them").isEqualTo(GRANTED);
+
+        DatabaseResource.asMigrator("REVOKE DELETE ON documents.section FROM " + DatabaseResource.RUNTIME,
+            "REVOKE INSERT ON documents.tag_attachment FROM " + DatabaseResource.RUNTIME);
+        try {
+            assertThat(privileges())
+                .as("RED STATE: a privilege a verb needs and the role lacks, DELETE on a section for remove and "
+                    + "INSERT on an attachment for tag_attach, is found by the reading")
+                .isEqualTo("document=SELECT INSERT UPDATE; folder=SELECT; idempotency_key=SELECT INSERT DELETE; "
+                    + "section=SELECT INSERT UPDATE; tag_attachment=SELECT DELETE");
+        } finally {
+            DatabaseResource.asMigrator("GRANT DELETE ON documents.section TO " + DatabaseResource.RUNTIME,
+                "GRANT INSERT ON documents.tag_attachment TO " + DatabaseResource.RUNTIME);
+        }
+        assertThat(privileges()).as("the grants are back as the verbs need them").isEqualTo(GRANTED);
+    }
+
+    private static String privileges() {
+        return DatabaseResource.textAsRuntime(TENANT, WRITER, PRIVILEGES);
+    }
+
+    /** Answers {@code reading} as the migrator. */
+    private static String catalogue(String reading) throws SQLException {
+        try (Connection connection = DatabaseResource.openAsMigrator()) {
+            try {
+                return SchemaRows.query(connection, reading);
+            } finally {
+                connection.rollback();
+            }
+        }
+    }
+
+    /** Plants {@code plant} as the migrator, answers {@code reading} in the same transaction, and rolls back. */
+    private static String planted(String plant, String reading) throws SQLException {
+        try (Connection connection = DatabaseResource.openAsMigrator()) {
+            try {
+                return SchemaRows.query(connection, plant, reading);
+            } finally {
+                connection.rollback();
+            }
+        }
+    }
+}

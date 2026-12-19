@@ -279,6 +279,22 @@ public class DatabaseResource implements QuarkusTestResourceLifecycleManager {
         }
     }
 
+    /**
+     * A connection as the migrator, the owner of the service's schema, outside
+     * autocommit and without a binding: for a test that reads the catalogue, or
+     * plants an object in a transaction it rolls back, so that nothing of the
+     * plant outlives the test. The caller closes it.
+     */
+    public static Connection openAsMigrator() {
+        try {
+            Connection connection = DriverManager.getConnection(database.getJdbcUrl(), MIGRATOR, MIGRATOR_PASSWORD);
+            connection.setAutoCommit(false);
+            return connection;
+        } catch (SQLException e) {
+            throw new IllegalStateException(e.getMessage(), e);
+        }
+    }
+
     private static void run(String user, String password, String... statements) {
         try (Connection connection = DriverManager.getConnection(database.getJdbcUrl(), user, password);
              Statement statement = connection.createStatement()) {

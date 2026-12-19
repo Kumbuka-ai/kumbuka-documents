@@ -53,3 +53,32 @@ INSERT INTO documents.idempotency_key (tenant_id, scope_id, caller, key, fingerp
      'b1d3f5a7-2c4e-4a6b-9d8f-0e1c3b5d7f9a', '2026-01-01T00:00:00Z'),
     ('{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f', 'seed', 'seed-b', 'seed',
      'a0c2e4f6-1b3d-4f5a-8c7e-9d0b2a4c6e8f', '2026-01-01T00:00:00Z');
+
+-- A section under each of the two seeded documents, a folder row and a tag
+-- attachment per tenant (V3), each in the scope of its document.
+INSERT INTO documents.section (id, tenant_id, scope_id, document_id, slug, ordinal, title, body, language_effective,
+                               availability, valid_from, valid_until, protected, existence, version, conflict_token,
+                               created_at, updated_at) VALUES
+    ('c2e4a6b8-3d5f-4a7c-9e1b-0f2d4c6e8a1b', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     'a0c2e4f6-1b3d-4f5a-8c7e-9d0b2a4c6e8f', 'other-section', 1, 'A section of the other tenant',
+     'Seeded by the probe fixture.', 'en', 'active', NULL, NULL, false, 'live', 1, '2026-01-01T00:00:00Z',
+     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+    ('d3f5b7c9-4e6a-4b8d-8f2c-1a3e5d7f9b2c', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     'b1d3f5a7-2c4e-4a6b-9d8f-0e1c3b5d7f9a', 'seed-section', 1, 'A seeded section of the bound tenant',
+     'Seeded by the probe fixture.', 'en', 'active', NULL, NULL, false, 'live', 1, '2026-01-01T00:00:00Z',
+     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+
+INSERT INTO documents.folder (id, tenant_id, scope_id, selector, title, purpose, withdrawn, conflict_token,
+                              created_at, updated_at) VALUES
+    ('e4a6c8d0-5f7b-4c9e-9a3d-2b4f6e8a0c3d', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f', 'default',
+     'Default', 'Seeded by the probe fixture.', false, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',
+     '2026-01-01T00:00:00Z'),
+    ('f5b7d9e1-6a8c-4dae-8b4e-3c5a7f9b1d4e', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b', 'default',
+     'Default', 'Seeded by the probe fixture.', false, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',
+     '2026-01-01T00:00:00Z');
+
+INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, document_id, section_id, token, created_at) VALUES
+    ('a6c8e0f2-7b9d-4ebf-9c5f-4d6b8a0c2e5f', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     'a0c2e4f6-1b3d-4f5a-8c7e-9d0b2a4c6e8f', NULL, 'seed', '2026-01-01T00:00:00Z'),
+    ('b7d9f1a3-8cae-4fc0-8d6a-5e7c9b1d3f6a', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b', NULL,
+     'd3f5b7c9-4e6a-4b8d-8f2c-1a3e5d7f9b2c', 'seed', '2026-01-01T00:00:00Z');
