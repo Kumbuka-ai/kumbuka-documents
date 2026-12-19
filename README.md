@@ -96,6 +96,9 @@ bound for the transaction. A restrictive policy additionally admits a new
 document only into a scope the bound caller sees in `platform.scope_access`.
 The first migration refuses to run when the migrating role or the runtime role
 `kumbuka_documents` carries superuser or `BYPASSRLS`.
+The schema `documents`, every relation with its keys, policies and grants and
+each invariant the database holds with the test that proves it, is described
+in [backend/docs/schema.md](backend/docs/schema.md).
 
 **Permissions.** They come from the realm roles of the token:
 
