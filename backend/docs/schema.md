@@ -9,8 +9,8 @@ repository root for the full licence text.
 
 The physical schema of the documents service as the migrations under
 `backend/src/main/resources/db/migration/` lay it down: `V1__create_documents.sql`,
-`V2__edit_and_query_documents.sql` and `V3__sections_folders_and_tags.sql`. The
-migrations are the source; this file describes them and names, for each
+`V2__edit_and_query_documents.sql`, `V3__sections_folders_and_tags.sql` and
+`V4__edges_references_redirects_and_exports.sql`. The migrations are the source; this file describes them and names, for each
 invariant the database holds, the test that proves it against PostgreSQL:
 under the runtime role, except where the section "Invariants and the tests that
 prove them" names another role for the test.
@@ -22,7 +22,7 @@ edited, and a change is a new migration.
 
 | Role | What it is |
 |---|---|
-| `documents_migrator` | Runs the migrations and owns the schema and every relation in it. No superuser, no `BYPASSRLS`; V1 refuses to run otherwise. |
+| `documents_migrator` | Runs the migrations and owns the schema and every relation of the service in it. No superuser, no `BYPASSRLS`; V1 refuses to run otherwise. |
 | `kumbuka_documents` | The runtime role the service's pool connects as. No superuser, no `BYPASSRLS`; V1 refuses to run otherwise. Holds `USAGE` on the schema and the table privileges listed per relation below, and nothing that creates. |
 
 The scopes are the platform's. The service reads them from the view
@@ -33,7 +33,16 @@ the view.
 
 ## Common shape
 
-Every relation of the schema carries `tenant_id uuid NOT NULL` and
+The relations of the service are the nine below: `document`,
+`idempotency_key`, `section`, `folder`, `tag_attachment`, `edge`,
+`attachment_reference`, `redirect` and `export_job`. The schema `documents`
+holds one relation more, Flyway's migration history `flyway_schema_history`.
+It is Flyway's table, which the service neither writes nor reads, so the
+statements of this file about the relations of the service do not cover it,
+and `SchemaCatalogueGuardIT` leaves it out of every reading for the same
+reason.
+
+Every relation of the service carries `tenant_id uuid NOT NULL` and
 `scope_id uuid NOT NULL`, has row level security enabled and forced, and
 carries a tenant policy of this exact form, named `<table>_tenant_isolation`:
 
@@ -44,9 +53,9 @@ WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
 
 A session without `app.tenant_id` sees no row and writes none.
 
-Every relation that holds content (`document`, `section`, `folder`,
-`tag_attachment`) also carries a restrictive policy for INSERT, named
-`<table>_scope_visible`:
+Every relation but `idempotency_key` (`document`, `section`, `folder`,
+`tag_attachment`, `edge`, `attachment_reference`, `redirect`, `export_job`)
+also carries a restrictive policy for INSERT, named `<table>_scope_visible`:
 
 ```sql
 AS RESTRICTIVE FOR INSERT
@@ -57,8 +66,9 @@ It admits a new row only into a scope the bound tenant and subject see.
 Restrictive, it narrows the tenant policy and never widens it.
 
 Every time is an instant, `timestamptz`, written by the service from its
-clock. No time column has a default, so no column takes a time of the
-database. The one default in the schema is that of `idempotency_key.id`, a
+clock. No time column of a relation of the service has a default, so no such
+column takes a time of the database. The one default among the relations of
+the service is that of `idempotency_key.id`, a
 `bigserial` (`V1__create_documents.sql`, line 88), which takes `nextval` of the
 sequence `idempotency_key_id_seq`.
 
@@ -93,8 +103,8 @@ The head of a document.
   editions.
 - Index: `idx_document_folder_created_at` (`tenant_id, scope_id, folder, created_at, slug`), the listing
   of a folder by creation time (V2).
-- Deletion: nothing references out of it. A document is deleted with its sections and tag attachments
-  (cascades below).
+- Deletion: nothing references out of it. A document is deleted with its sections, its tag attachments
+  and its edges (cascades below).
 - Policies: `document_tenant_isolation`, `document_scope_visible`.
 - `folder` is text, not a reference to `folder`: the folder `default` is a constant of the service.
 
@@ -246,6 +256,160 @@ or a section. The platform declares the vocabulary; this service attaches. So
 | `INSERT` | tag_attach |
 | `DELETE` | tag_detach |
 
+### `edge` (V4)
+
+A reference from a source in this service to a target address: a prose
+reference in a text or a declared reference field. The table holds outgoing
+edges only. The source is exactly one document or section, and the scope of an
+edge is the scope of its source. The target is the address as written, never
+stored resolved, and is referenced by no key: a target may vanish, and the
+edge is then read as unresolved.
+
+| Column | Type | Null |
+|---|---|---|
+| `id` | `uuid` | not null |
+| `tenant_id` | `uuid` | not null |
+| `scope_id` | `uuid` | not null |
+| `document_id` | `uuid` | null |
+| `section_id` | `uuid` | null |
+| `origin` | `text` | not null |
+| `field_definition_id` | `uuid` | null |
+| `target_address` | `text` | not null |
+| `target_scope` | `text` | not null |
+| `state` | `text` | not null |
+| `created_at` | `timestamptz` | not null |
+
+- Form: one table with an exclusive check for the source, as `tag_attachment`, and the origin as a
+  field of the edge.
+- Keys: `edge_pkey` (`id`). No uniqueness: the edges of a source are replaced as a set by every write.
+- Foreign keys: `fk_edge_document_scope` (`document_id, scope_id`) references `document (id, scope_id)`
+  and `fk_edge_section_scope` (`section_id, scope_id`) references `section (id, scope_id)`, both
+  `ON DELETE CASCADE`. A null source column is not checked by its key, so only the source that is set is
+  checked. No key on `target_address` or `field_definition_id`.
+- Checks: `ck_edge_one_source`, `num_nonnulls(document_id, section_id) = 1`; `ck_edge_origin`,
+  `origin IN ('prose', 'field')`; `ck_edge_one_origin`, `(origin = 'field') = (field_definition_id IS NOT
+  NULL)`; `ck_edge_state`, `state IN ('resolved', 'unresolved', 'cross-service-unchecked')`. A prose
+  reference into another scope of this service is stored `cross-service-unchecked`, as one into another
+  service is.
+- No check on the grammar or length of `target_address` or `target_scope`.
+- Indexes: `idx_edge_document`, `idx_edge_section`, `idx_edge_scope_target` (see Indexes).
+- Policies: `edge_tenant_isolation`, `edge_scope_visible`.
+
+| Privilege | Verb that needs it |
+|---|---|
+| `SELECT` | read with `include=refs` |
+| `INSERT` | write, which derives the edges of a source anew and lays the new ones down |
+| `DELETE` | write, which deletes the old edges of the source first |
+
+No `UPDATE`: the state of an edge whose target changes is computed on read.
+
+### `attachment_reference` (V4)
+
+An entry of the reference index: a section that names an object of the
+attachment store by its kind and its SHA-256 digest. Derived by every write of
+the section and deleted with it.
+
+| Column | Type | Null |
+|---|---|---|
+| `id` | `uuid` | not null |
+| `tenant_id` | `uuid` | not null |
+| `scope_id` | `uuid` | not null |
+| `section_id` | `uuid` | not null |
+| `kind` | `text` | not null |
+| `sha256` | `text` | not null |
+| `created_at` | `timestamptz` | not null |
+
+- Keys: `attachment_reference_pkey` (`id`); `uq_attachment_reference_section_object`
+  (`section_id, kind, sha256`), a section names an object once.
+- Foreign key: `fk_attachment_reference_section_scope` (`section_id, scope_id`) references
+  `section (id, scope_id)` `ON DELETE CASCADE`.
+- Checks: `ck_attachment_reference_kind`, `kind IN ('image', 'file')` (the kind `export` never lies in
+  this index); `ck_attachment_reference_sha256`, `sha256 ~ '^[0-9a-f]{64}$'` (the form is fixed by
+  SHA-256, not a provisional bound).
+- Index: `idx_attachment_reference_object` (see Indexes).
+- Policies: `attachment_reference_tenant_isolation`, `attachment_reference_scope_visible`.
+
+| Privilege | Verb that needs it |
+|---|---|
+| `SELECT` | the query of unreferenced objects, the check `ATTACHMENT_REFERENCED` before an object is deleted |
+| `INSERT` | write, which derives the references of a section anew |
+| `DELETE` | write, which deletes the old references of the section first |
+
+### `redirect` (V4)
+
+The redirect a move leaves behind. `former_address` and `current_address` are
+addresses within the scope, `<folder>/<document>` or
+`<folder>/<document>/<section>`, without scheme and without scope segment; the
+scope is `scope_id`.
+
+| Column | Type | Null |
+|---|---|---|
+| `id` | `uuid` | not null |
+| `tenant_id` | `uuid` | not null |
+| `scope_id` | `uuid` | not null |
+| `former_address` | `text` | not null |
+| `current_address` | `text` | not null |
+| `created_at` | `timestamptz` | not null |
+| `updated_at` | `timestamptz` | not null |
+
+- Keys: `redirect_pkey` (`id`); `uq_redirect_former_address` (`tenant_id, scope_id, former_address`), a
+  former address is held once per scope.
+- Checks: `ck_redirect_moves`, `former_address <> current_address`.
+- No foreign key: a redirect references no document or section, so it stays when its target is emptied
+  and is deleted with no document.
+- No check on the grammar or length of either address: those bounds are the application's and
+  provisional, as the bound of a slug is.
+- Policies: `redirect_tenant_isolation`, `redirect_scope_visible`.
+
+| Privilege | Verb that needs it |
+|---|---|
+| `SELECT` | the read of a former address |
+| `INSERT` | move, which leaves a redirect |
+| `UPDATE` | move, which collapses a chain onto the new current address |
+| `DELETE` | the move back onto a former address, which replaces the redirect by the object |
+
+### `export_job` (V4)
+
+The export of a scope or of a filtered selection of it. `selection` is the
+filter in the form of the query filter, `NULL` for the whole scope.
+`requested_by` is the subject, as `idempotency_key.caller` is.
+
+| Column | Type | Null |
+|---|---|---|
+| `id` | `uuid` | not null |
+| `tenant_id` | `uuid` | not null |
+| `scope_id` | `uuid` | not null |
+| `state` | `text` | not null |
+| `selection` | `text` | null |
+| `requested_by` | `text` | not null |
+| `created_at` | `timestamptz` | not null |
+| `started_at` | `timestamptz` | null |
+| `finished_at` | `timestamptz` | null |
+| `error` | `text` | null |
+| `archive_digest` | `text` | null |
+
+- Keys: `export_job_pkey` (`id`); the partial unique index `uq_export_job_one_running`
+  (`tenant_id, scope_id`) `WHERE state IN ('queued', 'running')`, one waiting or running job per scope.
+  Of two starts at the same time the index refuses the second: its insert waits for the first
+  transaction and is refused once that commits.
+- Checks: `ck_export_job_state`, `state IN ('queued', 'running', 'done', 'failed')`;
+  `ck_export_job_started`, `(started_at IS NULL) = (state = 'queued')`; `ck_export_job_finished`,
+  `(finished_at IS NOT NULL) = (state IN ('done', 'failed'))`; `ck_export_job_error`,
+  `(error IS NOT NULL) = (state = 'failed')`; `ck_export_job_archive`,
+  `(archive_digest IS NOT NULL) = (state = 'done')`; `ck_export_job_time_order`, `created_at <=
+  started_at` and `started_at <= finished_at` where set.
+- No foreign key: the job references no document. Deleting it deletes its archive and destroys no
+  content.
+- No check on the grammar or length of `selection`.
+- Policies: `export_job_tenant_isolation`, `export_job_scope_visible`.
+
+| Privilege | Verb that needs it |
+|---|---|
+| `SELECT` | the read of the job |
+| `INSERT` | the start of an export |
+| `UPDATE` | the progress of the job |
+| `DELETE` | the deletion of the job with its archive |
+
 ## Indexes
 
 Besides `idx_document_folder_created_at`, V3 adds no index beyond its keys. Each
@@ -254,18 +418,37 @@ leading column: `uq_section_document_slug` for `fk_section_document_scope`,
 `uq_tag_attachment_document_token` and `uq_tag_attachment_section_token` for
 the two keys of `tag_attachment`. The outline of a document is served by
 `uq_section_document_ordinal`, and the folder row of a scope by
-`uq_folder_selector`. A later read path brings its own index with the verb that
-reads it.
+`uq_folder_selector`.
+
+V4 adds four indexes beyond its keys, each where a foreign key on the child
+side or a known read path needs one and no unique index covers it:
+
+| Index | Columns | Why |
+|---|---|---|
+| `idx_edge_document` | `document_id` | the cascade from a document to its edges, and the outgoing edges of a document for `include=refs` |
+| `idx_edge_section` | `section_id` | the cascade from a section to its edges, and the outgoing edges of a section for `include=refs` |
+| `idx_edge_scope_target` | `scope_id, target_address` | the incoming edges for `include=refs`, looked up by the target address as written within the scope |
+| `idx_attachment_reference_object` | `scope_id, kind, sha256` | where an object of the attachment store is used: the check before its deletion and the query of unreferenced objects |
+
+`fk_attachment_reference_section_scope` is served by
+`uq_attachment_reference_section_object`, which leads with `section_id`. The
+read of a former address is served by `uq_redirect_former_address`, and the one
+waiting or running job of a scope by `uq_export_job_one_running`. `redirect` and
+`export_job` have no foreign key. A later read path brings its own index with
+the verb that reads it.
 
 ## Deletion
 
 | Deleted | Takes with it |
 |---|---|
-| `document` | its `section` rows and the `tag_attachment` rows it owns |
-| `section` | the `tag_attachment` rows it owns |
+| `document` | its `section` rows, the `tag_attachment` rows it owns and the `edge` rows whose source it is; through its sections, theirs |
+| `section` | the `tag_attachment` rows it owns, the `edge` rows whose source it is and its `attachment_reference` rows |
 
 The cascades run as part of the referential actions of the foreign keys. A
-removed section and an emptied document leave nothing behind in this edition.
+removed section and an emptied document leave none of these rows behind in this
+edition. A `redirect` is deleted with no document or section: it references
+none, and one whose current address names an emptied document stays. An
+`export_job` references no document either.
 
 ## Invariants and the tests that prove them
 
@@ -278,14 +461,23 @@ every policy, runs the statement it judges under the runtime role, observes
 the database refuse the forbidden state (or, for a read across tenants, show no
 row of the other tenant), takes the one guard away as the migrator, observes
 the same statement succeed (the assertion marked `RED STATE`), puts the guard
-back in a `finally`, and observes it in force again. The tests below depart
-from that form as stated:
+back in a `finally`, and observes it in force again. A test that first
+observes sound rows admitted, as a control, before it observes the forbidden
+state refused keeps to that form. The tests below depart from it as stated:
 
 - `SectionGuardIT.a_second_section_on_the_same_ordinal_is_refused_at_the_end_of_the_transaction`
-  observes the refusal at the commit, not at the statement.
+  observes the refusal at the commit, not at the statement. Its red state
+  commits the second section; the row is removed as the superuser in the
+  `finally`, before the constraint is put back.
 - `SectionGuardIT.two_sections_swap_their_ordinals_in_one_transaction` begins
   with no refusal: it observes the swap succeed. Its red state replaces the
   deferred constraint by one checked at once, under which the swap is refused.
+- `SectionGuardIT.an_unknown_existence_state_is_refused_on_section_and_document`
+  takes two guards away, one after the other. It first observes both
+  refusals, `ck_section_existence` on a section and `ck_document_existence` on
+  a document. It then takes `ck_section_existence` away, observes the section
+  laid down, puts the check back in a `finally` and observes it in force again;
+  then it does the same with `ck_document_existence` and the document.
 - `SectionGuardIT.a_removed_section_takes_its_tag_attachments_with_it` and
   `SectionGuardIT.an_emptied_document_takes_its_sections_and_attachments_with_it`
   begin with no refusal: they observe the deletion take the dependent rows with
@@ -302,18 +494,74 @@ from that form as stated:
   write them, follows the common form, and revokes the grant in a `finally`.
   `RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`
   grants and revokes `INSERT` the same way, without the first assertion.
+- `RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another`
+  and
+  `RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_edge_reference_redirect_or_export_job_of_another`
+  take one guard away per relation, one after the other: the row level
+  security of `section`, `folder` and `tag_attachment`, and of `edge`,
+  `attachment_reference`, `redirect` and `export_job`, in that order. For each
+  relation the test observes the row of the other tenant in a session of that
+  tenant, observes no row of it in a session of the bound tenant, disables the
+  row level security of that relation as the migrator, observes the row read,
+  enables it again in a `finally` and observes no row again, before it turns to
+  the next relation.
 - `SchemaCatalogueGuardIT.every_time_column_holds_an_instant_in_utc` and
   `SchemaCatalogueGuardIT.the_existence_state_is_held_on_the_document_and_the_section_alone`
   begin with no refusal: they read `information_schema.columns` as the migrator,
-  the owner of every relation. Their red state is a table planted in a
+  the owner of every relation of the service. Their red state is a table planted in a
   transaction of the migrator and read in it before the transaction is rolled
   back. Both readings leave out `flyway_schema_history`, Flyway's own table,
   which the service neither reads nor writes.
 - `SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_verbs_need`
   begins with no refusal: it reads the privileges of the runtime role from
   `pg_catalog` with `has_table_privilege`, in a session of the runtime role.
-  Its red state is a change of the grants by the migrator, once an extra
-  privilege and once a withdrawn one, each put back in a `finally`.
+  Its red state is a change of the grants by the migrator, once extra
+  privileges and once withdrawn ones, each put back in a `finally`.
+- `ExportJobGuardIT.two_starts_at_the_same_time_leave_one_waiting_job` commits
+  both starts under the runtime role, each in a transaction of its own, the
+  second while the first is still open, and observes the second wait and be
+  refused once the first commits. Its red state drops the index, under which
+  both commit without waiting; the rows are removed before the index is put
+  back.
+- `ExportJobGuardIT.a_done_job_is_admitted_beside_a_running_one` begins with
+  no refusal: it observes, under the runtime role, a done job admitted beside a
+  running one that is committed in the same tenant and scope. Its red state
+  replaces `uq_export_job_one_running` by a unique index of the same name on
+  `(tenant_id, scope_id)` without the condition on the state, under which the
+  done job is refused; the partial index is then put back with the name,
+  columns and condition of V4, and the admission observed again. The running
+  job is laid down as the superuser and is the one committed row of its scope,
+  so that the replacement index can be built.
+- `ExportJobGuardIT.every_state_of_a_job_is_admitted_with_its_columns` guards
+  nothing: it observes under the runtime role that a row of each state with
+  its columns is admitted, so that the checks of the other tests refuse no
+  sound row. It has no red state.
+- `ExportJobGuardIT.a_job_has_started_exactly_when_it_no_longer_waits`,
+  `ExportJobGuardIT.a_job_carries_an_error_exactly_when_it_failed` and
+  `ExportJobGuardIT.the_times_of_a_job_follow_its_lifecycle` each take their
+  one check away twice, one after the other, once for each of two forbidden
+  rows: `ck_export_job_started` for a waiting job that has started, then for a
+  running job that has not; `ck_export_job_error` for a failed job without its
+  error, then for a waiting job with one; `ck_export_job_time_order` for a job
+  started before it was created, then for a job finished before it started.
+  Each time the row is refused, laid down with the check gone, and refused
+  again once the check is put back in a `finally`.
+- `DeletionGuardIT.a_removed_section_takes_its_edges_and_references_with_it`
+  and `DeletionGuardIT.an_emptied_document_takes_its_edges_with_it` begin with
+  no refusal: they observe the deletion take the dependent rows with it, in a
+  transaction they roll back. Their red state replaces a foreign key by one
+  without `ON DELETE CASCADE`, under which the deletion is refused; the first
+  does so for `fk_edge_section_scope` and for
+  `fk_attachment_reference_section_scope`, one after the other. The section is
+  removed under the runtime role; the document is deleted as the migrator
+  bound to the tenant, since the runtime role holds no `DELETE` on a document.
+- `DeletionGuardIT.a_redirect_stays_when_its_document_is_emptied` begins with
+  no refusal: it observes, as the migrator bound to the tenant, that the
+  redirect whose current address names the deleted document stays. The
+  protection is that the redirect references no document; its red state
+  plants, in the same transaction of the migrator that deletes the document
+  and is rolled back, a column and a foreign key `ON DELETE CASCADE` from the
+  redirect to the document, under which the redirect goes with the document.
 
 | Invariant | Database rule | Test |
 |---|---|---|
@@ -326,33 +574,71 @@ from that form as stated:
 | A selector once per scope | `uq_folder_selector` | `schema/FolderGuardIT.a_second_row_for_a_selector_in_a_scope_is_refused` |
 | `admin` and `trash` take no folder row | `ck_folder_selector_reserved` | `schema/FolderGuardIT.the_reserved_selectors_take_no_row` |
 | A validity window is half open | `ck_section_validity_window` | `schema/SectionGuardIT.a_validity_window_that_does_not_open_before_it_closes_is_refused` |
-| Every instant in UTC | every date or time column is `timestamptz` | `schema/SchemaCatalogueGuardIT.every_time_column_holds_an_instant_in_utc` |
+| Every instant in UTC | every date or time column of a relation of the service is `timestamptz` | `schema/SchemaCatalogueGuardIT.every_time_column_holds_an_instant_in_utc` |
 | Expired is never stored | `ck_section_availability` | `schema/SectionGuardIT.expired_is_never_stored_as_an_availability` |
 | Existence holds the states of both editions | `ck_section_existence`, `ck_document_existence` | `schema/SectionGuardIT.an_unknown_existence_state_is_refused_on_section_and_document` |
 | One lifecycle state, on the object | `existence` only on `document` and `section` | `schema/SchemaCatalogueGuardIT.the_existence_state_is_held_on_the_document_and_the_section_alone` |
-| A tenant reads no row of another | the tenant policies, forced | `architecture/TenancyGuardIT.a_session_of_one_tenant_reads_no_row_of_another` (V1), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another` |
-| No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_refused_by_the_database` (V1), `schema/RelationTenancyGuardIT.a_section_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_attachment_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused` |
+| A tenant reads no row of another | the tenant policies, forced | `architecture/TenancyGuardIT.a_session_of_one_tenant_reads_no_row_of_another` (V1), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another` (V3), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_edge_reference_redirect_or_export_job_of_another` (V4) |
+| No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_refused_by_the_database` (V1), `schema/RelationTenancyGuardIT.a_section_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_attachment_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_edge_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_reference_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_redirect_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_export_job_in_a_scope_the_subject_does_not_see_is_refused` |
 | A removed section takes its attachments | `fk_tag_attachment_section_scope ... ON DELETE CASCADE` | `schema/SectionGuardIT.a_removed_section_takes_its_tag_attachments_with_it` |
 | An emptied document takes its sections and attachments | `fk_section_document_scope ... ON DELETE CASCADE` | `schema/SectionGuardIT.an_emptied_document_takes_its_sections_and_attachments_with_it` |
-| The runtime role holds what the verbs need, no more and no less | the `GRANT`s of V1 to V3 | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_verbs_need` |
+| Exactly one source of an edge | `ck_edge_one_source` | `schema/EdgeGuardIT.an_edge_has_exactly_one_source` |
+| No edge from a source of another scope | `fk_edge_document_scope`, `fk_edge_section_scope` | `schema/EdgeGuardIT.an_edge_from_a_document_of_another_scope_is_refused`, `..._from_a_section_of_another_scope_is_refused` |
+| Exactly one origin of an edge | `ck_edge_one_origin` | `schema/EdgeGuardIT.an_edge_has_exactly_one_origin` |
+| An edge originates in prose or a field | `ck_edge_origin` | `schema/EdgeGuardIT.an_unknown_origin_is_refused` |
+| The three states of an edge | `ck_edge_state` | `schema/EdgeGuardIT.an_unknown_edge_state_is_refused` |
+| No attachment reference from a section of another scope | `fk_attachment_reference_section_scope` | `schema/AttachmentReferenceGuardIT.a_reference_from_a_section_of_another_scope_is_refused` |
+| The kind export never lies in the reference index | `ck_attachment_reference_kind` | `schema/AttachmentReferenceGuardIT.the_kind_export_never_lies_in_the_index` |
+| A digest is 64 lower-case hexadecimal digits | `ck_attachment_reference_sha256` | `schema/AttachmentReferenceGuardIT.a_digest_is_64_lower_case_hexadecimal_digits` |
+| A section names an object once | `uq_attachment_reference_section_object` | `schema/AttachmentReferenceGuardIT.a_section_names_an_object_once` |
+| A former address once per scope | `uq_redirect_former_address` | `schema/RedirectGuardIT.a_former_address_is_held_once_per_scope` |
+| A redirect leads elsewhere | `ck_redirect_moves` | `schema/RedirectGuardIT.a_redirect_onto_its_own_address_is_refused` |
+| The four states of an export job | `ck_export_job_state` | `schema/ExportJobGuardIT.an_unknown_state_is_refused` |
+| An export job has started exactly when it no longer waits | `ck_export_job_started` | `schema/ExportJobGuardIT.a_job_has_started_exactly_when_it_no_longer_waits` |
+| An export job has finished exactly when it is done or failed | `ck_export_job_finished` | `schema/ExportJobGuardIT.a_job_has_finished_exactly_when_it_is_done_or_failed` |
+| An export job carries an archive exactly when it is done | `ck_export_job_archive` | `schema/ExportJobGuardIT.a_done_job_carries_its_archive` |
+| An export job carries an error exactly when it failed | `ck_export_job_error` | `schema/ExportJobGuardIT.a_job_carries_an_error_exactly_when_it_failed` |
+| An export job is created, started and finished in this order | `ck_export_job_time_order` | `schema/ExportJobGuardIT.the_times_of_a_job_follow_its_lifecycle` |
+| One waiting or running export job per scope | `uq_export_job_one_running` (partial) | `schema/ExportJobGuardIT.one_job_waits_or_runs_per_scope` |
+| A done export job beside a running one is admitted | `uq_export_job_one_running` (partial, the condition on the state) | `schema/ExportJobGuardIT.a_done_job_is_admitted_beside_a_running_one` |
+| One waiting job of two starts at the same time | `uq_export_job_one_running` (partial) | `schema/ExportJobGuardIT.two_starts_at_the_same_time_leave_one_waiting_job` |
+| A removed section takes its edges and attachment references | `fk_edge_section_scope`, `fk_attachment_reference_section_scope ... ON DELETE CASCADE` | `schema/DeletionGuardIT.a_removed_section_takes_its_edges_and_references_with_it` |
+| An emptied document takes its edges | `fk_edge_document_scope ... ON DELETE CASCADE` | `schema/DeletionGuardIT.an_emptied_document_takes_its_edges_with_it` (as the migrator) |
+| A redirect stays when its document is emptied | no foreign key on `redirect` | `schema/DeletionGuardIT.a_redirect_stays_when_its_document_is_emptied` (as the migrator) |
+| The runtime role holds what the verbs need, no more and no less | the `GRANT`s of V1 to V4 | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_verbs_need` |
 
-The conformance kit checks the same schema from outside on every build:
-forced row level security and policies on every relation, failing closed
+The conformance kit checks the relations of the service from outside on every
+build: forced row level security and policies on each of them, failing closed
 without a binding, and the runtime role's grants in both directions against
 `database.grants` of `backend/src/test/resources/kumbuka-guards-probe.yaml`.
-The seed `probe/directory.sql` puts rows of both tenants into every relation.
+The seed `probe/directory.sql` puts rows of both tenants into each of the nine
+relations of the service.
 
-## What later steps add, and why V3 is not in their way
+## What the database deliberately does not hold
 
-- **Edges, attachment references, redirects, export jobs.** New relations. Those that hang on a document
-  or a section reference `uq_document_id_scope` or `uq_section_id_scope` with a composite key and cascade
-  as `tag_attachment` does. Nothing in V3 needs to change for them.
+| Rule | Who holds it |
+|---|---|
+| The current address of a redirect is no former address itself: a redirect needs one hop | the verb move, which is to collapse a chain onto the new current address; it is not built yet |
+| A former address is never given to a new object | the verbs create and move, which are to refuse an address held as a former address; move is not built yet |
+| `edge.field_definition_id` names a field definition of the scope | nothing yet: the relation of field definitions arises with the folder declarations, and the composite foreign key with it is added additively then. Until it stands, no verb writes an edge with origin `field` |
+| The target of an edge exists | nobody: a target may vanish, and the edge is then read as unresolved |
+
+No trigger and no function holds any of them; the redirect table and the edge
+table carry no rule for them.
+
+## What later steps add, and why V4 is not in their way
+
 - **Folder declarations, fields, schema versions, number circles.** New relations keyed on the folder
   row, plus a document number added as a new nullable column or a new relation. `document.folder` stays
   text, and the folder row keeps its selector and its checks. Folder administration adds its `INSERT` and
-  `UPDATE` grants on `folder`.
-- **The verbs on sections and tags.** They use the grants V3 already gives. Emptying the trash adds
-  `DELETE` on `document`.
+  `UPDATE` grants on `folder`. The relation of field definitions brings the composite foreign key of
+  `edge.field_definition_id` with it; `ck_edge_one_origin` already admits an edge with origin `field`.
+- **The verbs on sections, tags, edges, redirects and exports.** Write with the derivation of edges and
+  attachment references, move, the start of an export and the upload use the grants V3 and V4 already
+  give. Emptying the trash adds `DELETE` on `document`; the cascades of V3 and V4 then take sections,
+  tag attachments, edges and attachment references with the document.
+- **The attachment store.** The store itself lies outside this schema; `attachment_reference` names its
+  objects by kind and digest and references nothing there.
 - **The enterprise line.** Revisions, pointers, journal, legal holds and the outbox are tables of their
   own, created by a migration line of their own, and change no table here. The `existence` checks of
   `document` and `section` already admit the states of both editions (`tombstone`, `removed`, `erased`).

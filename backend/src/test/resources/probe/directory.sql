@@ -82,3 +82,40 @@ INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, document_id, sect
      'a0c2e4f6-1b3d-4f5a-8c7e-9d0b2a4c6e8f', NULL, 'seed', '2026-01-01T00:00:00Z'),
     ('b7d9f1a3-8cae-4fc0-8d6a-5e7c9b1d3f6a', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b', NULL,
      'd3f5b7c9-4e6a-4b8d-8f2c-1a3e5d7f9b2c', 'seed', '2026-01-01T00:00:00Z');
+
+-- An edge, an attachment reference, a redirect and an export job per tenant
+-- (V4): the edge from the seeded document, the reference from the seeded
+-- section, the redirect and the export job in the scope of the seeded
+-- document. The export job is finished, so that it holds no scope's one place
+-- for a waiting or running job.
+INSERT INTO documents.edge (id, tenant_id, scope_id, document_id, section_id, origin, field_definition_id,
+                            target_address, target_scope, state, created_at) VALUES
+    ('c8e0a2b4-9d1f-4a3c-8e5b-6f7d9c1e3a5b', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     'a0c2e4f6-1b3d-4f5a-8c7e-9d0b2a4c6e8f', NULL, 'prose', NULL, 'documents://other-documents/default/absent',
+     'other-documents', 'unresolved', '2026-01-01T00:00:00Z'),
+    ('d9f1b3c5-0e2a-4b4d-9f6c-7a8e0d2f4b6c', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     'b1d3f5a7-2c4e-4a6b-9d8f-0e1c3b5d7f9a', NULL, 'prose', NULL, 'documents://seed-documents/default/absent',
+     'seed-documents', 'unresolved', '2026-01-01T00:00:00Z');
+
+INSERT INTO documents.attachment_reference (id, tenant_id, scope_id, section_id, kind, sha256, created_at) VALUES
+    ('e0a2c4d6-1f3b-4c5e-8a7d-8b9f1e3a5c7d', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     'c2e4a6b8-3d5f-4a7c-9e1b-0f2d4c6e8a1b', 'image',
+     'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', '2026-01-01T00:00:00Z'),
+    ('f1b3d5e7-2a4c-4d6f-9b8e-9c0a2f4b6d8e', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     'd3f5b7c9-4e6a-4b8d-8f2c-1a3e5d7f9b2c', 'image',
+     'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', '2026-01-01T00:00:00Z');
+
+INSERT INTO documents.redirect (id, tenant_id, scope_id, former_address, current_address, created_at, updated_at) VALUES
+    ('a2c4e6f8-3b5d-4e7a-8c9f-0d1b3a5c7e9f', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     'default/former-other-document', 'default/other-document', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+    ('b3d5f7a9-4c6e-4f8b-9d0a-1e2c4b6d8f0a', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     'default/former-seed-document', 'default/seed-document', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+
+INSERT INTO documents.export_job (id, tenant_id, scope_id, state, selection, requested_by, created_at, started_at,
+                                  finished_at, error, archive_digest) VALUES
+    ('c4e6a8b0-5d7f-4a9c-8e1b-2f3d5c7e9a1b', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f', 'done', NULL,
+     '{subject.other}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z', '2026-01-01T00:00:02Z', NULL,
+     'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'),
+    ('d5f7b9c1-6e8a-4bad-9f2c-3a4e6d8f0b2c', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b', 'done', NULL,
+     '{subject.writer}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z', '2026-01-01T00:00:02Z', NULL,
+     'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');

@@ -30,14 +30,18 @@ database:
     - probe/roles.sql
   after:
     - probe/directory.sql
-  # The privileges of the runtime role per relation, as V1, V2 and V3 grant
-  # them, and the read contract of the platform, as the platform grants it.
+  # The privileges of the runtime role per relation, as V1 to V4 grant them,
+  # and the read contract of the platform, as the platform grants it.
   grants:
     documents.document: SELECT, INSERT, UPDATE
     documents.idempotency_key: SELECT, INSERT, DELETE
     documents.section: SELECT, INSERT, UPDATE, DELETE
     documents.folder: SELECT
     documents.tag_attachment: SELECT, INSERT, DELETE
+    documents.edge: SELECT, INSERT, DELETE
+    documents.attachment_reference: SELECT, INSERT, DELETE
+    documents.redirect: SELECT, INSERT, UPDATE, DELETE
+    documents.export_job: SELECT, INSERT, UPDATE, DELETE
     platform.scope_access: SELECT
 calls:
   create:

@@ -21,16 +21,21 @@ import static ai.kumbuka.documents.DatabaseResource.OTHER_TENANT;
 import static ai.kumbuka.documents.DatabaseResource.PRIVATE_ID;
 import static ai.kumbuka.documents.DatabaseResource.TENANT;
 import static ai.kumbuka.documents.DatabaseResource.WRITER;
+import static ai.kumbuka.documents.schema.SchemaRows.digest;
 import static ai.kumbuka.documents.schema.SchemaRows.document;
+import static ai.kumbuka.documents.schema.SchemaRows.edge;
 import static ai.kumbuka.documents.schema.SchemaRows.folder;
 import static ai.kumbuka.documents.schema.SchemaRows.id;
+import static ai.kumbuka.documents.schema.SchemaRows.queued;
+import static ai.kumbuka.documents.schema.SchemaRows.redirect;
+import static ai.kumbuka.documents.schema.SchemaRows.reference;
 import static ai.kumbuka.documents.schema.SchemaRows.section;
 import static ai.kumbuka.documents.schema.SchemaRows.tag;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The tenant and scope policies of every relation V3 adds, held by the
+ * The tenant and scope policies of every relation V3 and V4 add, held by the
  * database under the runtime role (C19.4; REA-0001 S2, S3): a session of one
  * tenant reads no row of the other, and a row is not laid down in a scope the
  * bound subject does not see -- the private scope of another member. Each
@@ -64,6 +69,50 @@ class RelationTenancyGuardIT {
         for (String table : new String[] {"section", "folder", "tag_attachment"}) {
             assertTenantIsolation(table);
         }
+    }
+
+    @Test
+    void a_session_of_one_tenant_reads_no_edge_reference_redirect_or_export_job_of_another() {
+        String owner = id();
+        String held = id();
+        DatabaseResource.execute(document(owner, OTHER_TENANT, OTHER_ID),
+            section(held, OTHER_TENANT, OTHER_ID, owner, "other-tenant", 1),
+            edge(id(), OTHER_TENANT, OTHER_ID, null, held, "other-tenant"),
+            reference(id(), OTHER_TENANT, OTHER_ID, held, "'image'", digest('f')),
+            redirect(id(), OTHER_TENANT, OTHER_ID, "default/other-former", "default/other-current"),
+            queued(id(), OTHER_TENANT, OTHER_ID, "other-tenant"));
+
+        for (String table : new String[] {"edge", "attachment_reference", "redirect", "export_job"}) {
+            assertTenantIsolation(table);
+        }
+    }
+
+    @Test
+    void an_edge_in_a_scope_the_subject_does_not_see_is_refused() {
+        String owner = id();
+        DatabaseResource.execute(document(owner, TENANT, PRIVATE_ID));
+        assertScopePolicy("edge", edge(id(), TENANT, PRIVATE_ID, owner, null, "private"), "edge_scope_visible");
+    }
+
+    @Test
+    void a_reference_in_a_scope_the_subject_does_not_see_is_refused() {
+        String owner = id();
+        String held = id();
+        DatabaseResource.execute(document(owner, TENANT, PRIVATE_ID),
+            section(held, TENANT, PRIVATE_ID, owner, "private-reference", 1));
+        assertScopePolicy("attachment_reference", reference(id(), TENANT, PRIVATE_ID, held, "'file'", digest('f')),
+            "attachment_reference_scope_visible");
+    }
+
+    @Test
+    void a_redirect_in_a_scope_the_subject_does_not_see_is_refused() {
+        assertScopePolicy("redirect", redirect(id(), TENANT, PRIVATE_ID, "default/private-former",
+            "default/private-current"), "redirect_scope_visible");
+    }
+
+    @Test
+    void an_export_job_in_a_scope_the_subject_does_not_see_is_refused() {
+        assertScopePolicy("export_job", queued(id(), TENANT, PRIVATE_ID, "private"), "export_job_scope_visible");
     }
 
     @Test
