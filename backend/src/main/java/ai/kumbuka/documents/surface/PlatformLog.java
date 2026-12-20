@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.DocumentView;
+import ai.kumbuka.documents.domain.SectionView;
 import ai.kumbuka.documents.platform.ScopeDirectory;
 import org.jboss.logging.Logger;
 
@@ -66,6 +67,11 @@ public final class PlatformLog {
         /** The technical address of a document. */
         public static TechnicalAddress of(DocumentView document) {
             return new TechnicalAddress("document/" + document.id());
+        }
+
+        /** The technical address of a section. */
+        public static TechnicalAddress of(SectionView section) {
+            return new TechnicalAddress("section/" + section.id());
         }
 
         @Override

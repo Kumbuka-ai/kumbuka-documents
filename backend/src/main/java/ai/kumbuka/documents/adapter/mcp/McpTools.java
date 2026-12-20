@@ -21,7 +21,8 @@ import java.util.Objects;
  * The tools of {@code tools/list}, generated from the declaration (C4.2): one
  * per call, named by its identity, its arguments a JSON Schema closed at every
  * level, every fixed value of an argument enumerated as the declaration
- * declares it (C4.7).
+ * declares it (C4.7), and an array argument as a list of texts, each held to
+ * the pattern the declaration names for its items, where it names one.
  */
 public final class McpTools {
 
@@ -56,14 +57,8 @@ public final class McpTools {
         Map<String, Object> fields = new LinkedHashMap<>();
         List<String> requiredFields = new ArrayList<>();
         for (Map<String, Object> argument : arguments) {
-            Map<String, Object> property = new LinkedHashMap<>();
-            property.put("type", argument.get("type"));
-            property.put(DESCRIPTION, argument.get(DESCRIPTION));
-            if (argument.get("values") != null) {
-                property.put("enum", argument.get("values"));
-            }
             boolean underFields = "FIELDS".equals(argument.get("placement"));
-            (underFields ? fields : top).put((String) argument.get("name"), property);
+            (underFields ? fields : top).put((String) argument.get("name"), property(argument));
             if (Boolean.TRUE.equals(argument.get("required"))) {
                 (underFields ? requiredFields : required).add((String) argument.get("name"));
             }
@@ -77,6 +72,30 @@ public final class McpTools {
             }
         }
         return closed(top, required);
+    }
+
+    /** The schema of one argument: its type and description, its fixed values, the items of an array. */
+    private static Map<String, Object> property(Map<String, Object> argument) {
+        Map<String, Object> property = new LinkedHashMap<>();
+        property.put("type", argument.get("type"));
+        property.put(DESCRIPTION, argument.get(DESCRIPTION));
+        if (argument.get("values") != null) {
+            property.put("enum", argument.get("values"));
+        }
+        if ("array".equals(argument.get("type"))) {
+            property.put("items", items(argument));
+        }
+        return property;
+    }
+
+    /** The items of an array argument: texts, held to the declared pattern where there is one. */
+    private static Map<String, Object> items(Map<String, Object> argument) {
+        Map<String, Object> items = new LinkedHashMap<>();
+        items.put("type", "string");
+        if (argument.get("item_pattern") != null) {
+            items.put("pattern", argument.get("item_pattern"));
+        }
+        return items;
     }
 
     private static Map<String, Object> closed(Map<String, Object> properties, List<String> required) {

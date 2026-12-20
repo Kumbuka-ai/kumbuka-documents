@@ -33,6 +33,12 @@ public interface RefusalRemedies {
     String argumentInvalid();
 
     @Message
+    String bodyOversize(Bound maximum);
+
+    @Message
+    String bodyMalformed();
+
+    @Message
     String headerInvalid();
 
     @Message
@@ -52,6 +58,9 @@ public interface RefusalRemedies {
 
     @Message
     String idempotencyKeyReused();
+
+    @Message
+    String transitionRefused();
 
     @Message
     String scopeReadOnly();

@@ -31,7 +31,7 @@ repository root for the full licence text.
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
-  <a href="#the-four-calls">The four calls</a> ·
+  <a href="#the-calls">The calls</a> ·
   <a href="#configuration">Configuration</a> ·
   <a href="#development">Development</a> ·
   <a href="#license">License</a>
@@ -41,8 +41,8 @@ repository root for the full licence text.
 
 > [!NOTE]
 > This service is young (latest release `v0.0.1`). This README describes what
-> is on `main` today: one kind of object, the document, in one folder per
-> scope, with four calls.
+> is on `main` today: documents and their sections, in one folder per scope,
+> with six calls.
 
 ## What it is
 
@@ -53,7 +53,12 @@ lies in a folder of a scope, at the address
 a conflict token and its creation and change times. Every scope has the folder
 `default`, which is the only folder today.
 
-The same four calls are reachable on a REST surface under `/api` and on an
+The content of a document lies in its sections. A section has an address of
+its own, `documents://<scope>/<folder>/<document>/<section>`, a `title`, a
+`body` in Markdown, and its own version and conflict token; its place in the
+order of the document is data of the document.
+
+The same six calls are reachable on a REST surface under `/api` and on an
 MCP surface at `/mcp`, so a person, a router or an assistant can use them.
 Every call is decided against the caller's bearer token, and every row is
 held inside its tenant by PostgreSQL row-level security.
@@ -66,11 +71,12 @@ by it on every build.
 
 | | |
 |---|---|
-| **Four calls, two surfaces** | `create`, `read`, `edit`, `query`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
+| **Six calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
 | **Scopes from the platform** | Scopes are read from the platform's view `platform.scope_access`; the service keeps no scope table of its own. |
-| **Optimistic concurrency** | `edit` requires the current conflict token; a stale one is refused with the document as it stands. |
-| **Idempotent writes** | `create` and `edit` accept an idempotency key; a reused key with a different request is refused. |
+| **Optimistic concurrency** | `edit`, a `write` in place and `remove` require the current conflict token of their object; a stale one is refused with the object as it stands. |
+| **Markdown, checked** | A section body is CommonMark with GFM tables; raw HTML and every control character (U+0000 to U+001F and U+007F) other than tab, line feed and carriage return are refused, never removed, and a body over 64 KiB is refused, never cut. |
+| **Idempotent writes** | `create`, `edit`, `write` and `remove` accept an idempotency key; a reused key with a different request is refused. |
 | **One declaration** | Tools, schemas and refusal reasons are served from one declaration at `GET /api/declaration`. |
 | **Checked by the conformance kit** | Static, packaged-program, declaration and black-box probes run in every `mvn verify`. |
 
@@ -104,21 +110,30 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 
 | Role | Grants | Effect |
 |---|---|---|
-| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit` | Reads, lists, creates and edits. |
-| `documents-reader` | `documents.content.read` | Reads and lists; a create or edit in a scope it sees is refused with `SCOPE_READ_ONLY`. |
+| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write` | Reads, lists, creates and edits documents, writes and removes sections. |
+| `documents-reader` | `documents.content.read` | Reads and lists; a create, edit, write or remove in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit or write to an absent document and a remove of an absent section answer `NOT_FOUND`. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
-`SCOPE_LOCKED`.
+`SCOPE_LOCKED`. The target of a call is resolved before the permission: an
+absent document (on a read, an edit or a write) and an absent section (on a
+read or a remove) answer `NOT_FOUND` to every caller who sees the scope, a
+reader included. The permission is decided before the rules of the object
+-- the lock of the scope, the trash, the archive and the protection, the
+conflict token: a reader is refused with `SCOPE_READ_ONLY` also where the
+scope is locked or the document lies in the trash.
 
-## The four calls
+## The calls
 
 | Call | REST | MCP tool | Permission |
 |---|---|---|---|
 | create | `POST /api/{scope}/{folder}` | `documents_create` | `documents.document.create` |
 | read | `GET /api/{scope}/{folder}/{document}?include=meta` | `documents_read` | `documents.content.read` |
+| read a section | `GET /api/{scope}/{folder}/{document}/{section}?include=meta` or `include=body` | `documents_read` | `documents.content.read` |
 | edit | `PATCH /api/{scope}/{folder}/{document}` | `documents_edit` | `documents.document.edit` |
 | query | `GET /api/{scope}/{folder}?target=document` | `documents_query` | `documents.content.read` |
+| write | `PUT /api/{scope}/{folder}/{document}/{section}` | `documents_write` | `documents.section.write` |
+| remove | `POST /api/{scope}/{folder}/{document}/{section}:remove` | `documents_remove` | `documents.document.edit` |
 
 <details>
 <summary><b>Arguments and behaviour</b></summary>
@@ -127,15 +142,61 @@ locked or archived scope by a caller who may write is refused with
   body, and an optional `Idempotency-Key` header (`idempotency_key` on MCP).
   A slug is unique per scope and folder and fixed once the document stands; a
   second create on an occupied address is refused with `ADDRESS_OCCUPIED`.
-- **read** takes `include=meta`, which is required and today the only value.
-- **edit** takes `fields` (`title`, `purpose`, `summary`, at least one) in the
-  body and the conflict token in `If-Match` (`conflict_token` on MCP), with an
-  optional idempotency key. Without a token it is refused with
+- **read** takes `include`, which is required. On a document address its one
+  value is `meta`; on a section address it is `meta` or `body`. `meta` of a
+  section answers `slug`, `title`, `ordinal` (its place in the order,
+  ascending, with gaps where a section was removed), `size` (the body in bytes
+  of UTF-8), `language_effective`, `availability`, `valid_from` and
+  `valid_until` where set, `protected`, `version`, `created_at` and
+  `updated_at`, with the section's `conflict_token`; `body` adds the body. A
+  section that does not stand answers `NOT_FOUND`.
+- **edit** takes `fields` (`title`, `purpose`, `summary`, `order`, at least
+  one) in the body and the conflict token in `If-Match` (`conflict_token` on
+  MCP), with an optional idempotency key. Without a token it is refused with
   `CONFLICT_TOKEN_MISSING`; with one that is no longer current with
   `CONFLICT_TOKEN_STALE`, which carries the document as it stands. An edit
   that changes something raises the version and moves `updated_at` and the
   token; one that changes nothing moves none of them. The slug and the
-  language are not changed by an edit, and `null` removes nothing.
+  language are not changed by an edit, and `null` removes nothing. `order` is
+  the list of the slugs of all sections of the document in their new order;
+  a list that names a section twice, leaves one out or names an unknown one is
+  refused with `ARGUMENT_INVALID`. A new order is a change of the document
+  under the rule above; the order that stands is no change; and no section
+  moves its version, its time or its token with its place.
+- **write** takes `fields` (`title`, `body`) in the body, the section's
+  conflict token in `If-Match` (`conflict_token` on MCP) and an optional
+  idempotency key. Its address names a section; a document address is refused
+  with `ADDRESS_TRUNCATED` on MCP and `VERB_NOT_CARRIED` on REST. On a free
+  address -- no section of that slug in the document -- it lays the section
+  down (201 with `Location` on REST): `title` and `body` are both required, the
+  section is appended after the last one, active, unprotected, at version 1,
+  in the language of the document, and the document moves `updated_at` and its
+  token but not its version. A conflict token sent to a free address is
+  refused with `CONFLICT_TOKEN_STALE` and nothing is laid down. On a section
+  that stands it writes in place (200) under the section's conflict token:
+  a write that changes nothing moves nothing; a changed body raises the
+  version and moves `updated_at` and the token; a changed title alone moves
+  `updated_at` and the token and not the version. The document is not touched
+  by a write in place.
+- **The body of a section** is held, in this order, against its bound: more
+  than 65536 bytes in UTF-8 is refused with `BODY_OVERSIZE`, never cut and
+  never split (32 KiB is guidance, which refuses nothing); and against its
+  Markdown: CommonMark with the table extension of GFM, parsed by
+  commonmark-java, where every block and every inline of raw HTML and every
+  control character but tab, line feed and carriage return is refused with
+  `BODY_MALFORMED`, whose message names the violation.
+- **remove** takes the section's conflict token, which is required, and an
+  optional idempotency key. It deletes the section at once: in this edition
+  its content is gone and cannot be brought back, and its tag attachments,
+  edges and attachment references go with it. Its address is free afterwards,
+  and the answer is the document, which moves `updated_at` and its token but
+  not its version.
+- **write and remove** are refused with `TRANSITION_REFUSED` where the document
+  lies in the trash or the section is archived or protected. No call of this
+  service sets these states yet; the calls that do come later.
+- **No references yet.** `write` writes no row in `edge` or
+  `attachment_reference`: the derivation of the references of a body comes
+  with a later step.
 - **query** takes `page_size` (1 to 200, default 50), `sort` (`slug`, the
   default, or `created_at`), `direction` (`asc`, the default, or `desc`) and
   `after`. It answers one page `{objects, next_cursor}`; `next_cursor` is
@@ -285,7 +346,7 @@ backend/
     │   ├── java/ai/kumbuka/documents/
     │   │   ├── adapter/             REST (rest/), MCP (mcp/) and their payloads
     │   │   ├── surface/             verbs, declaration, refusal catalogue, start guards
-    │   │   ├── domain/              the document, its service, paging
+    │   │   ├── domain/              the document, the section, their service, paging
     │   │   ├── repository/          persistence
     │   │   ├── platform/            scope directory and role mapping
     │   │   └── tenancy/             tenant resolution and binding

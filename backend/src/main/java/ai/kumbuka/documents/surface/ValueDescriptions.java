@@ -18,6 +18,9 @@ public interface ValueDescriptions {
     String includeMeta();
 
     @Message
+    String includeBody();
+
+    @Message
     String targetDocument();
 
     @Message

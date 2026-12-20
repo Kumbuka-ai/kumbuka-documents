@@ -1,0 +1,92 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.domain;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * A section as a caller reads it, outside the transaction (C1.5): the one
+ * mapping of the section to the content of {@code fields} (C7.1), its body
+ * only where the call asks for it, and its conflict token, the moment of its
+ * last change at the microsecond, as ISO-8601 text (C10.1).
+ *
+ * @param scope             the slug of the scope its document lies in
+ * @param folder            the folder of its document
+ * @param document          the slug of its document
+ * @param slug              its slug
+ * @param id                its internal identity, which a log line names and no address does
+ * @param title             its title
+ * @param body              its body
+ * @param ordinal           its place in the outline of its document, ascending; not dense
+ * @param languageEffective the language it is written in
+ * @param availability      its availability
+ * @param validFrom         the start of its validity window; empty where it has none
+ * @param validUntil        the end of its validity window; empty where it has none
+ * @param guarded           whether it is protected
+ * @param version           its version
+ * @param createdAt         when it was laid down
+ * @param updatedAt         when it last changed
+ * @param conflictToken     the moment its conflict token names
+ */
+public record SectionView(String scope, String folder, String document, String slug, UUID id, String title,
+                          String body, long ordinal, String languageEffective, String availability,
+                          Optional<Instant> validFrom, Optional<Instant> validUntil, boolean guarded, long version,
+                          Instant createdAt, Instant updatedAt, Instant conflictToken) {
+
+    static SectionView of(String scope, Document document, Section section) {
+        return new SectionView(scope, document.folder(), document.slug(), section.slug(), section.id(),
+            section.title(), section.body(), section.ordinal(), section.languageEffective(), section.availability(),
+            section.validFrom().map(SectionView::micros), section.validUntil().map(SectionView::micros),
+            section.guarded(), section.version(), micros(section.createdAt()), micros(section.updatedAt()),
+            micros(section.conflictToken()));
+    }
+
+    /** The conflict token, as the answer carries it. */
+    public String token() {
+        return conflictToken.toString();
+    }
+
+    /** The size of the body, in bytes of UTF-8. */
+    public long size() {
+        return body.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    /**
+     * The content of {@code fields}, in its order, the body where
+     * {@code withBody} asks for it; a member without a value is absent (C7.2).
+     */
+    public Map<String, Object> fields(boolean withBody) {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("slug", slug);
+        fields.put("title", title);
+        fields.put("ordinal", ordinal);
+        fields.put("size", size());
+        fields.put("language_effective", languageEffective);
+        fields.put("availability", availability);
+        validFrom.ifPresent(at -> fields.put("valid_from", at));
+        validUntil.ifPresent(at -> fields.put("valid_until", at));
+        fields.put("protected", guarded);
+        fields.put("version", version);
+        fields.put("created_at", createdAt);
+        fields.put("updated_at", updatedAt);
+        if (withBody) {
+            fields.put("body", body);
+        }
+        return fields;
+    }
+
+    private static Instant micros(Instant instant) {
+        return instant.truncatedTo(ChronoUnit.MICROS);
+    }
+}

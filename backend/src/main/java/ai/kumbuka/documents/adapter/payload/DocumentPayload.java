@@ -14,8 +14,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The answer about one document (C6.1, C7.1): {@code address}, {@code fields},
- * {@code conflict_token} and {@code next}.
+ * The answer about one object, a document or a section (C6.1, C7.1):
+ * {@code address}, {@code fields}, {@code conflict_token} and {@code next}.
  *
  * @param address       its complete address
  * @param fields        its fields, the members without a value absent
@@ -29,7 +29,7 @@ public record DocumentPayload(@JsonProperty("address") String address,
 
     /** The payload of an answer. */
     public static DocumentPayload of(Answer answer) {
-        return new DocumentPayload(answer.address(), answer.view().fields(), answer.view().token(),
+        return new DocumentPayload(answer.address(), answer.fields(), answer.token(),
             answer.next().stream().map(StepPayload::of).toList());
     }
 }

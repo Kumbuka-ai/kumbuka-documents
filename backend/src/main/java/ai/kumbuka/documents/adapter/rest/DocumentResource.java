@@ -20,6 +20,7 @@ import ai.kumbuka.documents.surface.SurfaceDeclaration;
 import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.Verb;
 import ai.kumbuka.documents.surface.VerbSurface;
+import ai.kumbuka.documents.surface.Written;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.security.identity.SecurityIdentity;
@@ -65,21 +66,33 @@ import java.util.Optional;
  * {@code PUT} on the document path would suggest. An edit is a {@code PATCH}
  * on the object because it changes some fields of the object at its address
  * and leaves the rest standing, which is what {@code PATCH} says, and because
- * C3.1 and D9 keep the colon segment for a verb that is not plain CRUD. A
- * section path, one segment more, is no route in this step, which holds no
- * section: it answers {@code NOT_FOUND} as any path no route carries does,
- * before its arguments are read (C8.3, C8.4); its route comes with the
- * sections. A section address named in an MCP call is read by the verb surface
- * and names nothing either.
+ * C3.1 and D9 keep the colon segment for a verb that is not plain CRUD.
+ *
+ * <p>The section path, one segment more: {@code GET
+ * /api/{scope}/{folder}/{document}/{section}} reads a section, {@code include}
+ * a query parameter; {@code PUT} on it writes the section, its fields in the
+ * body, its conflict token in {@code If-Match} and its idempotency key in
+ * {@code Idempotency-Key} -- a {@code PUT} because the caller names the address
+ * and the call puts the section there, laying it down where the address is
+ * free (201 with {@code Location}) and writing it in place where it stands
+ * (200); {@code POST .../{section}:remove} removes it, a colon verb because the
+ * removal is the verb of the sections concept and not a {@code DELETE} of a
+ * resource the caller may expect to find in a trash. A path of one segment
+ * after {@code /api}, or of more than four, is no route and answers
+ * {@code NOT_FOUND}, before its arguments are read (C8.3, C8.4).
  */
 @Path("/api")
 public class DocumentResource {
 
     private static final String SURFACE_HEADER = "Kumbuka-Surface";
+    private static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
     private static final String SCOPE = "scope";
     private static final String FOLDER = "folder";
     private static final String ADDRESS = "address";
     private static final String IDEMPOTENCY_KEY = "idempotency_key";
+    private static final String CONFLICT_TOKEN = "conflict_token";
+    private static final String FIELDS = "fields";
+    private static final String REMOVE = ":remove";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final VerbSurface surface;
@@ -161,12 +174,28 @@ public class DocumentResource {
             case EDIT -> object(200, surface.edit(arguments, caller));
             case QUERY -> Response.ok(PagePayload.of(surface.query(arguments, caller)), MediaType.APPLICATION_JSON)
                 .build();
+            case WRITE -> written(surface.write(arguments, caller));
+            case REMOVE -> object(200, surface.remove(arguments, caller));
         };
     }
 
     private static Response object(int status, Answer answer) {
+        return answered(status, answer).build();
+    }
+
+    /** A section laid down is answered 201 with its location, one written in place 200. */
+    private static Response written(Written written) {
+        if (!written.created()) {
+            return object(200, written.answer());
+        }
+        String location = "/api/" + written.answer().address().substring((SurfaceDeclaration.SERVICE + "://")
+            .length());
+        return answered(201, written.answer()).header("Location", location).build();
+    }
+
+    private static Response.ResponseBuilder answered(int status, Answer answer) {
         return Response.status(status).entity(DocumentPayload.of(answer)).type(MediaType.APPLICATION_JSON)
-            .header("ETag", "\"" + answer.view().token() + "\"").build();
+            .header("ETag", "\"" + answer.token() + "\"");
     }
 
     /**
@@ -192,17 +221,30 @@ public class DocumentResource {
 
     /**
      * The route a method and a path stand for; empty where no route of the
-     * service is at the path: a folder (two segments) and a document (three).
+     * service is at the path: a folder (two segments), a document (three) and
+     * a section (four). The one colon verb is {@code :remove} on a section,
+     * with {@code POST}; every other colon segment carries no verb.
      */
     private static Optional<Route> route(String method, String[] segments) {
-        if (segments.length < 2 || segments.length > 3) {
+        if (segments.length < 2 || segments.length > 4) {
             return Optional.empty();
         }
         List<String> rest = List.of(segments).subList(1, segments.length);
+        List<Verb> carried = switch (segments.length) {
+            case 2 -> List.of(Verb.CREATE, Verb.QUERY);
+            case 3 -> List.of(Verb.READ, Verb.EDIT);
+            default -> List.of(Verb.READ, Verb.WRITE, Verb.REMOVE);
+        };
+        String last = rest.get(rest.size() - 1);
+        if (segments.length == 4 && method.equals(method(Verb.REMOVE)) && last.endsWith(REMOVE)
+                && last.indexOf(':') == last.length() - REMOVE.length()
+                && rest.subList(0, 2).stream().noneMatch(segment -> segment.contains(":"))) {
+            return Optional.of(new Route(Optional.of(Verb.REMOVE), carried, segments[0],
+                List.of(rest.get(0), rest.get(1), last.substring(0, last.length() - REMOVE.length()))));
+        }
         boolean colon = rest.stream().anyMatch(segment -> segment.contains(":"));
-        List<Verb> carried = segments.length == 2 ? List.of(Verb.CREATE, Verb.QUERY) : List.of(Verb.READ, Verb.EDIT);
-        Optional<Verb> verb = colon ? Optional.empty()
-            : carried.stream().filter(candidate -> method.equals(method(candidate))).findFirst();
+        Optional<Verb> verb = colon ? Optional.empty() : carried.stream()
+            .filter(candidate -> candidate != Verb.REMOVE && method.equals(method(candidate))).findFirst();
         return Optional.of(new Route(verb, carried, segments[0], rest));
     }
 
@@ -215,8 +257,9 @@ public class DocumentResource {
     private static String method(Verb verb) {
         return switch (verb) {
             case READ, QUERY -> "GET";
-            case CREATE -> "POST";
+            case CREATE, REMOVE -> "POST";
             case EDIT -> "PATCH";
+            case WRITE -> "PUT";
         };
     }
 
@@ -232,7 +275,7 @@ public class DocumentResource {
         List<String> queryNames = switch (verb) {
             case READ -> List.of("include");
             case QUERY -> List.of("target", "page_size", "after", "sort", "direction");
-            case CREATE, EDIT -> List.of();
+            case CREATE, EDIT, WRITE, REMOVE -> List.of();
         };
         Map<String, Object> arguments = new LinkedHashMap<>();
         for (Map.Entry<String, List<String>> parameter : uri.getQueryParameters().entrySet()) {
@@ -244,18 +287,23 @@ public class DocumentResource {
         }
         switch (verb) {
             case CREATE -> {
-                bodyMembers(verb, body, List.of("slug", "fields"), arguments);
+                bodyMembers(verb, body, List.of("slug", FIELDS), arguments);
                 arguments.put(SCOPE, route.scope());
                 arguments.put(FOLDER, route.rest().get(0));
-                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString("Idempotency-Key"));
+                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));
             }
             case READ -> arguments.put(ADDRESS, address(route));
-            case EDIT -> {
-                bodyMembers(verb, body, List.of("fields"), arguments);
+            case EDIT, WRITE -> {
+                bodyMembers(verb, body, List.of(FIELDS), arguments);
                 arguments.put(ADDRESS, address(route));
-                token(headers.getHeaderString("If-Match"))
-                    .ifPresent(token -> arguments.put("conflict_token", token));
-                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString("Idempotency-Key"));
+                token(headers.getHeaderString("If-Match")).ifPresent(token -> arguments.put(CONFLICT_TOKEN, token));
+                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));
+            }
+            case REMOVE -> {
+                bodyMembers(verb, body, List.of(), arguments);
+                arguments.put(ADDRESS, address(route));
+                token(headers.getHeaderString("If-Match")).ifPresent(token -> arguments.put(CONFLICT_TOKEN, token));
+                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));
             }
             case QUERY -> {
                 arguments.put(SCOPE, route.scope());

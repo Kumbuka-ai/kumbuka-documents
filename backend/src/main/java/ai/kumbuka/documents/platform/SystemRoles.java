@@ -28,10 +28,15 @@ import java.util.TreeSet;
  * among them.
  *
  * <p>{@code owner} holds every permission of the platform's registry, so it
- * holds the three this service declares (REA-0001 A2). {@code documents-reader}
- * holds {@code documents.content.read} alone: it reads and lists, and every
+ * holds the four this service declares (REA-0001 A2). {@code documents-reader}
+ * holds {@code documents.content.read} alone: it reads and lists, and a
  * write it attempts in a scope it sees is refused with {@code SCOPE_READ_ONLY}
- * (REA-0001 S9, C8.7). Its name follows the reader roles of the other
+ * (REA-0001 S9, C8.7), except where the target of the write is absent: the
+ * target is resolved before the permission, so an edit or a write to an
+ * absent document and a remove of an absent section answer {@code NOT_FOUND}.
+ * The rules of the object -- the lock of the scope, the trash, the archive,
+ * the protection and the conflict token -- are decided after the permission.
+ * Its name follows the reader roles of the other
  * services ({@code memory-reader}, {@code worklist-reader},
  * {@code dispatch-reader}); the platform's catalogue does not name it yet, and
  * its registration there is a later step. Every further role of documents
@@ -51,7 +56,7 @@ public final class SystemRoles {
     private static Map<String, Set<String>> mapping() {
         Map<String, Set<String>> roles = new LinkedHashMap<>();
         roles.put("owner", Set.of(DocumentService.PERMISSION_READ, DocumentService.PERMISSION_CREATE,
-            DocumentService.PERMISSION_EDIT));
+            DocumentService.PERMISSION_EDIT, DocumentService.PERMISSION_SECTION_WRITE));
         roles.put(READER, Set.of(DocumentService.PERMISSION_READ));
         return Map.copyOf(roles);
     }

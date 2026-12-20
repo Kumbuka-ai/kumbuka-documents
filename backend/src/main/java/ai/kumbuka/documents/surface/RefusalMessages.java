@@ -33,6 +33,18 @@ public interface RefusalMessages {
     String argumentInvalid();
 
     @Message
+    String bodyOversize(Bound maximum);
+
+    @Message
+    String bodyMalformed();
+
+    @Message
+    String bodyMalformedHtmlInline();
+
+    @Message
+    String bodyMalformedControlCharacter();
+
+    @Message
     String headerInvalid();
 
     @Message
@@ -52,6 +64,9 @@ public interface RefusalMessages {
 
     @Message
     String idempotencyKeyReused();
+
+    @Message
+    String transitionRefused();
 
     @Message
     String scopeReadOnly();

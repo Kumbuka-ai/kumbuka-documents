@@ -12,7 +12,10 @@ import ai.kumbuka.documents.domain.DocumentsException;
 /**
  * The catalogue of the codes the service answers with, each with its HTTP
  * status (C8.5): the rows of the shared table of C8.7 whose condition the
- * service has. A domain reason maps to its code by one exhaustive switch.
+ * service has, and the two codes of its own beside the table, declared by the
+ * service (C8.7): {@code BODY_OVERSIZE} and {@code BODY_MALFORMED}, the refusals
+ * of a section body (REA-0001 A3). A domain reason maps to its code by one
+ * exhaustive switch.
  */
 public enum RefusalCode {
     PAYLOAD_MALFORMED,
@@ -21,6 +24,8 @@ public enum RefusalCode {
     ARGUMENT_UNKNOWN,
     ARGUMENT_MISSING,
     ARGUMENT_INVALID,
+    BODY_OVERSIZE,
+    BODY_MALFORMED,
     HEADER_INVALID,
     SELECTOR_UNDECLARED,
     VERB_NOT_CARRIED,
@@ -28,6 +33,7 @@ public enum RefusalCode {
     CONFLICT_TOKEN_STALE,
     ADDRESS_OCCUPIED,
     IDEMPOTENCY_KEY_REUSED,
+    TRANSITION_REFUSED,
     SCOPE_READ_ONLY,
     SCOPE_LOCKED,
     PAGE_SIZE_REJECTED,
@@ -44,12 +50,13 @@ public enum RefusalCode {
     public int status() {
         return switch (this) {
             case PAYLOAD_MALFORMED, ADDRESS_MALFORMED, ARGUMENT_UNKNOWN, ARGUMENT_MISSING, ARGUMENT_INVALID,
-                HEADER_INVALID, PAGE_SIZE_REJECTED, CURSOR_FOREIGN, CURSOR_MALFORMED, SORT_UNDECLARED -> 400;
+                BODY_OVERSIZE, BODY_MALFORMED, HEADER_INVALID, PAGE_SIZE_REJECTED, CURSOR_FOREIGN, CURSOR_MALFORMED,
+                SORT_UNDECLARED -> 400;
             case SCOPE_READ_ONLY -> 403;
             case NOT_FOUND -> 404;
             case SELECTOR_UNDECLARED -> 422;
             case ADDRESS_TRUNCATED, VERB_NOT_CARRIED -> 405;
-            case ADDRESS_OCCUPIED, IDEMPOTENCY_KEY_REUSED, SCOPE_LOCKED -> 409;
+            case ADDRESS_OCCUPIED, IDEMPOTENCY_KEY_REUSED, TRANSITION_REFUSED, SCOPE_LOCKED -> 409;
             case CONFLICT_TOKEN_STALE -> 412;
             case CONFLICT_TOKEN_MISSING -> 428;
             case UNEXPECTED_FAILURE -> 500;
@@ -67,6 +74,9 @@ public enum RefusalCode {
             case IDEMPOTENCY_KEY_REUSED -> IDEMPOTENCY_KEY_REUSED;
             case CONFLICT_TOKEN_MISSING -> CONFLICT_TOKEN_MISSING;
             case CONFLICT_TOKEN_STALE -> CONFLICT_TOKEN_STALE;
+            case TRANSITION_REFUSED -> TRANSITION_REFUSED;
+            case ARGUMENT_MISSING -> ARGUMENT_MISSING;
+            case ARGUMENT_INVALID -> ARGUMENT_INVALID;
         };
     }
 }

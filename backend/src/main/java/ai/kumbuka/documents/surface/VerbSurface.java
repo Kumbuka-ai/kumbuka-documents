@@ -14,6 +14,8 @@ import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.domain.Folders;
 import ai.kumbuka.documents.domain.Page;
 import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.SectionView;
+import ai.kumbuka.documents.domain.SectionWritten;
 import ai.kumbuka.documents.platform.ScopeDirectory;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import ai.kumbuka.documents.tenancy.TenantContext;
@@ -34,10 +36,11 @@ import java.util.function.Supplier;
  * body -- and the object rules the domain service holds. The transaction opens
  * on its public methods (C1.4), with the tenant bound (C19.3).
  *
- * <p>An edit resolves its document through the read before its own permission
- * is checked, so that an absent document answers {@code NOT_FOUND} to every
- * caller who sees the scope, and a reader is refused {@code SCOPE_READ_ONLY}
- * only for a document that stands (C8.7, status class 403). A query decides a
+ * <p>An edit and a write resolve their document, and a remove its section,
+ * through the read before their own permission is checked, so that an absent
+ * document or section answers {@code NOT_FOUND} to every caller who sees the
+ * scope, and a reader is refused {@code SCOPE_READ_ONLY} only for an object
+ * that stands (C8.7, status class 403). A query decides a
  * foreign cursor before the scope, as every refusal of a paging argument is
  * decided without knowing the scope (C1.3).
  */
@@ -71,36 +74,68 @@ public class VerbSurface {
     }
 
     /**
-     * Reads a document. A folder the scope has not declared holds no document,
-     * so an address in it answers {@code NOT_FOUND} as an absent document does;
-     * a section address names nothing in this step and answers the same.
+     * Reads a document, or a section where the address names one, its body
+     * where the call asks for it. A folder the scope has not declared holds no
+     * document, so an address in it answers {@code NOT_FOUND} as an absent
+     * document does; an absent section answers the same.
      */
     public Answer read(Arguments arguments, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();
+        if (address.section().isPresent()) {
+            SectionView section = permitted(() -> documents.readSection(scope.slug(), scope.id(), address.folder(),
+                address.slug(), address.section().get()));
+            return shape.of(section, caller, arguments.withBody());
+        }
         DocumentView document = permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(),
             address.slug()));
-        if (address.section().isPresent()) {
-            throw new DocumentsException(DocumentsException.Reason.NOT_FOUND);
-        }
         return shape.of(document, caller);
     }
 
-    /**
-     * Changes the head of a document under its conflict token. A section
-     * address names nothing in this step and answers {@code NOT_FOUND}, as on
-     * a read.
-     */
+    /** Changes the head of a document, or the order of its sections, under its conflict token. */
     public Answer edit(Arguments arguments, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();
         permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
-        if (address.section().isPresent()) {
-            throw new DocumentsException(DocumentsException.Reason.NOT_FOUND);
-        }
         DocumentView document = permitted(() -> documents.edit(scope.slug(), caller.subject(), address.folder(),
             address.slug(), arguments.conflictToken(), arguments.changed(), arguments.idempotencyKey()));
         PlatformLog.written(Verb.EDIT.name(false), PlatformLog.TechnicalAddress.of(document),
+            PlatformLog.ScopeId.of(scope));
+        return shape.of(document, caller);
+    }
+
+    /**
+     * Writes a section: lays it down on a free address of a document that
+     * stands, or writes it in place under its conflict token (REA-0001 S6, D7).
+     * The document is resolved through the read first, so that an absent one
+     * answers {@code NOT_FOUND} before the permission of the write.
+     */
+    public Written write(Arguments arguments, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        AddressParser.Address address = arguments.target();
+        permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+        SectionWritten written = permitted(() -> documents.write(scope.slug(), caller.subject(), address.folder(),
+            address.slug(), arguments.section(), arguments.conflictToken(), arguments.written(),
+            arguments.idempotencyKey()));
+        PlatformLog.written(Verb.WRITE.name(false), PlatformLog.TechnicalAddress.of(written.section()),
+            PlatformLog.ScopeId.of(scope));
+        return new Written(shape.of(written.section(), caller, false), written.created());
+    }
+
+    /**
+     * Removes a section from its document under the section's conflict token
+     * (REA-0001 S12) and answers the document as it then stands. The section
+     * is resolved through the read first, so that an absent one answers
+     * {@code NOT_FOUND} before the permission of the remove.
+     */
+    public Answer remove(Arguments arguments, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        AddressParser.Address address = arguments.target();
+        permitted(() -> documents.readSection(scope.slug(), scope.id(), address.folder(), address.slug(),
+            arguments.section()));
+        DocumentView document = permitted(() -> documents.remove(scope.slug(), caller.subject(), address.folder(),
+            address.slug(), arguments.section(), arguments.conflictToken(), arguments.idempotencyKey()));
+        PlatformLog.written(Verb.REMOVE.name(false), PlatformLog.TechnicalAddress.of(document),
             PlatformLog.ScopeId.of(scope));
         return shape.of(document, caller);
     }

@@ -11,6 +11,7 @@ import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.SectionWrite;
 import ai.kumbuka.documents.domain.SortKey;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,8 +31,10 @@ import java.util.Optional;
  * is a hash over its canonical form (C7.1). The tool list is generated from it
  * (C4.2).
  *
- * <p>The calls are those of the document in this step: {@code create},
- * {@code read}, {@code edit} and {@code query}. A folder is a selector a scope declares (ADR-0012), so the
+ * <p>The calls are those of this step: {@code create}, {@code read},
+ * {@code edit} and {@code query} on documents, {@code write} and
+ * {@code remove} on sections, and {@code read} on a section address. A folder
+ * is a selector a scope declares (ADR-0012), so the
  * declaration names no fixed value for it (C5.4); the service decides it in its
  * check order. The catalogue of the refusals is declared in full.
  */
@@ -52,8 +55,14 @@ public class SurfaceDeclaration {
     private static final String ANSWER_OBJECT = "object";
     private static final String ANSWER_PAGE = "page";
 
-    /** The one value of {@code include} this step carries. */
+    /** The value of {@code include} that reads the fields of a document or a section. */
     public static final String INCLUDE_META = "meta";
+
+    /** The value of {@code include} that reads the fields and the body of a section. */
+    public static final String INCLUDE_BODY = "body";
+
+    /** The pattern of every slug of an order, the grammar of a slug (REA-0001 A4). */
+    private static final String SLUG_PATTERN = "^[a-z][a-z0-9_-]*$";
 
     private final ToolDescriptions tools;
     private final ArgumentDescriptions arguments;
@@ -116,25 +125,26 @@ public class SurfaceDeclaration {
                 argument("scope", true, arguments.scope()),
                 argument("folder", true, arguments.folder()),
                 argument("slug", true, arguments.slug(Bound.of(AddressParser.SLUG_MAXIMUM))),
-                argument("idempotency_key", false, arguments.idempotencyKey()),
-                field("title", true, arguments.title(Bound.of(DocumentDraft.TITLE_MAXIMUM))),
+                argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey()),
+                field(ArgumentNames.TITLE, true, arguments.title(Bound.of(DocumentDraft.TITLE_MAXIMUM))),
                 field("purpose", true, arguments.purpose(Bound.of(DocumentDraft.PURPOSE_MAXIMUM))),
                 field("language", true, arguments.language())),
                 codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
                     RefusalCode.ADDRESS_OCCUPIED, RefusalCode.IDEMPOTENCY_KEY_REUSED)),
             call(Verb.READ, tools.read(), ANSWER_OBJECT, List.of(
-                argument("address", true, arguments.address()),
+                argument(ArgumentNames.ADDRESS, true, arguments.readAddress()),
                 include()),
                 codes(common, RefusalCode.ADDRESS_TRUNCATED)),
             call(Verb.EDIT, tools.edit(), ANSWER_OBJECT, List.of(
-                argument("address", true, arguments.address()),
-                argument("conflict_token", false, arguments.conflictToken()),
-                argument("idempotency_key", false, arguments.idempotencyKey()),
-                field("title", false, arguments.titleChange(Bound.of(DocumentDraft.TITLE_MAXIMUM))),
+                argument(ArgumentNames.ADDRESS, true, arguments.address()),
+                argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.conflictToken()),
+                argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey()),
+                field(ArgumentNames.TITLE, false, arguments.titleChange(Bound.of(DocumentDraft.TITLE_MAXIMUM))),
                 field("purpose", false, arguments.purposeChange(Bound.of(DocumentDraft.PURPOSE_MAXIMUM))),
-                field("summary", false, arguments.summaryChange(Bound.of(DocumentEdit.SUMMARY_MAXIMUM)))),
-                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
-                    RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
+                field("summary", false, arguments.summaryChange(Bound.of(DocumentEdit.SUMMARY_MAXIMUM))),
+                order()),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.VERB_NOT_CARRIED, RefusalCode.SCOPE_READ_ONLY,
+                    RefusalCode.SCOPE_LOCKED, RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
                     RefusalCode.IDEMPOTENCY_KEY_REUSED)),
             call(Verb.QUERY, tools.query(), ANSWER_PAGE, List.of(
                 argument("scope", true, arguments.scope()),
@@ -148,16 +158,38 @@ public class SurfaceDeclaration {
                     List.of(PageRequest.DIRECTION_ASCENDING, PageRequest.DIRECTION_DESCENDING),
                     List.of(values.directionAscending(), values.directionDescending()))),
                 codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.PAGE_SIZE_REJECTED,
-                    RefusalCode.CURSOR_FOREIGN, RefusalCode.CURSOR_MALFORMED, RefusalCode.SORT_UNDECLARED))));
+                    RefusalCode.CURSOR_FOREIGN, RefusalCode.CURSOR_MALFORMED, RefusalCode.SORT_UNDECLARED)),
+            call(Verb.WRITE, tools.write(), ANSWER_OBJECT, List.of(
+                argument(ArgumentNames.ADDRESS, true, arguments.sectionAddress()),
+                argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.sectionConflictToken()),
+                argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey()),
+                field(ArgumentNames.TITLE, false, arguments.sectionTitle(Bound.of(SectionWrite.TITLE_MAXIMUM))),
+                field("body", false, arguments.sectionBody(Bound.of(SectionWrite.BODY_MAXIMUM),
+                    Bound.of(SectionWrite.BODY_GUIDANCE)))),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.BODY_OVERSIZE, RefusalCode.BODY_MALFORMED,
+                    RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED,
+                    RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+            call(Verb.REMOVE, tools.remove(), ANSWER_OBJECT, List.of(
+                argument(ArgumentNames.ADDRESS, true, arguments.sectionAddress()),
+                argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.sectionConflictToken()),
+                argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey())),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
+                    RefusalCode.TRANSITION_REFUSED, RefusalCode.CONFLICT_TOKEN_MISSING,
+                    RefusalCode.CONFLICT_TOKEN_STALE, RefusalCode.IDEMPOTENCY_KEY_REUSED))));
         List<Map<String, Object>> reasons = new ArrayList<>();
         for (RefusalCode code : RefusalCode.values()) {
             Map<String, Object> reason = new LinkedHashMap<>();
             reason.put("reason", code.name());
             reason.put("message_pattern", refusals.message(code));
-            Map<String, Object> message = new LinkedHashMap<>();
-            message.put("key", RefusalTexts.key(code));
-            message.put("template", refusals.message(code));
-            reason.put("messages", List.of(message));
+            List<Map<String, Object>> messages = new ArrayList<>();
+            refusals.messages(code).forEach((key, template) -> {
+                Map<String, Object> message = new LinkedHashMap<>();
+                message.put("key", key);
+                message.put("template", template);
+                messages.add(message);
+            });
+            reason.put("messages", messages);
             reason.put("remedy", refusals.remedy(code));
             reasons.add(reason);
         }
@@ -236,10 +268,21 @@ public class SurfaceDeclaration {
         return fixed(argument, Optional.of(fallback), values, descriptions);
     }
 
-    /** {@code include}, required and of one value in this step; further values come additively (REA-0001 S8). */
+    /**
+     * {@code include}, required: {@code meta} on a document and on a section,
+     * {@code body} on a section; further values come additively (REA-0001 S8).
+     */
     private Map<String, Object> include() {
-        return fixed(argument("include", true, arguments.include()), Optional.empty(), List.of(INCLUDE_META),
-            List.of(values.includeMeta()));
+        return fixed(argument("include", true, arguments.include()), Optional.empty(),
+            List.of(INCLUDE_META, INCLUDE_BODY), List.of(values.includeMeta(), values.includeBody()));
+    }
+
+    /** {@code order}, an array of slugs under {@code fields} (C5.4: {@code item_pattern}). */
+    private Map<String, Object> order() {
+        Map<String, Object> argument = field("order", false, arguments.order());
+        argument.put("type", "array");
+        argument.put("item_pattern", SLUG_PATTERN);
+        return argument;
     }
 
     /**

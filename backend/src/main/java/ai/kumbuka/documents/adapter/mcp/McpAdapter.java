@@ -126,6 +126,8 @@ public class McpAdapter {
                 case READ -> DocumentPayload.of(surface.read(arguments, caller));
                 case EDIT -> DocumentPayload.of(surface.edit(arguments, caller));
                 case QUERY -> PagePayload.of(surface.query(arguments, caller));
+                case WRITE -> DocumentPayload.of(surface.write(arguments, caller).answer());
+                case REMOVE -> DocumentPayload.of(surface.remove(arguments, caller));
             };
             return result(id, tool(answer, false));
         } catch (SurfaceException refused) {

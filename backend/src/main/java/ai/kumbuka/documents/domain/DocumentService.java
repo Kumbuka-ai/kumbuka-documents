@@ -10,6 +10,7 @@ package ai.kumbuka.documents.domain;
 import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
+import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import io.quarkus.security.PermissionsAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -17,9 +18,15 @@ import jakarta.enterprise.context.ApplicationScoped;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * The domain service of the documents, the gate of every call on them.
@@ -28,9 +35,17 @@ import java.util.UUID;
  * catalogue gives its call (REA-0001 A2), over the scope it addresses, and the
  * security layer checks it before the body runs (ADR-0053, DEC-0054). The
  * object rules -- the lock and the retirement of the scope, the idempotency
- * key, the occupied address, the conflict token -- are decided in the body,
- * after the permission and never instead of it (C8.7, "permission before object
- * rules"). The time comes from the injected clock (C20.1).
+ * key, the occupied address, the state of a document or a section, the
+ * conflict token -- are decided in the body, after the permission and never
+ * instead of it (C8.7, "permission before object rules"). The time comes from
+ * the injected clock (C20.1).
+ *
+ * <p>A call that changes a section or the outline locks the document first and
+ * the section after it, so that two calls on one document take their locks in
+ * one order. A section is written and removed here with no edge and no
+ * attachment reference: {@code write} derives none and writes no row of
+ * {@code edge} or {@code attachment_reference}; that derivation comes with a
+ * later step.
  */
 @ApplicationScoped
 public class DocumentService {
@@ -41,21 +56,31 @@ public class DocumentService {
     /** The permission to lay down a document in a scope. */
     public static final String PERMISSION_CREATE = "documents.document.create";
 
-    /** The permission to change the head of a document: its title, its purpose and its summary. */
+    /**
+     * The permission to change a document: its title, its purpose, its summary
+     * and the order of its sections, and to remove a section from it.
+     */
     public static final String PERMISSION_EDIT = "documents.document.edit";
+
+    /** The permission to write a section: lay it down on a free address, or write its title and body. */
+    public static final String PERMISSION_SECTION_WRITE = "documents.section.write";
 
     /** The one kind of object a listing of this step lists; sections come with the sections (REA-0001 S8). */
     public static final String TARGET_DOCUMENT = "document";
 
+    private static final String ORDER = "fields.order";
+
     private final DocumentRepository documents;
+    private final SectionRepository sections;
     private final IdempotencyRepository keys;
     private final ScopeAccessRepository scopes;
     private final TenantContext tenants;
     private final Clock clock;
 
-    public DocumentService(DocumentRepository documents, IdempotencyRepository keys, ScopeAccessRepository scopes,
-                           TenantContext tenants, Clock clock) {
+    public DocumentService(DocumentRepository documents, SectionRepository sections, IdempotencyRepository keys,
+                           ScopeAccessRepository scopes, TenantContext tenants, Clock clock) {
         this.documents = documents;
+        this.sections = sections;
         this.keys = keys;
         this.scopes = scopes;
         this.tenants = tenants;
@@ -128,6 +153,15 @@ public class DocumentService {
      * effective one raises the version and sets the time and the token to
      * {@code max(now, token + 1 µs)} (C10.1).
      *
+     * <p>An order names the slugs of all sections of the document, each once;
+     * any other list is refused with {@code ARGUMENT_INVALID} naming
+     * {@code fields.order}. The sections are locked after the document and
+     * given the ordinals 1 to n in one transaction, which the deferred
+     * uniqueness of {@code (document_id, ordinal)} admits. The order that
+     * stands is no change; another order is an effective change of the
+     * document under the rule above. No section changes with its place:
+     * neither its version nor its time nor its token moves.
+     *
      * <p>A repeated idempotency key with the same arguments answers the
      * document its first call changed, as it now stands, and changes nothing a
      * second time, whatever token it presents; with other arguments, or where
@@ -162,10 +196,156 @@ public class DocumentService {
         if (!standing.token().equals(token)) {
             throw DocumentsException.stale(standing);
         }
-        Instant next = standing.conflictToken().plus(1, ChronoUnit.MICROS);
-        if (document.change(edit, now.isAfter(next) ? now : next)) {
+        boolean reordered = edit.order().map(order -> placed(document, order)).orElse(false);
+        if (document.change(edit, reordered, after(standing.conflictToken(), now))) {
             documents.save(document);
         }
+        idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
+            document.id(), now)));
+        return DocumentView.of(scope, document);
+    }
+
+    /**
+     * The section {@code section} of the document at {@code folder}/{@code slug}
+     * of {@code scope}; {@code NOT_FOUND} where the document or the section
+     * does not stand.
+     *
+     * @param scope   the slug of the scope, as the call addresses it
+     * @param scopeId the technical identity of that scope, as the directory resolved it
+     * @param folder  the folder of the document
+     * @param slug    the slug of the document
+     * @param section the slug of the section
+     */
+    @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
+    public SectionView readSection(String scope, UUID scopeId, String folder, String slug, String section) {
+        Document document = documents.find(scopeId, folder, slug)
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+        return sections.find(document.id(), section).map(found -> SectionView.of(scope, document, found))
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+    }
+
+    /**
+     * Writes the section {@code section} of the document at
+     * {@code folder}/{@code slug} of {@code scope} (REA-0001 S6, D7). The lock
+     * and the retirement of the scope are read now, as for a create; the
+     * document is locked, and a document in the trash takes no write
+     * ({@code TRANSITION_REFUSED}).
+     *
+     * <p><strong>A free address</strong> -- no section of this slug in the
+     * document -- lays the section down: title and body both sent, else
+     * {@code ARGUMENT_MISSING} naming the missing ones; version 1, appended
+     * after the highest ordinal of the document, active, unprotected, live, in
+     * the language of the document. A conflict token sent to a free address is
+     * refused with {@code CONFLICT_TOKEN_STALE} and nothing is laid down: the
+     * section it was read from no longer stands, and a writer does not lay it
+     * down again unawares. Appending changes the outline, which is data of the
+     * document: its time and its token move, its version does not.
+     *
+     * <p><strong>A section that stands</strong> is locked after its document.
+     * An archived or a protected one takes no write ({@code TRANSITION_REFUSED});
+     * then the token is required ({@code CONFLICT_TOKEN_MISSING}) and compared
+     * under the lock, a stale one refused with the section as it stands. A
+     * write whose fields equal what stands moves nothing; a changed body moves
+     * the version, the time and the token; a changed title alone moves the time
+     * and the token and not the version. The document is not touched.
+     *
+     * <p>A repeated idempotency key with the same arguments answers the section
+     * its first call wrote, as it now stands; with other arguments, or where the
+     * section is gone, it is refused with {@code IDEMPOTENCY_KEY_REUSED} (C10.4).
+     *
+     * <p>No edge and no attachment reference is derived from the body: the
+     * write lays down no row of {@code edge} or {@code attachment_reference}.
+     *
+     * @param scope          the slug of the scope, as the call addresses it
+     * @param caller         the acting subject, to whom an idempotency key belongs
+     * @param folder         the folder of the document
+     * @param slug           the slug of the document
+     * @param section        the slug of the section
+     * @param conflictToken  the conflict token of the section the caller read, where the call sends one
+     * @param write          what the call writes
+     * @param idempotencyKey the idempotency key, where the call sends one
+     */
+    @PermissionsAllowed(value = PERMISSION_SECTION_WRITE, permission = ScopePermission.class, params = "scope")
+    public SectionWritten write(String scope, String caller, String folder, String slug, String section,
+                                Optional<String> conflictToken, SectionWrite write, Optional<String> idempotencyKey) {
+        Scope target = writable(scope, caller);
+        Instant now = now();
+        String fingerprint = write.fingerprint(scope, folder, slug, section, conflictToken);
+        if (idempotencyKey.isPresent()) {
+            Optional<IdempotencyKey> spent = spent(caller, idempotencyKey.get(), fingerprint, now);
+            if (spent.isPresent()) {
+                return new SectionWritten(repeatedSection(scope, spent.get()), conflictToken.isEmpty());
+            }
+        }
+        Document document = documents.lock(target.id(), folder, slug)
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+        if (document.trashed()) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        Optional<Section> standing = sections.lock(document.id(), section);
+        SectionWritten written = standing.isPresent()
+            ? new SectionWritten(inPlace(scope, document, standing.get(), conflictToken, write, now), false)
+            : new SectionWritten(laidDown(scope, document, section, conflictToken, write, now), true);
+        idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
+            written.section().id(), now)));
+        return written;
+    }
+
+    /**
+     * Removes the section {@code section} from the document at
+     * {@code folder}/{@code slug} of {@code scope} (REA-0001 S12): in the
+     * community edition its row is deleted at once, its content is gone and
+     * cannot be brought back, and the database takes its tag attachments, its
+     * edges and its attachment references with it. Its address is free
+     * afterwards; a write on it lays down a new section.
+     *
+     * <p>The conflict token of the section is required. The document is locked,
+     * then the section; a document in the trash, an archived or a protected
+     * section is refused with {@code TRANSITION_REFUSED}, a stale token with
+     * the section as it stands. The outline changed: the time and the token of
+     * the document move, its version does not. A repeated idempotency key with
+     * the same arguments answers the document as it now stands (C10.4).
+     *
+     * @param scope          the slug of the scope, as the call addresses it
+     * @param caller         the acting subject, to whom an idempotency key belongs
+     * @param folder         the folder of the document
+     * @param slug           the slug of the document
+     * @param section        the slug of the section
+     * @param conflictToken  the conflict token of the section the caller read, where the call sends one
+     * @param idempotencyKey the idempotency key, where the call sends one
+     * @return the document as it stands after the removal
+     */
+    @PermissionsAllowed(value = PERMISSION_EDIT, permission = ScopePermission.class, params = "scope")
+    public DocumentView remove(String scope, String caller, String folder, String slug, String section,
+                               Optional<String> conflictToken, Optional<String> idempotencyKey) {
+        Scope target = writable(scope, caller);
+        Instant now = now();
+        String token = conflictToken
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
+        String fingerprint = removal(scope, folder, slug, section, token);
+        if (idempotencyKey.isPresent()) {
+            Optional<DocumentView> repeated = repeated(scope, caller, idempotencyKey.get(), fingerprint, now);
+            if (repeated.isPresent()) {
+                return repeated.get();
+            }
+        }
+        Document document = documents.lock(target.id(), folder, slug)
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+        if (document.trashed()) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        Section standing = sections.lock(document.id(), section)
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+        if (standing.frozen()) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        SectionView current = SectionView.of(scope, document, standing);
+        if (!current.token().equals(token)) {
+            throw DocumentsException.stale(current);
+        }
+        sections.delete(standing);
+        document.touch(after(DocumentView.of(scope, document).conflictToken(), now));
+        documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
         return DocumentView.of(scope, document);
@@ -204,18 +384,118 @@ public class DocumentService {
      */
     private Optional<DocumentView> repeated(String scope, String caller, String key, String fingerprint,
                                             Instant now) {
+        return spent(caller, key, fingerprint, now).map(first -> documents.find(first.scopeId(), first.objectId())
+            .map(document -> DocumentView.of(scope, document))
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED)));
+    }
+
+    /**
+     * The section the first call under a repeated key wrote, as it stands;
+     * refused where it is gone (C10.4).
+     */
+    private SectionView repeatedSection(String scope, IdempotencyKey first) {
+        return sections.find(first.objectId())
+            .flatMap(section -> documents.find(first.scopeId(), section.documentId())
+                .map(document -> SectionView.of(scope, document, section)))
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED));
+    }
+
+    /**
+     * The key {@code key} of the caller, read under the key's lock once the
+     * expired keys are gone; empty where it is fresh, refused where it was
+     * spent on other arguments (C10.4).
+     */
+    private Optional<IdempotencyKey> spent(String caller, String key, String fingerprint, Instant now) {
         keys.lockKeyUse(caller, key);
         keys.removeExpired(caller, now.minus(IdempotencyKey.HELD));
         Optional<IdempotencyKey> spent = keys.spent(caller, key);
-        if (spent.isEmpty()) {
-            return Optional.empty();
-        }
-        if (!spent.get().fingerprint().equals(fingerprint)) {
+        if (spent.isPresent() && !spent.get().fingerprint().equals(fingerprint)) {
             throw new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED);
         }
-        return Optional.of(documents.find(spent.get().scopeId(), spent.get().objectId())
-            .map(first -> DocumentView.of(scope, first))
-            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED)));
+        return spent;
+    }
+
+    /** Lays down a section on a free address of a document this transaction has locked (REA-0001 D7). */
+    private SectionView laidDown(String scope, Document document, String section, Optional<String> conflictToken,
+                                 SectionWrite write, Instant now) {
+        if (conflictToken.isPresent()) {
+            throw DocumentsException.staleWithoutObject();
+        }
+        List<String> missing = new ArrayList<>();
+        if (write.title().isEmpty()) {
+            missing.add("fields.title");
+        }
+        if (write.body().isEmpty()) {
+            missing.add("fields.body");
+        }
+        if (!missing.isEmpty()) {
+            throw DocumentsException.offenders(DocumentsException.Reason.ARGUMENT_MISSING, missing);
+        }
+        Section laid = sections.insert(new Section(UUID.randomUUID(), document, section,
+            sections.lastOrdinal(document.id()) + 1, write.title().orElseThrow(), write.body().orElseThrow(), now));
+        document.touch(after(DocumentView.of(scope, document).conflictToken(), now));
+        documents.save(document);
+        return SectionView.of(scope, document, laid);
+    }
+
+    /** Writes a section that stands, locked after its document, under its conflict token (REA-0001 S6). */
+    private SectionView inPlace(String scope, Document document, Section section, Optional<String> conflictToken,
+                                SectionWrite write, Instant now) {
+        if (section.frozen()) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        String token = conflictToken
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
+        SectionView current = SectionView.of(scope, document, section);
+        if (!current.token().equals(token)) {
+            throw DocumentsException.stale(current);
+        }
+        if (section.change(write, after(current.conflictToken(), now)) != Section.Outcome.NOTHING) {
+            sections.save(section);
+        }
+        return SectionView.of(scope, document, section);
+    }
+
+    /**
+     * Places the sections of a document this transaction has locked in
+     * {@code order}, the sections locked after it; whether the order differs
+     * from the one that stands. A list that is no permutation of the slugs
+     * that stand -- one missing, one twice, one unknown -- is refused.
+     */
+    private boolean placed(Document document, List<String> order) {
+        List<Section> outline = sections.lockOutline(document.id());
+        List<String> standing = outline.stream().map(Section::slug).toList();
+        if (order.size() != standing.size() || new HashSet<>(order).size() != order.size()
+                || !new HashSet<>(standing).containsAll(order)) {
+            throw DocumentsException.offenders(DocumentsException.Reason.ARGUMENT_INVALID, List.of(ORDER));
+        }
+        if (order.equals(standing)) {
+            return false;
+        }
+        Map<String, Section> bySlug = outline.stream().collect(Collectors.toMap(Section::slug, Function.identity()));
+        for (int place = 0; place < order.size(); place++) {
+            Objects.requireNonNull(bySlug.get(order.get(place)), "a slug of a permutation").place(place + 1L);
+        }
+        outline.forEach(sections::save);
+        return true;
+    }
+
+    /**
+     * The fingerprint of a remove call, which a repeated idempotency key is held
+     * against (C10.4), written as the fingerprints of the other calls are.
+     */
+    private static String removal(String scope, String folder, String slug, String section, String token) {
+        StringBuilder text = new StringBuilder();
+        for (String part : new String[] {"remove", scope, folder, slug, section, token}) {
+            text.append(part.length()).append(':').append(part);
+        }
+        return text.toString();
+    }
+
+    /** The time of a change that replaces {@code token}: {@code max(now, token + 1 µs)} (C10.1). */
+    private static Instant after(Instant token, Instant now) {
+        Instant next = token.plus(1, ChronoUnit.MICROS);
+        return now.isAfter(next) ? now : next;
     }
 
     private Instant now() {

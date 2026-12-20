@@ -1,0 +1,264 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.domain;
+
+import ai.kumbuka.documents.tenancy.StringUuidConverter;
+import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import org.hibernate.annotations.TenantId;
+import org.jspecify.annotations.Nullable;
+
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * A section: the unit of content of a document, with an identity and a version
+ * of its own (the sections concept, section 2; the data model of both
+ * editions). Its address is the address of its document and its slug, unique
+ * per document; its place in the outline is its ordinal, which is data of the
+ * document. The time is read from the injected clock, and the conflict token is
+ * the moment of the last change (C10.1).
+ *
+ * <p>A write changes the title or the body through {@link #change}. The
+ * availability, the validity window and the protection stay as laid down: the
+ * calls that set them come with the lifecycle of a later step. The language is
+ * the language of its document when the section is laid down (REA-0001 S6); no
+ * call writes it.
+ */
+@Entity
+@Table(name = "section")
+public class Section {
+
+    /** The availability of a section laid down by a write. */
+    public static final String ACTIVE = "active";
+
+    /** The availability of a frozen section, which no write and no remove changes. */
+    public static final String ARCHIVED = "archived";
+
+    @Id
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    /** The tenancy axis, layer 1 of the enforcement model: set and filtered by the ORM. */
+    @TenantId
+    @Convert(converter = StringUuidConverter.class)
+    @Column(name = "tenant_id", nullable = false, updatable = false)
+    private @Nullable String tenantId;
+
+    @Column(name = "scope_id", nullable = false, updatable = false)
+    private UUID scopeId;
+
+    @Column(name = "document_id", nullable = false, updatable = false)
+    private UUID documentId;
+
+    @Column(name = "slug", nullable = false, updatable = false)
+    private String slug;
+
+    @Column(name = "ordinal", nullable = false)
+    private long ordinal;
+
+    @Column(name = "title", nullable = false)
+    private String title;
+
+    @Column(name = "body", nullable = false)
+    private String body;
+
+    @Column(name = "language_effective", nullable = false, updatable = false)
+    private String languageEffective;
+
+    @Column(name = "availability", nullable = false)
+    private String availability;
+
+    @Column(name = "valid_from")
+    private @Nullable Instant validFrom;
+
+    @Column(name = "valid_until")
+    private @Nullable Instant validUntil;
+
+    @Column(name = "protected", nullable = false)
+    private boolean guarded;
+
+    @Column(name = "existence", nullable = false)
+    private String existence;
+
+    @Column(name = "version", nullable = false)
+    private long version;
+
+    @Column(name = "conflict_token", nullable = false)
+    private Instant conflictToken;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    /** For the ORM. */
+    protected Section() {
+        this.id = new UUID(0, 0);
+        this.scopeId = new UUID(0, 0);
+        this.documentId = new UUID(0, 0);
+        this.slug = "";
+        this.title = "";
+        this.body = "";
+        this.languageEffective = "";
+        this.availability = ACTIVE;
+        this.existence = Document.LIVE;
+        this.conflictToken = Instant.EPOCH;
+        this.createdAt = Instant.EPOCH;
+        this.updatedAt = Instant.EPOCH;
+    }
+
+    /**
+     * A new section of {@code document}, appended at {@code ordinal}: live,
+     * active, unprotected, without a validity window, at version 1, in the
+     * language of its document, its conflict token the moment it is laid down
+     * (REA-0001 D7).
+     */
+    Section(UUID id, Document document, String slug, long ordinal, String title, String body, Instant now) {
+        this.id = id;
+        this.scopeId = document.scopeId();
+        this.documentId = document.id();
+        this.slug = slug;
+        this.ordinal = ordinal;
+        this.title = title;
+        this.body = body;
+        this.languageEffective = document.language();
+        this.availability = ACTIVE;
+        this.guarded = false;
+        this.existence = Document.LIVE;
+        this.version = 1;
+        this.conflictToken = now;
+        this.createdAt = now;
+        this.updatedAt = now;
+    }
+
+    /** What a write in place moved (REA-0001 S6, the sections concept, section 8). */
+    enum Outcome {
+        /** Nothing: every field sent equals what stands. */
+        NOTHING,
+        /** The title alone: the time and the token, not the version. */
+        TITLE,
+        /** The body: the version, the time and the token. */
+        BODY
+    }
+
+    /**
+     * Writes {@code write} in place. A write whose every field equals what
+     * stands moves nothing, neither the version nor the time nor the token; a
+     * changed body raises the version and sets the time and the token to
+     * {@code at}; a changed title alone sets the time and the token and leaves
+     * the version standing, since the version counts the content (REA-0001 S6).
+     *
+     * @param write what the call sends
+     * @param at    the time of the change, never earlier than the token it replaces
+     * @return what the write moved
+     */
+    Outcome change(SectionWrite write, Instant at) {
+        boolean newTitle = write.title().filter(text -> !text.equals(title)).isPresent();
+        boolean newBody = write.body().filter(text -> !text.equals(body)).isPresent();
+        if (!newTitle && !newBody) {
+            return Outcome.NOTHING;
+        }
+        write.title().ifPresent(text -> this.title = text);
+        write.body().ifPresent(text -> this.body = text);
+        if (newBody) {
+            this.version = version + 1;
+        }
+        this.conflictToken = at;
+        this.updatedAt = at;
+        return newBody ? Outcome.BODY : Outcome.TITLE;
+    }
+
+    /**
+     * Gives the section its place in the outline. The place is data of the
+     * document (the sections concept, section 8), so neither the version nor
+     * the time nor the token of the section moves.
+     */
+    void place(long at) {
+        this.ordinal = at;
+    }
+
+    /** Whether no write and no remove reaches it: archived, or protected (REA-0001 S6). */
+    boolean frozen() {
+        return ARCHIVED.equals(availability) || guarded;
+    }
+
+    /** Its internal identity, which no address names. */
+    public UUID id() {
+        return id;
+    }
+
+    /** The technical identity of its document. */
+    public UUID documentId() {
+        return documentId;
+    }
+
+    public String slug() {
+        return slug;
+    }
+
+    public long ordinal() {
+        return ordinal;
+    }
+
+    public String title() {
+        return title;
+    }
+
+    public String body() {
+        return body;
+    }
+
+    public String languageEffective() {
+        return languageEffective;
+    }
+
+    public String availability() {
+        return availability;
+    }
+
+    /** The start of its validity window; empty where it has none. */
+    public Optional<Instant> validFrom() {
+        return Optional.ofNullable(validFrom);
+    }
+
+    /** The end of its validity window; empty where it has none. */
+    public Optional<Instant> validUntil() {
+        return Optional.ofNullable(validUntil);
+    }
+
+    /** Whether it is protected. */
+    public boolean guarded() {
+        return guarded;
+    }
+
+    public String existence() {
+        return existence;
+    }
+
+    public long version() {
+        return version;
+    }
+
+    public Instant conflictToken() {
+        return conflictToken;
+    }
+
+    public Instant createdAt() {
+        return createdAt;
+    }
+
+    public Instant updatedAt() {
+        return updatedAt;
+    }
+}

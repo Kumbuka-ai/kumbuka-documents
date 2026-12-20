@@ -21,14 +21,15 @@ import java.util.regex.Pattern;
  * {@code declaration} and {@code whoami} are reserved and never the name of a
  * scope (C3.2).
  *
- * <p>A section address, one segment more, is in the grammar; the service holds
- * no section in this step, so it names nothing. An address that names a scope
- * or a folder and no document is truncated (REA-0001 S4).
+ * <p>A section address is one segment more, the slug of the section in the
+ * grammar of a document slug. An address that names a scope or a folder and no
+ * document is truncated (REA-0001 S4); so is a document address for a call on
+ * a section, which the call decides.
  */
 public final class AddressParser {
 
     /** The form of an address, as the declaration states it. */
-    public static final String FORM = SurfaceDeclaration.SERVICE + "://<scope>/<folder>/<document>";
+    public static final String FORM = SurfaceDeclaration.SERVICE + "://<scope>/<folder>/<document>[/<section>]";
 
     /** The most characters a slug holds (REA-0001 A4). */
     public static final int SLUG_MAXIMUM = 63;
@@ -59,7 +60,11 @@ public final class AddressParser {
         }
     }
 
-    /** The address {@code text} spells, or the refusal {@code ADDRESS_MALFORMED} naming {@code address}. */
+    /**
+     * The address {@code text} spells, of a document or of a section, or the
+     * refusal {@code ADDRESS_MALFORMED} naming {@code address}: fewer than
+     * three or more than four segments, or a segment outside its grammar.
+     */
     public static Address read(String text) {
         List<String> parts = parts(text).orElseThrow(AddressParser::malformed);
         if (parts.size() < 3 || parts.size() > 4 || !isScope(parts.get(0)) || !isFolder(parts.get(1))

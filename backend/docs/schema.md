@@ -184,9 +184,9 @@ A section of a document, with its place in the order.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | read, query |
+| `SELECT` | read of a section; write, remove and the edit of the order, which read the section they lock |
 | `INSERT` | write on a free section address |
-| `UPDATE` | write, the edit of the order, curate, protect |
+| `UPDATE` | write, the edit of the order, curate, protect; and the row lock (`FOR UPDATE`) that write, remove and the edit of the order take on a section |
 | `DELETE` | remove, which deletes a section at once in this edition |
 
 ### `folder` (V3)
@@ -298,8 +298,8 @@ edge is then read as unresolved.
 | Privilege | Verb that needs it |
 |---|---|
 | `SELECT` | read with `include=refs` |
-| `INSERT` | write, which derives the edges of a source anew and lays the new ones down |
-| `DELETE` | write, which deletes the old edges of the source first |
+| `INSERT` | write, once it derives the edges of a source anew and lays the new ones down; today write writes no row of `edge` |
+| `DELETE` | write, once it deletes the old edges of the source first; a remove deletes the edges of its section by the cascade of `fk_edge_section_scope` |
 
 No `UPDATE`: the state of an edge whose target changes is computed on read.
 
@@ -332,8 +332,8 @@ the section and deleted with it.
 | Privilege | Verb that needs it |
 |---|---|
 | `SELECT` | the query of unreferenced objects, the check `ATTACHMENT_REFERENCED` before an object is deleted |
-| `INSERT` | write, which derives the references of a section anew |
-| `DELETE` | write, which deletes the old references of the section first |
+| `INSERT` | write, once it derives the references of a section anew; today write writes no row of `attachment_reference` |
+| `DELETE` | write, once it deletes the old references of the section first; a remove deletes the references of its section by the cascade of `fk_attachment_reference_section_scope` |
 
 ### `redirect` (V4)
 

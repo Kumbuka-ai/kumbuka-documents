@@ -25,4 +25,10 @@ public interface ToolDescriptions {
 
     @Message
     String query();
+
+    @Message
+    String write();
+
+    @Message
+    String remove();
 }

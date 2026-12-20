@@ -7,9 +7,13 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.SectionWrite;
 import jakarta.enterprise.context.ApplicationScoped;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * The message and the remedy of every code of the catalogue, rendered from the
@@ -18,6 +22,9 @@ import java.util.Locale;
  */
 @ApplicationScoped
 public class RefusalTexts {
+
+    /** The hard bound of a body, as the texts of {@code BODY_OVERSIZE} name it. */
+    private static final Bound BODY_MAXIMUM = Bound.of(SectionWrite.BODY_MAXIMUM);
 
     private final RefusalMessages messages;
     private final RefusalRemedies remedies;
@@ -45,6 +52,8 @@ public class RefusalTexts {
             case ARGUMENT_UNKNOWN -> messages.argumentUnknown();
             case ARGUMENT_MISSING -> messages.argumentMissing();
             case ARGUMENT_INVALID -> messages.argumentInvalid();
+            case BODY_OVERSIZE -> messages.bodyOversize(BODY_MAXIMUM);
+            case BODY_MALFORMED -> message(BodyViolation.HTML_BLOCK);
             case HEADER_INVALID -> messages.headerInvalid();
             case SELECTOR_UNDECLARED -> messages.selectorUndeclared();
             case VERB_NOT_CARRIED -> messages.verbNotCarried();
@@ -52,6 +61,7 @@ public class RefusalTexts {
             case CONFLICT_TOKEN_STALE -> messages.conflictTokenStale();
             case ADDRESS_OCCUPIED -> messages.addressOccupied();
             case IDEMPOTENCY_KEY_REUSED -> messages.idempotencyKeyReused();
+            case TRANSITION_REFUSED -> messages.transitionRefused();
             case SCOPE_READ_ONLY -> messages.scopeReadOnly();
             case SCOPE_LOCKED -> messages.scopeLocked();
             case PAGE_SIZE_REJECTED -> messages.pageSizeRejected();
@@ -63,6 +73,43 @@ public class RefusalTexts {
         };
     }
 
+    /**
+     * The message of {@code BODY_MALFORMED} that states {@code violation}; the
+     * one of a block of raw HTML is the first message of the code.
+     */
+    public String message(BodyViolation violation) {
+        return switch (violation) {
+            case HTML_BLOCK -> messages.bodyMalformed();
+            case HTML_INLINE -> messages.bodyMalformedHtmlInline();
+            case CONTROL_CHARACTER -> messages.bodyMalformedControlCharacter();
+        };
+    }
+
+    /**
+     * Every message of a code, its key in the bundle and its text, the first
+     * message first, as the declaration lists them (C5.3): one for every code
+     * but {@code BODY_MALFORMED}, which has one per violation.
+     */
+    public Map<String, String> messages(RefusalCode code) {
+        Map<String, String> texts = new LinkedHashMap<>();
+        texts.put(key(code), message(code));
+        if (code == RefusalCode.BODY_MALFORMED) {
+            for (BodyViolation violation : List.of(BodyViolation.HTML_INLINE, BodyViolation.CONTROL_CHARACTER)) {
+                texts.put(key(code) + key(violation), message(violation));
+            }
+        }
+        return texts;
+    }
+
+    /** The part a violation adds to the key of its message: its name in upper camel case. */
+    private static String key(BodyViolation violation) {
+        StringBuilder key = new StringBuilder();
+        for (String part : violation.name().toLowerCase(Locale.ROOT).split("_")) {
+            key.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1));
+        }
+        return key.toString();
+    }
+
     /** What the caller does next. */
     public String remedy(RefusalCode code) {
         return switch (code) {
@@ -72,6 +119,8 @@ public class RefusalTexts {
             case ARGUMENT_UNKNOWN -> remedies.argumentUnknown();
             case ARGUMENT_MISSING -> remedies.argumentMissing();
             case ARGUMENT_INVALID -> remedies.argumentInvalid();
+            case BODY_OVERSIZE -> remedies.bodyOversize(BODY_MAXIMUM);
+            case BODY_MALFORMED -> remedies.bodyMalformed();
             case HEADER_INVALID -> remedies.headerInvalid();
             case SELECTOR_UNDECLARED -> remedies.selectorUndeclared();
             case VERB_NOT_CARRIED -> remedies.verbNotCarried();
@@ -79,6 +128,7 @@ public class RefusalTexts {
             case CONFLICT_TOKEN_STALE -> remedies.conflictTokenStale();
             case ADDRESS_OCCUPIED -> remedies.addressOccupied();
             case IDEMPOTENCY_KEY_REUSED -> remedies.idempotencyKeyReused();
+            case TRANSITION_REFUSED -> remedies.transitionRefused();
             case SCOPE_READ_ONLY -> remedies.scopeReadOnly();
             case SCOPE_LOCKED -> remedies.scopeLocked();
             case PAGE_SIZE_REJECTED -> remedies.pageSizeRejected();
