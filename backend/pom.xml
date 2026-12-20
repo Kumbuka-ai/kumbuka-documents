@@ -95,7 +95,7 @@
         <quarkus.platform.version>3.33.4</quarkus.platform.version>
 
         <!-- The conformance kit, pinned; raised by a change of this line and nothing else. -->
-        <kumbuka-guards.version>0.1.4</kumbuka-guards.version>
+        <kumbuka-guards.version>0.1.8</kumbuka-guards.version>
 
         <jacoco-plugin.version>0.8.12</jacoco-plugin.version>
         <surefire-plugin.version>3.5.0</surefire-plugin.version>

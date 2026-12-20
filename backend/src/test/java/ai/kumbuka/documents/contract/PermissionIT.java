@@ -30,17 +30,22 @@ import static org.assertj.core.api.Assertions.assertThat;
  * the scopes from the platform's read contract. A caller with the role that
  * writes is refused by the lock and the retirement of a scope with
  * {@code SCOPE_LOCKED}, on create and on edit. A caller who holds
- * {@code documents-reader} alone reads and lists, and every create and edit it
- * attempts in a scope it sees is refused with {@code SCOPE_READ_ONLY} -- in a
- * locked scope too, since the permission is decided before the lock. A caller
+ * {@code documents-reader} alone reads and lists, and a create and an edit it
+ * attempts in a scope it sees are refused with {@code SCOPE_READ_ONLY} -- in a
+ * locked scope too, since the permission is decided before the lock -- except
+ * an edit of an absent document, which answers {@code NOT_FOUND}: the target is
+ * resolved before the permission. A caller
  * who is a member of the tenant, and so in the view, but holds no role of this
  * service, holds no permission of it in any scope and is answered
  * {@code NOT_FOUND} on every call (C8.7, REQ-0017), never {@code SCOPE_LOCKED}.
  * The same holds for write and remove of a section (REA-0001 S9): the reader
- * reads a section and is refused every write and remove with
- * {@code SCOPE_READ_ONLY}, also where an object rule would refuse it
+ * reads a section and is refused a write and a remove of a target that stands
+ * with {@code SCOPE_READ_ONLY}, also where an object rule would refuse it
  * otherwise -- a locked scope, a section in a document in the trash -- since
- * the permission is decided before every object rule.
+ * the permission is decided before every rule of the object. The target itself
+ * is resolved before the permission: a write to an absent document and a
+ * remove of an absent section of a document that stands answer the reader
+ * {@code NOT_FOUND}.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -157,6 +162,24 @@ class PermissionIT {
             Response refused = SectionCalls.mcp(tool, arguments);
             assertThat(refused.jsonPath().getString("result.structuredContent.reason")).as(tool + ": "
                 + refused.asString()).isEqualTo("SCOPE_READ_ONLY");
+        }
+        for (Response absent : new Response[] {write(DatabaseResource.VISIBLE, "permission-absent"),
+                given().header("If-Match", "\"" + TOKEN + "\"").post("/api/" + DatabaseResource.VISIBLE + "/default/"
+                    + SEEDED + "/permission-absent:remove")}) {
+            assertThat(absent.statusCode()).as("an absent target is resolved before the permission: "
+                + absent.asString()).isEqualTo(404);
+            assertThat(absent.jsonPath().getString("reason")).isEqualTo("NOT_FOUND");
+        }
+        for (String address : new String[] {"/permission-absent/" + SECTION, "/" + SEEDED + "/permission-absent"}) {
+            String tool = address.startsWith("/permission-absent") ? "documents_write" : "documents_remove";
+            Map<String, Object> arguments = new HashMap<>(Map.of("address", "documents://" + DatabaseResource.VISIBLE
+                + "/default" + address, "conflict_token", TOKEN));
+            if (tool.equals("documents_write")) {
+                arguments.put("fields", Map.of("title", "changed"));
+            }
+            Response absent = SectionCalls.mcp(tool, arguments);
+            assertThat(absent.jsonPath().getString("result.structuredContent.reason")).as(tool
+                + " of an absent target: " + absent.asString()).isEqualTo("NOT_FOUND");
         }
         DatabaseResource.execute("UPDATE documents.document SET existence = 'trashed' WHERE slug = '" + TRASHED
             + "'");

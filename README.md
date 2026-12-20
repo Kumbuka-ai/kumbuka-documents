@@ -75,7 +75,7 @@ by it on every build.
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
 | **Scopes from the platform** | Scopes are read from the platform's view `platform.scope_access`; the service keeps no scope table of its own. |
 | **Optimistic concurrency** | `edit`, a `write` in place and `remove` require the current conflict token of their object; a stale one is refused with the object as it stands. |
-| **Markdown, checked** | A section body is CommonMark with GFM tables; raw HTML and control characters are refused, never removed, and a body over 64 KiB is refused, never cut. |
+| **Markdown, checked** | A section body is CommonMark with GFM tables; raw HTML and every control character (U+0000 to U+001F and U+007F) other than tab, line feed and carriage return are refused, never removed, and a body over 64 KiB is refused, never cut. |
 | **Idempotent writes** | `create`, `edit`, `write` and `remove` accept an idempotency key; a reused key with a different request is refused. |
 | **One declaration** | Tools, schemas and refusal reasons are served from one declaration at `GET /api/declaration`. |
 | **Checked by the conformance kit** | Static, packaged-program, declaration and black-box probes run in every `mvn verify`. |
@@ -111,16 +111,17 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 | Role | Grants | Effect |
 |---|---|---|
 | `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write` | Reads, lists, creates and edits documents, writes and removes sections. |
-| `documents-reader` | `documents.content.read` | Reads and lists; a create, edit, write or remove in a scope it sees is refused with `SCOPE_READ_ONLY`. |
+| `documents-reader` | `documents.content.read` | Reads and lists; a create, edit, write or remove in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit or write to an absent document and a remove of an absent section answer `NOT_FOUND`. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
-`SCOPE_LOCKED`. The permission is decided before the rules of the object
+`SCOPE_LOCKED`. The target of a call is resolved before the permission: an
+absent document (on a read, an edit or a write) and an absent section (on a
+read or a remove) answer `NOT_FOUND` to every caller who sees the scope, a
+reader included. The permission is decided before the rules of the object
 -- the lock of the scope, the trash, the archive and the protection, the
 conflict token: a reader is refused with `SCOPE_READ_ONLY` also where the
-scope is locked or the document lies in the trash. An absent document, and an
-absent section on a read or a remove, answers `NOT_FOUND` to every caller who
-sees the scope.
+scope is locked or the document lies in the trash.
 
 ## The calls
 

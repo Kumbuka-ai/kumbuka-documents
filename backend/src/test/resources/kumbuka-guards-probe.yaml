@@ -25,6 +25,10 @@ scopes:
 addresses:
   absent: documents://probe-documents/default/absent-document
   invisible: documents://other-documents/default/other-document
+  # One segment below a document is the routed address of a section, so the
+  # unrouted path the kit asks below an object lies one segment below the
+  # address of a section.
+  unrouted_depth: 2
 database:
   before:
     - probe/roles.sql

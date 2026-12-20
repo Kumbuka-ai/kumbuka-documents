@@ -26,7 +26,7 @@ exceptions:
     reason: The binding before a migration is set_config on Flyway's connection, outside any entity manager (C17.2, C18.1). Permanent; it falls only if C17.2 names TenantMigrationCallback as a place of native SQL that needs no count, or the kit's template binds the tenant before a migration otherwise.
   - guard: RefusalCatchProbe
     target: ai.kumbuka.documents.tenancy.TenantRequestFilter
-    reason: AutoCloseable.close declares Exception; a failed unbind is turned into a failure of the request, not swallowed. Permanent; it falls when the kit's template unbinds through a handle whose close declares no checked exception, or C8.2 admits this catch by name.
+    reason: AutoCloseable.close declares Exception; a failed unbind is turned into a failure of the request, not swallowed. Since kit 0.1.7 the template also catches a RuntimeException of the tenant resolver, rethrows a WebApplicationException unchanged and binds nothing on a technical failure, which the next access to the tenant meets again and the adapter answers as UNEXPECTED_FAILURE (C8.3). Permanent; it falls when the kit's template unbinds through a handle whose close declares no checked exception, or C8.2 admits this catch by name.
   - guard: PersistenceBoundaryProbe
     target: ai.kumbuka.documents.tenancy.StringUuidConverter
     reason: The tenant converter is a class of the tenancy template (C19.1), which C17.1 does not name; a known gap of the contract. Permanent until C17.1 names the converter of the tenancy template beside TenantDatabaseBinding and TenantMigrationCallback, which falls this line.
