@@ -85,6 +85,7 @@ import java.util.Optional;
 public class DocumentResource {
 
     private static final String SURFACE_HEADER = "Kumbuka-Surface";
+    private static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
     private static final String SCOPE = "scope";
     private static final String FOLDER = "folder";
     private static final String ADDRESS = "address";
@@ -289,20 +290,20 @@ public class DocumentResource {
                 bodyMembers(verb, body, List.of("slug", FIELDS), arguments);
                 arguments.put(SCOPE, route.scope());
                 arguments.put(FOLDER, route.rest().get(0));
-                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString("Idempotency-Key"));
+                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));
             }
             case READ -> arguments.put(ADDRESS, address(route));
             case EDIT, WRITE -> {
                 bodyMembers(verb, body, List.of(FIELDS), arguments);
                 arguments.put(ADDRESS, address(route));
                 token(headers.getHeaderString("If-Match")).ifPresent(token -> arguments.put(CONFLICT_TOKEN, token));
-                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString("Idempotency-Key"));
+                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));
             }
             case REMOVE -> {
                 bodyMembers(verb, body, List.of(), arguments);
                 arguments.put(ADDRESS, address(route));
                 token(headers.getHeaderString("If-Match")).ifPresent(token -> arguments.put(CONFLICT_TOKEN, token));
-                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString("Idempotency-Key"));
+                arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));
             }
             case QUERY -> {
                 arguments.put(SCOPE, route.scope());

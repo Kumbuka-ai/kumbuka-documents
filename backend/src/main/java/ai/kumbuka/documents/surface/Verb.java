@@ -7,6 +7,12 @@
  */
 package ai.kumbuka.documents.surface;
 
+import static ai.kumbuka.documents.surface.ArgumentNames.ADDRESS;
+import static ai.kumbuka.documents.surface.ArgumentNames.CONFLICT_TOKEN;
+import static ai.kumbuka.documents.surface.ArgumentNames.FIELDS;
+import static ai.kumbuka.documents.surface.ArgumentNames.IDEMPOTENCY_KEY;
+import static ai.kumbuka.documents.surface.ArgumentNames.TITLE;
+
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -24,16 +30,16 @@ import java.util.Optional;
  */
 public enum Verb {
 
-    CREATE("create", "ITEM_CREATE", List.of("scope", "folder", "slug", "fields", "idempotency_key"),
-        List.of("title", "purpose", "language")),
-    READ("read", "ITEM_READ", List.of("address", "include"), List.of()),
-    EDIT("edit", "ITEM_UPDATE", List.of("address", "conflict_token", "fields", "idempotency_key"),
-        List.of("title", "purpose", "summary", "order")),
+    CREATE("create", "ITEM_CREATE", List.of("scope", "folder", "slug", FIELDS, IDEMPOTENCY_KEY),
+        List.of(TITLE, "purpose", "language")),
+    READ("read", "ITEM_READ", List.of(ADDRESS, "include"), List.of()),
+    EDIT("edit", "ITEM_UPDATE", List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
+        List.of(TITLE, "purpose", "summary", "order")),
     QUERY("query", "COLLECTION_READ", List.of("scope", "folder", "target", "page_size", "after", "sort", "direction"),
         List.of()),
-    WRITE("write", "ITEM_UPDATE", List.of("address", "conflict_token", "fields", "idempotency_key"),
-        List.of("title", "body")),
-    REMOVE("remove", "ITEM_DELETE", List.of("address", "conflict_token", "idempotency_key"), List.of());
+    WRITE("write", "ITEM_UPDATE", List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
+        List.of(TITLE, "body")),
+    REMOVE("remove", "ITEM_DELETE", List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of());
 
     private final String rest;
     private final String effectClass;
