@@ -43,7 +43,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * address {@code ADDRESS_MOVED}, naming the read of the current address; a
  * stale token {@code CONFLICT_TOKEN_STALE} with the object as it stands; a
  * repeated idempotency key answers the object as it stands and moves nothing,
- * and refuses other arguments with {@code IDEMPOTENCY_KEY_REUSED}. Every
+ * and refuses other arguments with {@code IDEMPOTENCY_KEY_REUSED}; and the
+ * form refusals each call declares -- a missing or mistyped argument, a
+ * truncated or malformed address, a missing token -- on the call itself. Every
  * refusal is shown to have written nothing by the rows compared before and
  * after.
  */
@@ -271,6 +273,48 @@ class LifecycleRefusalIT {
             MoveCalls.refused(surface, protect(surface, SEEDED + "/intro", null), "CONFLICT_TOKEN_MISSING", 428);
             MoveCalls.refused(surface, trash(surface, SEEDED, null), "CONFLICT_TOKEN_MISSING", 428);
         }
+        assertThat(sectionRow(SEEDED, "intro")).as("nothing curated or protected").isEqualTo(section);
+        assertThat(documentRow(SEEDED)).as("nothing moved into the trash").isEqualTo(document);
+    }
+
+    @Test
+    void the_form_refusals_and_an_invisible_scope_are_raised_on_protect_and_trash_and_curate_on_mcp() {
+        String section = sectionRow(SEEDED, "intro");
+        String document = documentRow(SEEDED);
+        String sectionAddress = MoveCalls.address(SEEDED + "/intro");
+        String documentAddress = MoveCalls.address(SEEDED);
+        for (String tool : List.of("documents_protect", "documents_trash")) {
+            MoveCalls.Answer missing = MoveCalls.mcp(tool, Map.of("conflict_token", TOKEN));
+            MoveCalls.refused(Surface.MCP, missing, "ARGUMENT_MISSING", 400);
+            assertThat(missing.body().getList("data.offenders")).as(missing.raw()).containsExactly("address");
+            String address = tool.equals("documents_trash") ? documentAddress : sectionAddress;
+            for (String argument : List.of("address", "conflict_token", "idempotency_key")) {
+                Map<String, Object> arguments = new HashMap<>(Map.of("address", address, "conflict_token", TOKEN));
+                arguments.put(argument, 7);
+                MoveCalls.Answer invalid = MoveCalls.mcp(tool, arguments);
+                MoveCalls.refused(Surface.MCP, invalid, "ARGUMENT_INVALID", 400);
+                assertThat(invalid.body().getList("data.offenders")).as(tool + " " + argument + ": " + invalid.raw())
+                    .containsExactly(argument);
+            }
+        }
+        String longKey = "k".repeat(256);
+        for (MoveCalls.Answer invalid : List.of(protect(Surface.REST, SEEDED + "/intro", TOKEN, longKey),
+                trash(Surface.REST, SEEDED, TOKEN, longKey))) {
+            MoveCalls.refused(Surface.REST, invalid, "ARGUMENT_INVALID", 400);
+            assertThat(invalid.body().getList("data.offenders")).as(invalid.raw()).containsExactly("idempotency_key");
+        }
+        for (String truncated : List.of("documents://" + DatabaseResource.VISIBLE + "/default",
+                "documents://" + DatabaseResource.VISIBLE)) {
+            MoveCalls.Answer refused = MoveCalls.mcp("documents_trash", Map.of("address", truncated,
+                "conflict_token", TOKEN));
+            MoveCalls.refused(Surface.MCP, refused, "ADDRESS_TRUNCATED", 405);
+        }
+        String invisible = "documents://" + DatabaseResource.PRIVATE + "/default/any/intro";
+        MoveCalls.refused(Surface.MCP, MoveCalls.mcp("documents_curate", Map.of("address", invisible,
+            "conflict_token", TOKEN, "fields", Map.of("availability", "inactive"))), "NOT_FOUND", 404);
+        MoveCalls.refused(Surface.MCP, MoveCalls.mcp("documents_protect", Map.of("address", invisible,
+            "conflict_token", TOKEN)), "NOT_FOUND", 404);
+
         assertThat(sectionRow(SEEDED, "intro")).as("nothing curated or protected").isEqualTo(section);
         assertThat(documentRow(SEEDED)).as("nothing moved into the trash").isEqualTo(document);
     }

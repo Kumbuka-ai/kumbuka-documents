@@ -32,7 +32,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * The guards of the lifecycle on the content surface (REA-0001 S10; the
  * sections concept, section 13), each observed red on every build: the trash
  * writes the document through the UPDATE grant of V2 alone, revoked for one
- * call; query leaves a document out by its existence, and lists it again once
+ * call, and curate and protect write the section through the UPDATE grant of
+ * V3 alone, revoked for one call each; query leaves a document out by its existence, and lists it again once
  * the migrator sets it live; an edge out of a document in the trash leaves the
  * incoming edges of its target, and comes back once its source is live; the
  * expiry of a section is computed from its window at the read, and the same
@@ -143,6 +144,36 @@ class LifecycleGuardIT {
         assertThat(stored("guard-protected")).isEqualTo("inactive");
     }
 
+    @Test
+    void curate_and_protect_write_the_section_through_the_update_grant_alone() {
+        created("guard-section-grant");
+        String token = laidSection("guard-section-grant");
+        String before = row("guard-section-grant");
+
+        DatabaseResource.execute("REVOKE UPDATE ON documents.section FROM " + DatabaseResource.RUNTIME);
+        try {
+            Response curated = curate("guard-section-grant", token, "{\"availability\":\"inactive\"}");
+            assertThat(curated.statusCode()).as("RED STATE: without the UPDATE grant the curate changes no "
+                + "section: " + curated.asString()).isEqualTo(500);
+            assertThat(curated.jsonPath().getString("reason")).isEqualTo("UNEXPECTED_FAILURE");
+            Response guarded = protect("guard-section-grant", token);
+            assertThat(guarded.statusCode()).as("RED STATE: without the UPDATE grant the protect changes no "
+                + "section: " + guarded.asString()).isEqualTo(500);
+            assertThat(guarded.jsonPath().getString("reason")).isEqualTo("UNEXPECTED_FAILURE");
+        } finally {
+            DatabaseResource.execute("GRANT UPDATE ON documents.section TO " + DatabaseResource.RUNTIME);
+        }
+        assertThat(row("guard-section-grant")).as("the refused calls changed nothing").isEqualTo(before);
+
+        Response curated = curate("guard-section-grant", token, "{\"availability\":\"inactive\"}");
+        assertThat(curated.statusCode()).as("the grant back, the same curate goes through: " + curated.asString())
+            .isEqualTo(200);
+        Response guarded = protect("guard-section-grant", curated.jsonPath().getString("conflict_token"));
+        assertThat(guarded.statusCode()).as("the grant back, the protect goes through: " + guarded.asString())
+            .isEqualTo(200);
+        assertThat(row("guard-section-grant")).startsWith("inactive|true|");
+    }
+
     /** Lays down a document and answers its conflict token. */
     private static String created(String document) {
         Response created = given().contentType("application/json").body("{\"slug\":\"" + document + "\",\"fields\":"
@@ -161,6 +192,19 @@ class LifecycleGuardIT {
 
     private static Response trash(String document, String token) {
         return given().header("If-Match", "\"" + token + "\"").post(FOLDER + "/" + document + ":trash");
+    }
+
+    private static Response protect(String document, String token) {
+        return given().header("If-Match", "\"" + token + "\"").post(FOLDER + "/" + document + "/s:protect");
+    }
+
+    /** Availability, protection, version and token of the section s of {@code document} as the store holds them. */
+    private static String row(String document) {
+        String stored = DatabaseResource.textAsRuntime(TENANT, WRITER, "SELECT s.availability || '|' || s.protected "
+            + "|| '|' || s.version || '|' || s.conflict_token::text FROM section s JOIN document d ON d.id = "
+            + "s.document_id WHERE d.slug = '" + document + "' AND s.slug = 's'");
+        assertThat(stored).as("the section s of " + document + " in the store").isNotEmpty();
+        return stored;
     }
 
     private static Response curate(String document, String token, String fields) {
