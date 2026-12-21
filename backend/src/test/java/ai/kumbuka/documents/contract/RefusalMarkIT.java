@@ -77,6 +77,8 @@ class RefusalMarkIT {
             .put(document + "/mark-section"));
         refused(RefusalCode.BODY_MALFORMED, json().body("{\"fields\":{\"title\":\"t\",\"body\":\"<div>" + MARK
             + "</div>\"}}").put(document + "/mark-section"));
+        refused(RefusalCode.REFERENCE_MALFORMED, json().body("{\"fields\":{\"title\":\"t\",\"body\":\"See "
+            + "documents://" + MARK + "\"}}").put(document + "/mark-section"));
         String trashed = created("mark-trashed", "trashed", "mark-key-3");
         DatabaseResource.asMigratorInTenant("UPDATE documents.document SET existence = 'trashed', trashed_by = '"
             + DatabaseResource.WRITER + "', trashed_at = updated_at WHERE slug = 'mark-trashed'");

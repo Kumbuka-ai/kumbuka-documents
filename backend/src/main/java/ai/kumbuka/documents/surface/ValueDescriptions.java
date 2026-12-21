@@ -27,6 +27,9 @@ public interface ValueDescriptions {
     String includeFulldocument(Bound sections, Bound bytes);
 
     @Message
+    String includeRefs(Bound edges);
+
+    @Message
     String targetDocument();
 
     @Message

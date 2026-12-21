@@ -14,11 +14,14 @@ import java.util.Optional;
  * have passed the form checks of the adapters, the body its bound in bytes and
  * the Markdown it is held against (C1.2, REA-0001 S6). A field the call leaves
  * out stays as it is; a write on a free address needs both (REA-0001 D7).
+ * The addresses and attachment paths the body names were found and checked by
+ * the same form checks (REA-0001 S7); a write that sends no body names none.
  *
- * @param title the title, where the call sends one
- * @param body  the body, where the call sends one
+ * @param title      the title, where the call sends one
+ * @param body       the body, where the call sends one
+ * @param references what the body names; {@link BodyReferences#NONE} where the call sends no body
  */
-public record SectionWrite(Optional<String> title, Optional<String> body) {
+public record SectionWrite(Optional<String> title, Optional<String> body, BodyReferences references) {
 
     /** The most characters a section title holds, as for a document (REA-0001 A4, provisional until measured). */
     public static final int TITLE_MAXIMUM = DocumentDraft.TITLE_MAXIMUM;

@@ -54,6 +54,7 @@ public class RefusalTexts {
             case ARGUMENT_INVALID -> messages.argumentInvalid();
             case BODY_OVERSIZE -> messages.bodyOversize(BODY_MAXIMUM);
             case BODY_MALFORMED -> message(BodyViolation.HTML_BLOCK);
+            case REFERENCE_MALFORMED -> messages.referenceMalformed(ReferencePosition.DECLARED);
             case HEADER_INVALID -> messages.headerInvalid();
             case SELECTOR_UNDECLARED -> messages.selectorUndeclared();
             case VERB_NOT_CARRIED -> messages.verbNotCarried();
@@ -83,6 +84,11 @@ public class RefusalTexts {
             case HTML_INLINE -> messages.bodyMalformedHtmlInline();
             case CONTROL_CHARACTER -> messages.bodyMalformedControlCharacter();
         };
+    }
+
+    /** The message of {@code REFERENCE_MALFORMED} that states where the first malformed reference begins. */
+    public String message(ReferencePosition position) {
+        return messages.referenceMalformed(position);
     }
 
     /**
@@ -121,6 +127,7 @@ public class RefusalTexts {
             case ARGUMENT_INVALID -> remedies.argumentInvalid();
             case BODY_OVERSIZE -> remedies.bodyOversize(BODY_MAXIMUM);
             case BODY_MALFORMED -> remedies.bodyMalformed();
+            case REFERENCE_MALFORMED -> remedies.referenceMalformed();
             case HEADER_INVALID -> remedies.headerInvalid();
             case SELECTOR_UNDECLARED -> remedies.selectorUndeclared();
             case VERB_NOT_CARRIED -> remedies.verbNotCarried();

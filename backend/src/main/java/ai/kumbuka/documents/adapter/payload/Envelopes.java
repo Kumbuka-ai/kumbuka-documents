@@ -32,7 +32,8 @@ import java.util.Optional;
  * under {@code next} (C8.7); a stale conflict token carries the document or
  * the section as the caller's own read answers it (DEC-0041), and nothing
  * beyond {@code attempted} where the section it was read from no longer
- * stands; a malformed body is answered with the message of its violation; an
+ * stands; a malformed body is answered with the message of its violation, a
+ * malformed reference in a body with the message that names its position; an
  * object rule on an argument names it under {@code offenders}; an unexpected
  * failure is reported by
  * {@code UnexpectedFailures}, which mints its reference (C8.3).
@@ -55,6 +56,7 @@ public class Envelopes {
             emptyAsAbsent(refused.accepts()), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
             Optional.empty(), Optional.empty());
         return envelope(refused.code(), refused.violation().map(texts::message)
+            .or(() -> refused.position().map(texts::message))
             .orElseGet(() -> texts.message(refused.code())), data);
     }
 

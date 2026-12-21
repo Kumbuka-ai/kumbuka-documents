@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.DocumentRepository;
+import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
@@ -61,8 +62,8 @@ class SectionServiceModuleTest {
     private final IdempotencyRepository keys = mock(IdempotencyRepository.class);
     private final ScopeAccessRepository scopes = mock(ScopeAccessRepository.class);
     private final Scope scope = mock(Scope.class);
-    private final DocumentService service = new DocumentService(documents, sections, keys, scopes,
-        mock(TenantContext.class), Clock.fixed(NOW, ZoneOffset.UTC));
+    private final DocumentService service = new DocumentService(documents, sections, mock(EdgeRepository.class), keys,
+        scopes, mock(TenantContext.class), Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
         new DocumentDraft("default", "guide", "The guide", "How to begin", "de"), LAID);
 
@@ -277,7 +278,7 @@ class SectionServiceModuleTest {
     @Test
     void a_repeated_write_key_answers_the_section_as_it_stands_and_writes_nothing_again() {
         Section standing = standing("intro");
-        SectionWrite write = new SectionWrite(Optional.of("Intro"), Optional.of("Body"));
+        SectionWrite write = new SectionWrite(Optional.of("Intro"), Optional.of("Body"), BodyReferences.NONE);
         IdempotencyKey spent = new IdempotencyKey(SCOPE_ID, WRITER, "write-1",
             write.fingerprint(SCOPE, "default", "guide", "intro", Optional.empty()), standing.id(), NOW);
         when(keys.spent(WRITER, "write-1")).thenReturn(Optional.of(spent));
@@ -296,7 +297,8 @@ class SectionServiceModuleTest {
 
     private SectionWritten write(String section, Optional<String> token, String title, String body) {
         return service.write(SCOPE, WRITER, "default", "guide", section, token,
-            new SectionWrite(Optional.ofNullable(title), Optional.ofNullable(body)), Optional.empty());
+            new SectionWrite(Optional.ofNullable(title), Optional.ofNullable(body),
+            BodyReferences.NONE), Optional.empty());
     }
 
     private DocumentView remove(String section, String token) {

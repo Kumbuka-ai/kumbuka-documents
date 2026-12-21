@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.DocumentRepository;
+import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
@@ -42,10 +43,10 @@ import java.util.stream.Collectors;
  *
  * <p>A call that changes a section or the outline locks the document first and
  * the section after it, so that two calls on one document take their locks in
- * one order. A section is written and removed here with no edge and no
- * attachment reference: {@code write} derives none and writes no row of
- * {@code edge} or {@code attachment_reference}; that derivation comes with a
- * later step.
+ * one order. A write that lays a section down or changes its body replaces the
+ * edges and the attachment references of the section in its own transaction,
+ * from what the form check of the write found in the body (REA-0001 S7); a
+ * remove takes them with the section by the cascades of V4.
  */
 @ApplicationScoped
 public class DocumentService {
@@ -73,15 +74,18 @@ public class DocumentService {
 
     private final DocumentRepository documents;
     private final SectionRepository sections;
+    private final EdgeIndex index;
     private final IdempotencyRepository keys;
     private final ScopeAccessRepository scopes;
     private final TenantContext tenants;
     private final Clock clock;
 
-    public DocumentService(DocumentRepository documents, SectionRepository sections, IdempotencyRepository keys,
-                           ScopeAccessRepository scopes, TenantContext tenants, Clock clock) {
+    public DocumentService(DocumentRepository documents, SectionRepository sections, EdgeRepository edges,
+                           IdempotencyRepository keys, ScopeAccessRepository scopes, TenantContext tenants,
+                           Clock clock) {
         this.documents = documents;
         this.sections = sections;
+        this.index = new EdgeIndex(edges);
         this.keys = keys;
         this.scopes = scopes;
         this.tenants = tenants;
@@ -291,6 +295,46 @@ public class DocumentService {
     }
 
     /**
+     * One page of the edges of the document at {@code request.folder()}/
+     * {@code request.slug()} of {@code scope}, or of its section
+     * {@code request.section()} (REA-0001 S8): of a section, the edges that go
+     * out from it and those whose target is its address; of a document, the
+     * edges that go out from it and from every one of its sections, and those
+     * whose target is its address or the address of one of its sections. An
+     * incoming edge comes from the scope read alone: an edge from another scope
+     * is stored there as one across services, whose back reference is the
+     * caller's to join (the sections concept, section 5). Edges equal in
+     * direction, source, target and origin are one line; the lines run in
+     * {@link EdgeLine#ORDER}, at most {@link EdgePage#MAXIMUM_EDGES} a page,
+     * after the key of the cursor where the call sends one.
+     *
+     * <p>The state of a line is computed now, not read from the row, but for
+     * {@code cross-service-unchecked}, which no read resolves: an address of
+     * this scope is {@code resolved} where a live document or a live section of
+     * a live document stands at it now, else {@code unresolved}. A document in
+     * the trash is not live.
+     *
+     * <p>A cursor handed out for another document -- the same address, another
+     * identity -- is refused with {@code CURSOR_FOREIGN}, decided once the
+     * document is resolved (C8.7).
+     *
+     * @param scope   the slug of the scope, as the call addresses it
+     * @param scopeId the technical identity of that scope, as the directory resolved it
+     * @param request the object read, and the cursor of the page before where the call sends one
+     */
+    @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
+    public EdgePage refs(String scope, UUID scopeId, EdgeRequest request) {
+        Document document = documents.find(scopeId, request.folder(), request.slug())
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+        Optional<Section> section = request.section().map(slug -> sections.find(document.id(), slug)
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND)));
+        if (request.after().isPresent() && !request.after().get().document().equals(document.id())) {
+            throw DocumentsException.offenders(DocumentsException.Reason.CURSOR_FOREIGN, List.of(AFTER));
+        }
+        return index.page(scope, scopeId, document, section, request, tenants.current());
+    }
+
+    /**
      * Writes the section {@code section} of the document at
      * {@code folder}/{@code slug} of {@code scope} (REA-0001 S6, D7). The lock
      * and the retirement of the scope are read now, as for a create; the
@@ -319,8 +363,16 @@ public class DocumentService {
      * its first call wrote, as it now stands; with other arguments, or where the
      * section is gone, it is refused with {@code IDEMPOTENCY_KEY_REUSED} (C10.4).
      *
-     * <p>No edge and no attachment reference is derived from the body: the
-     * write lays down no row of {@code edge} or {@code attachment_reference}.
+     * <p>A write that lays the section down or changes its body replaces the
+     * edges and the attachment references of the section, in this transaction,
+     * by those the form check found in the body (REA-0001 S7): one edge of
+     * origin {@code prose} per address the body names, as written, its state
+     * {@code cross-service-unchecked} for another service or another scope,
+     * else {@code resolved} where a live document or a live section of a live
+     * document stands at the address now and {@code unresolved} where none
+     * does -- the write goes through in either case -- and one attachment
+     * reference per object. A write that leaves the body as it stands touches
+     * neither.
      *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
@@ -499,6 +551,7 @@ public class DocumentService {
         }
         Section laid = sections.insert(new Section(UUID.randomUUID(), document, section,
             sections.lastOrdinal(document.id()) + 1, write.title().orElseThrow(), write.body().orElseThrow(), now));
+        index.derive(scope, laid, write.references(), now);
         document.touch(after(DocumentView.of(scope, document).conflictToken(), now));
         documents.save(document);
         return SectionView.of(scope, document, laid);
@@ -516,8 +569,12 @@ public class DocumentService {
         if (!current.token().equals(token)) {
             throw DocumentsException.stale(current);
         }
-        if (section.change(write, after(current.conflictToken(), now)) != Section.Outcome.NOTHING) {
+        Section.Outcome outcome = section.change(write, after(current.conflictToken(), now));
+        if (outcome != Section.Outcome.NOTHING) {
             sections.save(section);
+        }
+        if (outcome == Section.Outcome.BODY) {
+            index.derive(scope, section, write.references(), now);
         }
         return SectionView.of(scope, document, section);
     }

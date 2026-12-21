@@ -39,6 +39,9 @@ public interface RefusalRemedies {
     String bodyMalformed();
 
     @Message
+    String referenceMalformed();
+
+    @Message
     String headerInvalid();
 
     @Message

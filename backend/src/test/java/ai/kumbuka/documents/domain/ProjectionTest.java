@@ -50,11 +50,12 @@ class ProjectionTest {
     }
 
     @Test
-    void include_names_the_two_views_and_nothing_else() {
+    void the_views_of_a_whole_document_are_outline_and_fulldocument_and_refs_is_none_of_them() {
         assertThat(Projection.spelled("outline")).contains(Projection.OUTLINE);
         assertThat(Projection.spelled("fulldocument")).contains(Projection.FULLDOCUMENT);
         assertThat(Projection.spelled("meta")).isEmpty();
-        assertThat(Projection.spelled("refs")).isEmpty();
+        assertThat(Projection.spelled("refs")).as("refs reads the edges, of a document and of a section, and pages "
+            + "by a cursor of its own").isEmpty();
     }
 
     private static List<SectionLine> lines(int count, long size) {

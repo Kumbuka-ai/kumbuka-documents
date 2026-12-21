@@ -66,13 +66,27 @@ public final class AddressParser {
      * three or more than four segments, or a segment outside its grammar.
      */
     public static Address read(String text) {
-        List<String> parts = parts(text).orElseThrow(AddressParser::malformed);
+        return parse(text).orElseThrow(AddressParser::malformed);
+    }
+
+    /**
+     * The address {@code text} spells, of a document or of a section, as
+     * {@link #read} reads it; empty where {@link #read} refuses it. The check
+     * of a reference in a section body asks it, which refuses nothing of its
+     * own accord.
+     */
+    public static Optional<Address> parse(String text) {
+        Optional<List<String>> split = parts(text);
+        if (split.isEmpty()) {
+            return Optional.empty();
+        }
+        List<String> parts = split.get();
         if (parts.size() < 3 || parts.size() > 4 || !isScope(parts.get(0)) || !isFolder(parts.get(1))
                 || !isSlug(parts.get(2)) || (parts.size() == 4 && !isSlug(parts.get(3)))) {
-            throw malformed();
+            return Optional.empty();
         }
-        return new Address(parts.get(0), parts.get(1), parts.get(2),
-            parts.size() == 4 ? Optional.of(parts.get(3)) : Optional.empty());
+        return Optional.of(new Address(parts.get(0), parts.get(1), parts.get(2),
+            parts.size() == 4 ? Optional.of(parts.get(3)) : Optional.empty()));
     }
 
     /**

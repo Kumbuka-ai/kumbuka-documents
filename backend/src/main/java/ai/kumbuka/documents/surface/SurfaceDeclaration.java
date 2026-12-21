@@ -10,6 +10,7 @@ package ai.kumbuka.documents.surface;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.DocumentService;
+import ai.kumbuka.documents.domain.EdgePage;
 import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.Projection;
 import ai.kumbuka.documents.domain.SectionWrite;
@@ -61,6 +62,9 @@ public class SurfaceDeclaration {
 
     /** The value of {@code include} that reads the fields and the body of a section. */
     public static final String INCLUDE_BODY = "body";
+
+    /** The value of {@code include} that reads the edges of a document or a section (REA-0001 S8). */
+    public static final String INCLUDE_REFS = "refs";
 
     /** The pattern of every slug of an order, the grammar of a slug (REA-0001 A4). */
     private static final String SLUG_PATTERN = "^[a-z][a-z0-9_-]*$";
@@ -170,7 +174,7 @@ public class SurfaceDeclaration {
                 field("body", false, arguments.sectionBody(Bound.of(SectionWrite.BODY_MAXIMUM),
                     Bound.of(SectionWrite.BODY_GUIDANCE)))),
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.BODY_OVERSIZE, RefusalCode.BODY_MALFORMED,
-                    RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED,
+                    RefusalCode.REFERENCE_MALFORMED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED,
                     RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
                     RefusalCode.IDEMPOTENCY_KEY_REUSED)),
             call(Verb.REMOVE, tools.remove(), ANSWER_OBJECT, List.of(
@@ -274,16 +278,19 @@ public class SurfaceDeclaration {
     /**
      * {@code include}, required and without a default (DEC-0023): {@code meta}
      * on a document and on a section, {@code body} on a section,
-     * {@code outline} and {@code fulldocument} on a document; further values
-     * come additively (REA-0001 S8).
+     * {@code outline} and {@code fulldocument} on a document, {@code refs} on
+     * a document and on a section; further values come additively (REA-0001
+     * S8).
      */
     private Map<String, Object> include() {
         return fixed(argument("include", true, arguments.include()), Optional.empty(),
-            List.of(INCLUDE_META, INCLUDE_BODY, Projection.OUTLINE.value(), Projection.FULLDOCUMENT.value()),
+            List.of(INCLUDE_META, INCLUDE_BODY, Projection.OUTLINE.value(), Projection.FULLDOCUMENT.value(),
+                INCLUDE_REFS),
             List.of(values.includeMeta(), values.includeBody(),
                 values.includeOutline(Bound.of(Projection.MAXIMUM_SECTIONS)),
                 values.includeFulldocument(Bound.of(Projection.MAXIMUM_SECTIONS),
-                    Bound.of(Projection.MAXIMUM_BODY_BYTES))));
+                    Bound.of(Projection.MAXIMUM_BODY_BYTES)),
+                values.includeRefs(Bound.of(EdgePage.MAXIMUM_EDGES))));
     }
 
     /** {@code order}, an array of slugs under {@code fields} (C5.4: {@code item_pattern}). */
