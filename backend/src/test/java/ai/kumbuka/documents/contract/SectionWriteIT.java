@@ -340,7 +340,7 @@ class SectionWriteIT {
 
         JsonPath meta = section("write-read", "intro");
         assertThat(meta.getMap("fields").keySet()).containsExactlyInAnyOrder("slug", "title", "ordinal", "size",
-            "language_effective", "availability", "protected", "version", "created_at", "updated_at");
+            "language_effective", "availability", "protected", "existence", "version", "created_at", "updated_at");
         assertThat(meta.getString("conflict_token")).isNotBlank();
         JsonPath body = read("write-read", "intro", "body").jsonPath();
         assertThat(body.getString("fields.body")).isEqualTo("Body");

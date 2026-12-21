@@ -66,6 +66,9 @@ public interface RefusalMessages {
     String addressOccupied();
 
     @Message
+    String addressMoved();
+
+    @Message
     String idempotencyKeyReused();
 
     @Message

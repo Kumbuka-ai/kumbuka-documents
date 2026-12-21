@@ -45,6 +45,20 @@ public class Edge {
     public static final String UNRESOLVED = "unresolved";
 
     /**
+     * The state a read computes for an edge whose target is a document in the
+     * trash or a live section of one, the trash marker (REA-0001 S8); never
+     * stored.
+     */
+    public static final String TRASHED = "trashed";
+
+    /**
+     * The state a read computes for an edge whose target is a former address
+     * whose current address holds a live object, the redirect marker (the
+     * concept, section 13); never stored.
+     */
+    public static final String MOVED = "moved";
+
+    /**
      * The state of an edge to another service or to another scope of this one:
      * its form is checked, it is never resolved (the concept, section 5).
      */

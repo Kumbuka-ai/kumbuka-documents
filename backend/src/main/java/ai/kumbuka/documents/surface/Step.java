@@ -7,11 +7,21 @@
  */
 package ai.kumbuka.documents.surface;
 
+import java.util.Optional;
+
 /**
- * A call named under {@code next} (C6.1).
+ * A call named under {@code next} (C6.1): on the object the answer or the
+ * refusal is about, or on the address it names where that is another one --
+ * the current address of a redirect (REA-0001 A1).
  *
- * @param call the call, as the caller's surface names it (C6.2)
- * @param does what it does
+ * @param call    the call, as the caller's surface names it (C6.2)
+ * @param address the complete address the call is made on, where it is not the one the answer is about
+ * @param does    what it does
  */
-public record Step(VerbName call, String does) {
+public record Step(VerbName call, Optional<String> address, String does) {
+
+    /** A call on the object the answer or the refusal is about. */
+    public Step(VerbName call, String does) {
+        this(call, Optional.empty(), does);
+    }
 }

@@ -58,7 +58,7 @@ import java.util.Optional;
  * {@code Idempotency-Key} (C10.4); {@code GET /api/{scope}/{folder}} lists the
  * documents of the folder, its arguments in the query; {@code GET
  * /api/{scope}/{folder}/{document}} reads a document, {@code include} a query
- * parameter; {@code PATCH /api/{scope}/{folder}/{document}} edits it, its
+ * parameter, and answers a former address 308 with {@code Location}; {@code PATCH /api/{scope}/{folder}/{document}} edits it, its
  * fields in the body, its conflict token in {@code If-Match} (C10.3) and its
  * idempotency key in {@code Idempotency-Key}. The folder path is the create
  * path because C3.1 makes the collection the place a create posts to, and
@@ -170,7 +170,7 @@ public class DocumentResource {
         Arguments arguments = ArgumentForm.close(verb, arguments(verb, route, headers, uri, body), caller);
         return switch (verb) {
             case CREATE -> object(201, surface.create(arguments, caller));
-            case READ -> object(200, surface.read(arguments, caller));
+            case READ -> read(surface.read(arguments, caller), uri);
             case EDIT -> object(200, surface.edit(arguments, caller));
             case QUERY -> Response.ok(PagePayload.of(surface.query(arguments, caller)), MediaType.APPLICATION_JSON)
                 .build();
@@ -183,19 +183,39 @@ public class DocumentResource {
         return answered(status, answer).build();
     }
 
+    /**
+     * A read is answered 200; the read of a former address 308 with the path
+     * of the current address under {@code Location}, the query of the call
+     * appended unchanged, so that a client that follows it reads the same view
+     * there, and the answer about the redirect as the body (REA-0001 A1).
+     */
+    private static Response read(Answer answer, UriInfo uri) {
+        if (answer.current().isEmpty()) {
+            return object(200, answer);
+        }
+        String query = uri.getRequestUri().getRawQuery();
+        return answered(308, answer).header("Location", path(answer.current().get())
+            + (query == null || query.isEmpty() ? "" : "?" + query)).build();
+    }
+
     /** A section laid down is answered 201 with its location, one written in place 200. */
     private static Response written(Written written) {
         if (!written.created()) {
             return object(200, written.answer());
         }
-        String location = "/api/" + written.answer().address().substring((SurfaceDeclaration.SERVICE + "://")
-            .length());
-        return answered(201, written.answer()).header("Location", location).build();
+        return answered(201, written.answer()).header("Location", path(written.answer().address())).build();
     }
 
+    /** The REST path of a complete address: {@code /api/} and the address after its scheme. */
+    private static String path(String address) {
+        return "/api/" + address.substring((SurfaceDeclaration.SERVICE + "://").length());
+    }
+
+    /** The answer about an object, its conflict token as {@code ETag} where it has one (C10.3). */
     private static Response.ResponseBuilder answered(int status, Answer answer) {
-        return Response.status(status).entity(DocumentPayload.of(answer)).type(MediaType.APPLICATION_JSON)
-            .header("ETag", "\"" + answer.token() + "\"");
+        Response.ResponseBuilder built = Response.status(status).entity(DocumentPayload.of(answer))
+            .type(MediaType.APPLICATION_JSON);
+        return answer.token().map(token -> built.header("ETag", "\"" + token + "\"")).orElse(built);
     }
 
     /**

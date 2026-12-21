@@ -281,7 +281,8 @@ edge is then read as unresolved.
 
 - Form: one table with an exclusive check for the source, as `tag_attachment`, and the origin as a
   field of the edge.
-- Keys: `edge_pkey` (`id`). No uniqueness: the edges of a source are replaced as a set by every write.
+- Keys: `edge_pkey` (`id`). No uniqueness: the edges of a source are replaced as a set by every write
+  that lays its section down or changes its body; a write that changes nothing of the body leaves them.
 - Foreign keys: `fk_edge_document_scope` (`document_id, scope_id`) references `document (id, scope_id)`
   and `fk_edge_section_scope` (`section_id, scope_id`) references `section (id, scope_id)`, both
   `ON DELETE CASCADE`. A null source column is not checked by its key, so only the source that is set is
@@ -306,8 +307,9 @@ No `UPDATE`: the state of an edge whose target changes is computed on read.
 ### `attachment_reference` (V4)
 
 An entry of the reference index: a section that names an object of the
-attachment store by its kind and its SHA-256 digest. Derived by every write of
-the section and deleted with it.
+attachment store by its kind and its SHA-256 digest. Derived by every write
+that lays the section down or changes its body -- a write that changes nothing
+of the body leaves them -- and deleted with the section.
 
 | Column | Type | Null |
 |---|---|---|
@@ -363,10 +365,10 @@ scope is `scope_id`.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | the read of a former address |
-| `INSERT` | move, which leaves a redirect |
-| `UPDATE` | move, which collapses a chain onto the new current address |
-| `DELETE` | the move back onto a former address, which replaces the redirect by the object |
+| `SELECT` | read, on every `include`, which answers a former address with its redirect, and with `include=refs`, which resolves the targets of a page of edges onto the redirect marker; edit, write and remove, which refuse a former address with `ADDRESS_MOVED`; create, which refuses a slug a redirect holds with `ADDRESS_OCCUPIED`. Each reads by scope and former address, a lookup `uq_redirect_former_address` can serve |
+| `INSERT` | no verb yet: move, which leaves a redirect |
+| `UPDATE` | no verb yet: move, which collapses a chain onto the new current address |
+| `DELETE` | no verb yet: the move back onto a former address, which replaces the redirect by the object |
 
 ### `export_job` (V4)
 

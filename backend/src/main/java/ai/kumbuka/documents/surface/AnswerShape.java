@@ -7,9 +7,11 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.EdgeLine;
 import ai.kumbuka.documents.domain.EdgePage;
+import ai.kumbuka.documents.domain.Moved;
 import ai.kumbuka.documents.domain.Outline;
 import ai.kumbuka.documents.domain.SectionView;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -18,13 +20,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * The shape of an answer about one document or one section (C6.1): its address
  * and the calls named under {@code next}, in the names of the caller's surface
  * (C6.2). The verb surface answers with it, and the adapters build the read
- * named by the refusal of an occupied address, and the object a stale token
- * is answered with, with it (C8.7, DEC-0041).
+ * named by the refusal of an occupied address and of a former address, and
+ * the object a stale token is answered with, with it (C8.7, DEC-0041).
  */
 @ApplicationScoped
 public class AnswerShape {
@@ -57,9 +60,10 @@ public class AnswerShape {
      * The answer about a document or a section read with its edges
      * ({@code include=refs}, REA-0001 S8): the answer about the object, its
      * fields the edges of the page -- each with its direction, its source as a
-     * complete address, its target as written, its origin and its state --,
-     * how many follow, and the cursor of the next page where any follow
-     * (C7.2). Reading it is the call open from it.
+     * complete address, its target as written, its origin, its state, and the
+     * complete current address of its target where the read followed a
+     * redirect --, how many follow, and the cursor of the next page where any
+     * follow (C7.2). Reading it is the call open from it.
      */
     public Answer of(EdgePage page, Caller caller) {
         DocumentView document = page.document();
@@ -73,6 +77,7 @@ public class AnswerShape {
             edge.put("target", line.target());
             edge.put("origin", line.origin());
             edge.put("state", line.state());
+            line.current().ifPresent(current -> edge.put("current", render(document.scope(), current)));
             edges.add(edge);
         }
         Map<String, Object> fields = new LinkedHashMap<>();
@@ -83,6 +88,37 @@ public class AnswerShape {
                 section.token(), List.of(new Step(caller.name(Verb.READ), texts.readSection()))))
             .orElseGet(() -> new Answer(documentAddress, fields, document.token(),
                 List.of(new Step(caller.name(Verb.READ), texts.read()))));
+    }
+
+    /**
+     * The answer about a redirect, the answer of a read on a former address
+     * (REA-0001 A1): the former address as the call named it, the current
+     * address as the one member of its fields, no conflict token, since a
+     * redirect has none, and the read of the current address as the call open
+     * from it.
+     */
+    public Answer of(Moved moved, Caller caller) {
+        String current = render(moved.scope(), moved.current());
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("current_address", current);
+        return new Answer(render(moved.scope(), moved.former()), fields, Optional.empty(),
+            List.of(new Step(caller.name(Verb.READ), Optional.of(current), texts.readCurrent())),
+            Optional.of(current));
+    }
+
+    /**
+     * The call open on a redirect that occupies an address a create named: its
+     * read, which answers the redirect and names the current address (REA-0001
+     * S4, A1).
+     */
+    public List<Step> occupiedBy(Caller caller) {
+        return List.of(new Step(caller.name(Verb.READ), texts.readRedirect()));
+    }
+
+    /** The complete address of {@code path} in {@code scope}. */
+    private static String render(String scope, DocumentPath path) {
+        return AddressParser.render(scope, path.folder(), path.slug()) + path.section().map(name -> "/" + name)
+            .orElse("");
     }
 
     /**

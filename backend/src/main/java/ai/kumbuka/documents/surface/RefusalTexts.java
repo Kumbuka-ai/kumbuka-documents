@@ -61,6 +61,7 @@ public class RefusalTexts {
             case CONFLICT_TOKEN_MISSING -> messages.conflictTokenMissing();
             case CONFLICT_TOKEN_STALE -> messages.conflictTokenStale();
             case ADDRESS_OCCUPIED -> messages.addressOccupied();
+            case ADDRESS_MOVED -> messages.addressMoved();
             case IDEMPOTENCY_KEY_REUSED -> messages.idempotencyKeyReused();
             case TRANSITION_REFUSED -> messages.transitionRefused();
             case SCOPE_READ_ONLY -> messages.scopeReadOnly();
@@ -134,6 +135,7 @@ public class RefusalTexts {
             case CONFLICT_TOKEN_MISSING -> remedies.conflictTokenMissing();
             case CONFLICT_TOKEN_STALE -> remedies.conflictTokenStale();
             case ADDRESS_OCCUPIED -> remedies.addressOccupied();
+            case ADDRESS_MOVED -> remedies.addressMoved();
             case IDEMPOTENCY_KEY_REUSED -> remedies.idempotencyKeyReused();
             case TRANSITION_REFUSED -> remedies.transitionRefused();
             case SCOPE_READ_ONLY -> remedies.scopeReadOnly();

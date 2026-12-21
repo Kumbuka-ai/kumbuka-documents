@@ -43,7 +43,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * neighbour whose slug begins with its slug, or matches it where an underscore
  * stood for any character, outside; no incoming edge from another scope, and an
  * edge into another scope cross-service-unchecked; the state computed on the
- * read, an edge on a removed section and on a document in the trash unresolved;
+ * read, an edge on a removed section unresolved and one on a document in the
+ * trash trashed, the trash marker (the other markers are {@code MarkerIT}'s);
  * pages of 200 by a keyset cursor, which a write between two pages neither
  * doubles nor gaps; every refusal of a cursor, of an invisible scope and of an
  * absent object. No call of this step moves a document to the trash, so the
@@ -167,12 +168,12 @@ class DocumentRefsIT {
     }
 
     @Test
-    void an_edge_on_a_removed_section_or_on_a_document_in_the_trash_reads_unresolved_on_rest() {
+    void an_edge_on_a_removed_section_reads_unresolved_and_one_on_a_document_in_the_trash_trashed_on_rest() {
         gone(Surface.REST);
     }
 
     @Test
-    void an_edge_on_a_removed_section_or_on_a_document_in_the_trash_reads_unresolved_on_mcp() {
+    void an_edge_on_a_removed_section_reads_unresolved_and_one_on_a_document_in_the_trash_trashed_on_mcp() {
         gone(Surface.MCP);
     }
 
@@ -192,7 +193,7 @@ class DocumentRefsIT {
         SectionCalls.trash(trashed);
 
         assertThat(EdgeCalls.walk(surface, document, Optional.of("source"))).containsExactly(
-            edge + OWN + document + "/target prose unresolved", edge + OWN + trashed + " prose unresolved");
+            edge + OWN + document + "/target prose unresolved", edge + OWN + trashed + " prose trashed");
     }
 
     @Test
