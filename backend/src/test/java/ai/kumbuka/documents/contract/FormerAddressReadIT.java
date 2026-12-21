@@ -38,7 +38,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * no document follows; a redirect to an address where nothing stands answered
  * all the same; a redirect of another scope or tenant never read. No call of
  * this step moves a document, so the tests lay the redirects down as the
- * superuser.
+ * superuser; those of other scopes and of the other tenant are removed after
+ * their test, since the schema guards count the rows of the other tenant.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -198,14 +199,17 @@ class FormerAddressReadIT {
         MoveCalls.redirect(DatabaseResource.TENANT, DatabaseResource.LOCKED_ID, former, "default/there");
         MoveCalls.redirect(DatabaseResource.OTHER_TENANT, DatabaseResource.OTHER_ID, former, "default/there");
         MoveCalls.redirect(DatabaseResource.TENANT, DatabaseResource.PRIVATE_ID, former, "default/there");
-
-        MoveCalls.refused(surface, MoveCalls.read(surface, "moved-foreign-" + name(surface), "meta",
-            Optional.empty()), "NOT_FOUND", 404);
-        MoveCalls.refused(surface, MoveCalls.readIn(surface, DatabaseResource.PRIVATE, "moved-foreign-"
-            + name(surface), "meta", Optional.empty()), "NOT_FOUND", 404);
-        redirect(surface, MoveCalls.readIn(surface, DatabaseResource.LOCKED, "moved-foreign-" + name(surface),
-            "meta", Optional.empty()), DatabaseResource.LOCKED, "moved-foreign-" + name(surface), "there",
-            "the redirect of the locked scope in its own scope");
+        try {
+            MoveCalls.refused(surface, MoveCalls.read(surface, "moved-foreign-" + name(surface), "meta",
+                Optional.empty()), "NOT_FOUND", 404);
+            MoveCalls.refused(surface, MoveCalls.readIn(surface, DatabaseResource.PRIVATE, "moved-foreign-"
+                + name(surface), "meta", Optional.empty()), "NOT_FOUND", 404);
+            redirect(surface, MoveCalls.readIn(surface, DatabaseResource.LOCKED, "moved-foreign-" + name(surface),
+                "meta", Optional.empty()), DatabaseResource.LOCKED, "moved-foreign-" + name(surface), "there",
+                "the redirect of the locked scope in its own scope");
+        } finally {
+            MoveCalls.removeRedirects(former);
+        }
     }
 
     /** That {@code answer} is the redirect from {@code former} to {@code current} in the folder default. */

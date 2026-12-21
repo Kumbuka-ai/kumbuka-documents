@@ -62,6 +62,14 @@ final class MoveCalls {
             + "'")).as("the redirect from " + former + " in the scope " + scopeId).isEqualTo(1L);
     }
 
+    /** Removes every redirect from {@code former}, in every scope and tenant, past every policy. */
+    static void removeRedirects(String former) {
+        DatabaseResource.execute("DELETE FROM documents.redirect WHERE former_address = '" + former + "'");
+        assertThat(DatabaseResource.asRuntime(DatabaseResource.OTHER_TENANT, DatabaseResource.OTHER_MEMBER,
+            "SELECT count(*) FROM redirect WHERE former_address = '" + former + "'"))
+            .as("no redirect from " + former + " is left in the other tenant").isZero();
+    }
+
     /** A redirect in the folder default of the scope every member sees, from {@code former} to {@code current}. */
     static void redirect(String former, String current) {
         redirect(DatabaseResource.TENANT, DatabaseResource.VISIBLE_ID, "default/" + former, "default/" + current);
