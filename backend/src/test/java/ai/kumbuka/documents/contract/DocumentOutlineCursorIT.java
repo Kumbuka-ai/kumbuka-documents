@@ -230,7 +230,7 @@ class DocumentOutlineCursorIT {
 
     private static void afterAlone(Surface surface) {
         String document = paged("cursor-after-" + name(surface));
-        String cursor = cursor(surface, document, "outline");
+        String cursor = cursor(surface, document, "fulldocument");
 
         invalid(surface, OutlineCalls.read(surface, document, "meta", Optional.of(cursor)), "after", "meta");
         invalid(surface, OutlineCalls.read(surface, SectionCalls.SCOPE, document, "big-0", "meta",
