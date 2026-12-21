@@ -28,9 +28,12 @@ import java.util.TreeSet;
  * among them.
  *
  * <p>{@code owner} holds every permission of the platform's registry, so it
- * holds the seven this service declares (REA-0001 A2): reading, creating and
- * editing a document, writing, curating and protecting a section, and moving
- * a document into the trash. {@code documents-reader} holds
+ * holds the ten this service declares (REA-0001 A2): reading, creating and
+ * editing a document, writing, curating and protecting a section, moving a
+ * document into the trash, and the three of the administration surface,
+ * restoring a document, lifting the protection of a section and emptying the
+ * trash; these three admit a call only on the reserved path besides, which
+ * no role grants (REA-0001 S9). {@code documents-reader} holds
  * {@code documents.content.read} alone: it reads and lists, and a write it
  * attempts in a scope it sees is refused with {@code SCOPE_READ_ONLY}
  * (REA-0001 S9, C8.7), except where the target of the write is absent: the
@@ -61,7 +64,8 @@ public final class SystemRoles {
         roles.put("owner", Set.of(DocumentService.PERMISSION_READ, DocumentService.PERMISSION_CREATE,
             DocumentService.PERMISSION_EDIT, DocumentService.PERMISSION_SECTION_WRITE,
             DocumentService.PERMISSION_SECTION_CURATE, DocumentService.PERMISSION_SECTION_PROTECT,
-            DocumentService.PERMISSION_DOCUMENT_TRASH));
+            DocumentService.PERMISSION_DOCUMENT_TRASH, DocumentService.PERMISSION_DOCUMENT_RESTORE,
+            DocumentService.PERMISSION_SECTION_UNPROTECT, DocumentService.PERMISSION_TRASH_EMPTY));
         roles.put(READER, Set.of(DocumentService.PERMISSION_READ));
         return Map.copyOf(roles);
     }

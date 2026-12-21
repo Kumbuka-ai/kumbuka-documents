@@ -9,8 +9,9 @@ repository root for the full licence text.
 
 The physical schema of the documents service as the migrations under
 `backend/src/main/resources/db/migration/` lay it down: `V1__create_documents.sql`,
-`V2__edit_and_query_documents.sql`, `V3__sections_folders_and_tags.sql` and
-`V4__edges_references_redirects_and_exports.sql`. The migrations are the source; this file describes them and names, for each
+`V2__edit_and_query_documents.sql`, `V3__sections_folders_and_tags.sql`,
+`V4__edges_references_redirects_and_exports.sql` and `V5__empty_the_trash.sql`,
+whose one grant gives the runtime role `DELETE` on `document`. The migrations are the source; this file describes them and names, for each
 invariant the database holds, the test that proves it against PostgreSQL:
 under the runtime role, except where the section "Invariants and the tests that
 prove them" names another role for the test.
@@ -74,7 +75,7 @@ sequence `idempotency_key_id_seq`.
 
 ## Relations
 
-### `document` (V1, V2)
+### `document` (V1, V2, V5)
 
 The head of a document.
 
@@ -112,9 +113,8 @@ The head of a document.
 |---|---|
 | `SELECT` | read, query |
 | `INSERT` | create |
-| `UPDATE` | edit and trash (the row lock and the change); the row lock (`FOR UPDATE`) that write, remove, curate and protect take on the document before its section |
-
-No `DELETE`: it comes with the verb that empties the trash.
+| `UPDATE` | edit, trash and restore (the row lock and the change); the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, and that empty takes on every document of its list before it deletes them |
+| `DELETE` | empty, on the administration surface, the one call that deletes a document (V5); the cascades of V3 and V4 take its sections, tag attachments, edges and attachment references with it |
 
 ### `idempotency_key` (V1)
 
@@ -184,9 +184,9 @@ A section of a document, with its place in the order.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | read of a section; write, remove, curate, protect and the edit of the order, which read the section they lock |
+| `SELECT` | read of a section; write, remove, curate, protect, unprotect and the edit of the order, which read the section they lock |
 | `INSERT` | write on a free section address |
-| `UPDATE` | write, the edit of the order, curate, protect; and the row lock (`FOR UPDATE`) that write, remove, curate, protect and the edit of the order take on a section |
+| `UPDATE` | write, the edit of the order, curate, protect, unprotect; and the row lock (`FOR UPDATE`) that write, remove, curate, protect, unprotect and the edit of the order take on a section |
 | `DELETE` | remove, which deletes a section at once in this edition |
 
 ### `folder` (V3)
@@ -485,8 +485,8 @@ state refused keeps to that form. The tests below depart from it as stated:
   begin with no refusal: they observe the deletion take the dependent rows with
   it. Their red state replaces the foreign key by one without
   `ON DELETE CASCADE`, under which the deletion is refused. The emptied document
-  is deleted as the migrator bound to the tenant, not as the runtime role,
-  which holds no `DELETE` on a document.
+  is deleted under the runtime role, which holds `DELETE` on a document for
+  the emptying of the trash (V5).
 - `TagAttachmentGuardIT.a_token_is_attached_once_per_owner` takes two guards
   away together, the uniqueness on the document and on the section, and
   observes each red and each back in force.
@@ -514,7 +514,7 @@ state refused keeps to that form. The tests below depart from it as stated:
   transaction of the migrator and read in it before the transaction is rolled
   back. Both readings leave out `flyway_schema_history`, Flyway's own table,
   which the service neither reads nor writes.
-- `SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_verbs_need`
+- `SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_calls_need`
   begins with no refusal: it reads the privileges of the runtime role from
   `pg_catalog` with `has_table_privilege`, in a session of the runtime role.
   Its red state is a change of the grants by the migrator, once extra
@@ -555,15 +555,15 @@ state refused keeps to that form. The tests below depart from it as stated:
   without `ON DELETE CASCADE`, under which the deletion is refused; the first
   does so for `fk_edge_section_scope` and for
   `fk_attachment_reference_section_scope`, one after the other. The section is
-  removed under the runtime role; the document is deleted as the migrator
-  bound to the tenant, since the runtime role holds no `DELETE` on a document.
+  removed and the document deleted under the runtime role, which holds
+  `DELETE` on both (V3, V5).
 - `DeletionGuardIT.a_redirect_stays_when_its_document_is_emptied` begins with
-  no refusal: it observes, as the migrator bound to the tenant, that the
-  redirect whose current address names the deleted document stays. The
-  protection is that the redirect references no document; its red state
-  plants, in the same transaction of the migrator that deletes the document
-  and is rolled back, a column and a foreign key `ON DELETE CASCADE` from the
-  redirect to the document, under which the redirect goes with the document.
+  no refusal: it observes, under the runtime role, that the redirect whose
+  current address names the deleted document stays. The protection is that
+  the redirect references no document; its red state plants, as the migrator,
+  a column and a foreign key `ON DELETE CASCADE` from the redirect to the
+  document, under which the redirect goes with the document deleted under the
+  runtime role; the plant is dropped in a `finally`.
 
 | Invariant | Database rule | Test |
 |---|---|---|
@@ -605,9 +605,9 @@ state refused keeps to that form. The tests below depart from it as stated:
 | A done export job beside a running one is admitted | `uq_export_job_one_running` (partial, the condition on the state) | `schema/ExportJobGuardIT.a_done_job_is_admitted_beside_a_running_one` |
 | One waiting job of two starts at the same time | `uq_export_job_one_running` (partial) | `schema/ExportJobGuardIT.two_starts_at_the_same_time_leave_one_waiting_job` |
 | A removed section takes its edges and attachment references | `fk_edge_section_scope`, `fk_attachment_reference_section_scope ... ON DELETE CASCADE` | `schema/DeletionGuardIT.a_removed_section_takes_its_edges_and_references_with_it` |
-| An emptied document takes its edges | `fk_edge_document_scope ... ON DELETE CASCADE` | `schema/DeletionGuardIT.an_emptied_document_takes_its_edges_with_it` (as the migrator) |
-| A redirect stays when its document is emptied | no foreign key on `redirect` | `schema/DeletionGuardIT.a_redirect_stays_when_its_document_is_emptied` (as the migrator) |
-| The runtime role holds what the verbs need, no more and no less | the `GRANT`s of V1 to V4 | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_verbs_need` |
+| An emptied document takes its edges | `fk_edge_document_scope ... ON DELETE CASCADE` | `schema/DeletionGuardIT.an_emptied_document_takes_its_edges_with_it` |
+| A redirect stays when its document is emptied | no foreign key on `redirect` | `schema/DeletionGuardIT.a_redirect_stays_when_its_document_is_emptied` |
+| The runtime role holds what the calls need, no more and no less | the `GRANT`s of V1 to V5 | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_calls_need` |
 
 The conformance kit checks the relations of the service from outside on every
 build: forced row level security and policies on each of them, failing closed
@@ -637,7 +637,7 @@ table carry no rule for them.
   `edge.field_definition_id` with it; `ck_edge_one_origin` already admits an edge with origin `field`.
 - **The verbs on sections, tags, edges, redirects and exports.** Write with the derivation of edges and
   attachment references, move, the start of an export and the upload use the grants V3 and V4 already
-  give. Emptying the trash adds `DELETE` on `document`; the cascades of V3 and V4 then take sections,
+  give. Emptying the trash has its `DELETE` on `document` from V5; the cascades of V3 and V4 take sections,
   tag attachments, edges and attachment references with the document.
 - **The attachment store.** The store itself lies outside this schema; `attachment_reference` names its
   objects by kind and digest and references nothing there.

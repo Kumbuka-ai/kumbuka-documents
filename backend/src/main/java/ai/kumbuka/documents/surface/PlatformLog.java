@@ -144,6 +144,8 @@ public final class PlatformLog {
 
     /** What a start was refused for, without the value that was wrong. */
     public enum StartProblem {
+        /** The client of the console, which the reserved path admits alone, is not set. */
+        CONSOLE_CLIENT_NOT_SET,
         /** The audience of the bearer tenant is not set. */
         AUDIENCE_NOT_SET,
         /** The principal claim is another than the token's subject. */

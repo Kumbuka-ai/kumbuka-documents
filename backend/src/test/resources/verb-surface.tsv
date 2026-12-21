@@ -1,0 +1,56 @@
+# Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+# SPDX-License-Identifier: AGPL-3.0-only
+# This file is part of Kumbuka and is licensed under the GNU Affero
+# General Public License v3.0 only. See the LICENSE file in the
+# repository root for the full licence text.
+# The verb surface of the documents scheme (C1.6, C3.1, C3.2).
+#
+# THIS FILE IS THE EXPECTATION, beside administration-surface.tsv and apart
+# from it. It is written by hand from the specification of the service
+# (REA-0001 D9, A1: the routes of the verbs) and from the service contract,
+# and it is NOT derived from the built code.
+#
+# None of its routes lies under /api/{scope}/admin, which is the
+# administration surface's (C3.5). The verbs of the content surface are the
+# nine of the declaration and of tools/list; restore, unprotect and empty are
+# none of them.
+#
+# Columns, tab-separated:
+#   class   carried: a verb and the route it is called on (read by people, not
+#           by the closure); binding: a JAX-RS route the adapter of the verbs
+#           builds, which reads the path by hand and routes the verbs above
+#           itself (REA-0001 D9); extension: a literal path of C3.2, or the
+#           endpoint of the MCP adapter
+#   verb    the verb, for a row of the class carried; - otherwise
+#   method  the HTTP method
+#   path    the route, as it is registered, a template parameter by its name
+
+class	verb	method	path
+carried	create	POST	/api/{scope}/{folder}
+carried	query	GET	/api/{scope}/{folder}
+carried	read	GET	/api/{scope}/{folder}/{document}
+carried	edit	PATCH	/api/{scope}/{folder}/{document}
+carried	trash	POST	/api/{scope}/{folder}/{document}:trash
+carried	read	GET	/api/{scope}/{folder}/{document}/{section}
+carried	write	PUT	/api/{scope}/{folder}/{document}/{section}
+carried	remove	POST	/api/{scope}/{folder}/{document}/{section}:remove
+carried	curate	POST	/api/{scope}/{folder}/{document}/{section}:curate
+carried	protect	POST	/api/{scope}/{folder}/{document}/{section}:protect
+
+# The adapter of the verbs takes every method on every path under /api that no
+# other route takes, and answers what it does not carry itself: NOT_FOUND for a
+# path of no route, VERB_NOT_CARRIED with Allow for a method or a colon verb its
+# address does not carry (C3.3, C8.4).
+binding	-	GET	/api/{path}
+binding	-	POST	/api/{path}
+binding	-	PATCH	/api/{path}
+binding	-	PUT	/api/{path}
+binding	-	DELETE	/api/{path}
+
+# The literal paths of C3.2; another method on them, and a path below them, is
+# answered by the abstract class both share, which carries no route of its own.
+# And the endpoint of the MCP adapter, which carries the same verbs as tools
+# (C4.1) and never a call of the administration surface (C4.8).
+extension	-	GET	/api/whoami
+extension	-	GET	/api/declaration
+extension	-	POST	/mcp

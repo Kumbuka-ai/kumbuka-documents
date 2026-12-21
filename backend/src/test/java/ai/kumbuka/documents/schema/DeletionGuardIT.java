@@ -46,15 +46,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *   <li>The section is removed under the runtime role, which holds DELETE on a
  *       section. The red state replaces a foreign key of the section by one
  *       without ON DELETE CASCADE, under which the removal is refused.</li>
- *   <li>The document is deleted as the migrator bound to the tenant, since the
- *       runtime role holds no DELETE on a document until the verb empty. The
- *       red state of the edges replaces fk_edge_document_scope by a key without
- *       ON DELETE CASCADE, under which the deletion is refused.</li>
+ *   <li>The document is deleted under the runtime role, which holds DELETE on a
+ *       document for the emptying of the trash (V5). The red state of the edges
+ *       replaces fk_edge_document_scope by a key without ON DELETE CASCADE,
+ *       under which the deletion is refused.</li>
  *   <li>The redirect is protected by referencing no document. Its red state
- *       plants, in the migrator's transaction that deletes the document and is
- *       rolled back, a column and a foreign key with ON DELETE CASCADE from the
- *       redirect to the document, under which the redirect goes with the
- *       document.</li>
+ *       plants, as the migrator, a column and a foreign key with ON DELETE
+ *       CASCADE from the redirect to the document, under which the redirect goes
+ *       with the document deleted under the runtime role; the plant is dropped
+ *       in a finally.</li>
  * </ul>
  *
  * <p>Each protection is put back, or its plant rolled back, and the deletion
@@ -109,13 +109,13 @@ class DeletionGuardIT {
         String left = "SELECT count(*) FROM documents.edge WHERE document_id = '" + owner + "' OR section_id = '" + held
             + "'";
 
-        assertThat(emptyAsMigrator(owner, left))
+        assertThat(emptyAsRuntime(owner, left))
             .as("the document is deleted, and its edge and the edge of its section with it").isEqualTo("0");
 
-        assertCascadeRefused(() -> emptyAsMigrator(owner, left), "documents.edge", "fk_edge_document_scope",
+        assertCascadeRefused(() -> emptyAsRuntime(owner, left), "documents.edge", "fk_edge_document_scope",
             "FOREIGN KEY (document_id, scope_id) REFERENCES documents.document (id, scope_id)",
             "the deletion of a document that is the source of an edge");
-        assertThat(emptyAsMigrator(owner, left)).as("the cascade is back in force").isEqualTo("0");
+        assertThat(emptyAsRuntime(owner, left)).as("the cascade is back in force").isEqualTo("0");
     }
 
     @Test
@@ -127,18 +127,24 @@ class DeletionGuardIT {
         String left = "SELECT count(*) FROM documents.redirect WHERE id = '" + kept + "' AND current_address = '"
             + SchemaRows.FOLDER + "/" + MARK + owner + "'";
 
-        assertThat(emptyAsMigrator(owner, left))
+        assertThat(emptyAsRuntime(owner, left))
             .as("the document its current address names is deleted, and the redirect stays").isEqualTo("1");
 
-        assertThat(emptyAsMigrator(owner, left,
-                "ALTER TABLE documents.redirect ADD COLUMN document_id uuid",
-                "ALTER TABLE documents.redirect ADD CONSTRAINT fk_redirect_document_scope FOREIGN KEY (document_id, "
-                    + "scope_id) REFERENCES documents.document (id, scope_id) ON DELETE CASCADE",
-                "UPDATE documents.redirect SET document_id = '" + owner + "' WHERE id = '" + kept + "'"))
-            .as("RED STATE: with a foreign key ON DELETE CASCADE from the redirect to its document, planted for the "
-                + "transaction, the deletion of the document takes the redirect with it").isEqualTo("0");
+        DatabaseResource.asMigrator("ALTER TABLE documents.redirect ADD COLUMN document_id uuid",
+            "ALTER TABLE documents.redirect ADD CONSTRAINT fk_redirect_document_scope FOREIGN KEY (document_id, "
+                + "scope_id) REFERENCES documents.document (id, scope_id) ON DELETE CASCADE");
+        try {
+            DatabaseResource.execute("UPDATE documents.redirect SET document_id = '" + owner + "' WHERE id = '" + kept
+                + "'");
+            assertThat(emptyAsRuntime(owner, left))
+                .as("RED STATE: with a foreign key ON DELETE CASCADE from the redirect to its document, planted as "
+                    + "the migrator, the deletion of the document takes the redirect with it").isEqualTo("0");
+        } finally {
+            DatabaseResource.asMigrator("ALTER TABLE documents.redirect DROP CONSTRAINT fk_redirect_document_scope",
+                "ALTER TABLE documents.redirect DROP COLUMN document_id");
+        }
 
-        assertThat(emptyAsMigrator(owner, left)).as("the plant is rolled back, the redirect stays again")
+        assertThat(emptyAsRuntime(owner, left)).as("the plant is dropped, the redirect stays again")
             .isEqualTo("1");
     }
 
@@ -177,16 +183,13 @@ class DeletionGuardIT {
     }
 
     /**
-     * Runs {@code plant}, deletes the document {@code owner} as the migrator
-     * bound to the tenant -- the runtime role holds no DELETE on a document
-     * until the verb empty -- answers {@code left} in the same transaction, and
-     * rolls back, the plant with it.
+     * Deletes the document {@code owner} under the runtime role, bound to the
+     * tenant and the writer -- the grant of V5 the emptying of the trash uses
+     * --, answers {@code left} in the same transaction, and rolls back.
      */
-    private static String emptyAsMigrator(String owner, String left, String... plant) throws SQLException {
-        try (Connection connection = DatabaseResource.openAsMigrator()) {
+    private static String emptyAsRuntime(String owner, String left) throws SQLException {
+        try (Connection connection = DatabaseResource.openAsRuntime(TENANT, WRITER)) {
             try {
-                SchemaRows.query(connection, "SELECT set_config('app.tenant_id', '" + TENANT + "', true)");
-                SchemaRows.query(connection, plant);
                 return SchemaRows.query(connection, "DELETE FROM documents.document WHERE id = '" + owner + "'",
                     left);
             } finally {
