@@ -198,11 +198,23 @@ class LifecycleGuardIT {
         return given().header("If-Match", "\"" + token + "\"").post(FOLDER + "/" + document + "/s:protect");
     }
 
-    /** Availability, protection, version and token of the section s of {@code document} as the store holds them. */
+    /**
+     * The row of the section s of {@code document} as the store holds it:
+     * first {@code availability}, {@code protected}, {@code valid_from},
+     * {@code valid_until}, {@code version}, {@code conflict_token} and
+     * {@code updated_at}, each by name -- every column of {@code section} (V3)
+     * a curate or a protect writes when it goes through ({@code Section.curate},
+     * {@code Section.protect}), a limit without a value as {@code -} --, then
+     * the whole row as its text, every column of the table in the order V3
+     * declares it, so that no column changes unseen. Fails loudly where the
+     * store answers nothing.
+     */
     private static String row(String document) {
         String stored = DatabaseResource.textAsRuntime(TENANT, WRITER, "SELECT s.availability || '|' || s.protected "
-            + "|| '|' || s.version || '|' || s.conflict_token::text FROM section s JOIN document d ON d.id = "
-            + "s.document_id WHERE d.slug = '" + document + "' AND s.slug = 's'");
+            + "|| '|' || coalesce(s.valid_from::text, '-') || '|' || coalesce(s.valid_until::text, '-') || '|' "
+            + "|| s.version || '|' || s.conflict_token::text || '|' || s.updated_at::text || '|' || s::text "
+            + "FROM section s JOIN document d ON d.id = s.document_id WHERE d.slug = '" + document
+            + "' AND s.slug = 's'");
         assertThat(stored).as("the section s of " + document + " in the store").isNotEmpty();
         return stored;
     }
