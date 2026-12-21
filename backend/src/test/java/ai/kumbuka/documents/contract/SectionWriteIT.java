@@ -373,7 +373,7 @@ class SectionWriteIT {
             + "/default/write-address", "fields", Map.of("title", "t", "body", "b")));
         assertThat(truncated.jsonPath().getString("result.structuredContent.reason")).isEqualTo("ADDRESS_TRUNCATED");
         assertThat(truncated.jsonPath().getList("result.structuredContent.data.accepts"))
-            .containsExactly("documents_read", "documents_edit");
+            .containsExactly("documents_read", "documents_edit", "documents_trash");
         Response put = SectionCalls.json().body(SectionCalls.text(Map.of("fields", Map.of("title", "t"))))
             .put(SectionCalls.FOLDER + "/write-address");
         assertThat(put.statusCode()).as("a document path carries no write: " + put.asString()).isEqualTo(405);
@@ -381,7 +381,8 @@ class SectionWriteIT {
             .patch(SectionCalls.FOLDER + "/write-address/intro");
         assertThat(patch.statusCode()).as(patch.asString()).isEqualTo(405);
         assertThat(patch.header("Allow")).isEqualTo("GET, PUT, POST");
-        assertThat(patch.jsonPath().getList("data.accepts")).containsExactly("read", "write", "remove");
+        assertThat(patch.jsonPath().getList("data.accepts")).containsExactly("read", "write", "remove", "curate",
+            "protect");
         assertThat(SectionCalls.write("write-absent", "intro", null, Map.of("title", "t", "body", "b")).statusCode())
             .as("a section of an absent document").isEqualTo(404);
     }
