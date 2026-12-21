@@ -44,9 +44,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * token it finds under it, told apart from a write that takes no lock by the
  * same call beside a transaction that only reads the row; and a protected
  * section and a document in the trash take no write, and the same write goes
- * through once the state is taken away. No call of this step protects a
- * section or moves a document to the trash, so the test sets and takes away
- * those states as the migrator bound to the tenant.
+ * through once the state is taken away. The test sets and takes away those
+ * states as the migrator bound to the tenant, past the verbs protect and
+ * trash, since no call of the content surface takes them away.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -196,7 +196,7 @@ class SectionWriteGuardIT {
             + "down: " + live.asString()).isEqualTo(201);
     }
 
-    /** Sets a state no call of this step sets, as the migrator bound to the tenant. */
+    /** Sets or takes away a state past the verbs, as the migrator bound to the tenant. */
     private static void state(String statement) {
         DatabaseResource.asMigratorInTenant(statement);
     }

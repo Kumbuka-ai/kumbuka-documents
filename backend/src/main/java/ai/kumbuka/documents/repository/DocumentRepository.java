@@ -33,7 +33,8 @@ import java.util.UUID;
  * API lives here and nowhere else (C17.1), bound to the tenant and in a
  * transaction on every public method (C19.3). The runtime role holds SELECT,
  * INSERT and UPDATE on the table and nothing else, so a document is laid
- * down, read, listed and changed, and never removed, in this step. The
+ * down, read, listed, changed and moved into the trash, and never removed,
+ * in this step. The
  * redirects a move leaves are read here ({@link #redirects}) and written
  * nowhere in this step. An address is laid down under a lock of its own
  * ({@link #lockAddress}); a document is changed under the lock of its row
@@ -112,16 +113,21 @@ public class DocumentRepository {
     }
 
     /**
-     * At most {@code request.size() + 1} documents of {@code folder} of the
-     * scope {@code scopeId} after the cursor, in the order asked for, cut by
-     * keyset in the store (ADR-0049 C11, C9.3).
+     * At most {@code request.size() + 1} live documents of {@code folder} of
+     * the scope {@code scopeId} after the cursor, in the order asked for, cut
+     * by keyset in the store (ADR-0049 C11, C9.3). A document in the trash is
+     * left out by the statement itself, so that the pages, their cursors and
+     * their order run over the live documents alone (the sections concept,
+     * section 13, "The trash").
      */
     @Transactional
     public List<Document> page(UUID scopeId, String folder, PageRequest request) {
         KeysetClause keyset = KeysetClause.of(request);
         TypedQuery<Document> query = entities.createQuery("SELECT d FROM Document d WHERE d.scopeId = :scope"
-                + " AND d.folder = :folder" + keyset.where("d") + keyset.order("d"), Document.class)
-            .setParameter(SCOPE, scopeId).setParameter(FOLDER, folder).setMaxResults(keyset.fetch());
+                + " AND d.folder = :folder AND d.existence = :live" + keyset.where("d") + keyset.order("d"),
+                Document.class)
+            .setParameter(SCOPE, scopeId).setParameter(FOLDER, folder).setParameter("live", Document.LIVE)
+            .setMaxResults(keyset.fetch());
         keyset.bind(query);
         return query.getResultList();
     }

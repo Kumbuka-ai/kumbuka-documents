@@ -31,15 +31,16 @@ import java.util.UUID;
  * <p>An edit changes the head -- title, purpose and summary -- and the order
  * of the sections through {@link #change}; the slug, the folder and the
  * language stay as laid down. A section appended or removed changes the
- * outline, which is data of the document, through {@link #touch}.
- * The columns of the trash ({@code trashed_by}, {@code trashed_at}) stay empty
- * until the calls that write them arrive.
+ * outline, which is data of the document, through {@link #touch}. A trash
+ * moves it from live to the trash through {@link #trash}, which writes the
+ * columns of the trash ({@code trashed_by}, {@code trashed_at}); folder, slug
+ * and address stay (REA-0001 S10, A5).
  */
 @Entity
 @Table(name = "document")
 public class Document {
 
-    /** The existence of a document that stands; the one state this step writes. */
+    /** The existence of a document that stands, as a create lays it down. */
     public static final String LIVE = "live";
 
     /** The existence of a document in the trash, which takes no write of its sections (REA-0001 S6). */
@@ -167,6 +168,27 @@ public class Document {
      * @param at the time of the change, never earlier than the token it replaces
      */
     void touch(Instant at) {
+        this.conflictToken = at;
+        this.updatedAt = at;
+    }
+
+    /**
+     * Moves it into the trash: its existence becomes {@code trashed},
+     * {@code trashed_by} names {@code by} and {@code trashed_at}, the time and
+     * the token become {@code at}; the version stays, since no field of its
+     * content changed (REA-0001 S10, A5). Only a live document is moved; the
+     * caller refuses one in the trash before.
+     *
+     * @param by the acting subject
+     * @param at the time of the change, never earlier than the token it replaces
+     */
+    void trash(String by, Instant at) {
+        if (trashed()) {
+            throw new IllegalStateException("a document in the trash is not moved into it again");
+        }
+        this.existence = TRASHED;
+        this.trashedBy = by;
+        this.trashedAt = at;
         this.conflictToken = at;
         this.updatedAt = at;
     }

@@ -117,7 +117,7 @@ exceptions:
     reason: No call draws. Permanent by design of the service, which hands out no next object of a queue (REA-0001); it falls only with a drawing verb, which the concept would have to introduce first.
   - guard: SharedCodeTableProbe
     target: ROLE_INSUFFICIENT not carried
-    reason: Measured again with write, remove and the section permission (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all four (documents.content.read, documents.document.create, documents.document.edit, documents.section.write) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create, edit, write and remove (C8.7); a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. Falls with the first role that grants a write permission without another, such as a role that holds documents.section.write without documents.document.edit (REA-0001 A2), which the platform's catalogue does not name yet.
+    reason: Measured again with curate, protect and trash and their three permissions (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all seven (documents.content.read, documents.document.create, documents.document.edit, documents.section.write, documents.section.curate, documents.section.protect, documents.document.trash) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create, edit, write, remove, curate, protect and trash (C8.7); a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. Falls with the first role that grants a write permission without another, such as a role that holds documents.section.write without documents.section.curate (REA-0001 A2), which the platform's catalogue does not name yet.
   - guard: SharedCodeTableProbe
     target: PROCESS_RULE_VIOLATED not carried
     reason: The service carries no process rule (DEC-0054). Permanent, since process rules are the process engine's and this service decides none; it falls only if the contract gives a documents verb a process rule of the instance.
@@ -134,29 +134,29 @@ settings:
   # schema guards under schema (named *GuardIT, so the gate word finds them),
   # each with its red state observed on every build (C22.4).
   RedStateAnnotationProbe:
-    minimumGates: 18
+    minimumGates: 19
   RefusalCoverageProbe:
     marked: contract/RefusalMarkIT.java
     marker: MARK
     raised: '\brefused\(\s*RefusalCode\.([A-Z_]+)'
   # The locking reads of the repository: DocumentRepository.lock, which edit,
-  # write and remove take before they compare a conflict token or change the
-  # outline, and SectionRepository.lock and lockOutline, which write, remove and
-  # the edit of the order take after it; each reads its rows again under the
+  # write, remove, curate, protect and trash take before they compare a conflict
+  # token or change the outline, and SectionRepository.lock and lockOutline,
+  # which write, remove, curate, protect and the edit of the order take after it; each reads its rows again under the
   # lock (C11.1).
   LockedReadRefreshProbe:
     minimumLocking: 1
   # The gates of the calls and the rows of the permission catalogue for them
   # (REA-0001 A2), and the community edition's role source, platform.SystemRoles:
-  # owner, which holds every permission of the platform's registry, grants the four
+  # owner, which holds every permission of the platform's registry, grants the seven
   # of this service; documents-reader grants documents.content.read alone, so that
   # a caller who reads and never writes exists (REA-0001 S9); every other system
   # role of the platform grants none of them.
   PermissionConformanceProbe:
     gates: domain.DocumentService
-    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read
+    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash
     roleSource: platform.SystemRoles
-    roles: owner=documents.content.read documents.document.create documents.document.edit documents.section.write; documents-reader=documents.content.read
+    roles: owner=documents.content.read documents.document.create documents.document.edit documents.section.write documents.section.curate documents.section.protect documents.document.trash; documents-reader=documents.content.read
     rolesWithoutPermission: administration, memory-reader, memory-author, memory-curator, worklist-reader, worklist-item-author, worklist-planner, dispatch-reader, dispatch-commissioner, dispatch-decider, dispatch-executor, platform-tag-steward
   # The black-box probes start the image of this service, built from the
   # application this build packs (src/main/docker/Dockerfile, the runtime stage

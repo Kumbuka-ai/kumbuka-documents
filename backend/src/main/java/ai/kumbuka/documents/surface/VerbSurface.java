@@ -45,8 +45,9 @@ import java.util.function.Supplier;
  * body -- and the object rules the domain service holds. The transaction opens
  * on its public methods (C1.4), with the tenant bound (C19.3).
  *
- * <p>An edit and a write resolve their document, and a remove its section,
- * through the read before their own permission is checked, so that an absent
+ * <p>An edit, a write and a trash resolve their document, and a remove, a
+ * curate and a protect their section, through the read before their own
+ * permission is checked, so that an absent
  * document or section answers {@code NOT_FOUND} to every caller who sees the
  * scope, and a reader is refused {@code SCOPE_READ_ONLY} only for an object
  * that stands (C8.7, status class 403). A query decides a foreign cursor
@@ -59,10 +60,10 @@ import java.util.function.Supplier;
  * the scope holds it -- answers the redirect, whatever the read asks for,
  * where the read of the object would answer {@code NOT_FOUND}, after the
  * scope's visibility and the form of every argument (REA-0001 A1). An edit, a
- * write and a remove on a former address pass the resolution through the
- * read, and the domain service refuses them with {@code ADDRESS_MOVED} where
- * it would refuse an absent object, after the permission and the lock of the
- * scope.
+ * write, a remove, a curate, a protect and a trash on a former address pass
+ * the resolution through the read, and the domain service refuses them with
+ * {@code ADDRESS_MOVED} where it would refuse an absent object, after the
+ * permission and the lock of the scope.
  */
 @ApplicationScoped
 @Transactional
@@ -227,16 +228,77 @@ public class VerbSurface {
     public Answer remove(Arguments arguments, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();
-        if (moved(scope, new DocumentPath(address.folder(), address.slug(), Optional.of(arguments.section())))
-                .isEmpty()) {
-            permitted(() -> documents.readSection(scope.slug(), scope.id(), address.folder(), address.slug(),
-                arguments.section()));
-        }
+        resolvedSection(scope, address, arguments.section());
         DocumentView document = permitted(() -> documents.remove(scope.slug(), caller.subject(), address.folder(),
             address.slug(), arguments.section(), arguments.conflictToken(), arguments.idempotencyKey()));
         PlatformLog.written(Verb.REMOVE.name(false), PlatformLog.TechnicalAddress.of(document),
             PlatformLog.ScopeId.of(scope));
         return shape.of(document, caller);
+    }
+
+    /**
+     * Curates a section under its conflict token (REA-0001 S10) and answers it
+     * as it then stands, its availability computed at the time of the call.
+     * The section is resolved through the read first, so that an absent one
+     * answers {@code NOT_FOUND} before the permission of the curate.
+     */
+    public Answer curate(Arguments arguments, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        AddressParser.Address address = arguments.target();
+        resolvedSection(scope, address, arguments.section());
+        SectionView section = permitted(() -> documents.curate(scope.slug(), caller.subject(), address.folder(),
+            address.slug(), arguments.section(), arguments.conflictToken(), arguments.curated(),
+            arguments.idempotencyKey()));
+        PlatformLog.written(Verb.CURATE.name(false), PlatformLog.TechnicalAddress.of(section),
+            PlatformLog.ScopeId.of(scope));
+        return shape.of(section, caller, false);
+    }
+
+    /**
+     * Protects a section under its conflict token (REA-0001 S10) and answers
+     * it as it then stands. The section is resolved through the read first,
+     * as for a curate.
+     */
+    public Answer protect(Arguments arguments, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        AddressParser.Address address = arguments.target();
+        resolvedSection(scope, address, arguments.section());
+        SectionView section = permitted(() -> documents.protect(scope.slug(), caller.subject(), address.folder(),
+            address.slug(), arguments.section(), arguments.conflictToken(), arguments.idempotencyKey()));
+        PlatformLog.written(Verb.PROTECT.name(false), PlatformLog.TechnicalAddress.of(section),
+            PlatformLog.ScopeId.of(scope));
+        return shape.of(section, caller, false);
+    }
+
+    /**
+     * Moves a document into the trash under its conflict token (REA-0001 S10)
+     * and answers it as it then stands. The document is resolved through the
+     * read first, so that an absent one answers {@code NOT_FOUND} before the
+     * permission of the trash.
+     */
+    public Answer trash(Arguments arguments, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        AddressParser.Address address = arguments.target();
+        if (moved(scope, address).isEmpty()) {
+            permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+        }
+        DocumentView document = permitted(() -> documents.trash(scope.slug(), caller.subject(), address.folder(),
+            address.slug(), arguments.conflictToken(), arguments.idempotencyKey()));
+        PlatformLog.written(Verb.TRASH.name(false), PlatformLog.TechnicalAddress.of(document),
+            PlatformLog.ScopeId.of(scope));
+        return shape.of(document, caller);
+    }
+
+    /**
+     * Resolves the section a call on a section names through the read, where
+     * its address is no former address: an absent section answers
+     * {@code NOT_FOUND} to every caller who sees the scope (C8.7).
+     */
+    private void resolvedSection(ScopeDirectory.VisibleScope scope, AddressParser.Address address, String section) {
+        if (moved(scope, new DocumentPath(address.folder(), address.slug(), Optional.of(section))).isEmpty()) {
+            permitted(() -> documents.readSection(scope.slug(), scope.id(), address.folder(), address.slug(),
+                section));
+        }
     }
 
     /**

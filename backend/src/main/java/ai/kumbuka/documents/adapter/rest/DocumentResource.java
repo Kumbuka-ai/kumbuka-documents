@@ -77,7 +77,13 @@ import java.util.Optional;
  * free (201 with {@code Location}) and writing it in place where it stands
  * (200); {@code POST .../{section}:remove} removes it, a colon verb because the
  * removal is the verb of the sections concept and not a {@code DELETE} of a
- * resource the caller may expect to find in a trash. A path of one segment
+ * resource the caller may expect to find in a trash; {@code POST
+ * .../{section}:curate} curates it, its fields in the body, and {@code POST
+ * .../{section}:protect} protects it, and {@code POST
+ * /api/{scope}/{folder}/{document}:trash} moves a document into the trash,
+ * colon verbs of the lifecycle, which change no content (REA-0001 A1). Each
+ * takes its conflict token in {@code If-Match} and its idempotency key in
+ * {@code Idempotency-Key}, as a remove does. A path of one segment
  * after {@code /api}, or of more than four, is no route and answers
  * {@code NOT_FOUND}, before its arguments are read (C8.3, C8.4).
  */
@@ -92,7 +98,6 @@ public class DocumentResource {
     private static final String IDEMPOTENCY_KEY = "idempotency_key";
     private static final String CONFLICT_TOKEN = "conflict_token";
     private static final String FIELDS = "fields";
-    private static final String REMOVE = ":remove";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final VerbSurface surface;
@@ -176,6 +181,9 @@ public class DocumentResource {
                 .build();
             case WRITE -> written(surface.write(arguments, caller));
             case REMOVE -> object(200, surface.remove(arguments, caller));
+            case CURATE -> object(200, surface.curate(arguments, caller));
+            case PROTECT -> object(200, surface.protect(arguments, caller));
+            case TRASH -> object(200, surface.trash(arguments, caller));
         };
     }
 
@@ -242,8 +250,10 @@ public class DocumentResource {
     /**
      * The route a method and a path stand for; empty where no route of the
      * service is at the path: a folder (two segments), a document (three) and
-     * a section (four). The one colon verb is {@code :remove} on a section,
-     * with {@code POST}; every other colon segment carries no verb.
+     * a section (four). The colon verbs are {@code :trash} on a document and
+     * {@code :remove}, {@code :curate} and {@code :protect} on a section, each
+     * with {@code POST} on the last segment alone; every other colon segment
+     * carries no verb.
      */
     private static Optional<Route> route(String method, String[] segments) {
         if (segments.length < 2 || segments.length > 4) {
@@ -252,20 +262,34 @@ public class DocumentResource {
         List<String> rest = List.of(segments).subList(1, segments.length);
         List<Verb> carried = switch (segments.length) {
             case 2 -> List.of(Verb.CREATE, Verb.QUERY);
-            case 3 -> List.of(Verb.READ, Verb.EDIT);
-            default -> List.of(Verb.READ, Verb.WRITE, Verb.REMOVE);
+            case 3 -> List.of(Verb.READ, Verb.EDIT, Verb.TRASH);
+            default -> List.of(Verb.READ, Verb.WRITE, Verb.REMOVE, Verb.CURATE, Verb.PROTECT);
         };
         String last = rest.get(rest.size() - 1);
-        if (segments.length == 4 && method.equals(method(Verb.REMOVE)) && last.endsWith(REMOVE)
-                && last.indexOf(':') == last.length() - REMOVE.length()
-                && rest.subList(0, 2).stream().noneMatch(segment -> segment.contains(":"))) {
-            return Optional.of(new Route(Optional.of(Verb.REMOVE), carried, segments[0],
-                List.of(rest.get(0), rest.get(1), last.substring(0, last.length() - REMOVE.length()))));
+        int colon = last.indexOf(':');
+        boolean leading = rest.subList(0, rest.size() - 1).stream().anyMatch(segment -> segment.contains(":"));
+        if (colon >= 0 && !leading && method.equals("POST")) {
+            String spelled = last.substring(colon + 1);
+            Optional<Verb> named = carried.stream().filter(DocumentResource::colonVerb)
+                .filter(candidate -> candidate.rest().equals(spelled)).findFirst();
+            if (named.isPresent()) {
+                List<String> object = new ArrayList<>(rest.subList(0, rest.size() - 1));
+                object.add(last.substring(0, colon));
+                return Optional.of(new Route(named, carried, segments[0], List.copyOf(object)));
+            }
         }
-        boolean colon = rest.stream().anyMatch(segment -> segment.contains(":"));
-        Optional<Verb> verb = colon ? Optional.empty() : carried.stream()
-            .filter(candidate -> candidate != Verb.REMOVE && method.equals(method(candidate))).findFirst();
+        boolean anyColon = rest.stream().anyMatch(segment -> segment.contains(":"));
+        Optional<Verb> verb = anyColon ? Optional.empty() : carried.stream()
+            .filter(candidate -> !colonVerb(candidate) && method.equals(method(candidate))).findFirst();
         return Optional.of(new Route(verb, carried, segments[0], rest));
+    }
+
+    /** Whether {@code verb} is carried by a colon segment on its object's path, never by the bare path. */
+    private static boolean colonVerb(Verb verb) {
+        return switch (verb) {
+            case REMOVE, CURATE, PROTECT, TRASH -> true;
+            case CREATE, READ, EDIT, QUERY, WRITE -> false;
+        };
     }
 
     /** The methods that carry {@code verbs}, for {@code Allow} (C3.3). */
@@ -277,7 +301,7 @@ public class DocumentResource {
     private static String method(Verb verb) {
         return switch (verb) {
             case READ, QUERY -> "GET";
-            case CREATE, REMOVE -> "POST";
+            case CREATE, REMOVE, CURATE, PROTECT, TRASH -> "POST";
             case EDIT -> "PATCH";
             case WRITE -> "PUT";
         };
@@ -295,7 +319,7 @@ public class DocumentResource {
         List<String> queryNames = switch (verb) {
             case READ -> List.of("include", "after");
             case QUERY -> List.of("target", "page_size", "after", "sort", "direction");
-            case CREATE, EDIT, WRITE, REMOVE -> List.of();
+            case CREATE, EDIT, WRITE, REMOVE, CURATE, PROTECT, TRASH -> List.of();
         };
         Map<String, Object> arguments = new LinkedHashMap<>();
         for (Map.Entry<String, List<String>> parameter : uri.getQueryParameters().entrySet()) {
@@ -313,13 +337,13 @@ public class DocumentResource {
                 arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));
             }
             case READ -> arguments.put(ADDRESS, address(route));
-            case EDIT, WRITE -> {
+            case EDIT, WRITE, CURATE -> {
                 bodyMembers(verb, body, List.of(FIELDS), arguments);
                 arguments.put(ADDRESS, address(route));
                 token(headers.getHeaderString("If-Match")).ifPresent(token -> arguments.put(CONFLICT_TOKEN, token));
                 arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));
             }
-            case REMOVE -> {
+            case REMOVE, PROTECT, TRASH -> {
                 bodyMembers(verb, body, List.of(), arguments);
                 arguments.put(ADDRESS, address(route));
                 token(headers.getHeaderString("If-Match")).ifPresent(token -> arguments.put(CONFLICT_TOKEN, token));

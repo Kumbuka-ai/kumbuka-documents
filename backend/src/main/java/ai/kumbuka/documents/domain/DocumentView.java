@@ -28,20 +28,24 @@ import java.util.UUID;
  * @param purpose       its purpose
  * @param language      its language
  * @param summary       its summary; empty where it has none
- * @param existence     its existence, {@code live} in this step
+ * @param existence     its existence, {@code live} or {@code trashed}
+ * @param trashedBy     who moved it into the trash; empty while it is live
+ * @param trashedAt     when it was moved into the trash; empty while it is live
  * @param version       its version
  * @param createdAt     when it was laid down
  * @param updatedAt     when it last changed
  * @param conflictToken the moment its conflict token names
  */
 public record DocumentView(String scope, String folder, String slug, UUID id, String title, String purpose,
-                           String language, Optional<String> summary, String existence, long version,
+                           String language, Optional<String> summary, String existence,
+                           Optional<String> trashedBy, Optional<Instant> trashedAt, long version,
                            Instant createdAt, Instant updatedAt, Instant conflictToken) {
 
     static DocumentView of(String scope, Document document) {
         return new DocumentView(scope, document.folder(), document.slug(), document.id(), document.title(),
-            document.purpose(), document.language(), document.summary(), document.existence(), document.version(),
-            micros(document.createdAt()), micros(document.updatedAt()), micros(document.conflictToken()));
+            document.purpose(), document.language(), document.summary(), document.existence(), document.trashedBy(),
+            document.trashedAt().map(DocumentView::micros), document.version(), micros(document.createdAt()),
+            micros(document.updatedAt()), micros(document.conflictToken()));
     }
 
     /** The conflict token, as the answer carries it. */
@@ -57,6 +61,8 @@ public record DocumentView(String scope, String folder, String slug, UUID id, St
         fields.put("language", language);
         summary.ifPresent(text -> fields.put("summary", text));
         fields.put("existence", existence);
+        trashedBy.ifPresent(subject -> fields.put("trashed_by", subject));
+        trashedAt.ifPresent(at -> fields.put("trashed_at", at));
         fields.put("version", version);
         fields.put("created_at", createdAt);
         fields.put("updated_at", updatedAt);

@@ -47,8 +47,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * trash trashed, the trash marker (the other markers are {@code MarkerIT}'s);
  * pages of 200 by a keyset cursor, which a write between two pages neither
  * doubles nor gaps; every refusal of a cursor, of an invisible scope and of an
- * absent object. No call of this step moves a document to the trash, so the
- * test sets that state as the migrator bound to the tenant.
+ * absent object. The test sets the trash as the migrator bound to the
+ * tenant, past the verb trash.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

@@ -47,6 +47,11 @@ import java.util.stream.Collectors;
  * edges and the attachment references of the section in its own transaction,
  * from what the form check of the write found in the body (REA-0001 S7); a
  * remove takes them with the section by the cascades of V4.
+ *
+ * <p>A curate, a protect and a trash change the lifecycle of a section or a
+ * document and none of its content: their time and their token move, their
+ * version does not (REA-0001 S10). A read computes the availability of a
+ * section at the time of the clock ({@link Availability}) and writes nothing.
  */
 @ApplicationScoped
 public class DocumentService {
@@ -66,11 +71,24 @@ public class DocumentService {
     /** The permission to write a section: lay it down on a free address, or write its title and body. */
     public static final String PERMISSION_SECTION_WRITE = "documents.section.write";
 
+    /**
+     * The permission to curate a section: its availability, archiving and
+     * unarchiving included, and its validity window (REA-0001 A2).
+     */
+    public static final String PERMISSION_SECTION_CURATE = "documents.section.curate";
+
+    /** The permission to protect a section (REA-0001 A2). */
+    public static final String PERMISSION_SECTION_PROTECT = "documents.section.protect";
+
+    /** The permission to move a document into the trash (REA-0001 A2). */
+    public static final String PERMISSION_DOCUMENT_TRASH = "documents.document.trash";
+
     /** The one kind of object a listing of this step lists; sections come with the sections (REA-0001 S8). */
     public static final String TARGET_DOCUMENT = "document";
 
     private static final String ORDER = "fields.order";
     private static final String AFTER = "after";
+    private static final List<String> WINDOW = List.of("fields.valid_from", "fields.valid_until");
 
     private final DocumentRepository documents;
     private final SectionRepository sections;
@@ -191,7 +209,8 @@ public class DocumentService {
      *
      * <p>The sums come from one aggregate of the store, and the rows of the
      * outline are read without their bodies; the full document reads the bodies
-     * of the rows of its page alone, once the page is cut.
+     * of the rows of its page alone, once the page is cut. The availability of
+     * each row is computed at the time of the read ({@link Availability}).
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
@@ -215,6 +234,7 @@ public class DocumentService {
             }
             after = cursor.lastOrdinal();
         }
+        Instant now = now();
         OutlineTotals totals = sections.totals(document.id());
         List<SectionLine> page = request.projection().page(sections.lines(document.id(), after,
             Projection.MAXIMUM_SECTIONS));
@@ -226,7 +246,7 @@ public class DocumentService {
             ? sections.bodies(document.id(), page.get(0).ordinal(), last.ordinal()) : Map.of();
         List<Map<String, Object>> rows = new ArrayList<>();
         for (SectionLine line : page) {
-            Map<String, Object> row = line.fields();
+            Map<String, Object> row = line.fields(now);
             if (request.projection().withBodies()) {
                 row.put("body", Objects.requireNonNull(bodies.get(line.ordinal()), "the body of a row of the page"));
             }
@@ -268,7 +288,8 @@ public class DocumentService {
      *
      * <p>A former address, where no document stands, is refused with
      * {@code ADDRESS_MOVED}, naming the read of the current address (REA-0001
-     * A1); nothing is changed.
+     * A1); nothing is changed. A document in the trash takes no edit
+     * ({@code TRANSITION_REFUSED}, REA-0001 A3), decided before its token.
      *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
@@ -292,9 +313,7 @@ public class DocumentService {
                 return repeated.get();
             }
         }
-        Document document = documents.lock(target.id(), folder, slug)
-            .orElseThrow(() -> absent(scope, target.id(), new DocumentPath(folder, slug, Optional.empty()),
-                Optional.empty()));
+        Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.empty()));
         DocumentView standing = DocumentView.of(scope, document);
         if (!standing.token().equals(token)) {
             throw DocumentsException.stale(standing);
@@ -310,8 +329,8 @@ public class DocumentService {
 
     /**
      * The section {@code section} of the document at {@code folder}/{@code slug}
-     * of {@code scope}; {@code NOT_FOUND} where the document or the section
-     * does not stand.
+     * of {@code scope}, its availability computed at the time of the read;
+     * {@code NOT_FOUND} where the document or the section does not stand.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
@@ -323,7 +342,8 @@ public class DocumentService {
     public SectionView readSection(String scope, UUID scopeId, String folder, String slug, String section) {
         Document document = documents.find(scopeId, folder, slug)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
-        return sections.find(document.id(), section).map(found -> SectionView.of(scope, document, found))
+        Instant now = now();
+        return sections.find(document.id(), section).map(found -> SectionView.of(scope, document, found, now))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
     }
 
@@ -351,6 +371,10 @@ public class DocumentService {
      * the trash, else {@code unresolved} (REA-0001 S8; {@link Moved}). The
      * stored state is not changed.
      *
+     * <p>An edge whose source -- a document, or a section of one -- lies in the
+     * trash is not among the incoming edges of its target; it stays among the
+     * outgoing edges of its source (the sections concept, section 13).
+     *
      * <p>A cursor handed out for another document -- the same address, another
      * identity -- is refused with {@code CURSOR_FOREIGN}, decided once the
      * document is resolved (C8.7).
@@ -368,7 +392,7 @@ public class DocumentService {
         if (request.after().isPresent() && !request.after().get().document().equals(document.id())) {
             throw DocumentsException.offenders(DocumentsException.Reason.CURSOR_FOREIGN, List.of(AFTER));
         }
-        return index.page(scope, scopeId, document, section, request, tenants.current());
+        return index.page(scope, scopeId, document, section, request, tenants.current(), now());
     }
 
     /**
@@ -434,7 +458,7 @@ public class DocumentService {
         if (idempotencyKey.isPresent()) {
             Optional<IdempotencyKey> spent = spent(caller, idempotencyKey.get(), fingerprint, now);
             if (spent.isPresent()) {
-                return new SectionWritten(repeatedSection(scope, spent.get()), conflictToken.isEmpty());
+                return new SectionWritten(repeatedSection(scope, spent.get(), now), conflictToken.isEmpty());
             }
         }
         DocumentPath path = new DocumentPath(folder, slug, Optional.of(section));
@@ -509,7 +533,7 @@ public class DocumentService {
         if (standing.frozen()) {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
-        SectionView current = SectionView.of(scope, document, standing);
+        SectionView current = SectionView.of(scope, document, standing, now);
         if (!current.token().equals(token)) {
             throw DocumentsException.stale(current);
         }
@@ -522,10 +546,173 @@ public class DocumentService {
     }
 
     /**
-     * One page of the documents of {@code folder} of {@code scope}, by keyset
-     * on the sort asked for (ADR-0049): at most {@code request.size()} heads,
-     * and the cursor of the next page where one more stands, bound to this
-     * listing (C9.1).
+     * Curates the section {@code section} of the document at
+     * {@code folder}/{@code slug} of {@code scope} (REA-0001 S10): its
+     * availability, archiving and unarchiving included, and its validity
+     * window, each member the call sends. The checks run as for a remove: the
+     * lock and the retirement of the scope; the conflict token of the section
+     * required ({@code CONFLICT_TOKEN_MISSING}); a repeated idempotency key; the
+     * document locked, and a former address refused with {@code ADDRESS_MOVED};
+     * a document in the trash refused with {@code TRANSITION_REFUSED}; the
+     * section locked after it, and a protected one refused with
+     * {@code TRANSITION_REFUSED}, an archived one admitted, since unarchiving is
+     * curating; then the token compared under the lock, a stale one refused
+     * with the section as it stands. The window the call leaves must be half
+     * open -- {@code valid_from} before {@code valid_until} where both are set
+     * --, else {@code ARGUMENT_INVALID} naming both and nothing is written; the
+     * check {@code ck_section_validity_window} of V3 is the second line.
+     *
+     * <p>A curate that changes nothing moves nothing; an effective one moves
+     * the time and the token of the section and not its version, which counts
+     * the content. The document is not touched. A repeated idempotency key
+     * with the same arguments answers the section as it now stands; with other
+     * arguments, or where the section is gone, it is refused with
+     * {@code IDEMPOTENCY_KEY_REUSED} (C10.4).
+     *
+     * @param scope          the slug of the scope, as the call addresses it
+     * @param caller         the acting subject, to whom an idempotency key belongs
+     * @param folder         the folder of the document
+     * @param slug           the slug of the document
+     * @param section        the slug of the section
+     * @param conflictToken  the conflict token of the section the caller read, where the call sends one
+     * @param curation       what the call sets
+     * @param idempotencyKey the idempotency key, where the call sends one
+     * @return the section as it stands after the curate
+     */
+    @PermissionsAllowed(value = PERMISSION_SECTION_CURATE, permission = ScopePermission.class, params = "scope")
+    public SectionView curate(String scope, String caller, String folder, String slug, String section,
+                              Optional<String> conflictToken, SectionCuration curation,
+                              Optional<String> idempotencyKey) {
+        Scope target = writable(scope, caller);
+        Instant now = now();
+        String token = conflictToken
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
+        String fingerprint = curation.fingerprint(scope, folder, slug, section, token);
+        if (idempotencyKey.isPresent()) {
+            Optional<IdempotencyKey> spent = spent(caller, idempotencyKey.get(), fingerprint, now);
+            if (spent.isPresent()) {
+                return repeatedSection(scope, spent.get(), now);
+            }
+        }
+        Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.of(section)));
+        Section standing = lockedSection(scope, target.id(), document, section);
+        if (standing.guarded()) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        SectionView current = current(scope, document, standing, token, now);
+        if (!standing.windowAfter(curation).halfOpen()) {
+            throw DocumentsException.offenders(DocumentsException.Reason.ARGUMENT_INVALID, WINDOW);
+        }
+        if (standing.curate(curation, after(current.conflictToken(), now))) {
+            sections.save(standing);
+        }
+        idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
+            standing.id(), now)));
+        return SectionView.of(scope, document, standing, now);
+    }
+
+    /**
+     * Protects the section {@code section} of the document at
+     * {@code folder}/{@code slug} of {@code scope} (REA-0001 S10), a narrowing
+     * act open on every surface; lifting the protection is the administration
+     * surface's. The checks run as for a curate, but that a protected section
+     * is no refusal and an archived one is admitted too: a section already
+     * protected moves nothing, and the answer is the section as it stands; else
+     * the time and the token of the section move, its version does not. A
+     * document in the trash is refused with {@code TRANSITION_REFUSED}.
+     *
+     * @param scope          the slug of the scope, as the call addresses it
+     * @param caller         the acting subject, to whom an idempotency key belongs
+     * @param folder         the folder of the document
+     * @param slug           the slug of the document
+     * @param section        the slug of the section
+     * @param conflictToken  the conflict token of the section the caller read, where the call sends one
+     * @param idempotencyKey the idempotency key, where the call sends one
+     * @return the section as it stands after the protect
+     */
+    @PermissionsAllowed(value = PERMISSION_SECTION_PROTECT, permission = ScopePermission.class, params = "scope")
+    public SectionView protect(String scope, String caller, String folder, String slug, String section,
+                               Optional<String> conflictToken, Optional<String> idempotencyKey) {
+        Scope target = writable(scope, caller);
+        Instant now = now();
+        String token = conflictToken
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
+        String fingerprint = fingerprint("protect", scope, folder, slug, section, token);
+        if (idempotencyKey.isPresent()) {
+            Optional<IdempotencyKey> spent = spent(caller, idempotencyKey.get(), fingerprint, now);
+            if (spent.isPresent()) {
+                return repeatedSection(scope, spent.get(), now);
+            }
+        }
+        Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.of(section)));
+        Section standing = lockedSection(scope, target.id(), document, section);
+        SectionView current = current(scope, document, standing, token, now);
+        if (standing.protect(after(current.conflictToken(), now))) {
+            sections.save(standing);
+        }
+        idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
+            standing.id(), now)));
+        return SectionView.of(scope, document, standing, now);
+    }
+
+    /**
+     * Moves the document at {@code folder}/{@code slug} of {@code scope} into
+     * the trash (REA-0001 S10, A5), a narrowing act open on every surface;
+     * restoring and emptying are the administration surface's. The lock and
+     * the retirement of the scope are read now; the conflict token of the
+     * document is required; a repeated idempotency key with the same arguments
+     * answers the document as it now stands (C10.4). The document is locked,
+     * a former address refused with {@code ADDRESS_MOVED}, a document already
+     * in the trash with {@code TRANSITION_REFUSED} (only live to trashed), a
+     * stale token with the document as it stands.
+     *
+     * <p>Its existence becomes {@code trashed}, {@code trashed_by} the acting
+     * subject, as an idempotency key names it, {@code trashed_at} the time of
+     * the change; the time and the token of the document move, its version
+     * does not. It keeps its folder, its slug and its address, which no
+     * create can take; no redirect is written, and no row of its sections,
+     * edges or attachment references is changed or deleted.
+     *
+     * @param scope          the slug of the scope, as the call addresses it
+     * @param caller         the acting subject, to whom an idempotency key belongs
+     * @param folder         the folder of the document
+     * @param slug           the slug of the document
+     * @param conflictToken  the conflict token of the document the caller read, where the call sends one
+     * @param idempotencyKey the idempotency key, where the call sends one
+     * @return the document as it stands in the trash
+     */
+    @PermissionsAllowed(value = PERMISSION_DOCUMENT_TRASH, permission = ScopePermission.class, params = "scope")
+    public DocumentView trash(String scope, String caller, String folder, String slug,
+                              Optional<String> conflictToken, Optional<String> idempotencyKey) {
+        Scope target = writable(scope, caller);
+        Instant now = now();
+        String token = conflictToken
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
+        String fingerprint = fingerprint("trash", scope, folder, slug, token);
+        if (idempotencyKey.isPresent()) {
+            Optional<DocumentView> repeated = repeated(scope, caller, idempotencyKey.get(), fingerprint, now);
+            if (repeated.isPresent()) {
+                return repeated.get();
+            }
+        }
+        Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.empty()));
+        DocumentView standing = DocumentView.of(scope, document);
+        if (!standing.token().equals(token)) {
+            throw DocumentsException.stale(standing);
+        }
+        document.trash(caller, after(standing.conflictToken(), now));
+        documents.save(document);
+        idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
+            document.id(), now)));
+        return DocumentView.of(scope, document);
+    }
+
+    /**
+     * One page of the live documents of {@code folder} of {@code scope}, by
+     * keyset on the sort asked for (ADR-0049): at most {@code request.size()}
+     * heads, and the cursor of the next page where one more stands, bound to
+     * this listing (C9.1). A document in the trash leaves the listing (the
+     * sections concept, section 13); the pages run over the live documents.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
@@ -563,10 +750,10 @@ public class DocumentService {
      * The section the first call under a repeated key wrote, as it stands;
      * refused where it is gone (C10.4).
      */
-    private SectionView repeatedSection(String scope, IdempotencyKey first) {
+    private SectionView repeatedSection(String scope, IdempotencyKey first, Instant now) {
         return sections.find(first.objectId())
             .flatMap(section -> documents.find(first.scopeId(), section.documentId())
-                .map(document -> SectionView.of(scope, document, section)))
+                .map(document -> SectionView.of(scope, document, section, now)))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED));
     }
 
@@ -606,7 +793,7 @@ public class DocumentService {
         index.derive(scope, laid, write.references(), now);
         document.touch(after(DocumentView.of(scope, document).conflictToken(), now));
         documents.save(document);
-        return SectionView.of(scope, document, laid);
+        return SectionView.of(scope, document, laid, now);
     }
 
     /** Writes a section that stands, locked after its document, under its conflict token (REA-0001 S6). */
@@ -617,7 +804,7 @@ public class DocumentService {
         }
         String token = conflictToken
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
-        SectionView current = SectionView.of(scope, document, section);
+        SectionView current = SectionView.of(scope, document, section, now);
         if (!current.token().equals(token)) {
             throw DocumentsException.stale(current);
         }
@@ -628,7 +815,7 @@ public class DocumentService {
         if (outcome == Section.Outcome.BODY) {
             index.derive(scope, section, write.references(), now);
         }
-        return SectionView.of(scope, document, section);
+        return SectionView.of(scope, document, section, now);
     }
 
     /**
@@ -660,11 +847,55 @@ public class DocumentService {
      * against (C10.4), written as the fingerprints of the other calls are.
      */
     private static String removal(String scope, String folder, String slug, String section, String token) {
+        return fingerprint("remove", scope, folder, slug, section, token);
+    }
+
+    /**
+     * The fingerprint of a call that sends nothing but its address and its
+     * token -- a remove, a protect, a trash --, the name of the call first:
+     * every part written as its length, a colon and the part (C10.4).
+     */
+    private static String fingerprint(String... parts) {
         StringBuilder text = new StringBuilder();
-        for (String part : new String[] {"remove", scope, folder, slug, section, token}) {
+        for (String part : parts) {
             text.append(part.length()).append(':').append(part);
         }
         return text.toString();
+    }
+
+    /**
+     * The document of {@code path}, locked for the transaction and read again
+     * under the lock; {@code ADDRESS_MOVED} or {@code NOT_FOUND} where none
+     * stands there, and {@code TRANSITION_REFUSED} where it lies in the trash.
+     */
+    private Document lockedLive(String scope, UUID scopeId, DocumentPath path) {
+        Document document = documents.lock(scopeId, path.folder(), path.slug())
+            .orElseThrow(() -> absent(scope, scopeId, path, Optional.empty()));
+        if (document.trashed()) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        return document;
+    }
+
+    /**
+     * The section {@code section} of a document this transaction has locked,
+     * locked after it; {@code ADDRESS_MOVED} or {@code NOT_FOUND} where none
+     * stands there.
+     */
+    private Section lockedSection(String scope, UUID scopeId, Document document, String section) {
+        return sections.lock(document.id(), section).orElseThrow(() -> absent(scope, scopeId,
+            new DocumentPath(document.folder(), document.slug(), Optional.of(section)),
+            Optional.of(Occupancy.DOCUMENT_ONLY)));
+    }
+
+    /** The section as it stands, where {@code token} is its token; else refused with it (C10.2). */
+    private static SectionView current(String scope, Document document, Section section, String token,
+                                       Instant now) {
+        SectionView current = SectionView.of(scope, document, section, now);
+        if (!current.token().equals(token)) {
+            throw DocumentsException.stale(current);
+        }
+        return current;
     }
 
     /**

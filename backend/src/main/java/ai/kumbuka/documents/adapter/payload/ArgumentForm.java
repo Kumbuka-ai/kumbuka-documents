@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.adapter.payload;
 
+import ai.kumbuka.documents.domain.Availability;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.BodyReferences;
 import ai.kumbuka.documents.domain.DocumentEdit;
@@ -16,6 +17,7 @@ import ai.kumbuka.documents.domain.OutlineCursor;
 import ai.kumbuka.documents.domain.PageCursor;
 import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.Projection;
+import ai.kumbuka.documents.domain.SectionCuration;
 import ai.kumbuka.documents.domain.SectionWrite;
 import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.surface.AddressParser;
@@ -27,6 +29,8 @@ import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.Verb;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,6 +74,15 @@ public final class ArgumentForm {
     private static final String AFTER = "after";
     private static final String SORT = "sort";
     private static final String DIRECTION = "direction";
+    private static final String AVAILABILITY = "availability";
+    private static final String VALID_FROM = "valid_from";
+    private static final String VALID_UNTIL = "valid_until";
+    private static final int NANOS_PER_MICRO = 1_000;
+    /** The calls a document address carries, as a refusal on it names them. */
+    private static final List<Verb> DOCUMENT_VERBS = List.of(Verb.READ, Verb.EDIT, Verb.TRASH);
+    /** The calls a section address carries, as a refusal on it names them. */
+    private static final List<Verb> SECTION_VERBS = List.of(Verb.READ, Verb.WRITE, Verb.REMOVE, Verb.CURATE,
+        Verb.PROTECT);
     private static final Pattern KEY = Pattern.compile("[\\x20-\\x7E]{1,255}");
     private static final Pattern LANGUAGE = Pattern.compile("[a-z]{2,3}+(?:-[A-Za-z0-9]{1,8}+)*+");
     private static final int LANGUAGE_MAXIMUM = 35;
@@ -90,7 +103,9 @@ public final class ArgumentForm {
             case EDIT -> edit(arguments, fields, caller);
             case QUERY -> query(arguments);
             case WRITE -> write(arguments, fields, caller);
-            case REMOVE -> remove(arguments, caller);
+            case REMOVE, PROTECT -> sectionAddressed(arguments, caller);
+            case CURATE -> curate(arguments, fields, caller);
+            case TRASH -> trash(arguments, caller);
         };
     }
 
@@ -223,8 +238,7 @@ public final class ArgumentForm {
             : Optional.empty();
         AddressParser.Address address = complete(given(arguments, ADDRESS), caller);
         if (address.section().isPresent()) {
-            throw SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED,
-                caller.names(List.of(Verb.READ, Verb.WRITE, Verb.REMOVE)));
+            throw SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED, caller.names(SECTION_VERBS));
         }
         return Arguments.edit(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
             new DocumentEdit(title, purpose, summary, order), key(arguments));
@@ -261,16 +275,101 @@ public final class ArgumentForm {
     }
 
     /**
-     * The arguments of a remove: the address of a section, as for a write. The
-     * conflict token is not required here: a missing token is the object rule
-     * {@code CONFLICT_TOKEN_MISSING} (C8.7).
+     * The arguments of a remove and of a protect: the address of a section, as
+     * for a write. The conflict token is not required here: a missing token is
+     * the object rule {@code CONFLICT_TOKEN_MISSING} (C8.7).
      */
-    private static Arguments remove(Map<String, Object> arguments, Caller caller) {
+    private static Arguments sectionAddressed(Map<String, Object> arguments, Caller caller) {
         required(arguments, ADDRESS);
         text(arguments, ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY);
         AddressParser.Address address = section(given(arguments, ADDRESS), caller);
-        return Arguments.remove(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
+        return Arguments.addressed(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
             key(arguments));
+    }
+
+    /**
+     * The arguments of a curate. At least one of its fields is sent, as for an
+     * edit, else {@code ARGUMENT_MISSING} naming {@code fields}; a
+     * {@code null} availability is one left out (C7.4), and a {@code null}
+     * limit of the window clears it. The availability is one of the values a
+     * section stores -- {@code expired}, which a read computes, is none of
+     * them --, a limit a time in UTC as the service writes times, at most to
+     * the microsecond; anything else is {@code ARGUMENT_INVALID} naming the
+     * field. Where the call sends both limits with a time, the start lies
+     * before the end, else {@code ARGUMENT_INVALID} naming both; the window a
+     * limit sent alone leaves is decided against the one that stands, by the
+     * domain service. The address names a section, as for a write.
+     */
+    private static Arguments curate(Map<String, Object> arguments, Map<String, Object> fields, Caller caller) {
+        required(arguments, ADDRESS);
+        text(arguments, ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY);
+        Optional<String> availability = Optional.ofNullable(fields.get(AVAILABILITY)).map(ArgumentForm::availability);
+        Optional<SectionCuration.Limit> from = limit(fields, VALID_FROM);
+        Optional<SectionCuration.Limit> until = limit(fields, VALID_UNTIL);
+        if (availability.isEmpty() && from.isEmpty() && until.isEmpty()) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(FIELDS));
+        }
+        Optional<Instant> start = from.flatMap(SectionCuration.Limit::at);
+        Optional<Instant> end = until.flatMap(SectionCuration.Limit::at);
+        if (start.isPresent() && end.isPresent() && !start.get().isBefore(end.get())) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID,
+                List.of(FIELD + VALID_FROM, FIELD + VALID_UNTIL));
+        }
+        AddressParser.Address address = section(given(arguments, ADDRESS), caller);
+        return Arguments.curate(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
+            new SectionCuration(availability, from, until), key(arguments));
+    }
+
+    /**
+     * The arguments of a trash: the address of a document. A section address
+     * carries no trash: it is refused with {@code VERB_NOT_CARRIED}, naming
+     * the calls it carries, as for an edit and as on REST. The conflict token
+     * is not required here: a missing token is the object rule
+     * {@code CONFLICT_TOKEN_MISSING} (C8.7).
+     */
+    private static Arguments trash(Map<String, Object> arguments, Caller caller) {
+        required(arguments, ADDRESS);
+        text(arguments, ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY);
+        AddressParser.Address address = complete(given(arguments, ADDRESS), caller);
+        if (address.section().isPresent()) {
+            throw SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED, caller.names(SECTION_VERBS));
+        }
+        return Arguments.addressed(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
+            key(arguments));
+    }
+
+    /** The availability a curate stores: one of the stored values, else refused. */
+    private static String availability(Object sent) {
+        if (!(sent instanceof String value) || !Availability.STORED.contains(value)) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FIELD + AVAILABILITY));
+        }
+        return value;
+    }
+
+    /**
+     * The limit {@code name} of the window where the call sends it: {@code null}
+     * clears it, a text is a time in UTC, written with {@code Z}, at most to
+     * the microsecond; anything else is refused naming the field.
+     */
+    private static Optional<SectionCuration.Limit> limit(Map<String, Object> fields, String name) {
+        if (!fields.containsKey(name)) {
+            return Optional.empty();
+        }
+        Object sent = fields.get(name);
+        if (sent == null) {
+            return Optional.of(new SectionCuration.Limit(Optional.empty()));
+        }
+        if (sent instanceof String text && text.endsWith("Z")) {
+            try {
+                Instant at = Instant.parse(text);
+                if (at.getNano() % NANOS_PER_MICRO == 0) {
+                    return Optional.of(new SectionCuration.Limit(Optional.of(at)));
+                }
+            } catch (DateTimeParseException unreadable) {
+                // refused below, as every other text outside the form
+            }
+        }
+        throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FIELD + name));
     }
 
     /**
@@ -295,7 +394,7 @@ public final class ArgumentForm {
     private static AddressParser.Address section(String text, Caller caller) {
         AddressParser.Address address = complete(text, caller);
         if (address.section().isEmpty()) {
-            throw SurfaceException.accepts(RefusalCode.ADDRESS_TRUNCATED, caller.names(List.of(Verb.READ, Verb.EDIT)));
+            throw SurfaceException.accepts(RefusalCode.ADDRESS_TRUNCATED, caller.names(DOCUMENT_VERBS));
         }
         return address;
     }
@@ -384,7 +483,11 @@ public final class ArgumentForm {
         return present;
     }
 
-    /** The members of {@code fields}, closed against the declaration; {@code null} is an absent member. */
+    /**
+     * The members of {@code fields}, closed against the declaration;
+     * {@code null} is an absent member, but for a member the call clears with
+     * it ({@link Verb#clearable}), which keeps its {@code null}.
+     */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> fields(Verb verb, Map<String, Object> arguments) {
         Object given = arguments.get(FIELDS);
@@ -394,7 +497,12 @@ public final class ArgumentForm {
         if (!(given instanceof Map<?, ?> members)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FIELDS));
         }
-        Map<String, Object> fields = present((Map<String, Object>) members);
+        Map<String, Object> fields = new LinkedHashMap<>();
+        ((Map<String, Object>) members).forEach((name, value) -> {
+            if (value != null || verb.clearable().contains(name)) {
+                fields.put(name, value);
+            }
+        });
         if (fields.keySet().stream().anyMatch(name -> !verb.fields().contains(name))) {
             throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN,
                 verb.fields().stream().map(name -> FIELD + name).toList());

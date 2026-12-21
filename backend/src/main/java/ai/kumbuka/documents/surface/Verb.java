@@ -27,19 +27,34 @@ import java.util.Optional;
  * at an address the caller names: on a free section address it lays the
  * section down, and the caller, not the service, chose that address
  * (REA-0001 D7). {@code remove} is {@code ITEM_DELETE}: the section is gone.
+ * {@code curate}, {@code protect} and {@code trash} are {@code ITEM_UPDATE}:
+ * each changes the lifecycle of an object that stands at the address the
+ * caller names, and none removes it (REA-0001 S10, A2).
  */
 public enum Verb {
 
     CREATE("create", "ITEM_CREATE", List.of("scope", "folder", "slug", FIELDS, IDEMPOTENCY_KEY),
         List.of(TITLE, "purpose", "language")),
     READ("read", "ITEM_READ", List.of(ADDRESS, "include", "after"), List.of()),
-    EDIT("edit", "ITEM_UPDATE", List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
+    EDIT("edit", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
         List.of(TITLE, "purpose", "summary", "order")),
     QUERY("query", "COLLECTION_READ", List.of("scope", "folder", "target", "page_size", "after", "sort", "direction"),
         List.of()),
-    WRITE("write", "ITEM_UPDATE", List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
+    WRITE("write", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
         List.of(TITLE, "body")),
-    REMOVE("remove", "ITEM_DELETE", List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of());
+    REMOVE("remove", "ITEM_DELETE", List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of()),
+    CURATE("curate", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
+        List.of("availability", "valid_from", "valid_until")),
+    PROTECT("protect", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of()),
+    TRASH("trash", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of());
+
+    /** The effect class several verbs share, named once. */
+    private static final class Effect {
+        static final String ITEM_UPDATE = "ITEM_UPDATE";
+
+        private Effect() {
+        }
+    }
 
     private final String rest;
     private final String effectClass;
@@ -75,6 +90,15 @@ public enum Verb {
     /** The members of {@code fields}, as the declaration names them. */
     public List<String> fields() {
         return fields;
+    }
+
+    /**
+     * The members of {@code fields} that take {@code null} as a value, which
+     * clears what stands, where every other member takes {@code null} as left
+     * out (C7.4): the limits of the validity window of a curate.
+     */
+    public List<String> clearable() {
+        return this == CURATE ? List.of("valid_from", "valid_until") : List.of();
     }
 
     /** The name of the verb on a surface: the tool name for an assistant, the REST name otherwise (C6.2). */

@@ -42,7 +42,7 @@ repository root for the full licence text.
 > [!NOTE]
 > This service is young (latest release `v0.0.1`). This README describes what
 > is on `main` today: documents and their sections, in one folder per scope,
-> with six calls.
+> with nine calls.
 
 ## What it is
 
@@ -58,7 +58,7 @@ its own, `documents://<scope>/<folder>/<document>/<section>`, a `title`, a
 `body` in Markdown, and its own version and conflict token; its place in the
 order of the document is data of the document.
 
-The same six calls are reachable on a REST surface under `/api` and on an
+The same nine calls are reachable on a REST surface under `/api` and on an
 MCP surface at `/mcp`, so a person, a router or an assistant can use them.
 Every call is decided against the caller's bearer token, and every row is
 held inside its tenant by PostgreSQL row-level security.
@@ -71,12 +71,12 @@ by it on every build.
 
 | | |
 |---|---|
-| **Six calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
+| **Nine calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
 | **Scopes from the platform** | Scopes are read from the platform's view `platform.scope_access`; the service keeps no scope table of its own. |
-| **Optimistic concurrency** | `edit`, a `write` in place and `remove` require the current conflict token of their object; a stale one is refused with the object as it stands. |
+| **Optimistic concurrency** | `edit`, a `write` in place, `remove`, `curate`, `protect` and `trash` require the current conflict token of their object; a stale one is refused with the object as it stands. |
 | **Markdown, checked** | A section body is CommonMark with GFM tables; raw HTML and every control character (U+0000 to U+001F and U+007F) other than tab, line feed and carriage return are refused, never removed, and a body over 64 KiB is refused, never cut. |
-| **Idempotent writes** | `create`, `edit`, `write` and `remove` accept an idempotency key; a reused key with a different request is refused. |
+| **Idempotent writes** | `create`, `edit`, `write`, `remove`, `curate`, `protect` and `trash` accept an idempotency key; a reused key with a different request is refused. |
 | **One declaration** | Tools, schemas and refusal reasons are served from one declaration at `GET /api/declaration`. |
 | **Checked by the conformance kit** | Static, packaged-program, declaration and black-box probes run in every `mvn verify`. |
 
@@ -110,15 +110,15 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 
 | Role | Grants | Effect |
 |---|---|---|
-| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write` | Reads, lists, creates and edits documents, writes and removes sections. |
-| `documents-reader` | `documents.content.read` | Reads and lists; a create, edit, write or remove in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit or write to an absent document and a remove of an absent section answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. |
+| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash` | Reads, lists, creates and edits documents and moves them into the trash; writes, removes, curates and protects sections. |
+| `documents-reader` | `documents.content.read` | Reads and lists; a create, edit, write, remove, curate, protect or trash in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit, write or trash of an absent document and a remove, curate or protect of an absent section answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
 `SCOPE_LOCKED`. The target of a call is resolved before the permission: an
-absent document (on a read, an edit or a write) and an absent section (on a
-read or a remove) answer `NOT_FOUND` to every caller who sees the scope, a
-reader included. A former address -- one a redirect holds where no object
+absent document (on a read, an edit, a write or a trash) and an absent
+section (on a read, a remove, a curate or a protect) answer `NOT_FOUND` to
+every caller who sees the scope, a reader included. A former address -- one a redirect holds where no object
 stands -- passes that resolution. The permission is decided before the rules
 of the object -- the lock of the scope, the former address, the trash, the
 archive and the protection, the conflict token: a reader is refused with
@@ -139,12 +139,25 @@ one or the document lies in the trash.
 | query | `GET /api/{scope}/{folder}?target=document` | `documents_query` | `documents.content.read` |
 | write | `PUT /api/{scope}/{folder}/{document}/{section}` | `documents_write` | `documents.section.write` |
 | remove | `POST /api/{scope}/{folder}/{document}/{section}:remove` | `documents_remove` | `documents.document.edit` |
+| curate | `POST /api/{scope}/{folder}/{document}/{section}:curate` | `documents_curate` | `documents.section.curate` |
+| protect | `POST /api/{scope}/{folder}/{document}/{section}:protect` | `documents_protect` | `documents.section.protect` |
+| trash | `POST /api/{scope}/{folder}/{document}:trash` | `documents_trash` | `documents.document.trash` |
 
 The refusals each call declares are listed in the declaration
 (`GET /api/declaration`). Beside the shared codes, the service declares four
 of its own: `BODY_OVERSIZE`, `BODY_MALFORMED` and `REFERENCE_MALFORMED` (400)
-on a write, and `ADDRESS_MOVED` (409) on an edit, a write and a remove on a
-former address.
+on a write, and `ADDRESS_MOVED` (409) on an edit, a write, a remove, a
+curate, a protect and a trash on a former address.
+
+| Call | Refusals besides the shared form and lookup codes |
+|---|---|
+| curate | `ADDRESS_TRUNCATED` (a document address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a protected section, a section of a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
+| protect | `ADDRESS_TRUNCATED` (a document address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a section of a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
+| trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
+
+The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
+`ARGUMENT_MISSING`, `ARGUMENT_INVALID`, `ADDRESS_MALFORMED`, `NOT_FOUND` and
+`UNEXPECTED_FAILURE`.
 
 <details>
 <summary><b>Arguments and behaviour</b></summary>
@@ -164,9 +177,11 @@ former address.
   of UTF-8), `language_effective`, `availability`, `valid_from` and
   `valid_until` where set, `protected`, `existence`, `version`, `created_at`
   and `updated_at`, with the section's `conflict_token`; `body` adds the
-  body. A section of a document in the trash reports the state of its
-  document: its `existence` reads `trashed`; the document reports `trashed`
-  itself. A section that does not stand answers `NOT_FOUND`.
+  body. Its `availability` is computed on the read (see curate). A section
+  of a document in the trash reports the state of its document: its
+  `existence` reads `trashed`; the document reports `trashed` itself, and
+  its `fields` carry `trashed_by` and `trashed_at`, which a live document
+  lacks. A section that does not stand answers `NOT_FOUND`.
 - **read on a former address** -- an address a redirect holds, left by a move
   -- answers the redirect, for every `include` the address takes and with or
   without `after`: its `address` is the former address, `fields` holds
@@ -190,7 +205,8 @@ former address.
   `address` and `conflict_token`, with `fields` holding the fields `meta`
   reads and, besides them, one page: `sections`, one row per section in the
   order of the outline with `slug`, `title`, `size` (the body in bytes of
-  UTF-8), `availability` (as stored) and `version`, and with `body` for
+  UTF-8), `availability` (computed on the read, as for `meta`) and
+  `version`, and with `body` for
   `fulldocument`; `totals` over every section of the document,
   `section_count`, `size` (bytes of UTF-8) and `tokens_estimated`, an
   estimate: `size` divided by 4, rounded up; `remaining`, the number of
@@ -227,7 +243,10 @@ former address.
   whose slug merely begins with this one's is not among them. Incoming edges
   come from the scope of the object alone: an edge from another scope is
   stored there as one across services, whose back reference is the caller's
-  to join. Edges equal in direction, source, target and origin are one line.
+  to join. An edge whose source -- a document, or a section of one -- lies
+  in the trash is not among the incoming edges of its target; it stays
+  stored and stays among the outgoing edges of its source, which the
+  document in the trash still reads in its own `refs`. Edges equal in direction, source, target and origin are one line.
   The lines run with every outgoing edge before every incoming one, each by
   source, target and origin in the order of their bytes (collation C). The
   state is computed on the read, for the whole page at once: an address of
@@ -258,7 +277,8 @@ former address.
   one) in the body and the conflict token in `If-Match` (`conflict_token` on
   MCP), with an optional idempotency key. Without a token it is refused with
   `CONFLICT_TOKEN_MISSING`; with one that is no longer current with
-  `CONFLICT_TOKEN_STALE`, which carries the document as it stands. An edit
+  `CONFLICT_TOKEN_STALE`, which carries the document as it stands. A
+  document in the trash takes no edit (`TRANSITION_REFUSED`). An edit
   that changes something raises the version and moves `updated_at` and the
   token; one that changes nothing moves none of them. The slug and the
   language are not changed by an edit, and `null` removes nothing. `order` is
@@ -318,20 +338,65 @@ former address.
   edges and attachment references go with it. Its address is free afterwards,
   and the answer is the document, which moves `updated_at` and its token but
   not its version.
-- **edit, write and remove on a former address** are refused with
-  `ADDRESS_MOVED` (409), and nothing is changed: `data` carries `attempted`
+- **curate** takes `fields` (`availability`, `valid_from`, `valid_until`,
+  at least one) in the body of `POST .../{section}:curate`, the section's
+  conflict token in `If-Match` (`conflict_token` on MCP) and an optional
+  idempotency key. `availability` is `active`, `inactive` or `archived`;
+  archiving and unarchiving are curating. `valid_from` and `valid_until` are
+  times in UTC as the service writes times (`2026-12-21T09:00:00Z`, at most
+  to the microsecond); JSON `null` clears a limit, and a member left out
+  stays as it is. The window is half open: where both limits are set after
+  the call, `valid_from` lies before `valid_until`, else the curate is
+  refused with `ARGUMENT_INVALID` naming both and nothing is written.
+  `expired`, any other availability and a time outside that form are
+  refused with `ARGUMENT_INVALID`; a curate without a member, or with
+  `availability: null` alone, with `ARGUMENT_MISSING`. A curate that changes
+  something moves `updated_at` and the token of the section and not its
+  version, which counts the content; one that changes nothing moves nothing.
+  An archived section takes a curate; a protected section and a section of a
+  document in the trash do not (`TRANSITION_REFUSED`). The answer is the
+  section as `include=meta` reads it.
+- **Expiry** is computed on every read and never stored: an `active` or
+  `inactive` section reads as `expired` from its `valid_until` on, at the
+  time of the service clock; an `archived` section stays `archived`; before
+  `valid_from` the stored availability is read. The read of a section and the
+  rows of `outline` and `fulldocument` show it; no scheduled run and no
+  read writes it.
+- **protect** takes the section's conflict token and an optional
+  idempotency key, and no `fields`: `POST .../{section}:protect`. It sets
+  `protected`, moves `updated_at` and the token and not the version; a
+  section already protected stays as it stands and is answered so. An
+  archived section takes a protect; a section of a document in the trash
+  does not (`TRANSITION_REFUSED`). Lifting the protection belongs to the
+  administration surface, which is not part of this service yet.
+- **trash** takes the document's conflict token and an optional
+  idempotency key, and no `fields`: `POST /api/{scope}/{folder}/{document}:trash`.
+  The document's `existence` becomes `trashed`, `trashed_by` the subject of
+  the caller and `trashed_at` the time of the change; `updated_at` and the
+  token move, the version does not. It keeps its folder, its slug and its
+  address, which a create cannot take (`ADDRESS_OCCUPIED`); no redirect is
+  written, and its sections, edges and attachment references stay as they
+  are. A document already in the trash is refused with `TRANSITION_REFUSED`.
+  It stays readable; query leaves it out, and its edges leave the incoming
+  edges of their targets. Restoring and emptying belong to the
+  administration surface, which is not part of this service yet.
+- **edit, write, remove, curate, protect and trash on a former address**
+  are refused with `ADDRESS_MOVED` (409), and nothing is changed: `data` carries `attempted`
   and, under `next`, the read of the current address, which the caller reads
   before it writes there; the message names no address. A write on a free
   section address a redirect holds is refused the same way and lays nothing
   down. The address is resolved as a read resolves it, and the refusal falls
   where an absent object would be refused, after the permission and the lock
   of the scope (`SCOPE_READ_ONLY`, `SCOPE_LOCKED`) and after the checks of
-  the call that come before the object: an edit or a remove without a
-  conflict token is refused with `CONFLICT_TOKEN_MISSING` first.
+  the call that come before the object: an edit, a remove, a curate, a
+  protect or a trash without a conflict token is refused with
+  `CONFLICT_TOKEN_MISSING` first.
 - **write and remove** are refused with `TRANSITION_REFUSED` where the document
-  lies in the trash or the section is archived or protected. No call of this
-  service sets these states yet; the calls that do come later.
-- **query** takes `page_size` (1 to 200, default 50), `sort` (`slug`, the
+  lies in the trash or the section is archived or protected; curate, protect
+  and trash set these states.
+- **query** lists the live documents of the folder: a document in the
+  trash is left out, and the pages, their cursors and their order run over
+  the live documents alone. It takes `page_size` (1 to 200, default 50), `sort` (`slug`, the
   default, or `created_at`), `direction` (`asc`, the default, or `desc`) and
   `after`. It answers one page `{objects, next_cursor}`; `next_cursor` is
   absent on the last page. The cursor is opaque but neither signed nor

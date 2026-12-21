@@ -17,6 +17,7 @@ import org.hibernate.annotations.TenantId;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -28,21 +29,22 @@ import java.util.UUID;
  * document. The time is read from the injected clock, and the conflict token is
  * the moment of the last change (C10.1).
  *
- * <p>A write changes the title or the body through {@link #change}. The
- * availability, the validity window and the protection stay as laid down: the
- * calls that set them come with the lifecycle of a later step. The language is
- * the language of its document when the section is laid down (REA-0001 S6); no
- * call writes it.
+ * <p>A write changes the title or the body through {@link #change}; a curate
+ * sets the availability and the validity window through {@link #curate}, and
+ * a protect sets the protection through {@link #protect} (REA-0001 S10). The
+ * stored availability is never {@code expired}, which a read computes
+ * ({@link Availability}). The language is the language of its document when
+ * the section is laid down (REA-0001 S6); no call writes it.
  */
 @Entity
 @Table(name = "section")
 public class Section {
 
     /** The availability of a section laid down by a write. */
-    public static final String ACTIVE = "active";
+    public static final String ACTIVE = Availability.ACTIVE;
 
     /** The availability of a frozen section, which no write and no remove changes. */
-    public static final String ARCHIVED = "archived";
+    public static final String ARCHIVED = Availability.ARCHIVED;
 
     @Id
     @Column(name = "id", nullable = false, updatable = false)
@@ -186,6 +188,78 @@ public class Section {
      */
     void place(long at) {
         this.ordinal = at;
+    }
+
+    /**
+     * Sets what {@code curation} sends: the availability, and each limit of
+     * the validity window to its time, or clears it where the curation sends
+     * none. A curation that changes nothing moves nothing; one that changes a
+     * member sets the time and the token to {@code at} and leaves the version
+     * standing, since the version counts the content (REA-0001 S10). That the
+     * window stays half open is decided by the caller before; the check
+     * {@code ck_section_validity_window} of V3 is the second line.
+     *
+     * @param curation what the call sends
+     * @param at       the time of the change, never earlier than the token it replaces
+     * @return whether the section changed
+     */
+    boolean curate(SectionCuration curation, Instant at) {
+        String nextAvailability = curation.availability().orElse(availability);
+        Window window = windowAfter(curation);
+        Instant nextFrom = window.from().orElse(null);
+        Instant nextUntil = window.until().orElse(null);
+        if (nextAvailability.equals(availability) && Objects.equals(nextFrom, validFrom)
+                && Objects.equals(nextUntil, validUntil)) {
+            return false;
+        }
+        this.availability = nextAvailability;
+        this.validFrom = nextFrom;
+        this.validUntil = nextUntil;
+        this.conflictToken = at;
+        this.updatedAt = at;
+        return true;
+    }
+
+    /**
+     * The validity window {@code curation} would leave: its start and its end,
+     * each as the curation sets it or as it stands.
+     */
+    Window windowAfter(SectionCuration curation) {
+        return new Window(curation.validFrom().map(SectionCuration.Limit::at).orElse(validFrom()),
+            curation.validUntil().map(SectionCuration.Limit::at).orElse(validUntil()));
+    }
+
+    /**
+     * A validity window, half open: it holds where its start lies before its
+     * end, or where it lacks either.
+     *
+     * @param from  its start; empty where it has none
+     * @param until its end; empty where it has none
+     */
+    record Window(Optional<Instant> from, Optional<Instant> until) {
+
+        /** Whether the start lies before the end, where both are set. */
+        boolean halfOpen() {
+            return from.isEmpty() || until.isEmpty() || from.get().isBefore(until.get());
+        }
+    }
+
+    /**
+     * Protects the section. A section already protected moves nothing; else
+     * the time and the token move to {@code at} and the version stays
+     * (REA-0001 S10).
+     *
+     * @param at the time of the change, never earlier than the token it replaces
+     * @return whether the section changed
+     */
+    boolean protect(Instant at) {
+        if (guarded) {
+            return false;
+        }
+        this.guarded = true;
+        this.conflictToken = at;
+        this.updatedAt = at;
+        return true;
     }
 
     /** Whether no write and no remove reaches it: archived, or protected (REA-0001 S6). */

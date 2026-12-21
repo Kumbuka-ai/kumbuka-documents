@@ -43,4 +43,13 @@ public interface ValueDescriptions {
 
     @Message
     String directionDescending();
+
+    @Message
+    String availabilityActive();
+
+    @Message
+    String availabilityInactive();
+
+    @Message
+    String availabilityArchived();
 }

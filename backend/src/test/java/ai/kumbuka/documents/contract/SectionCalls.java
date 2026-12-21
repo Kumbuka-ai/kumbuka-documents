@@ -131,14 +131,26 @@ final class SectionCalls {
                 + "' AND d.folder = 'default' AND s.slug = '" + section + "'");
     }
 
+    /**
+     * The first column of the first row of {@code query} as the runtime role
+     * reads it, as text; fails loudly, naming {@code what}, where the store
+     * answers no row or no value.
+     */
+    static String storedRow(String query, String what) {
+        String row = DatabaseResource.textAsRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER, query);
+        assertThat(row).as(what + " in the store").isNotEmpty();
+        return row;
+    }
+
     /** The count of {@code what} as the runtime role reads it. */
     static long count(String what) {
         return DatabaseResource.asRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER, what);
     }
 
     /**
-     * Sets, as the migrator bound to the tenant, a state no call of this step
-     * sets: the document {@code slug} into the trash.
+     * Sets, as the migrator bound to the tenant and past the verb trash, the
+     * document {@code slug} into the trash: for the tests of the reads and the
+     * refusals that need the state, and not the call that sets it.
      */
     static void trash(String slug) {
         DatabaseResource.asMigratorInTenant("UPDATE documents.document SET existence = 'trashed', trashed_by = '"
@@ -146,9 +158,11 @@ final class SectionCalls {
     }
 
     /**
-     * Sets, as the migrator bound to the tenant, a column of the section
-     * {@code section} of the document {@code slug} that no call of this step
-     * sets: {@code availability = 'archived'} or {@code protected = true}.
+     * Sets, as the migrator bound to the tenant and past the verbs curate and
+     * protect, a column of the section {@code section} of the document
+     * {@code slug}: {@code availability = 'archived'} or {@code protected =
+     * true}, and back, which no call of the content surface does for the
+     * protection.
      */
     static void freeze(String slug, String section, String assignment) {
         DatabaseResource.asMigratorInTenant("UPDATE documents.section s SET " + assignment + " FROM "

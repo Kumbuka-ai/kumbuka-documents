@@ -122,18 +122,22 @@ public class EdgeRepository {
      * and, where {@code withSections}, whose target begins with
      * {@code address} and a slash: the edges that come in to a document and to
      * its sections, or to a section alone. Edges of another scope never come
-     * in, whatever they name (the sections concept, section 5).
+     * in, whatever they name (the sections concept, section 5), and neither do
+     * the edges whose source -- a document, or a section of one -- lies in the
+     * trash: they stay stored and stay among the outgoing edges of their
+     * source, and no longer count among the incoming edges of their target
+     * (the sections concept, section 13, "The trash").
      */
     @Transactional
     public List<EdgeLine> into(UUID scopeId, String address, boolean withSections) {
         String target = withSections
-            ? " WHERE e.scopeId = :scope AND (e.targetAddress = :address"
+            ? " WHERE e.scopeId = :scope AND d.existence = :live AND (e.targetAddress = :address"
                 + " OR substring(e.targetAddress, 1, :length) = :prefix)"
-            : " WHERE e.scopeId = :scope AND e.targetAddress = :address";
+            : " WHERE e.scopeId = :scope AND d.existence = :live AND e.targetAddress = :address";
         List<EdgeLine> lines = new ArrayList<>();
         for (String from : List.of(FROM_SECTION, FROM_DOCUMENT)) {
             TypedQuery<Object[]> query = entities.createQuery(from + target, Object[].class)
-                .setParameter(SCOPE, scopeId).setParameter("address", address);
+                .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter("address", address);
             if (withSections) {
                 String prefix = address + "/";
                 query.setParameter("length", prefix.length()).setParameter("prefix", prefix);
