@@ -198,6 +198,11 @@ public class Section {
         return id;
     }
 
+    /** The technical identity of its scope. */
+    UUID scopeId() {
+        return scopeId;
+    }
+
     /** The technical identity of its document. */
     public UUID documentId() {
         return documentId;

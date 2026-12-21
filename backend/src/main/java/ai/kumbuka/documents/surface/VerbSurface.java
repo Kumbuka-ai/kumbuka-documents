@@ -11,6 +11,9 @@ import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.DocumentsException;
+import ai.kumbuka.documents.domain.EdgeCursor;
+import ai.kumbuka.documents.domain.EdgePage;
+import ai.kumbuka.documents.domain.EdgeRequest;
 import ai.kumbuka.documents.domain.Folders;
 import ai.kumbuka.documents.domain.Outline;
 import ai.kumbuka.documents.domain.OutlineCursor;
@@ -85,11 +88,15 @@ public class VerbSurface {
      * document of a document where the call asks for one of the two. A
      * folder the scope has not declared holds no document, so an address in it
      * answers {@code NOT_FOUND} as an absent document does; an absent section
-     * answers the same.
+     * answers the same. The edges of a document or a section are read where
+     * the call asks for them.
      */
     public Answer read(Arguments arguments, Caller caller) {
         if (arguments.paged().isPresent()) {
             return view(arguments, arguments.paged().get(), caller);
+        }
+        if (arguments.refs().isPresent()) {
+            return refs(arguments, arguments.refs().get(), caller);
         }
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();
@@ -105,8 +112,9 @@ public class VerbSurface {
 
     /**
      * Reads one page of the outline or of the full document of a document
-     * (REA-0001 S8). A cursor a query handed out, or one handed out for
-     * another tenant, scope, folder, document address or view, is refused with
+     * (REA-0001 S8). A cursor a query or a read of the edges handed out, or
+     * one handed out for another tenant, scope, folder, document address or
+     * view, is refused with
      * {@code CURSOR_FOREIGN} before the scope is looked at, where a query
      * decides its own (C1.3); one handed out for another document at the same
      * address, and one whose conflict token is stale, are decided by the
@@ -126,6 +134,30 @@ public class VerbSurface {
         Outline outline = permitted(() -> documents.outline(scope.slug(), scope.id(), address.folder(),
             address.slug(), new OutlineRequest(view.projection(), cursor)));
         return shape.of(outline, caller);
+    }
+
+    /**
+     * Reads one page of the edges of a document or a section (REA-0001 S8).
+     * A cursor of another view or of a query, and one handed out for another
+     * tenant, scope, folder, document address or section, is refused with
+     * {@code CURSOR_FOREIGN} before the scope is looked at (C1.3); one handed
+     * out for another document at the same address is decided by the domain
+     * service once the document is resolved.
+     */
+    private Answer refs(Arguments arguments, Arguments.Refs refs, Caller caller) {
+        AddressParser.Address address = arguments.target();
+        Optional<EdgeCursor> cursor = refs.after().map(after -> switch (after) {
+            case Arguments.EdgesCursor(EdgeCursor own) -> own;
+            case Arguments.OtherCursor() -> throw foreignCursor();
+        });
+        if (cursor.isPresent() && !cursor.get().belongsTo(tenants.current(), arguments.scope(), address.folder(),
+                address.slug(), address.section())) {
+            throw foreignCursor();
+        }
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        EdgePage page = permitted(() -> documents.refs(scope.slug(), scope.id(), new EdgeRequest(address.folder(),
+            address.slug(), address.section(), address.toString(), cursor)));
+        return shape.of(page, caller);
     }
 
     /** Changes the head of a document, or the order of its sections, under its conflict token. */

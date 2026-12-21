@@ -46,8 +46,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * edit of the document's fields between two pages answers
  * {@code CONFLICT_TOKEN_STALE} with the document as it stands, while a write
  * in place of a section leaves the cursor valid. The argument {@code after}
- * goes with outline and fulldocument alone, these two with a document address
- * alone, meta and body read as they did, and include stays required.
+ * goes with outline, fulldocument and refs alone, outline and fulldocument with
+ * a document address alone, meta and body read as they did, refs is read on a
+ * document address, and include stays required.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -295,12 +296,12 @@ class DocumentOutlineCursorIT {
     }
 
     @Test
-    void after_goes_with_outline_and_fulldocument_on_a_document_address_alone_on_rest() {
+    void after_goes_with_outline_fulldocument_and_refs_alone_and_refs_is_read_on_rest() {
         afterAlone(Surface.REST);
     }
 
     @Test
-    void after_goes_with_outline_and_fulldocument_on_a_document_address_alone_on_mcp() {
+    void after_goes_with_outline_fulldocument_and_refs_alone_and_refs_is_read_on_mcp() {
         afterAlone(Surface.MCP);
     }
 
@@ -319,7 +320,11 @@ class DocumentOutlineCursorIT {
         }
         invalid(surface, OutlineCalls.read(surface, document, "body", Optional.empty()), "include",
             "body on a document");
-        invalid(surface, OutlineCalls.read(surface, document, "refs", Optional.empty()), "include", "refs");
+        OutlineCalls.Answer refs = OutlineCalls.read(surface, document, "refs", Optional.empty());
+        assertThat(refs.refused()).as("refs is read on a document address: " + refs.raw()).isFalse();
+        assertThat(refs.body().getList("fields.edges")).as("a document whose sections name nothing has no edge")
+            .isEmpty();
+        assertThat(refs.body().getLong("fields.remaining")).isZero();
         OutlineCalls.Answer meta = OutlineCalls.read(surface, document, "meta", Optional.empty());
         assertThat(meta.refused()).as(meta.raw()).isFalse();
         assertThat(meta.body().getMap("fields").keySet()).as("meta reads the document as it did")

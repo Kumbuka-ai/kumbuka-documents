@@ -46,8 +46,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * outcomes, each asserted on the version, the time and the token of the
  * section and of the document, in the answer and in the store; the bound of
  * the body and its Markdown; the conflict token; the locks of the trash, the
- * archive and the protection; the read with include meta and body; and no row
- * of edge or attachment_reference from a write.
+ * archive and the protection; the read with include meta and body; and the
+ * edge a write lays down for an address in its body, and no attachment
+ * reference for a link outside the form of an attachment path (the edges in
+ * full are SectionEdgesIT's).
  *
  * <p>No call of this step moves a document to the trash or archives or
  * protects a section, so the tests set those states as the migrator bound to
@@ -294,13 +296,16 @@ class SectionWriteIT {
     }
 
     @Test
-    void a_write_lays_down_no_edge_and_no_attachment_reference() {
+    void a_write_lays_down_an_edge_for_an_address_and_no_attachment_reference_for_a_link_of_another_form() {
         document("write-links");
         laid("write-links", "intro", "Intro", "See [the guide](documents://probe-documents/default/write-free) and "
             + "![a picture](attachment://sha256/" + "a".repeat(64) + ").");
 
         assertThat(count("SELECT count(*) FROM edge e JOIN section s ON s.id = e.section_id JOIN document d ON "
-            + "d.id = s.document_id WHERE d.slug = 'write-links'")).isZero();
+            + "d.id = s.document_id WHERE d.slug = 'write-links' AND e.target_address = "
+            + "'documents://probe-documents/default/write-free'")).as("the address in the body").isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM edge e JOIN section s ON s.id = e.section_id JOIN document d ON "
+            + "d.id = s.document_id WHERE d.slug = 'write-links'")).as("and no other").isEqualTo(1);
         assertThat(count("SELECT count(*) FROM attachment_reference r JOIN section s ON s.id = r.section_id JOIN "
             + "document d ON d.id = s.document_id WHERE d.slug = 'write-links'")).isZero();
     }

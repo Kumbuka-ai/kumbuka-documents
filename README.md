@@ -130,6 +130,7 @@ scope is locked or the document lies in the trash.
 | create | `POST /api/{scope}/{folder}` | `documents_create` | `documents.document.create` |
 | read | `GET /api/{scope}/{folder}/{document}?include=meta` | `documents_read` | `documents.content.read` |
 | read the outline or the full document | `GET /api/{scope}/{folder}/{document}?include=outline` or `include=fulldocument`, the next page with `&after={next_cursor}` | `documents_read` | `documents.content.read` |
+| read the edges of a document or a section | `GET /api/{scope}/{folder}/{document}?include=refs` or `GET /api/{scope}/{folder}/{document}/{section}?include=refs`, the next page with `&after={next_cursor}` | `documents_read` | `documents.content.read` |
 | read a section | `GET /api/{scope}/{folder}/{document}/{section}?include=meta` or `include=body` | `documents_read` | `documents.content.read` |
 | edit | `PATCH /api/{scope}/{folder}/{document}` | `documents_edit` | `documents.document.edit` |
 | query | `GET /api/{scope}/{folder}?target=document` | `documents_query` | `documents.content.read` |
@@ -144,8 +145,8 @@ scope is locked or the document lies in the trash.
   A slug is unique per scope and folder and fixed once the document stands; a
   second create on an occupied address is refused with `ADDRESS_OCCUPIED`.
 - **read** takes `include`, which is required. On a document address it is
-  `meta`, `outline` or `fulldocument`; on a section address it is `meta` or
-  `body`. `meta` of a
+  `meta`, `outline`, `fulldocument` or `refs`; on a section address it is
+  `meta`, `body` or `refs`. `meta` of a
   section answers `slug`, `title`, `ordinal` (its place in the order,
   ascending, with gaps where a section was removed), `size` (the body in bytes
   of UTF-8), `language_effective`, `availability`, `valid_from` and
@@ -166,11 +167,12 @@ scope is locked or the document lies in the trash.
   besides; it always holds at least one section, and a section is never split
   or cut. The caller chooses no page size. The next page is read with
   `after` set to `next_cursor`, with the same `include` on the same document;
-  `after` with `meta` or `body`, or on a section address, is refused with
-  `ARGUMENT_INVALID`. The cursor is opaque and not signed: a text that is
-  not of its form is refused with `CURSOR_MALFORMED`, and a cursor of its form
-  that is bound to another tenant, scope, folder or document, to the other
-  `include`, or a cursor of a query, with `CURSOR_FOREIGN`. The cursor binds the document's conflict token of the
+  `after` with `meta` or `body`, or with `outline` or `fulldocument` on a
+  section address, is refused with `ARGUMENT_INVALID`. The cursor is opaque
+  and not signed: a text that is not of its form is refused with
+  `CURSOR_MALFORMED`, and a cursor of its form that is bound to another
+  tenant, scope, folder or document, to the other `include`, or a cursor of a
+  query or of the edges, with `CURSOR_FOREIGN`. The cursor binds the document's conflict token of the
   first page: a section laid down or removed, a new order or an edit that
   changes the document between two pages moves that token, and the next page
   is refused with `CONFLICT_TOKEN_STALE`, carrying the document as it stands,
@@ -178,6 +180,38 @@ scope is locked or the document lies in the trash.
   starts again from the first page. A write in place of
   a section does not move the document's token: the cursor stays valid, and
   the section's row shows its new version.
+- **read with `refs`** answers the document or the section, its `address`
+  and `conflict_token`, with `fields` holding one page of its edges: `edges`,
+  each with `direction` (`outgoing` or `incoming`), `source` (the complete
+  address of the section, or the document, it goes out from), `target` (the
+  address as the body wrote it), `origin` (`prose`) and `state`;
+  `remaining`, the number of edges after this page; and `next_cursor` where
+  `remaining` is above 0. A section reads the edges that go out from it and
+  those whose target is its address. A document reads the edges that go out
+  from it and from every one of its sections, and those whose target is its
+  address or the address of one of its sections -- the address and a slash
+  before the section's slug, compared character by character, so a document
+  whose slug merely begins with this one's is not among them. Incoming edges
+  come from the scope of the object alone: an edge from another scope is
+  stored there as one across services, whose back reference is the caller's
+  to join. Edges equal in direction, source, target and origin are one line.
+  The lines run with every outgoing edge before every incoming one, each by
+  source, target and origin in the order of their bytes (collation C). The
+  state is computed on the read: an address of this scope is `resolved`
+  where a live document, or a live section of a live document, stands at it
+  now, and `unresolved` otherwise -- a removed section, a document in the
+  trash or one never laid down; an address of another service or another
+  scope of this one is `cross-service-unchecked`, never resolved. A page
+  holds at most 200 edges, and the caller chooses no page size. The next page
+  is read with `after` set to `next_cursor`, with `include=refs` on the same
+  address. That cursor is a keyset over the direction, source, target and
+  origin of the last edge handed out; it is bound to the tenant, the scope,
+  the folder, the document and its identity, and the section or its absence,
+  and not to a conflict token: incoming edges change with writes on other
+  objects. So no edge comes twice and none that stands throughout the walk is
+  missed. A text that is not of its form is refused with `CURSOR_MALFORMED`;
+  a cursor of another object, of the outline, the full document or a query,
+  with `CURSOR_FOREIGN`.
 - **edit** takes `fields` (`title`, `purpose`, `summary`, `order`, at least
   one) in the body and the conflict token in `If-Match` (`conflict_token` on
   MCP), with an optional idempotency key. Without a token it is refused with
@@ -205,14 +239,36 @@ scope is locked or the document lies in the trash.
   a write that changes nothing moves nothing; a changed body raises the
   version and moves `updated_at` and the token; a changed title alone moves
   `updated_at` and the token and not the version. The document is not touched
-  by a write in place.
+  by a write in place. A write that lays a section down or changes its body
+  derives the section's references from the body anew, in its own
+  transaction (see the next item); a write that leaves the body as it stands
+  leaves them as they are.
 - **The body of a section** is held, in this order, against its bound: more
   than 65536 bytes in UTF-8 is refused with `BODY_OVERSIZE`, never cut and
   never split (32 KiB is guidance, which refuses nothing); and against its
   Markdown: CommonMark with the table extension of GFM, parsed by
   commonmark-java, where every block and every inline of raw HTML and every
   control character but tab, line feed and carriage return is refused with
-  `BODY_MALFORMED`, whose message names the violation.
+  `BODY_MALFORMED`, whose message names the violation; and against the
+  references it names. The body is read as plain text, in one pass, in time
+  linear in its length, with no reading of Markdown, so an address in a code
+  block counts like any other. An address of the known services documents,
+  memory, worklist and dispatch begins with its scheme and `://`, in lower
+  case, at the start of the body or after a character that is no letter,
+  digit, `+`, `.` or `-`; it runs over `A-Z a-z 0-9 . _ ~ / -`, and
+  `. , ; : ! ?` at its end are cut off. An address of this service must be a
+  complete document or section address; one of the other three must be
+  `<scope>/<selector>/<id>[/<id>...]` after the scheme. An attachment path begins with `/attachments/` at the
+  start or after white space or one of `( < [ " ' =`, and must be
+  `/attachments/<scope>/<image or file>/<sha256>[/<file-name>]` with the scope
+  of the section. A run of more than 1024 characters is malformed. The first
+  malformed reference refuses the write with `REFERENCE_MALFORMED`, whose
+  message names its kind, line and column (from 1, the column in code points),
+  never its text. A scheme outside that list, or in upper case, is no address.
+  Each address becomes an edge of the section with origin `prose`, stored as
+  written; each object of the attachment store it names becomes one
+  attachment reference. An address whose target does not stand is no refusal:
+  the write goes through and the edge reads `unresolved`.
 - **remove** takes the section's conflict token, which is required, and an
   optional idempotency key. It deletes the section at once: in this edition
   its content is gone and cannot be brought back, and its tag attachments,
@@ -222,14 +278,16 @@ scope is locked or the document lies in the trash.
 - **write and remove** are refused with `TRANSITION_REFUSED` where the document
   lies in the trash or the section is archived or protected. No call of this
   service sets these states yet; the calls that do come later.
-- **No references yet.** `write` writes no row in `edge` or
-  `attachment_reference`: the derivation of the references of a body comes
-  with a later step.
 - **query** takes `page_size` (1 to 200, default 50), `sort` (`slug`, the
   default, or `created_at`), `direction` (`asc`, the default, or `desc`) and
   `after`. It answers one page `{objects, next_cursor}`; `next_cursor` is
-  absent on the last page, and a cursor is accepted only by the listing that
-  handed it out.
+  absent on the last page. The cursor is opaque but neither signed nor
+  encrypted: whoever decodes it can read it, and a text of its form is a
+  cursor whoever wrote it. What binds it to the listing that handed it out
+  are its bindings -- the tenant, the scope, the folder, the target, the sort
+  and the direction --, checked on every page: a cursor bound to another
+  listing is refused with `CURSOR_FOREIGN`, and a text that is not of its form,
+  the cursor of a read among them, with `CURSOR_MALFORMED`.
 
 </details>
 

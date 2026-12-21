@@ -45,6 +45,9 @@ public interface RefusalMessages {
     String bodyMalformedControlCharacter();
 
     @Message
+    String referenceMalformed(ReferencePosition position);
+
+    @Message
     String headerInvalid();
 
     @Message

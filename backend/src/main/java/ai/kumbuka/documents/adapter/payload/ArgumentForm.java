@@ -8,7 +8,9 @@
 package ai.kumbuka.documents.adapter.payload;
 
 import ai.kumbuka.documents.domain.DocumentDraft;
+import ai.kumbuka.documents.domain.BodyReferences;
 import ai.kumbuka.documents.domain.DocumentEdit;
+import ai.kumbuka.documents.domain.EdgeCursor;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.OutlineCursor;
 import ai.kumbuka.documents.domain.PageCursor;
@@ -42,8 +44,9 @@ import java.util.regex.Pattern;
  * folder is {@code ARGUMENT_MISSING}, never a default (ADR-0012 C11), and an
  * upper-case part of an address is refused, never folded (REA-0001 S4). The
  * paging arguments of a query are decided here too, the cursor's form among
- * them (C1.3, ADR-0049 C4, C16), and the body of a section: its bound in bytes
- * and the Markdown it is held against (REA-0001 S6).
+ * them (C1.3, ADR-0049 C4, C16), and the body of a section: its bound in bytes,
+ * the Markdown it is held against (REA-0001 S6), and the references it names
+ * (REA-0001 S7).
  */
 public final class ArgumentForm {
 
@@ -111,15 +114,18 @@ public final class ArgumentForm {
     }
 
     /**
-     * The arguments of a read: {@code include=meta} on a document and on a
-     * section, {@code include=body} on a section alone, {@code include=outline}
-     * and {@code include=fulldocument} on a document alone; any other value,
-     * and a value on an address that does not take it, is refused with
-     * {@code ARGUMENT_INVALID} naming {@code include}. The cursor
-     * {@code after} goes with {@code outline} and {@code fulldocument} alone,
-     * else it is refused with {@code ARGUMENT_INVALID} naming {@code after};
-     * there it is read as the cursor of a view, else as the cursor of a query,
-     * which the verb surface refuses as foreign, else it is
+     * The arguments of a read: {@code include=meta} and {@code include=refs}
+     * on a document and on a section, {@code include=body} on a section alone,
+     * {@code include=outline} and {@code include=fulldocument} on a document
+     * alone; any other value, and a value on an address that does not take it,
+     * is refused with {@code ARGUMENT_INVALID} naming {@code include}. The
+     * cursor {@code after} goes with {@code outline}, {@code fulldocument} and
+     * {@code refs} alone, else it is refused with {@code ARGUMENT_INVALID}
+     * naming {@code after}. With a view it is read as the cursor of a view,
+     * else as the cursor of a query or of the edges, which the verb surface
+     * refuses as foreign, else it is {@code CURSOR_MALFORMED}. With {@code refs} it is
+     * read as the cursor of the edges, else as the cursor of a view or of a
+     * query, both of which the verb surface refuses as foreign, else it is
      * {@code CURSOR_MALFORMED}.
      */
     private static Arguments read(Map<String, Object> arguments, Caller caller) {
@@ -127,8 +133,9 @@ public final class ArgumentForm {
         text(arguments, ADDRESS, INCLUDE, AFTER);
         String include = given(arguments, INCLUDE);
         boolean withBody = SurfaceDeclaration.INCLUDE_BODY.equals(include);
+        boolean refs = SurfaceDeclaration.INCLUDE_REFS.equals(include);
         Optional<Projection> projection = Projection.spelled(include);
-        if (!withBody && projection.isEmpty() && !SurfaceDeclaration.INCLUDE_META.equals(include)) {
+        if (!withBody && !refs && projection.isEmpty() && !SurfaceDeclaration.INCLUDE_META.equals(include)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(INCLUDE));
         }
         AddressParser.Address address = complete(given(arguments, ADDRESS), caller);
@@ -137,6 +144,9 @@ public final class ArgumentForm {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(INCLUDE));
         }
         Optional<String> after = Optional.ofNullable((String) arguments.get(AFTER));
+        if (refs) {
+            return Arguments.readRefs(address, new Arguments.Refs(after.map(ArgumentForm::edgeCursor)));
+        }
         if (projection.isEmpty()) {
             if (after.isPresent()) {
                 throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(AFTER));
@@ -147,16 +157,43 @@ public final class ArgumentForm {
     }
 
     /**
-     * The cursor of a view {@code text} spells; a cursor of a query where it
-     * spells one, for the verb surface to refuse as foreign; else
-     * {@code CURSOR_MALFORMED} naming {@code after}, never the cursor.
+     * The cursor of a view {@code text} spells; a cursor of a query or of the
+     * edges where it spells one, for the verb surface to refuse as foreign;
+     * else {@code CURSOR_MALFORMED} naming {@code after}, never the cursor.
      */
     private static Arguments.After viewCursor(String text) {
         try {
             return new Arguments.OwnCursor(OutlineCursor.read(text));
         } catch (IllegalArgumentException notOfAView) {
+            return otherThanAView(text);
+        }
+    }
+
+    /** A cursor of the edges or of a query, both foreign to a view; else {@code CURSOR_MALFORMED}. */
+    private static Arguments.After otherThanAView(String text) {
+        try {
+            EdgeCursor.read(text);
+        } catch (IllegalArgumentException notOfTheEdges) {
             cursor(text);
-            return new Arguments.QueryCursor();
+        }
+        return new Arguments.QueryCursor();
+    }
+
+    /**
+     * The cursor of the edges {@code text} spells; a cursor of a view or of a
+     * query where it spells one, for the verb surface to refuse as foreign;
+     * else {@code CURSOR_MALFORMED} naming {@code after}, never the cursor.
+     */
+    private static Arguments.RefsAfter edgeCursor(String text) {
+        try {
+            return new Arguments.EdgesCursor(EdgeCursor.read(text));
+        } catch (IllegalArgumentException notOfTheEdges) {
+            try {
+                OutlineCursor.read(text);
+            } catch (IllegalArgumentException notOfAView) {
+                cursor(text);
+            }
+            return new Arguments.OtherCursor();
         }
     }
 
@@ -202,7 +239,11 @@ public final class ArgumentForm {
      * the Markdown a section takes ({@code BODY_MALFORMED}, naming the
      * violation); the guidance of 32 KB refuses nothing. The address names a
      * section: a document address is truncated for a write, as an address
-     * that names a scope or a folder is for every call on an object.
+     * that names a scope or a folder is for every call on an object. Then the
+     * references the body names are found and checked against the scope of
+     * that address ({@code REFERENCE_MALFORMED}, naming the position of the
+     * first malformed one), in the same stage as the Markdown, before the
+     * scope is looked at.
      */
     private static Arguments write(Map<String, Object> arguments, Map<String, Object> fields, Caller caller) {
         required(arguments, ADDRESS);
@@ -213,8 +254,10 @@ public final class ArgumentForm {
         Optional<String> title = optionalBounded(fields, TITLE, SectionWrite.TITLE_MAXIMUM);
         Optional<String> body = fields.containsKey(BODY) ? Optional.of(body(fields.get(BODY))) : Optional.empty();
         AddressParser.Address address = section(given(arguments, ADDRESS), caller);
+        BodyReferences references = body.map(text -> ReferenceForm.of(text, address.scope(), FIELD + BODY))
+            .orElse(BodyReferences.NONE);
         return Arguments.write(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
-            new SectionWrite(title, body), key(arguments));
+            new SectionWrite(title, body, references), key(arguments));
     }
 
     /**
