@@ -7,7 +7,9 @@
  */
 package ai.kumbuka.documents.repository;
 
+import ai.kumbuka.documents.domain.OutlineTotals;
 import ai.kumbuka.documents.domain.Section;
+import ai.kumbuka.documents.domain.SectionLine;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
@@ -15,7 +17,9 @@ import jakarta.persistence.LockModeType;
 import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -27,12 +31,16 @@ import java.util.UUID;
  * section is changed or removed under the lock of its row, read again under
  * it (C11.1), and only by a call that holds the lock of its document first,
  * so that two calls on one document always take their locks in one order.
+ * The outline is read without the bodies: its sums by one aggregate
+ * ({@link #totals}), its rows with the size the store counts
+ * ({@link #lines}).
  */
 @ApplicationScoped
 @TenantBound
 public class SectionRepository {
 
     private static final String DOCUMENT = "document";
+    private static final String AFTER = "after";
 
     private final EntityManager entities;
 
@@ -85,6 +93,58 @@ public class SectionRepository {
                 Long.class)
             .setParameter(DOCUMENT, documentId).getSingleResult();
         return last == null ? 0 : last;
+    }
+
+    /**
+     * The sums over every section of the document {@code documentId}: how
+     * many there are and the sum of the sizes of their bodies in bytes of
+     * UTF-8, one aggregate of the store; no body is loaded.
+     */
+    @Transactional
+    public OutlineTotals totals(UUID documentId) {
+        Object[] sums = entities.createQuery("SELECT count(s), sum(octet_length(s.body)) FROM Section s"
+                + " WHERE s.documentId = :document", Object[].class)
+            .setParameter(DOCUMENT, documentId).getSingleResult();
+        long size = sums[1] == null ? 0 : ((Number) sums[1]).longValue();
+        return new OutlineTotals(((Number) sums[0]).longValue(), size);
+    }
+
+    /**
+     * At most {@code limit} rows of the outline of the document
+     * {@code documentId} after the ordinal {@code after}, in the order of the
+     * outline, each with the size of its body as the store counts it in bytes
+     * of UTF-8; no body is loaded.
+     */
+    @Transactional
+    public List<SectionLine> lines(UUID documentId, long after, int limit) {
+        return entities.createQuery("SELECT s.slug, s.title, s.ordinal, octet_length(s.body), s.availability,"
+                + " s.version FROM Section s WHERE s.documentId = :document AND s.ordinal > :after"
+                + " ORDER BY s.ordinal", Object[].class)
+            .setParameter(DOCUMENT, documentId).setParameter(AFTER, after).setMaxResults(limit).getResultList()
+            .stream().map(row -> new SectionLine((String) row[0], (String) row[1], ((Number) row[2]).longValue(),
+                ((Number) row[3]).longValue(), (String) row[4], ((Number) row[5]).longValue())).toList();
+    }
+
+    /**
+     * The bodies of the sections of the document {@code documentId} from the
+     * ordinal {@code first} to {@code last}, by their ordinals.
+     */
+    @Transactional
+    public Map<Long, String> bodies(UUID documentId, long first, long last) {
+        Map<Long, String> bodies = new HashMap<>();
+        entities.createQuery("SELECT s.ordinal, s.body FROM Section s WHERE s.documentId = :document"
+                + " AND s.ordinal BETWEEN :first AND :last", Object[].class)
+            .setParameter(DOCUMENT, documentId).setParameter("first", first).setParameter("last", last)
+            .getResultList().forEach(row -> bodies.put(((Number) row[0]).longValue(), (String) row[1]));
+        return bodies;
+    }
+
+    /** How many sections of the document {@code documentId} stand after the ordinal {@code after}. */
+    @Transactional
+    public long countAfter(UUID documentId, long after) {
+        return entities.createQuery("SELECT count(s) FROM Section s WHERE s.documentId = :document"
+                + " AND s.ordinal > :after", Long.class)
+            .setParameter(DOCUMENT, documentId).setParameter(AFTER, after).getSingleResult();
     }
 
     /** Stores a new section. */

@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.adapter.payload;
 
+import ai.kumbuka.documents.domain.Projection;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.BodyViolation;
 import ai.kumbuka.documents.surface.Caller;
@@ -158,14 +159,19 @@ class SectionFormTest {
     }
 
     @Test
-    void a_read_of_a_section_takes_meta_and_body_and_a_read_of_a_document_meta_alone() {
+    void a_read_of_a_section_takes_meta_and_body_and_a_read_of_a_document_meta_outline_and_fulldocument() {
         assertThat(ArgumentForm.close(Verb.READ, Map.of("address", SECTION, "include", "body"), ASSISTANT)
             .withBody()).isTrue();
         assertThat(ArgumentForm.close(Verb.READ, Map.of("address", SECTION, "include", "meta"), ASSISTANT)
             .withBody()).isFalse();
-        for (String include : List.of("body", "outline", "fulldocument")) {
-            refused(() -> ArgumentForm.close(Verb.READ, Map.of("address", "documents://probe-documents/default/guide",
-                "include", include), ASSISTANT), RefusalCode.ARGUMENT_INVALID, List.of("include"));
+        refused(() -> ArgumentForm.close(Verb.READ, Map.of("address", "documents://probe-documents/default/guide",
+            "include", "body"), ASSISTANT), RefusalCode.ARGUMENT_INVALID, List.of("include"));
+        for (Projection projection : Projection.values()) {
+            assertThat(ArgumentForm.close(Verb.READ, Map.of("address", "documents://probe-documents/default/guide",
+                "include", projection.value()), ASSISTANT).paged()).as(projection.value())
+                .contains(new Arguments.Paged(projection, Optional.empty()));
+            refused(() -> ArgumentForm.close(Verb.READ, Map.of("address", SECTION, "include", projection.value()),
+                ASSISTANT), RefusalCode.ARGUMENT_INVALID, List.of("include"));
         }
     }
 

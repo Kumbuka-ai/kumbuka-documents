@@ -77,6 +77,7 @@ public enum RefusalCode {
             case TRANSITION_REFUSED -> TRANSITION_REFUSED;
             case ARGUMENT_MISSING -> ARGUMENT_MISSING;
             case ARGUMENT_INVALID -> ARGUMENT_INVALID;
+            case CURSOR_FOREIGN -> CURSOR_FOREIGN;
         };
     }
 }

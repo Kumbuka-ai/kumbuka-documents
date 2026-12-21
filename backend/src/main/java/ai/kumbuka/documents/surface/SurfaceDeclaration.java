@@ -11,6 +11,7 @@ import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.Projection;
 import ai.kumbuka.documents.domain.SectionWrite;
 import ai.kumbuka.documents.domain.SortKey;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -133,8 +134,10 @@ public class SurfaceDeclaration {
                     RefusalCode.ADDRESS_OCCUPIED, RefusalCode.IDEMPOTENCY_KEY_REUSED)),
             call(Verb.READ, tools.read(), ANSWER_OBJECT, List.of(
                 argument(ArgumentNames.ADDRESS, true, arguments.readAddress()),
-                include()),
-                codes(common, RefusalCode.ADDRESS_TRUNCATED)),
+                include(),
+                argument("after", false, arguments.readAfter())),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.CURSOR_FOREIGN, RefusalCode.CURSOR_MALFORMED,
+                    RefusalCode.CONFLICT_TOKEN_STALE)),
             call(Verb.EDIT, tools.edit(), ANSWER_OBJECT, List.of(
                 argument(ArgumentNames.ADDRESS, true, arguments.address()),
                 argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.conflictToken()),
@@ -269,12 +272,18 @@ public class SurfaceDeclaration {
     }
 
     /**
-     * {@code include}, required: {@code meta} on a document and on a section,
-     * {@code body} on a section; further values come additively (REA-0001 S8).
+     * {@code include}, required and without a default (DEC-0023): {@code meta}
+     * on a document and on a section, {@code body} on a section,
+     * {@code outline} and {@code fulldocument} on a document; further values
+     * come additively (REA-0001 S8).
      */
     private Map<String, Object> include() {
         return fixed(argument("include", true, arguments.include()), Optional.empty(),
-            List.of(INCLUDE_META, INCLUDE_BODY), List.of(values.includeMeta(), values.includeBody()));
+            List.of(INCLUDE_META, INCLUDE_BODY, Projection.OUTLINE.value(), Projection.FULLDOCUMENT.value()),
+            List.of(values.includeMeta(), values.includeBody(),
+                values.includeOutline(Bound.of(Projection.MAXIMUM_SECTIONS)),
+                values.includeFulldocument(Bound.of(Projection.MAXIMUM_SECTIONS),
+                    Bound.of(Projection.MAXIMUM_BODY_BYTES))));
     }
 
     /** {@code order}, an array of slugs under {@code fields} (C5.4: {@code item_pattern}). */

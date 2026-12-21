@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.DocumentView;
+import ai.kumbuka.documents.domain.Outline;
 import ai.kumbuka.documents.domain.SectionView;
 import jakarta.enterprise.context.ApplicationScoped;
 
@@ -33,6 +34,18 @@ public class AnswerShape {
     public Answer of(DocumentView document, Caller caller) {
         return new Answer(AddressParser.render(document.scope(), document.folder(), document.slug()),
             document.fields(), document.token(), List.of(new Step(caller.name(Verb.READ), texts.read())));
+    }
+
+    /**
+     * The answer about a document read as its outline or as its full
+     * document: the answer about the document, its fields those of the page
+     * (REA-0001 S8). Reading it is the call open from it, the next page among
+     * them, with the cursor under {@code fields}.
+     */
+    public Answer of(Outline outline, Caller caller) {
+        DocumentView document = outline.document();
+        return new Answer(AddressParser.render(document.scope(), document.folder(), document.slug()),
+            outline.fields(), document.token(), List.of(new Step(caller.name(Verb.READ), texts.read())));
     }
 
     /**

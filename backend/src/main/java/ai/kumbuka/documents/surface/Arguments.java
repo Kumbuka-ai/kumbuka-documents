@@ -9,7 +9,9 @@ package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
+import ai.kumbuka.documents.domain.OutlineCursor;
 import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.Projection;
 import ai.kumbuka.documents.domain.SectionWrite;
 
 import java.util.Optional;
@@ -28,11 +30,40 @@ import java.util.Optional;
  * @param conflictToken  the conflict token an edit, a write or a remove presents, where it sends one (C10.3)
  * @param idempotencyKey the idempotency key, where a writing call sends one (C10.4)
  * @param listing        what a query lists
+ * @param paged          the view of a whole document a read asks for ({@code include=outline} or
+ *                       {@code fulldocument}), and its cursor
  */
 public record Arguments(String scope, Optional<AddressParser.Address> address, Optional<DocumentDraft> draft,
                         Optional<DocumentEdit> edit, Optional<SectionWrite> write, boolean withBody,
                         Optional<String> conflictToken, Optional<String> idempotencyKey,
-                        Optional<Query> listing) {
+                        Optional<Query> listing, Optional<Paged> paged) {
+
+    /**
+     * The view of a whole document a read asks for, and the cursor of the page
+     * before where the call sends one.
+     *
+     * @param projection the view
+     * @param after      the cursor, in the form it was read in
+     */
+    public record Paged(Projection projection, Optional<After> after) {
+    }
+
+    /**
+     * The cursor a read of a view sends, as its form reads it: a cursor of a
+     * view, or a cursor a query handed out, which no read takes and which the
+     * verb surface refuses as {@code CURSOR_FOREIGN} where a query decides its
+     * own foreign cursor (C1.3).
+     */
+    public sealed interface After {
+    }
+
+    /** A cursor of a view of a document. */
+    public record OwnCursor(OutlineCursor cursor) implements After {
+    }
+
+    /** A cursor a query handed out. */
+    public record QueryCursor() implements After {
+    }
 
     /**
      * What a query lists.
@@ -46,40 +77,46 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
     /** The arguments of a create. */
     public static Arguments create(String scope, DocumentDraft draft, Optional<String> idempotencyKey) {
         return new Arguments(scope, Optional.empty(), Optional.of(draft), Optional.empty(), Optional.empty(), false,
-            Optional.empty(), idempotencyKey, Optional.empty());
+            Optional.empty(), idempotencyKey, Optional.empty(), Optional.empty());
     }
 
     /** The arguments of a read, of the body too where {@code withBody} asks for it. */
     public static Arguments read(AddressParser.Address address, boolean withBody) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
-            Optional.empty(), withBody, Optional.empty(), Optional.empty(), Optional.empty());
+            Optional.empty(), withBody, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+    }
+
+    /** The arguments of a read of a view of a whole document. */
+    public static Arguments readPaged(AddressParser.Address address, Paged paged) {
+        return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
+            Optional.empty(), false, Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(paged));
     }
 
     /** The arguments of an edit. */
     public static Arguments edit(AddressParser.Address address, Optional<String> conflictToken, DocumentEdit edit,
                                  Optional<String> idempotencyKey) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.of(edit),
-            Optional.empty(), false, conflictToken, idempotencyKey, Optional.empty());
+            Optional.empty(), false, conflictToken, idempotencyKey, Optional.empty(), Optional.empty());
     }
 
     /** The arguments of a write. */
     public static Arguments write(AddressParser.Address address, Optional<String> conflictToken, SectionWrite write,
                                   Optional<String> idempotencyKey) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
-            Optional.of(write), false, conflictToken, idempotencyKey, Optional.empty());
+            Optional.of(write), false, conflictToken, idempotencyKey, Optional.empty(), Optional.empty());
     }
 
     /** The arguments of a remove. */
     public static Arguments remove(AddressParser.Address address, Optional<String> conflictToken,
                                    Optional<String> idempotencyKey) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
-            Optional.empty(), false, conflictToken, idempotencyKey, Optional.empty());
+            Optional.empty(), false, conflictToken, idempotencyKey, Optional.empty(), Optional.empty());
     }
 
     /** The arguments of a query. */
     public static Arguments query(String scope, String folder, PageRequest page) {
         return new Arguments(scope, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), false,
-            Optional.empty(), Optional.empty(), Optional.of(new Query(folder, page)));
+            Optional.empty(), Optional.empty(), Optional.of(new Query(folder, page)), Optional.empty());
     }
 
     /** The address a read, an edit, a write or a remove names. */

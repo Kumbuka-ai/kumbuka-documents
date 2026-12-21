@@ -32,7 +32,7 @@ public enum Verb {
 
     CREATE("create", "ITEM_CREATE", List.of("scope", "folder", "slug", FIELDS, IDEMPOTENCY_KEY),
         List.of(TITLE, "purpose", "language")),
-    READ("read", "ITEM_READ", List.of(ADDRESS, "include"), List.of()),
+    READ("read", "ITEM_READ", List.of(ADDRESS, "include", "after"), List.of()),
     EDIT("edit", "ITEM_UPDATE", List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
         List.of(TITLE, "purpose", "summary", "order")),
     QUERY("query", "COLLECTION_READ", List.of("scope", "folder", "target", "page_size", "after", "sort", "direction"),

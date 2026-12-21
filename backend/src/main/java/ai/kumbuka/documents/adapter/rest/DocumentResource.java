@@ -273,7 +273,7 @@ public class DocumentResource {
     private static Map<String, Object> arguments(Verb verb, Route route, HttpHeaders headers, UriInfo uri,
                                                  @Nullable String body) {
         List<String> queryNames = switch (verb) {
-            case READ -> List.of("include");
+            case READ -> List.of("include", "after");
             case QUERY -> List.of("target", "page_size", "after", "sort", "direction");
             case CREATE, EDIT, WRITE, REMOVE -> List.of();
         };

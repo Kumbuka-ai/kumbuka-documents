@@ -41,7 +41,8 @@ public class DocumentsException extends RuntimeException {
         CONFLICT_TOKEN_STALE,
         TRANSITION_REFUSED,
         ARGUMENT_MISSING,
-        ARGUMENT_INVALID
+        ARGUMENT_INVALID,
+        CURSOR_FOREIGN
     }
 
     private final Reason reason;

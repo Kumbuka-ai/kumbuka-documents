@@ -69,6 +69,7 @@ public class DocumentService {
     public static final String TARGET_DOCUMENT = "document";
 
     private static final String ORDER = "fields.order";
+    private static final String AFTER = "after";
 
     private final DocumentRepository documents;
     private final SectionRepository sections;
@@ -139,6 +140,71 @@ public class DocumentService {
     public DocumentView read(String scope, UUID scopeId, String folder, String slug) {
         return documents.find(scopeId, folder, slug).map(document -> DocumentView.of(scope, document))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+    }
+
+    /**
+     * One page of the outline or of the full document of the document at
+     * {@code folder}/{@code slug} of {@code scope} (REA-0001 S8): the first
+     * page where the call sends no cursor, else the page after the cursor's
+     * last section. The document's row is read under a shared lock
+     * ({@code PESSIMISTIC_READ}), which every call that changes the outline or
+     * a section waits for, since each locks the document first; so the
+     * document, the sums and the rows of the page are read from one state.
+     *
+     * <p>A cursor handed out for another document -- the same address, another
+     * identity -- is refused with {@code CURSOR_FOREIGN}; one whose conflict
+     * token is no longer the document's is refused with
+     * {@code CONFLICT_TOKEN_STALE} and the document as it stands, an object rule
+     * decided after the document is resolved (C8.7).
+     *
+     * <p>The sums come from one aggregate of the store, and the rows of the
+     * outline are read without their bodies; the full document reads the bodies
+     * of the rows of its page alone, once the page is cut.
+     *
+     * @param scope   the slug of the scope, as the call addresses it
+     * @param scopeId the technical identity of that scope, as the directory resolved it
+     * @param folder  the folder of the document
+     * @param slug    the slug of the document
+     * @param request the view asked for, and the cursor of the page before where the call sends one
+     */
+    @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
+    public Outline outline(String scope, UUID scopeId, String folder, String slug, OutlineRequest request) {
+        Document document = documents.share(scopeId, folder, slug)
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+        DocumentView standing = DocumentView.of(scope, document);
+        long after = 0;
+        if (request.after().isPresent()) {
+            OutlineCursor cursor = request.after().get();
+            if (!cursor.document().equals(document.id())) {
+                throw DocumentsException.offenders(DocumentsException.Reason.CURSOR_FOREIGN, List.of(AFTER));
+            }
+            if (!cursor.token().equals(standing.conflictToken())) {
+                throw DocumentsException.stale(standing);
+            }
+            after = cursor.lastOrdinal();
+        }
+        OutlineTotals totals = sections.totals(document.id());
+        List<SectionLine> page = request.projection().page(sections.lines(document.id(), after,
+            Projection.MAXIMUM_SECTIONS));
+        if (page.isEmpty()) {
+            return new Outline(standing, List.of(), totals, 0, Optional.empty());
+        }
+        SectionLine last = page.get(page.size() - 1);
+        Map<Long, String> bodies = request.projection().withBodies()
+            ? sections.bodies(document.id(), page.get(0).ordinal(), last.ordinal()) : Map.of();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (SectionLine line : page) {
+            Map<String, Object> row = line.fields();
+            if (request.projection().withBodies()) {
+                row.put("body", Objects.requireNonNull(bodies.get(line.ordinal()), "the body of a row of the page"));
+            }
+            rows.add(row);
+        }
+        long remaining = sections.countAfter(document.id(), last.ordinal());
+        Optional<String> next = remaining == 0 ? Optional.empty() : Optional.of(new OutlineCursor(tenants.current(),
+            scope, folder, slug, document.id(), request.projection(), standing.conflictToken(), last.ordinal(),
+            last.slug()).write());
+        return new Outline(standing, rows, totals, remaining, next);
     }
 
     /**

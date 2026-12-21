@@ -350,7 +350,14 @@ class SectionWriteIT {
             + documentBody.asString()).isEqualTo(400);
         assertThat(documentBody.jsonPath().getList("data.offenders")).containsExactly("include");
         for (String include : List.of("outline", "fulldocument")) {
-            assertThat(read("write-read", null, include).statusCode()).as(include).isEqualTo(400);
+            Response whole = read("write-read", null, include);
+            assertThat(whole.statusCode()).as("a document is read as its " + include + ": " + whole.asString())
+                .isEqualTo(200);
+            assertThat(whole.jsonPath().getList("fields.sections.slug")).as(include).containsExactly("intro");
+            Response onSection = read("write-read", "intro", include);
+            assertThat(onSection.statusCode()).as("a section is not read as its " + include + ": "
+                + onSection.asString()).isEqualTo(400);
+            assertThat(onSection.jsonPath().getList("data.offenders")).as(include).containsExactly("include");
         }
     }
 
