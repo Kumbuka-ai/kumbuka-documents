@@ -12,6 +12,8 @@ import ai.kumbuka.documents.WithoutRealm;
 import ai.kumbuka.documents.domain.CallFacts;
 import ai.kumbuka.documents.platform.CallFactsSource;
 import ai.kumbuka.documents.platform.CallerPermissions;
+import ai.kumbuka.documents.platform.CommunityCallFacts;
+import io.quarkus.security.runtime.QuarkusSecurityIdentity;
 import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusMock;
 import io.quarkus.test.junit.QuarkusTest;
@@ -60,14 +62,30 @@ class ReservedPathGuardIT {
         assertThat(refused.jsonPath().getString("reason")).isEqualTo("ACTOR_DELEGATED");
         assertThat(existence("guard-reserved")).as("the refused restore restored nothing").isEqualTo("trashed");
 
-        CallFactsSource blindToTheActor = () -> Optional.of(new CallFacts(false, true));
-        QuarkusMock.installMockForType(blindToTheActor, CallFactsSource.class);
+        QuarkusMock.installMockForType(new BlindToTheActor(), CallFactsSource.class);
         Response through = restore("guard-reserved", token);
         assertThat(through.statusCode())
             .as("RED STATE: a source of the facts that does not read act, and the same restore with the same token "
                 + "goes through: " + through.asString())
             .isEqualTo(200);
         assertThat(existence("guard-reserved")).isEqualTo("live");
+    }
+
+    /**
+     * A source of the facts that names the console and never an actor: the
+     * defect the guard exists for, installed for one test in place of the
+     * community edition's bean, which it extends, as the mock of a bean must.
+     */
+    private static final class BlindToTheActor extends CommunityCallFacts {
+
+        BlindToTheActor() {
+            super(QuarkusSecurityIdentity.builder().setAnonymous(true).build(), WithoutRealm.CONSOLE);
+        }
+
+        @Override
+        public Optional<CallFacts> facts() {
+            return Optional.of(new CallFacts(false, true));
+        }
     }
 
     /** Lays down a document, moves it into the trash, and answers its token there. */

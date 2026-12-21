@@ -19,6 +19,7 @@ import io.quarkus.test.security.oidc.Claim;
 import io.quarkus.test.security.oidc.OidcSecurity;
 import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -69,6 +70,18 @@ class AdministrationRefusalIT {
         MoveCalls.redirect("refusal-former", "refusal-open");
     }
 
+    /**
+     * Removes the document of the other tenant and the redirect again, past
+     * every policy, so that the tests that count the rows of the other tenant
+     * and the redirects of the scope see neither.
+     */
+    @AfterAll
+    static void removeWhatOtherTestsCount() {
+        DatabaseResource.execute("DELETE FROM documents.document WHERE slug = 'refusal-other' AND tenant_id = '"
+            + DatabaseResource.OTHER_TENANT + "'");
+        MoveCalls.removeRedirects("default/refusal-former");
+    }
+
     @Test
     void a_restore_raises_each_of_its_codes_on_the_wire_and_writes_nothing() {
         String rows = rows("refusal-open");
@@ -87,7 +100,8 @@ class AdministrationRefusalIT {
         Response moved = call(MARK).header("If-Match", "\"" + TOKEN + "\"").post(admin()
             + "/default/refusal-former:restore");
         refused(RefusalCode.ADDRESS_MOVED, "restore", moved);
-        assertThat(moved.jsonPath().getList("data.next.address")).containsExactly(MoveCalls.address("refusal-open"));
+        assertThat(moved.jsonPath().getList("data.next.call")).as("the read of the current address")
+            .containsExactly("read " + MoveCalls.address("refusal-open"));
         DatabaseResource.execute("REVOKE UPDATE ON documents.document FROM " + DatabaseResource.RUNTIME);
         try {
             refused(RefusalCode.UNEXPECTED_FAILURE, "restore", given().header("Kumbuka-Request-Id", MARK)

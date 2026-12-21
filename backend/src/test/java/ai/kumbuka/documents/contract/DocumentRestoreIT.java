@@ -54,6 +54,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
 class DocumentRestoreIT {
 
+    private static final String REPEATED = "restore-repeated";
+
     @Test
     void a_restore_brings_the_document_back_live_and_keeps_every_row_that_hangs_on_it() {
         String document = "restore-back";
@@ -117,10 +119,10 @@ class DocumentRestoreIT {
         String document = "restore-repeat";
         String token = trashed(document);
 
-        MoveCalls.Answer first = restore(document, token, "restore-key-1");
+        MoveCalls.Answer first = restore(document, token, REPEATED);
         assertThat(first.status()).as(first.raw()).isEqualTo(200);
         String row = documentRow(document);
-        MoveCalls.Answer again = restore(document, token, "restore-key-1");
+        MoveCalls.Answer again = restore(document, token, REPEATED);
 
         assertThat(again.status()).as(again.raw()).isEqualTo(200);
         assertThat(again.body().getString("conflict_token")).isEqualTo(first.body().getString("conflict_token"));
@@ -128,7 +130,7 @@ class DocumentRestoreIT {
 
         String other = "restore-repeat-other";
         String otherToken = trashed(other);
-        MoveCalls.Answer reused = restore(other, otherToken, "restore-key-1");
+        MoveCalls.Answer reused = restore(other, otherToken, REPEATED);
         AdministrationCalls.refused(reused, "IDEMPOTENCY_KEY_REUSED", 409, "restore");
         assertThat(documentRow(other)).as("the other document stays in the trash").startsWith("trashed|");
     }

@@ -47,6 +47,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
 class SectionUnprotectIT {
 
+    private static final String REPEATED = "unprotect-repeated";
+
     @Test
     void an_unprotect_lifts_the_protection_and_the_section_takes_a_write_and_a_curate_again() {
         String document = "unprotect-lift";
@@ -126,17 +128,17 @@ class SectionUnprotectIT {
         SectionCalls.document(document);
         String token = protectedSection(document, "intro");
 
-        MoveCalls.Answer first = unprotect(document + "/intro", token, "unprotect-key-1");
+        MoveCalls.Answer first = unprotect(document + "/intro", token, REPEATED);
         assertThat(first.status()).as(first.raw()).isEqualTo(200);
         String row = sectionRow(document, "intro");
-        MoveCalls.Answer again = unprotect(document + "/intro", token, "unprotect-key-1");
+        MoveCalls.Answer again = unprotect(document + "/intro", token, REPEATED);
 
         assertThat(again.status()).as(again.raw()).isEqualTo(200);
         assertThat(again.body().getString("conflict_token")).isEqualTo(first.body().getString("conflict_token"));
         assertThat(sectionRow(document, "intro")).as("nothing changed a second time").isEqualTo(row);
 
         String otherToken = protectedSection(document, "other");
-        MoveCalls.Answer reused = unprotect(document + "/other", otherToken, "unprotect-key-1");
+        MoveCalls.Answer reused = unprotect(document + "/other", otherToken, REPEATED);
         AdministrationCalls.refused(reused, "IDEMPOTENCY_KEY_REUSED", 409, "unprotect");
         assertThat(sectionRow(document, "other")).as("the other section stays protected").contains("|true|");
     }
