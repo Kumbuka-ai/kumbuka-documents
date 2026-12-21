@@ -25,8 +25,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -76,7 +74,7 @@ public class DocumentService {
 
     private final DocumentRepository documents;
     private final SectionRepository sections;
-    private final EdgeRepository edges;
+    private final EdgeIndex index;
     private final IdempotencyRepository keys;
     private final ScopeAccessRepository scopes;
     private final TenantContext tenants;
@@ -87,7 +85,7 @@ public class DocumentService {
                            Clock clock) {
         this.documents = documents;
         this.sections = sections;
-        this.edges = edges;
+        this.index = new EdgeIndex(edges);
         this.keys = keys;
         this.scopes = scopes;
         this.tenants = tenants;
@@ -333,34 +331,7 @@ public class DocumentService {
         if (request.after().isPresent() && !request.after().get().document().equals(document.id())) {
             throw DocumentsException.offenders(DocumentsException.Reason.CURSOR_FOREIGN, List.of(AFTER));
         }
-        TreeSet<EdgeLine> lines = new TreeSet<>(EdgeLine.ORDER);
-        lines.addAll(section.map(found -> edges.outOfSection(found.id()))
-            .orElseGet(() -> edges.outOfDocument(document.id())));
-        lines.addAll(edges.into(scopeId, request.address(), section.isEmpty()));
-        List<EdgeLine> rest = request.after().map(cursor -> lines.stream()
-                .filter(line -> line.key().compareTo(cursor.last()) > 0).toList())
-            .orElseGet(() -> List.copyOf(lines));
-        List<EdgeLine> page = rest.subList(0, Math.min(rest.size(), EdgePage.MAXIMUM_EDGES));
-        long remaining = (long) rest.size() - page.size();
-        Optional<String> next = remaining == 0 ? Optional.empty() : Optional.of(new EdgeCursor(tenants.current(),
-            scope, request.folder(), request.slug(), document.id(), request.section(),
-            page.get(page.size() - 1).key()).write());
-        return new EdgePage(DocumentView.of(scope, document), section.map(found -> SectionView.of(scope, document,
-            found)), computed(scopeId, page), remaining, next);
-    }
-
-    /**
-     * The lines of {@code page}, each in the state it has now: as stored where
-     * it crosses into another service or scope, else resolved against what
-     * stands in the scope {@code scopeId} (REA-0001 S8).
-     */
-    private List<EdgeLine> computed(UUID scopeId, List<EdgeLine> page) {
-        List<DocumentPath> resolvable = page.stream()
-            .filter(line -> !Edge.CROSS_SERVICE_UNCHECKED.equals(line.state()))
-            .map(line -> DocumentPath.of(line.target())).toList();
-        Set<DocumentPath> standing = edges.standing(scopeId, resolvable);
-        return page.stream().map(line -> Edge.CROSS_SERVICE_UNCHECKED.equals(line.state()) ? line
-            : line.in(standing.contains(DocumentPath.of(line.target())) ? Edge.RESOLVED : Edge.UNRESOLVED)).toList();
+        return index.page(scope, scopeId, document, section, request, tenants.current());
     }
 
     /**
@@ -580,7 +551,7 @@ public class DocumentService {
         }
         Section laid = sections.insert(new Section(UUID.randomUUID(), document, section,
             sections.lastOrdinal(document.id()) + 1, write.title().orElseThrow(), write.body().orElseThrow(), now));
-        derive(scope, laid, write.references(), now);
+        index.derive(scope, laid, write.references(), now);
         document.touch(after(DocumentView.of(scope, document).conflictToken(), now));
         documents.save(document);
         return SectionView.of(scope, document, laid);
@@ -603,26 +574,9 @@ public class DocumentService {
             sections.save(section);
         }
         if (outcome == Section.Outcome.BODY) {
-            derive(scope, section, write.references(), now);
+            index.derive(scope, section, write.references(), now);
         }
         return SectionView.of(scope, document, section);
-    }
-
-    /**
-     * Replaces the edges and the attachment references of {@code section}, whose
-     * body this transaction laid down or changed, by those its body names
-     * (REA-0001 S7). An address of this service in the section's own scope is
-     * resolved against what stands now; every other address is stored
-     * {@code cross-service-unchecked} and never resolved.
-     */
-    private void derive(String scope, Section section, BodyReferences references, Instant now) {
-        Set<DocumentPath> standing = edges.standing(section.scopeId(), references.addresses().stream()
-            .flatMap(reference -> reference.within(scope).stream()).toList());
-        List<Edge> derived = references.addresses().stream().map(reference -> new Edge(section, reference,
-            reference.within(scope).map(path -> standing.contains(path) ? Edge.RESOLVED : Edge.UNRESOLVED)
-                .orElse(Edge.CROSS_SERVICE_UNCHECKED), now)).toList();
-        edges.replace(section.id(), derived, references.attachments().stream()
-            .map(object -> new AttachmentReference(section, object, now)).toList());
     }
 
     /**

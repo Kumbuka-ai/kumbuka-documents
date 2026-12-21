@@ -74,7 +74,7 @@ final class ReferenceForm {
     static final int RUN_MAXIMUM = 1024;
 
     private static final String SEPARATOR = "://";
-    private static final String ATTACHMENTS = "/attachments/";
+    private static final String ATTACHMENT_PATH = "/attachments/";
     private static final String TRAILING = ".,;:!?";
     private static final String ATTACHMENT_OPENERS = "(<[\"'=";
     private static final List<String> KINDS = List.of("image", "file");
@@ -119,7 +119,7 @@ final class ReferenceForm {
                 }
             }
         }
-        if (character == '/' && body.startsWith(ATTACHMENTS, at)
+        if (character == '/' && body.startsWith(ATTACHMENT_PATH, at)
                 && (at == 0 || Character.isWhitespace(body.charAt(at - 1))
                     || ATTACHMENT_OPENERS.indexOf(body.charAt(at - 1)) >= 0)) {
             return attachment(at);
@@ -152,7 +152,7 @@ final class ReferenceForm {
 
     /** The attachment path that begins at {@code at}; answers the end of its run. */
     private int attachment(int at) {
-        int start = at + ATTACHMENTS.length();
+        int start = at + ATTACHMENT_PATH.length();
         int end = runEnd(start, true);
         int cut = cut(start, end);
         if (cut - start > RUN_MAXIMUM) {
