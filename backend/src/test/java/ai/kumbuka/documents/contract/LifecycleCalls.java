@@ -90,12 +90,11 @@ final class LifecycleCalls {
      * existence, version, time and token. Fails loudly where no row stands.
      */
     static String sectionRow(String document, String section) {
-        String row = SectionCalls.storedRow("SELECT s.availability || '|' || coalesce(s.valid_from::text, '-') || '|' "
+        return SectionCalls.storedRow("SELECT s.availability || '|' || coalesce(s.valid_from::text, '-') || '|' "
             + "|| coalesce(s.valid_until::text, '-') || '|' || s.protected || '|' || s.existence || '|' || s.version "
             + "|| '|' || s.updated_at::text || '|' || s.conflict_token::text FROM section s JOIN document d ON d.id = "
             + "s.document_id WHERE d.slug = '" + document + "' AND d.folder = 'default' AND s.slug = '" + section
             + "'", "the section " + document + "/" + section);
-        return row;
     }
 
     /**

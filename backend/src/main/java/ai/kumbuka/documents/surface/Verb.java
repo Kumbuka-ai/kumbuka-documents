@@ -36,17 +36,25 @@ public enum Verb {
     CREATE("create", "ITEM_CREATE", List.of("scope", "folder", "slug", FIELDS, IDEMPOTENCY_KEY),
         List.of(TITLE, "purpose", "language")),
     READ("read", "ITEM_READ", List.of(ADDRESS, "include", "after"), List.of()),
-    EDIT("edit", "ITEM_UPDATE", List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
+    EDIT("edit", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
         List.of(TITLE, "purpose", "summary", "order")),
     QUERY("query", "COLLECTION_READ", List.of("scope", "folder", "target", "page_size", "after", "sort", "direction"),
         List.of()),
-    WRITE("write", "ITEM_UPDATE", List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
+    WRITE("write", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
         List.of(TITLE, "body")),
     REMOVE("remove", "ITEM_DELETE", List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of()),
-    CURATE("curate", "ITEM_UPDATE", List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
+    CURATE("curate", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
         List.of("availability", "valid_from", "valid_until")),
-    PROTECT("protect", "ITEM_UPDATE", List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of()),
-    TRASH("trash", "ITEM_UPDATE", List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of());
+    PROTECT("protect", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of()),
+    TRASH("trash", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of());
+
+    /** The effect class several verbs share, named once. */
+    private static final class Effect {
+        static final String ITEM_UPDATE = "ITEM_UPDATE";
+
+        private Effect() {
+        }
+    }
 
     private final String rest;
     private final String effectClass;
