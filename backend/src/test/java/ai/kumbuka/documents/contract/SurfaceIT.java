@@ -47,7 +47,7 @@ class SurfaceIT {
         assertThat(tools.jsonPath().getList("result.tools[0].inputSchema.required"))
             .containsExactly("scope", "folder", "slug", "fields");
         assertThat(tools.jsonPath().getList("result.tools[1].inputSchema.properties.include.enum"))
-            .containsExactly("meta", "body");
+            .containsExactly("meta", "body", "outline", "fulldocument");
         assertThat(tools.jsonPath().getList("result.tools[2].inputSchema.required")).containsExactly("address");
         assertThat(tools.jsonPath().getMap("result.tools[2].inputSchema.properties.fields.properties").keySet())
             .containsExactlyInAnyOrder("title", "purpose", "summary", "order");

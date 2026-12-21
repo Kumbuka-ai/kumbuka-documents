@@ -27,7 +27,8 @@ import java.util.UUID;
  * nothing else, so a document is laid down, read, listed and changed, and
  * never removed, in this step. An address is laid down under a lock of its own
  * ({@link #lockAddress}); a document is changed under the lock of its row
- * ({@link #lock}), read again under it (C11.1).
+ * ({@link #lock}), read again under it (C11.1); the outline and the full
+ * document read it under a shared lock ({@link #share}).
  */
 @ApplicationScoped
 @TenantBound
@@ -75,6 +76,19 @@ public class DocumentRepository {
     @Transactional
     public Optional<Document> lock(UUID scopeId, String folder, String slug) {
         return byAddress(scopeId, folder, slug).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultStream()
+            .findFirst().map(this::underLock);
+    }
+
+    /**
+     * The document at {@code folder}/{@code slug} of the scope {@code scopeId},
+     * its row under a shared lock for the transaction
+     * ({@code PESSIMISTIC_READ}) and read again under it (C11.1): a call that
+     * locks the row to change it waits until this transaction ends, and other
+     * readers do not.
+     */
+    @Transactional
+    public Optional<Document> share(UUID scopeId, String folder, String slug) {
+        return byAddress(scopeId, folder, slug).setLockMode(LockModeType.PESSIMISTIC_READ).getResultStream()
             .findFirst().map(this::underLock);
     }
 

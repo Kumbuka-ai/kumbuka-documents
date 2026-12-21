@@ -10,8 +10,10 @@ package ai.kumbuka.documents.adapter.payload;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.DocumentService;
+import ai.kumbuka.documents.domain.OutlineCursor;
 import ai.kumbuka.documents.domain.PageCursor;
 import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.Projection;
 import ai.kumbuka.documents.domain.SectionWrite;
 import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.surface.AddressParser;
@@ -110,23 +112,52 @@ public final class ArgumentForm {
 
     /**
      * The arguments of a read: {@code include=meta} on a document and on a
-     * section, {@code include=body} on a section alone; on a document address
-     * it is refused with {@code ARGUMENT_INVALID} naming {@code include}, as
-     * every value this step does not carry is.
+     * section, {@code include=body} on a section alone, {@code include=outline}
+     * and {@code include=fulldocument} on a document alone; any other value,
+     * and a value on an address that does not take it, is refused with
+     * {@code ARGUMENT_INVALID} naming {@code include}. The cursor
+     * {@code after} goes with {@code outline} and {@code fulldocument} alone,
+     * else it is refused with {@code ARGUMENT_INVALID} naming {@code after};
+     * there it is read as the cursor of a view, else as the cursor of a query,
+     * which the verb surface refuses as foreign, else it is
+     * {@code CURSOR_MALFORMED}.
      */
     private static Arguments read(Map<String, Object> arguments, Caller caller) {
         required(arguments, ADDRESS, INCLUDE);
-        text(arguments, ADDRESS, INCLUDE);
-        Object include = arguments.get(INCLUDE);
+        text(arguments, ADDRESS, INCLUDE, AFTER);
+        String include = given(arguments, INCLUDE);
         boolean withBody = SurfaceDeclaration.INCLUDE_BODY.equals(include);
-        if (!withBody && !SurfaceDeclaration.INCLUDE_META.equals(include)) {
+        Optional<Projection> projection = Projection.spelled(include);
+        if (!withBody && projection.isEmpty() && !SurfaceDeclaration.INCLUDE_META.equals(include)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(INCLUDE));
         }
         AddressParser.Address address = complete(given(arguments, ADDRESS), caller);
-        if (withBody && address.section().isEmpty()) {
+        boolean onSection = address.section().isPresent();
+        if ((withBody && !onSection) || (projection.isPresent() && onSection)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(INCLUDE));
         }
-        return Arguments.read(address, withBody);
+        Optional<String> after = Optional.ofNullable((String) arguments.get(AFTER));
+        if (projection.isEmpty()) {
+            if (after.isPresent()) {
+                throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(AFTER));
+            }
+            return Arguments.read(address, withBody);
+        }
+        return Arguments.readPaged(address, new Arguments.Paged(projection.get(), after.map(ArgumentForm::viewCursor)));
+    }
+
+    /**
+     * The cursor of a view {@code text} spells; a cursor of a query where it
+     * spells one, for the verb surface to refuse as foreign; else
+     * {@code CURSOR_MALFORMED} naming {@code after}, never the cursor.
+     */
+    private static Arguments.After viewCursor(String text) {
+        try {
+            return new Arguments.OwnCursor(OutlineCursor.read(text));
+        } catch (IllegalArgumentException notOfAView) {
+            cursor(text);
+            return new Arguments.QueryCursor();
+        }
     }
 
     /**

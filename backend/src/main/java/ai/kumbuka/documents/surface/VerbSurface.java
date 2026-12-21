@@ -12,6 +12,9 @@ import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.domain.Folders;
+import ai.kumbuka.documents.domain.Outline;
+import ai.kumbuka.documents.domain.OutlineCursor;
+import ai.kumbuka.documents.domain.OutlineRequest;
 import ai.kumbuka.documents.domain.Page;
 import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.SectionView;
@@ -24,6 +27,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.transaction.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Supplier;
 
 /**
@@ -40,9 +44,11 @@ import java.util.function.Supplier;
  * through the read before their own permission is checked, so that an absent
  * document or section answers {@code NOT_FOUND} to every caller who sees the
  * scope, and a reader is refused {@code SCOPE_READ_ONLY} only for an object
- * that stands (C8.7, status class 403). A query decides a
- * foreign cursor before the scope, as every refusal of a paging argument is
- * decided without knowing the scope (C1.3).
+ * that stands (C8.7, status class 403). A query decides a foreign cursor
+ * before the scope, as every refusal of a paging argument is decided without
+ * knowing the scope (C1.3); a read of the outline or the full document does
+ * the same for every binding of its cursor but the identity of the document,
+ * which only the resolution of the document shows.
  */
 @ApplicationScoped
 @Transactional
@@ -75,11 +81,16 @@ public class VerbSurface {
 
     /**
      * Reads a document, or a section where the address names one, its body
-     * where the call asks for it. A folder the scope has not declared holds no
-     * document, so an address in it answers {@code NOT_FOUND} as an absent
-     * document does; an absent section answers the same.
+     * where the call asks for it, or a page of the outline or the full
+     * document of a document where the call asks for one of the two. A
+     * folder the scope has not declared holds no document, so an address in it
+     * answers {@code NOT_FOUND} as an absent document does; an absent section
+     * answers the same.
      */
     public Answer read(Arguments arguments, Caller caller) {
+        if (arguments.paged().isPresent()) {
+            return view(arguments, arguments.paged().get(), caller);
+        }
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();
         if (address.section().isPresent()) {
@@ -90,6 +101,31 @@ public class VerbSurface {
         DocumentView document = permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(),
             address.slug()));
         return shape.of(document, caller);
+    }
+
+    /**
+     * Reads one page of the outline or of the full document of a document
+     * (REA-0001 S8). A cursor a query handed out, or one handed out for
+     * another tenant, scope, folder, document address or view, is refused with
+     * {@code CURSOR_FOREIGN} before the scope is looked at, where a query
+     * decides its own (C1.3); one handed out for another document at the same
+     * address, and one whose conflict token is stale, are decided by the
+     * domain service once the document is resolved.
+     */
+    private Answer view(Arguments arguments, Arguments.Paged view, Caller caller) {
+        AddressParser.Address address = arguments.target();
+        Optional<OutlineCursor> cursor = view.after().map(after -> switch (after) {
+            case Arguments.OwnCursor(OutlineCursor own) -> own;
+            case Arguments.QueryCursor() -> throw foreignCursor();
+        });
+        if (cursor.isPresent() && !cursor.get().belongsTo(tenants.current(), arguments.scope(), address.folder(),
+                address.slug(), view.projection())) {
+            throw foreignCursor();
+        }
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        Outline outline = permitted(() -> documents.outline(scope.slug(), scope.id(), address.folder(),
+            address.slug(), new OutlineRequest(view.projection(), cursor)));
+        return shape.of(outline, caller);
     }
 
     /** Changes the head of a document, or the order of its sections, under its conflict token. */
@@ -153,13 +189,17 @@ public class VerbSurface {
         boolean foreign = page.after().map(cursor -> !cursor.belongsTo(tenants.current(), arguments.scope(),
             listed.folder(), DocumentService.TARGET_DOCUMENT, page.sort(), page.descending())).orElse(false);
         if (foreign) {
-            throw SurfaceException.offenders(RefusalCode.CURSOR_FOREIGN, List.of("after"));
+            throw foreignCursor();
         }
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         Folders.requireDeclared(listed.folder());
         Page<DocumentView> found = permitted(() -> documents.query(scope.slug(), scope.id(), listed.folder(), page));
         return new Listing(found.objects().stream().map(document -> shape.of(document, caller)).toList(),
             found.nextCursor());
+    }
+
+    private static SurfaceException foreignCursor() {
+        return SurfaceException.offenders(RefusalCode.CURSOR_FOREIGN, List.of("after"));
     }
 
     private ScopeDirectory.VisibleScope visible(String slug, Caller caller) {

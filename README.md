@@ -129,6 +129,7 @@ scope is locked or the document lies in the trash.
 |---|---|---|---|
 | create | `POST /api/{scope}/{folder}` | `documents_create` | `documents.document.create` |
 | read | `GET /api/{scope}/{folder}/{document}?include=meta` | `documents_read` | `documents.content.read` |
+| read the outline or the full document | `GET /api/{scope}/{folder}/{document}?include=outline` or `include=fulldocument`, the next page with `&after={next_cursor}` | `documents_read` | `documents.content.read` |
 | read a section | `GET /api/{scope}/{folder}/{document}/{section}?include=meta` or `include=body` | `documents_read` | `documents.content.read` |
 | edit | `PATCH /api/{scope}/{folder}/{document}` | `documents_edit` | `documents.document.edit` |
 | query | `GET /api/{scope}/{folder}?target=document` | `documents_query` | `documents.content.read` |
@@ -142,14 +143,40 @@ scope is locked or the document lies in the trash.
   body, and an optional `Idempotency-Key` header (`idempotency_key` on MCP).
   A slug is unique per scope and folder and fixed once the document stands; a
   second create on an occupied address is refused with `ADDRESS_OCCUPIED`.
-- **read** takes `include`, which is required. On a document address its one
-  value is `meta`; on a section address it is `meta` or `body`. `meta` of a
+- **read** takes `include`, which is required. On a document address it is
+  `meta`, `outline` or `fulldocument`; on a section address it is `meta` or
+  `body`. `meta` of a
   section answers `slug`, `title`, `ordinal` (its place in the order,
   ascending, with gaps where a section was removed), `size` (the body in bytes
   of UTF-8), `language_effective`, `availability`, `valid_from` and
   `valid_until` where set, `protected`, `version`, `created_at` and
   `updated_at`, with the section's `conflict_token`; `body` adds the body. A
   section that does not stand answers `NOT_FOUND`.
+- **read with `outline` or `fulldocument`** answers the document, its
+  `address` and `conflict_token`, with `fields` holding the fields `meta`
+  reads and, besides them, one page: `sections`, one row per section in the
+  order of the outline with `slug`, `title`, `size` (the body in bytes of
+  UTF-8), `availability` (as stored) and `version`, and with `body` for
+  `fulldocument`; `totals` over every section of the document,
+  `section_count`, `size` (bytes of UTF-8) and `tokens_estimated`, an
+  estimate: `size` divided by 4, rounded up; `remaining`, the number of
+  sections after this page; and `next_cursor` where `remaining` is above 0.
+  The full document is computed on every read, never stored. A page holds at
+  most 100 sections, and a page of `fulldocument` at most 262144 bytes of body
+  besides; it always holds at least one section, and a section is never split
+  or cut. The caller chooses no page size. The next page is read with
+  `after` set to `next_cursor`, with the same `include` on the same document;
+  `after` with `meta` or `body`, or on a section address, is refused with
+  `ARGUMENT_INVALID`. An unreadable cursor is refused with `CURSOR_MALFORMED`;
+  a cursor of another document, of the other `include` or of a query with
+  `CURSOR_FOREIGN`. The cursor binds the document's conflict token of the
+  first page: a section laid down or removed, a new order or an edit that
+  changes the document between two pages moves that token, and the next page
+  is refused with `CONFLICT_TOKEN_STALE`, carrying the document as it stands,
+  so that no section drops out of a walk unseen and none comes twice; the walk
+  starts again from the first page. A write in place of
+  a section does not move the document's token: the cursor stays valid, and
+  the section's row shows its new version.
 - **edit** takes `fields` (`title`, `purpose`, `summary`, `order`, at least
   one) in the body and the conflict token in `If-Match` (`conflict_token` on
   MCP), with an optional idempotency key. Without a token it is refused with

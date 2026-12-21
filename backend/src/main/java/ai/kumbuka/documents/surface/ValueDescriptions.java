@@ -21,6 +21,12 @@ public interface ValueDescriptions {
     String includeBody();
 
     @Message
+    String includeOutline(Bound sections);
+
+    @Message
+    String includeFulldocument(Bound sections, Bound bytes);
+
+    @Message
     String targetDocument();
 
     @Message
