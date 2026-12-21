@@ -22,7 +22,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * ADR-0049): opaque and versioned, read back as written, a form of its own
  * that no cursor of a listing reads as, bound to the tenant, the scope, the
  * folder, the document's address and the view, and refused as unreadable for
- * every text it did not write.
+ * every text that is not of its form, version o1 with every part in its
+ * syntax. It is not signed: a text of that form reads as a cursor whoever
+ * wrote it, and whether it belongs to the read is decided by its bindings
+ * ({@code CURSOR_FOREIGN}) and its token ({@code CONFLICT_TOKEN_STALE}).
  */
 class OutlineCursorTest {
 
@@ -67,7 +70,7 @@ class OutlineCursorTest {
     }
 
     @Test
-    void every_text_the_service_did_not_write_is_unreadable() {
+    void every_text_not_of_the_form_o1_is_unreadable_and_one_of_the_form_reads_whoever_wrote_it() {
         String written = new String(Base64.getUrlDecoder().decode(CURSOR.write()), StandardCharsets.UTF_8);
         for (String text : new String[] {
             "not base64 at all!",
@@ -84,6 +87,9 @@ class OutlineCursorTest {
             encode(written.replace("|guide|", "||"))}) {
             assertThatThrownBy(() -> OutlineCursor.read(text)).as(text).isInstanceOf(IllegalArgumentException.class);
         }
+        String foreign = encode(written.replace(TENANT.toString(), OTHER_TENANT.toString()));
+        assertThat(OutlineCursor.read(foreign).tenant()).as("a text of the form, never handed out, reads; its "
+            + "binding refuses it").isEqualTo(OTHER_TENANT);
     }
 
     private static String encode(String text) {

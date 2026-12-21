@@ -9,6 +9,8 @@ package ai.kumbuka.documents.contract;
 
 import ai.kumbuka.documents.DatabaseResource;
 import ai.kumbuka.documents.WithoutRealm;
+import ai.kumbuka.documents.domain.OutlineCursor;
+import ai.kumbuka.documents.domain.Projection;
 import ai.kumbuka.documents.platform.CallerPermissions;
 import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusTest;
@@ -18,11 +20,13 @@ import io.restassured.path.json.JsonPath;
 import io.restassured.response.Response;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 import static ai.kumbuka.documents.contract.OutlineCalls.Surface;
 import static io.restassured.RestAssured.given;
@@ -32,15 +36,18 @@ import static org.assertj.core.api.Assertions.assertThat;
  * The cursor of the outline and the full document on REST and on MCP
  * (REA-0001 S8 and section 6, ADR-0049), against the running service and
  * PostgreSQL under the real roles, with the platform's read contract staged
- * (C22.3): an unreadable cursor is {@code CURSOR_MALFORMED} and never given
- * back; a cursor of another document, of another view or of a query is
- * {@code CURSOR_FOREIGN}, decided before the scope as a query decides it, and
- * a cursor of another document at the same address once the document is
- * resolved; a change of the outline or of the document between two pages
- * answers {@code CONFLICT_TOKEN_STALE} with the document as it stands, while
- * a write in place of a section leaves the cursor valid. The argument
- * {@code after} goes with outline and fulldocument alone, these two with a
- * document address alone, and meta and body read as they did.
+ * (C22.3): a text not of the cursor's form is {@code CURSOR_MALFORMED} and
+ * never given back; a cursor of another tenant, folder, document or view, or
+ * of a query, is {@code CURSOR_FOREIGN}, decided before the scope as a query
+ * decides it, and a cursor of another document at the same address once the
+ * document is resolved -- a cursor of the form, written here with the
+ * bindings of the read, is read like one the service handed out; a section
+ * laid down, a section removed before or after the page, a new order or an
+ * edit of the document's fields between two pages answers
+ * {@code CONFLICT_TOKEN_STALE} with the document as it stands, while a write
+ * in place of a section leaves the cursor valid. The argument {@code after}
+ * goes with outline and fulldocument alone, these two with a document address
+ * alone, meta and body read as they did, and include stays required.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -93,10 +100,50 @@ class DocumentOutlineCursorIT {
         String query = listed.jsonPath().getString("next_cursor");
         assertThat(query).as(listed.asString()).isNotBlank();
         foreign(surface, OutlineCalls.read(surface, document, "fulldocument", Optional.of(query)), "a query");
-        foreign(surface, OutlineCalls.read(surface, "no-such-scope", document, null, "fulldocument",
+        foreign(surface, OutlineCalls.readIn(surface, "no-such-scope", "default", document, "fulldocument",
             Optional.of(cursor)), "a scope nobody sees: decided before the scope, as a query decides it (C1.3)");
-        foreign(surface, OutlineCalls.read(surface, DatabaseResource.LOCKED, document, null, "fulldocument",
+        foreign(surface, OutlineCalls.readIn(surface, DatabaseResource.LOCKED, "default", document, "fulldocument",
             Optional.of(cursor)), "another scope");
+    }
+
+    @Test
+    void a_cursor_of_another_tenant_or_folder_is_foreign_on_rest() {
+        foreignTenantOrFolder(Surface.REST);
+    }
+
+    @Test
+    void a_cursor_of_another_tenant_or_folder_is_foreign_on_mcp() {
+        foreignTenantOrFolder(Surface.MCP);
+    }
+
+    /**
+     * The service of a test serves one tenant and one folder, so the cursors of
+     * another tenant and of another folder are written here in the form the
+     * service writes, beside the one that differs from them in nothing but that
+     * binding and is read.
+     */
+    private static void foreignTenantOrFolder(Surface surface) {
+        String document = paged("cursor-foreign-bound-" + name(surface));
+        String handedOut = cursor(surface, document, "fulldocument");
+        UUID id = UUID.fromString(DatabaseResource.textAsRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER,
+            "SELECT id::text FROM document WHERE slug = '" + document + "' AND folder = 'default'"));
+        Instant token = Instant.parse(SectionCalls.head(document).getString("conflict_token"));
+        OutlineCursor own = new OutlineCursor(UUID.fromString(DatabaseResource.TENANT), SectionCalls.SCOPE, "default",
+            document, id, Projection.FULLDOCUMENT, token, 4, "big-3");
+        OutlineCalls.Answer read = OutlineCalls.read(surface, document, "fulldocument", Optional.of(own.write()));
+        assertThat(read.refused()).as("the cursor with the bindings of the read is read: " + read.raw()).isFalse();
+        assertThat(read.body().getList("fields.sections.slug")).containsExactly("big-4");
+
+        OutlineCursor otherTenant = new OutlineCursor(UUID.fromString(DatabaseResource.OTHER_TENANT),
+            SectionCalls.SCOPE, "default", document, id, Projection.FULLDOCUMENT, token, 4, "big-3");
+        foreign(surface, OutlineCalls.read(surface, document, "fulldocument", Optional.of(otherTenant.write())),
+            "another tenant");
+        OutlineCursor otherFolder = new OutlineCursor(UUID.fromString(DatabaseResource.TENANT), SectionCalls.SCOPE,
+            "reports", document, id, Projection.FULLDOCUMENT, token, 4, "big-3");
+        foreign(surface, OutlineCalls.read(surface, document, "fulldocument", Optional.of(otherFolder.write())),
+            "a cursor of another folder on this one");
+        foreign(surface, OutlineCalls.readIn(surface, SectionCalls.SCOPE, "reports", document, "fulldocument",
+            Optional.of(handedOut)), "this cursor on another folder, decided before the folder");
     }
 
     @Test
@@ -207,15 +254,44 @@ class DocumentOutlineCursorIT {
     }
 
     @Test
-    void the_fields_of_the_document_edited_between_two_pages_make_the_cursor_stale() {
-        String document = paged("cursor-edited");
-        String cursor = cursor(Surface.MCP, document, "fulldocument");
+    void the_fields_of_the_document_edited_between_two_pages_make_the_cursor_stale_on_rest() {
+        edited(Surface.REST);
+    }
+
+    @Test
+    void the_fields_of_the_document_edited_between_two_pages_make_the_cursor_stale_on_mcp() {
+        edited(Surface.MCP);
+    }
+
+    private static void edited(Surface surface) {
+        String document = paged("cursor-edited-" + name(surface));
+        String cursor = cursor(surface, document, "fulldocument");
         Response edited = SectionCalls.edit(document, SectionCalls.head(document).getString("conflict_token"),
             Map.of("title", "Edited"));
         assertThat(edited.statusCode()).as(edited.asString()).isEqualTo(200);
 
-        JsonPath refused = stale(Surface.MCP, document, "fulldocument", cursor);
+        JsonPath refused = stale(surface, document, "fulldocument", cursor);
         assertThat(refused.getString("data.fields.title")).isEqualTo("Edited");
+    }
+
+    @Test
+    void a_section_not_yet_handed_out_removed_between_two_pages_makes_the_cursor_stale_on_rest() {
+        removedAhead(Surface.REST);
+    }
+
+    @Test
+    void a_section_not_yet_handed_out_removed_between_two_pages_makes_the_cursor_stale_on_mcp() {
+        removedAhead(Surface.MCP);
+    }
+
+    private static void removedAhead(Surface surface) {
+        String document = paged("cursor-removed-ahead-" + name(surface));
+        String cursor = cursor(surface, document, "fulldocument");
+        String token = SectionCalls.section(document, "big-4").getString("conflict_token");
+        Response removed = SectionCalls.remove(document, "big-4", token);
+        assertThat(removed.statusCode()).as(removed.asString()).isEqualTo(200);
+
+        stale(surface, document, "fulldocument", cursor);
     }
 
     @Test
@@ -233,12 +309,12 @@ class DocumentOutlineCursorIT {
         String cursor = cursor(surface, document, "fulldocument");
 
         invalid(surface, OutlineCalls.read(surface, document, "meta", Optional.of(cursor)), "after", "meta");
-        invalid(surface, OutlineCalls.read(surface, SectionCalls.SCOPE, document, "big-0", "meta",
+        invalid(surface, OutlineCalls.readSection(surface, document, "big-0", "meta",
             Optional.of(cursor)), "after", "meta on a section");
-        invalid(surface, OutlineCalls.read(surface, SectionCalls.SCOPE, document, "big-0", "body",
+        invalid(surface, OutlineCalls.readSection(surface, document, "big-0", "body",
             Optional.of(cursor)), "after", "body on a section");
         for (String include : List.of("outline", "fulldocument")) {
-            invalid(surface, OutlineCalls.read(surface, SectionCalls.SCOPE, document, "big-0", include,
+            invalid(surface, OutlineCalls.readSection(surface, document, "big-0", include,
                 Optional.empty()), "include", include + " on a section");
         }
         invalid(surface, OutlineCalls.read(surface, document, "body", Optional.empty()), "include",
@@ -249,17 +325,28 @@ class DocumentOutlineCursorIT {
         assertThat(meta.body().getMap("fields").keySet()).as("meta reads the document as it did")
             .containsExactlyInAnyOrder("title", "purpose", "language", "existence", "version", "created_at",
                 "updated_at");
-        OutlineCalls.Answer body = OutlineCalls.read(surface, SectionCalls.SCOPE, document, "big-0", "body",
+        OutlineCalls.Answer body = OutlineCalls.readSection(surface, document, "big-0", "body",
             Optional.empty());
         assertThat(body.body().getString("fields.body")).hasSize(HARD_BOUND);
     }
 
     @Test
-    void include_stays_required_for_a_read_of_a_document() {
-        Response missing = given().get(SectionCalls.FOLDER + "/" + paged("cursor-include"));
-        assertThat(missing.statusCode()).as(missing.asString()).isEqualTo(400);
-        assertThat(missing.jsonPath().getString("reason")).isEqualTo("ARGUMENT_MISSING");
-        assertThat(missing.jsonPath().getList("data.offenders")).containsExactly("include");
+    void include_stays_required_for_a_read_of_a_document_on_rest() {
+        includeRequired(Surface.REST);
+    }
+
+    @Test
+    void include_stays_required_for_a_read_of_a_document_on_mcp() {
+        includeRequired(Surface.MCP);
+    }
+
+    private static void includeRequired(Surface surface) {
+        OutlineCalls.Answer missing = OutlineCalls.readWithoutInclude(surface,
+            paged("cursor-include-" + name(surface)));
+        assertThat(missing.refused()).as(missing.raw()).isTrue();
+        assertThat(missing.reason()).as(missing.raw()).isEqualTo("ARGUMENT_MISSING");
+        assertThat(missing.offenders()).containsExactly("include");
+        statusOnRest(surface, missing, 400);
     }
 
     /** Lays down {@code slug} with five sections of 65536 bytes, two pages of the full document; answers its slug. */
@@ -282,7 +369,9 @@ class DocumentOutlineCursorIT {
     /** That the read after {@code cursor} is refused as stale with the document as it stands; answers the refusal. */
     private static JsonPath stale(Surface surface, String document, String include, String cursor) {
         OutlineCalls.Answer answer = OutlineCalls.read(surface, document, include, Optional.of(cursor));
+        assertThat(answer.refused()).as(answer.raw()).isTrue();
         assertThat(answer.reason()).as(answer.raw()).isEqualTo("CONFLICT_TOKEN_STALE");
+        assertThat(answer.offenders()).as("a stale token names no argument").isNull();
         statusOnRest(surface, answer, 412);
         JsonPath standing = SectionCalls.head(document);
         assertThat(answer.body().getString("data.address")).isEqualTo(standing.getString("address"));
@@ -293,6 +382,7 @@ class DocumentOutlineCursorIT {
     }
 
     private static void foreign(Surface surface, OutlineCalls.Answer answer, String why) {
+        assertThat(answer.refused()).as(why + ": " + answer.raw()).isTrue();
         assertThat(answer.reason()).as(why + ": " + answer.raw()).isEqualTo("CURSOR_FOREIGN");
         assertThat(answer.offenders()).as(why).containsExactly("after");
         statusOnRest(surface, answer, 400);

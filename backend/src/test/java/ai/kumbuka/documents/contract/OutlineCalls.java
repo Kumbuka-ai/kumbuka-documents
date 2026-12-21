@@ -53,27 +53,54 @@ final class OutlineCalls {
         }
     }
 
+    /** The most pages a walk reads before it fails. */
+    static final int MOST_PAGES = 100;
+
     private OutlineCalls() {
     }
 
     /** A read of the document {@code document} with {@code include}, after {@code after} where given. */
     static Answer read(Surface surface, String document, String include, Optional<String> after) {
-        return read(surface, SectionCalls.SCOPE, document, null, include, after);
+        return readIn(surface, SectionCalls.SCOPE, "default", document, include, after);
     }
 
-    /** A read of the address scope/default/document[/section] with {@code include}, after {@code after} where given. */
-    static Answer read(Surface surface, String scope, String document, String section, String include,
-                       Optional<String> after) {
-        String path = scope + "/default/" + document + (section == null ? "" : "/" + section);
+    /**
+     * A read of the document {@code document} in {@code folder} of {@code scope} with {@code include}, after
+     * {@code after} where given.
+     */
+    static Answer readIn(Surface surface, String scope, String folder, String document, String include,
+                         Optional<String> after) {
+        return readPath(surface, scope + "/" + folder + "/" + document, Optional.of(include), after);
+    }
+
+    /**
+     * A read of the section {@code section} of {@code document} with {@code include}, after {@code after} where
+     * given.
+     */
+    static Answer readSection(Surface surface, String document, String section, String include,
+                              Optional<String> after) {
+        return readPath(surface, SectionCalls.SCOPE + "/default/" + document + "/" + section, Optional.of(include),
+            after);
+    }
+
+    /** A read of the document {@code document} that sends no {@code include}. */
+    static Answer readWithoutInclude(Surface surface, String document) {
+        return readPath(surface, SectionCalls.SCOPE + "/default/" + document, Optional.empty(), Optional.empty());
+    }
+
+    /** A read of the address {@code documents://<path>}, with {@code include} and {@code after} where given. */
+    private static Answer readPath(Surface surface, String path, Optional<String> include,
+                                   Optional<String> after) {
         if (surface == Surface.REST) {
-            RequestSpecification call = given().queryParam("include", include);
+            RequestSpecification call = given();
+            include.ifPresent(value -> call.queryParam("include", value));
             after.ifPresent(cursor -> call.queryParam("after", cursor));
             Response answer = call.get("/api/" + path);
             return new Answer(answer.statusCode(), answer.statusCode() != 200, answer.jsonPath(), answer.asString());
         }
         Map<String, Object> arguments = new LinkedHashMap<>();
         arguments.put("address", "documents://" + path);
-        arguments.put("include", include);
+        include.ifPresent(value -> arguments.put("include", value));
         after.ifPresent(cursor -> arguments.put("after", cursor));
         Response answer = SectionCalls.mcp("documents_read", arguments);
         assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(200);
@@ -89,7 +116,11 @@ final class OutlineCalls {
         return answer.body();
     }
 
-    /** Every page of the view {@code include} of {@code document}, walked from the first by its cursors. */
+    /**
+     * Every page of the view {@code include} of {@code document}, walked from the first by its cursors. The walk
+     * stops at {@value #MOST_PAGES} pages, against a cursor that never ends, and fails loudly where a cursor
+     * stands after that page.
+     */
     static List<JsonPath> walk(Surface surface, String document, String include) {
         List<JsonPath> pages = new ArrayList<>();
         Optional<String> after = Optional.empty();
@@ -97,7 +128,8 @@ final class OutlineCalls {
             JsonPath page = page(surface, document, include, after);
             pages.add(page);
             after = Optional.ofNullable(page.getString("fields.next_cursor"));
-        } while (after.isPresent() && pages.size() < 100);
+        } while (after.isPresent() && pages.size() < MOST_PAGES);
+        assertThat(after).as("the walk of " + document + " ends within " + MOST_PAGES + " pages").isEmpty();
         return pages;
     }
 

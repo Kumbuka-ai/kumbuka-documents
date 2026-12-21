@@ -167,9 +167,10 @@ scope is locked or the document lies in the trash.
   or cut. The caller chooses no page size. The next page is read with
   `after` set to `next_cursor`, with the same `include` on the same document;
   `after` with `meta` or `body`, or on a section address, is refused with
-  `ARGUMENT_INVALID`. An unreadable cursor is refused with `CURSOR_MALFORMED`;
-  a cursor of another document, of the other `include` or of a query with
-  `CURSOR_FOREIGN`. The cursor binds the document's conflict token of the
+  `ARGUMENT_INVALID`. The cursor is opaque and not signed: a text that is
+  not of its form is refused with `CURSOR_MALFORMED`, and a cursor of its form
+  that is bound to another tenant, scope, folder or document, to the other
+  `include`, or a cursor of a query, with `CURSOR_FOREIGN`. The cursor binds the document's conflict token of the
   first page: a section laid down or removed, a new order or an edit that
   changes the document between two pages moves that token, and the next page
   is refused with `CONFLICT_TOKEN_STALE`, carrying the document as it stands,

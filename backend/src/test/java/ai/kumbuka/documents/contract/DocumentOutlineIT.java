@@ -267,7 +267,7 @@ class DocumentOutlineIT {
     private static void invisibleScope(Surface surface) {
         for (String scope : new String[] {DatabaseResource.PRIVATE, DatabaseResource.OTHER, "no-such-scope"}) {
             for (String include : List.of("outline", "fulldocument")) {
-                OutlineCalls.Answer answer = OutlineCalls.read(surface, scope, WALKED, null, include,
+                OutlineCalls.Answer answer = OutlineCalls.readIn(surface, scope, "default", WALKED, include,
                     Optional.empty());
                 assertThat(answer.reason()).as(scope + ": " + answer.raw()).isEqualTo("NOT_FOUND");
                 if (surface == Surface.REST) {

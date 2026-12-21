@@ -24,6 +24,13 @@ import java.util.UUID;
  * was read, and the place of the last section handed out, by its ordinal and
  * its slug.
  *
+ * <p>The cursor is opaque, not signed, as the cursor of a listing is: a text
+ * of its form -- version {@code o1}, every part in its syntax -- reads as a
+ * cursor whoever wrote it, and any other text is unreadable
+ * ({@code CURSOR_MALFORMED}). Whether a readable cursor belongs to the read
+ * is decided by its bindings ({@code CURSOR_FOREIGN}) and its token
+ * ({@code CONFLICT_TOKEN_STALE}).
+ *
  * <p>Tenant, scope, folder, slug and view are compared before the scope is
  * resolved, where a query compares its cursor (C1.3); the identity once the
  * document is resolved. Either mismatch is {@code CURSOR_FOREIGN}.
@@ -56,9 +63,10 @@ public record OutlineCursor(UUID tenant, String scope, String folder, String slu
     private static final int PARTS = 10;
 
     /**
-     * The cursor a text spells.
+     * The cursor a text of this form spells, whoever wrote it; the form is
+     * checked, the bindings are not.
      *
-     * @throws IllegalArgumentException where the text is no cursor of this form
+     * @throws IllegalArgumentException where the text is not of this form
      */
     public static OutlineCursor read(String text) {
         try {
