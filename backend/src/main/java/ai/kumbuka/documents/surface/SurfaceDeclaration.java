@@ -151,8 +151,8 @@ public class SurfaceDeclaration {
                 field("summary", false, arguments.summaryChange(Bound.of(DocumentEdit.SUMMARY_MAXIMUM))),
                 order()),
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.VERB_NOT_CARRIED, RefusalCode.SCOPE_READ_ONLY,
-                    RefusalCode.SCOPE_LOCKED, RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
-                    RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+                    RefusalCode.SCOPE_LOCKED, RefusalCode.ADDRESS_MOVED, RefusalCode.CONFLICT_TOKEN_MISSING,
+                    RefusalCode.CONFLICT_TOKEN_STALE, RefusalCode.IDEMPOTENCY_KEY_REUSED)),
             call(Verb.QUERY, tools.query(), ANSWER_PAGE, List.of(
                 argument("scope", true, arguments.scope()),
                 argument("folder", true, arguments.listedFolder()),
@@ -175,14 +175,14 @@ public class SurfaceDeclaration {
                     Bound.of(SectionWrite.BODY_GUIDANCE)))),
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.BODY_OVERSIZE, RefusalCode.BODY_MALFORMED,
                     RefusalCode.REFERENCE_MALFORMED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED,
-                    RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
+                    RefusalCode.ADDRESS_MOVED, RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
                     RefusalCode.IDEMPOTENCY_KEY_REUSED)),
             call(Verb.REMOVE, tools.remove(), ANSWER_OBJECT, List.of(
                 argument(ArgumentNames.ADDRESS, true, arguments.sectionAddress()),
                 argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.sectionConflictToken()),
                 argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey())),
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
-                    RefusalCode.TRANSITION_REFUSED, RefusalCode.CONFLICT_TOKEN_MISSING,
+                    RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED, RefusalCode.CONFLICT_TOKEN_MISSING,
                     RefusalCode.CONFLICT_TOKEN_STALE, RefusalCode.IDEMPOTENCY_KEY_REUSED))));
         List<Map<String, Object>> reasons = new ArrayList<>();
         for (RefusalCode code : RefusalCode.values()) {

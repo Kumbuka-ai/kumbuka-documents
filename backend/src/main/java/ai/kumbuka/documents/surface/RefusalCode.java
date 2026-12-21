@@ -12,10 +12,11 @@ import ai.kumbuka.documents.domain.DocumentsException;
 /**
  * The catalogue of the codes the service answers with, each with its HTTP
  * status (C8.5): the rows of the shared table of C8.7 whose condition the
- * service has, and the three codes of its own beside the table, declared by the
+ * service has, and the four codes of its own beside the table, declared by the
  * service (C8.7): {@code BODY_OVERSIZE}, {@code BODY_MALFORMED} and
- * {@code REFERENCE_MALFORMED}, the refusals of a section body (REA-0001 A3). A domain reason maps to its code by one
- * exhaustive switch.
+ * {@code REFERENCE_MALFORMED}, the refusals of a section body, and
+ * {@code ADDRESS_MOVED}, the refusal of a change on a former address
+ * (REA-0001 A1, A3). A domain reason maps to its code by one exhaustive switch.
  */
 public enum RefusalCode {
     PAYLOAD_MALFORMED,
@@ -33,6 +34,7 @@ public enum RefusalCode {
     CONFLICT_TOKEN_MISSING,
     CONFLICT_TOKEN_STALE,
     ADDRESS_OCCUPIED,
+    ADDRESS_MOVED,
     IDEMPOTENCY_KEY_REUSED,
     TRANSITION_REFUSED,
     SCOPE_READ_ONLY,
@@ -57,7 +59,7 @@ public enum RefusalCode {
             case NOT_FOUND -> 404;
             case SELECTOR_UNDECLARED -> 422;
             case ADDRESS_TRUNCATED, VERB_NOT_CARRIED -> 405;
-            case ADDRESS_OCCUPIED, IDEMPOTENCY_KEY_REUSED, TRANSITION_REFUSED, SCOPE_LOCKED -> 409;
+            case ADDRESS_OCCUPIED, ADDRESS_MOVED, IDEMPOTENCY_KEY_REUSED, TRANSITION_REFUSED, SCOPE_LOCKED -> 409;
             case CONFLICT_TOKEN_STALE -> 412;
             case CONFLICT_TOKEN_MISSING -> 428;
             case UNEXPECTED_FAILURE -> 500;
@@ -79,6 +81,7 @@ public enum RefusalCode {
             case ARGUMENT_MISSING -> ARGUMENT_MISSING;
             case ARGUMENT_INVALID -> ARGUMENT_INVALID;
             case CURSOR_FOREIGN -> CURSOR_FOREIGN;
+            case ADDRESS_MOVED -> ADDRESS_MOVED;
         };
     }
 }

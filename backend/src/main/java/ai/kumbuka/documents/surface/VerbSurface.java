@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.DocumentDraft;
+import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.DocumentsException;
@@ -15,6 +16,7 @@ import ai.kumbuka.documents.domain.EdgeCursor;
 import ai.kumbuka.documents.domain.EdgePage;
 import ai.kumbuka.documents.domain.EdgeRequest;
 import ai.kumbuka.documents.domain.Folders;
+import ai.kumbuka.documents.domain.Moved;
 import ai.kumbuka.documents.domain.Outline;
 import ai.kumbuka.documents.domain.OutlineCursor;
 import ai.kumbuka.documents.domain.OutlineRequest;
@@ -52,6 +54,15 @@ import java.util.function.Supplier;
  * knowing the scope (C1.3); a read of the outline or the full document does
  * the same for every binding of its cursor but the identity of the document,
  * which only the resolution of the document shows.
+ *
+ * <p>A read on a former address -- no object stands there and a redirect of
+ * the scope holds it -- answers the redirect, whatever the read asks for,
+ * where the read of the object would answer {@code NOT_FOUND}, after the
+ * scope's visibility and the form of every argument (REA-0001 A1). An edit, a
+ * write and a remove on a former address pass the resolution through the
+ * read, and the domain service refuses them with {@code ADDRESS_MOVED} where
+ * it would refuse an absent object, after the permission and the lock of the
+ * scope.
  */
 @ApplicationScoped
 @Transactional
@@ -100,6 +111,10 @@ public class VerbSurface {
         }
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();
+        Optional<Moved> moved = moved(scope, address);
+        if (moved.isPresent()) {
+            return shape.of(moved.get(), caller);
+        }
         if (address.section().isPresent()) {
             SectionView section = permitted(() -> documents.readSection(scope.slug(), scope.id(), address.folder(),
                 address.slug(), address.section().get()));
@@ -131,6 +146,10 @@ public class VerbSurface {
             throw foreignCursor();
         }
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        Optional<Moved> moved = moved(scope, address);
+        if (moved.isPresent()) {
+            return shape.of(moved.get(), caller);
+        }
         Outline outline = permitted(() -> documents.outline(scope.slug(), scope.id(), address.folder(),
             address.slug(), new OutlineRequest(view.projection(), cursor)));
         return shape.of(outline, caller);
@@ -155,6 +174,10 @@ public class VerbSurface {
             throw foreignCursor();
         }
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        Optional<Moved> moved = moved(scope, address);
+        if (moved.isPresent()) {
+            return shape.of(moved.get(), caller);
+        }
         EdgePage page = permitted(() -> documents.refs(scope.slug(), scope.id(), new EdgeRequest(address.folder(),
             address.slug(), address.section(), address.toString(), cursor)));
         return shape.of(page, caller);
@@ -164,7 +187,9 @@ public class VerbSurface {
     public Answer edit(Arguments arguments, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();
-        permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+        if (moved(scope, address).isEmpty()) {
+            permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+        }
         DocumentView document = permitted(() -> documents.edit(scope.slug(), caller.subject(), address.folder(),
             address.slug(), arguments.conflictToken(), arguments.changed(), arguments.idempotencyKey()));
         PlatformLog.written(Verb.EDIT.name(false), PlatformLog.TechnicalAddress.of(document),
@@ -181,7 +206,10 @@ public class VerbSurface {
     public Written write(Arguments arguments, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();
-        permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+        if (moved(scope, new DocumentPath(address.folder(), address.slug(), Optional.of(arguments.section())))
+                .isEmpty()) {
+            permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+        }
         SectionWritten written = permitted(() -> documents.write(scope.slug(), caller.subject(), address.folder(),
             address.slug(), arguments.section(), arguments.conflictToken(), arguments.written(),
             arguments.idempotencyKey()));
@@ -199,8 +227,11 @@ public class VerbSurface {
     public Answer remove(Arguments arguments, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();
-        permitted(() -> documents.readSection(scope.slug(), scope.id(), address.folder(), address.slug(),
-            arguments.section()));
+        if (moved(scope, new DocumentPath(address.folder(), address.slug(), Optional.of(arguments.section())))
+                .isEmpty()) {
+            permitted(() -> documents.readSection(scope.slug(), scope.id(), address.folder(), address.slug(),
+                arguments.section()));
+        }
         DocumentView document = permitted(() -> documents.remove(scope.slug(), caller.subject(), address.folder(),
             address.slug(), arguments.section(), arguments.conflictToken(), arguments.idempotencyKey()));
         PlatformLog.written(Verb.REMOVE.name(false), PlatformLog.TechnicalAddress.of(document),
@@ -228,6 +259,15 @@ public class VerbSurface {
         Page<DocumentView> found = permitted(() -> documents.query(scope.slug(), scope.id(), listed.folder(), page));
         return new Listing(found.objects().stream().map(document -> shape.of(document, caller)).toList(),
             found.nextCursor());
+    }
+
+    /** The redirect at the address of the call, where it is a former address of the scope. */
+    private Optional<Moved> moved(ScopeDirectory.VisibleScope scope, AddressParser.Address address) {
+        return moved(scope, new DocumentPath(address.folder(), address.slug(), address.section()));
+    }
+
+    private Optional<Moved> moved(ScopeDirectory.VisibleScope scope, DocumentPath path) {
+        return permitted(() -> documents.moved(scope.slug(), scope.id(), path));
     }
 
     private static SurfaceException foreignCursor() {

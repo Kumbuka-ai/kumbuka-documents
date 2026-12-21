@@ -28,8 +28,10 @@ import java.util.Optional;
  * refusal at the outermost edge and nowhere else (C8.2). Every refusal that
  * falls once the route stands names the call as {@code attempted} (C6.2);
  * {@code NOT_FOUND} carries no {@code data} and is the same for every cause
- * (C8.4); an occupied address names the read of the document that occupies it
- * under {@code next} (C8.7); a stale conflict token carries the document or
+ * (C8.4); an occupied address names the read of the document or the redirect
+ * that occupies it under {@code next} (C8.7); a former address names the read
+ * of the current address under {@code next} and nothing else beyond
+ * {@code attempted} (REA-0001 A1, A3); a stale conflict token carries the document or
  * the section as the caller's own read answers it (DEC-0041), and nothing
  * beyond {@code attempted} where the section it was read from no longer
  * stands; a malformed body is answered with the message of its violation, a
@@ -72,11 +74,14 @@ public class Envelopes {
         if (current.isPresent()) {
             Answer standing = current.get();
             return envelope(code, texts.message(code), new RefusalDataPayload(named, Optional.empty(),
-                Optional.empty(), Optional.of(standing.address()), Optional.of(standing.token()),
+                Optional.empty(), Optional.of(standing.address()), standing.token(),
                 Optional.of(standing.fields()), Optional.of(SurfaceDeclaration.SERVICE),
                 Optional.of(steps(standing)), Optional.empty()));
         }
-        Optional<List<StepPayload>> next = refused.occupant().map(occupant -> steps(shape.of(occupant, caller)));
+        Optional<List<StepPayload>> next = refused.occupant().map(occupant -> steps(shape.of(occupant, caller)))
+            .or(() -> refused.occupyingRedirect().map(redirect -> shape.occupiedBy(caller).stream()
+                .map(StepPayload::of).toList()))
+            .or(() -> refused.redirect().map(redirect -> steps(shape.of(redirect, caller))));
         return envelope(code, texts.message(code), new RefusalDataPayload(named, emptyAsAbsent(refused.offenders()),
             Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), next,
             Optional.empty()));

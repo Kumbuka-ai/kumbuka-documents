@@ -19,4 +19,10 @@ public interface NextStepTexts {
 
     @Message
     String readSection();
+
+    @Message
+    String readCurrent();
+
+    @Message
+    String readRedirect();
 }

@@ -19,7 +19,9 @@ import java.util.UUID;
  * A section as a caller reads it, outside the transaction (C1.5): the one
  * mapping of the section to the content of {@code fields} (C7.1), its body
  * only where the call asks for it, and its conflict token, the moment of its
- * last change at the microsecond, as ISO-8601 text (C10.1).
+ * last change at the microsecond, as ISO-8601 text (C10.1). A section of a
+ * document in the trash reports the state of its document as its existence
+ * (REA-0001 A5).
  *
  * @param scope             the slug of the scope its document lies in
  * @param folder            the folder of its document
@@ -34,6 +36,7 @@ import java.util.UUID;
  * @param validFrom         the start of its validity window; empty where it has none
  * @param validUntil        the end of its validity window; empty where it has none
  * @param guarded           whether it is protected
+ * @param existence         its existence, or {@code trashed} where its document lies in the trash (REA-0001 A5)
  * @param version           its version
  * @param createdAt         when it was laid down
  * @param updatedAt         when it last changed
@@ -41,15 +44,16 @@ import java.util.UUID;
  */
 public record SectionView(String scope, String folder, String document, String slug, UUID id, String title,
                           String body, long ordinal, String languageEffective, String availability,
-                          Optional<Instant> validFrom, Optional<Instant> validUntil, boolean guarded, long version,
-                          Instant createdAt, Instant updatedAt, Instant conflictToken) {
+                          Optional<Instant> validFrom, Optional<Instant> validUntil, boolean guarded,
+                          String existence, long version, Instant createdAt, Instant updatedAt,
+                          Instant conflictToken) {
 
     static SectionView of(String scope, Document document, Section section) {
         return new SectionView(scope, document.folder(), document.slug(), section.slug(), section.id(),
             section.title(), section.body(), section.ordinal(), section.languageEffective(), section.availability(),
             section.validFrom().map(SectionView::micros), section.validUntil().map(SectionView::micros),
-            section.guarded(), section.version(), micros(section.createdAt()), micros(section.updatedAt()),
-            micros(section.conflictToken()));
+            section.guarded(), document.trashed() ? Document.TRASHED : section.existence(), section.version(),
+            micros(section.createdAt()), micros(section.updatedAt()), micros(section.conflictToken()));
     }
 
     /** The conflict token, as the answer carries it. */
@@ -77,6 +81,7 @@ public record SectionView(String scope, String folder, String document, String s
         validFrom.ifPresent(at -> fields.put("valid_from", at));
         validUntil.ifPresent(at -> fields.put("valid_until", at));
         fields.put("protected", guarded);
+        fields.put("existence", existence);
         fields.put("version", version);
         fields.put("created_at", createdAt);
         fields.put("updated_at", updatedAt);

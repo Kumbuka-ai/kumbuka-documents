@@ -16,7 +16,10 @@ import java.util.Optional;
  * The domain refusal of the service (C8.1): one reason, and the object the
  * refusal concerns where it names one -- for an occupied address the document
  * that occupies it, so that the refusal can name the read of it under
- * {@code next} (C8.7, DEC-0043 R18), and for a stale conflict token the
+ * {@code next} (C8.7, DEC-0043 R18) -- or the redirect that holds it, whose
+ * read leads on --, for a change on a former address the redirect, whose
+ * current address the refusal names the read of under {@code next}
+ * (REA-0001 A1, A3), and for a stale conflict token the
  * document or the section as the caller's own read answers it (DEC-0041), or
  * nothing where the section the token was read from no longer stands. A
  * refusal of an argument that is decided against what stands -- the fields a
@@ -42,7 +45,8 @@ public class DocumentsException extends RuntimeException {
         TRANSITION_REFUSED,
         ARGUMENT_MISSING,
         ARGUMENT_INVALID,
-        CURSOR_FOREIGN
+        CURSOR_FOREIGN,
+        ADDRESS_MOVED
     }
 
     private final Reason reason;
@@ -56,42 +60,56 @@ public class DocumentsException extends RuntimeException {
     /** The arguments the refusal concerns; empty where it names none. */
     private final transient List<String> offenders;
 
+    /** The redirect at the address of the call, where a redirect holds it; absent otherwise. */
+    private final transient @Nullable Moved moved;
+
     public DocumentsException(Reason reason) {
-        this(reason, null, null, List.of());
+        this(reason, null, null, List.of(), null);
     }
 
     private DocumentsException(Reason reason, @Nullable DocumentView standing, @Nullable SectionView section,
-                               List<String> offenders) {
+                               List<String> offenders, @Nullable Moved moved) {
         super(reason.name(), null, false, false);
         this.reason = reason;
         this.standing = standing;
         this.section = section;
         this.offenders = List.copyOf(offenders);
+        this.moved = moved;
     }
 
     /** The refusal of an occupied address, carrying the document that occupies it. */
     public static DocumentsException occupied(DocumentView occupant) {
-        return new DocumentsException(Reason.ADDRESS_OCCUPIED, occupant, null, List.of());
+        return new DocumentsException(Reason.ADDRESS_OCCUPIED, occupant, null, List.of(), null);
+    }
+
+    /** The refusal of an address a redirect holds, carrying the redirect, which occupies it (REA-0001 S4). */
+    public static DocumentsException occupied(Moved occupant) {
+        return new DocumentsException(Reason.ADDRESS_OCCUPIED, null, null, List.of(), occupant);
+    }
+
+    /** The refusal of a change on a former address, carrying the redirect that leads on (REA-0001 A1). */
+    public static DocumentsException moved(Moved redirect) {
+        return new DocumentsException(Reason.ADDRESS_MOVED, null, null, List.of(), redirect);
     }
 
     /** The refusal of a stale conflict token, carrying the document as it stands. */
     public static DocumentsException stale(DocumentView current) {
-        return new DocumentsException(Reason.CONFLICT_TOKEN_STALE, current, null, List.of());
+        return new DocumentsException(Reason.CONFLICT_TOKEN_STALE, current, null, List.of(), null);
     }
 
     /** The refusal of a stale conflict token, carrying the section as it stands. */
     public static DocumentsException stale(SectionView current) {
-        return new DocumentsException(Reason.CONFLICT_TOKEN_STALE, null, current, List.of());
+        return new DocumentsException(Reason.CONFLICT_TOKEN_STALE, null, current, List.of(), null);
     }
 
     /** The refusal of a conflict token presented for a section that no longer stands: nothing to carry. */
     public static DocumentsException staleWithoutObject() {
-        return new DocumentsException(Reason.CONFLICT_TOKEN_STALE, null, null, List.of());
+        return new DocumentsException(Reason.CONFLICT_TOKEN_STALE, null, null, List.of(), null);
     }
 
     /** The refusal of an argument decided against what stands, naming the arguments it concerns. */
     public static DocumentsException offenders(Reason reason, List<String> offenders) {
-        return new DocumentsException(reason, null, null, offenders);
+        return new DocumentsException(reason, null, null, offenders, null);
     }
 
     public Reason reason() {
@@ -111,6 +129,16 @@ public class DocumentsException extends RuntimeException {
     /** The section as it stands, where the conflict token presented for it was stale. */
     public Optional<SectionView> currentSection() {
         return reason == Reason.CONFLICT_TOKEN_STALE ? Optional.ofNullable(section) : Optional.empty();
+    }
+
+    /** The redirect that occupies the address, where a redirect, not a document, occupies it. */
+    public Optional<Moved> occupyingRedirect() {
+        return reason == Reason.ADDRESS_OCCUPIED ? Optional.ofNullable(moved) : Optional.empty();
+    }
+
+    /** The redirect that leads on from the former address a change was called on. */
+    public Optional<Moved> redirect() {
+        return reason == Reason.ADDRESS_MOVED ? Optional.ofNullable(moved) : Optional.empty();
     }
 
     /** The arguments the refusal concerns; empty where it names none. */

@@ -85,7 +85,7 @@ public class DocumentService {
                            Clock clock) {
         this.documents = documents;
         this.sections = sections;
-        this.index = new EdgeIndex(edges);
+        this.index = new EdgeIndex(edges, documents);
         this.keys = keys;
         this.scopes = scopes;
         this.tenants = tenants;
@@ -104,6 +104,11 @@ public class DocumentService {
      * so the second call reads what the first committed and is answered as a
      * repeat, as {@code IDEMPOTENCY_KEY_REUSED} or as {@code ADDRESS_OCCUPIED},
      * never with a broken constraint.
+     *
+     * <p>An address is occupied by a document that stands there, live or in
+     * the trash, and by a redirect whose former address it is, which is then
+     * the object the refusal names the read of (REA-0001 S4), decided under the
+     * same lock of the address.
      *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
@@ -126,6 +131,11 @@ public class DocumentService {
         if (occupant.isPresent()) {
             throw DocumentsException.occupied(DocumentView.of(scope, occupant.get()));
         }
+        Optional<Moved> redirect = redirect(scope, target.id(), new DocumentPath(draft.folder(), draft.slug(),
+            Optional.empty()), Optional.empty());
+        if (redirect.isPresent()) {
+            throw DocumentsException.occupied(redirect.get());
+        }
         Document document = documents.insert(new Document(UUID.randomUUID(), target.id(), draft, now));
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
@@ -144,6 +154,24 @@ public class DocumentService {
     public DocumentView read(String scope, UUID scopeId, String folder, String slug) {
         return documents.find(scopeId, folder, slug).map(document -> DocumentView.of(scope, document))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+    }
+
+    /**
+     * The redirect at {@code path} of {@code scope}, where the address is a
+     * former address by the rule of resolution ({@link Moved}): no object
+     * stands there and a redirect of the scope holds it. Empty where an object
+     * stands there or nothing does; the read of the object, or its
+     * {@code NOT_FOUND}, is then the answer. The redirect is answered whatever
+     * stands at its current address now (REA-0001 A1).
+     *
+     * @param scope   the slug of the scope, as the call addresses it
+     * @param scopeId the technical identity of that scope, as the directory resolved it
+     * @param path    the address of the call within the scope
+     */
+    @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
+    public Optional<Moved> moved(String scope, UUID scopeId, DocumentPath path) {
+        return redirect(scope, scopeId, path, Optional.ofNullable(documents.occupancy(scopeId, List.of(path))
+            .get(path)));
     }
 
     /**
@@ -238,6 +266,10 @@ public class DocumentService {
      * the document is gone, it is refused with {@code IDEMPOTENCY_KEY_REUSED}
      * (C10.4).
      *
+     * <p>A former address, where no document stands, is refused with
+     * {@code ADDRESS_MOVED}, naming the read of the current address (REA-0001
+     * A1); nothing is changed.
+     *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
      * @param folder         the folder of the document
@@ -261,7 +293,8 @@ public class DocumentService {
             }
         }
         Document document = documents.lock(target.id(), folder, slug)
-            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+            .orElseThrow(() -> absent(scope, target.id(), new DocumentPath(folder, slug, Optional.empty()),
+                Optional.empty()));
         DocumentView standing = DocumentView.of(scope, document);
         if (!standing.token().equals(token)) {
             throw DocumentsException.stale(standing);
@@ -308,11 +341,15 @@ public class DocumentService {
      * {@link EdgeLine#ORDER}, at most {@link EdgePage#MAXIMUM_EDGES} a page,
      * after the key of the cursor where the call sends one.
      *
-     * <p>The state of a line is computed now, not read from the row, but for
-     * {@code cross-service-unchecked}, which no read resolves: an address of
-     * this scope is {@code resolved} where a live document or a live section of
-     * a live document stands at it now, else {@code unresolved}. A document in
-     * the trash is not live.
+     * <p>The state of a line is computed now, for the page at once, not read
+     * from the row, but for {@code cross-service-unchecked}, which no read
+     * resolves: an address of this scope is {@code resolved} where a live
+     * document or a live section of a live document stands at it now,
+     * {@code trashed} where a document in the trash or a live section of one
+     * does, {@code moved} or {@code trashed} with its current address where it
+     * is a former address whose current address holds a live object or one in
+     * the trash, else {@code unresolved} (REA-0001 S8; {@link Moved}). The
+     * stored state is not changed.
      *
      * <p>A cursor handed out for another document -- the same address, another
      * identity -- is refused with {@code CURSOR_FOREIGN}, decided once the
@@ -374,6 +411,11 @@ public class DocumentService {
      * reference per object. A write that leaves the body as it stands touches
      * neither.
      *
+     * <p>A former address -- of the section, or of its document where no
+     * document stands -- is refused with {@code ADDRESS_MOVED}, naming the read
+     * of the current address, and a free address a redirect holds is never laid
+     * down (REA-0001 S4, A1).
+     *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
      * @param folder         the folder of the document
@@ -395,12 +437,19 @@ public class DocumentService {
                 return new SectionWritten(repeatedSection(scope, spent.get()), conflictToken.isEmpty());
             }
         }
+        DocumentPath path = new DocumentPath(folder, slug, Optional.of(section));
         Document document = documents.lock(target.id(), folder, slug)
-            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+            .orElseThrow(() -> absent(scope, target.id(), path, Optional.empty()));
         if (document.trashed()) {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
         Optional<Section> standing = sections.lock(document.id(), section);
+        if (standing.isEmpty()) {
+            Optional<Moved> redirect = redirect(scope, target.id(), path, Optional.of(Occupancy.DOCUMENT_ONLY));
+            if (redirect.isPresent()) {
+                throw DocumentsException.moved(redirect.get());
+            }
+        }
         SectionWritten written = standing.isPresent()
             ? new SectionWritten(inPlace(scope, document, standing.get(), conflictToken, write, now), false)
             : new SectionWritten(laidDown(scope, document, section, conflictToken, write, now), true);
@@ -422,7 +471,9 @@ public class DocumentService {
      * section is refused with {@code TRANSITION_REFUSED}, a stale token with
      * the section as it stands. The outline changed: the time and the token of
      * the document move, its version does not. A repeated idempotency key with
-     * the same arguments answers the document as it now stands (C10.4).
+     * the same arguments answers the document as it now stands (C10.4). A
+     * former address is refused with {@code ADDRESS_MOVED}, naming the read of
+     * the current address (REA-0001 A1).
      *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
@@ -447,13 +498,14 @@ public class DocumentService {
                 return repeated.get();
             }
         }
+        DocumentPath path = new DocumentPath(folder, slug, Optional.of(section));
         Document document = documents.lock(target.id(), folder, slug)
-            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+            .orElseThrow(() -> absent(scope, target.id(), path, Optional.empty()));
         if (document.trashed()) {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
         Section standing = sections.lock(document.id(), section)
-            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+            .orElseThrow(() -> absent(scope, target.id(), path, Optional.of(Occupancy.DOCUMENT_ONLY)));
         if (standing.frozen()) {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
@@ -613,6 +665,29 @@ public class DocumentService {
             text.append(part.length()).append(':').append(part);
         }
         return text.toString();
+    }
+
+    /**
+     * The refusal of a change on {@code path}, where no object stands that the
+     * change could take: {@code ADDRESS_MOVED} where the address is a former
+     * address, else {@code NOT_FOUND}.
+     */
+    private DocumentsException absent(String scope, UUID scopeId, DocumentPath path, Optional<Occupancy> held) {
+        return redirect(scope, scopeId, path, held).map(DocumentsException::moved)
+            .orElseGet(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+    }
+
+    /**
+     * The redirect at {@code path} by the rule of resolution ({@link Moved}),
+     * given what stands there; one statement on the redirects of the scope.
+     */
+    private Optional<Moved> redirect(String scope, UUID scopeId, DocumentPath path, Optional<Occupancy> held) {
+        List<String> candidates = Moved.candidates(path, held);
+        if (candidates.isEmpty()) {
+            return Optional.empty();
+        }
+        return Moved.current(path, held, documents.redirects(scopeId, candidates))
+            .map(current -> new Moved(scope, path, current));
     }
 
     /** The time of a change that replaces {@code token}: {@code max(now, token + 1 µs)} (C10.1). */

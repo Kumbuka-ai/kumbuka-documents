@@ -8,7 +8,10 @@
 package ai.kumbuka.documents.repository;
 
 import ai.kumbuka.documents.domain.Document;
+import ai.kumbuka.documents.domain.DocumentPath;
+import ai.kumbuka.documents.domain.Occupancy;
 import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.Redirect;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
@@ -16,16 +19,23 @@ import jakarta.persistence.LockModeType;
 import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * The documents in the store. The access API lives here and nowhere else
- * (C17.1), bound to the tenant and in a transaction on every public method
- * (C19.3). The runtime role holds SELECT, INSERT and UPDATE on the table and
- * nothing else, so a document is laid down, read, listed and changed, and
- * never removed, in this step. An address is laid down under a lock of its own
+ * The documents in the store, and what stands at their addresses. The access
+ * API lives here and nowhere else (C17.1), bound to the tenant and in a
+ * transaction on every public method (C19.3). The runtime role holds SELECT,
+ * INSERT and UPDATE on the table and nothing else, so a document is laid
+ * down, read, listed and changed, and never removed, in this step. The
+ * redirects a move leaves are read here ({@link #redirects}) and written
+ * nowhere in this step. An address is laid down under a lock of its own
  * ({@link #lockAddress}); a document is changed under the lock of its row
  * ({@link #lock}), read again under it (C11.1); the outline and the full
  * document read it under a shared lock ({@link #share}).
@@ -130,6 +140,82 @@ public class DocumentRepository {
         entities.persist(document);
         entities.flush();
         return document;
+    }
+
+    /**
+     * What stands at each of {@code paths} of the scope {@code scopeId} (the
+     * rule of resolution, {@code domain.Moved}): a live document or a live
+     * section of one, a document in the trash or a live section of one, or
+     * the document of a section address without a live section of that slug;
+     * a path at which no document stands, live or in the trash, has no entry.
+     * Two statements whatever the number of paths, each narrowed by the slugs.
+     */
+    @Transactional
+    public Map<DocumentPath, Occupancy> occupancy(UUID scopeId, Collection<DocumentPath> paths) {
+        if (paths.isEmpty()) {
+            return Map.of();
+        }
+        Set<String> slugs = new HashSet<>();
+        paths.forEach(path -> slugs.add(path.slug()));
+        Map<DocumentPath, UUID> ids = new HashMap<>();
+        Map<UUID, Occupancy> states = new HashMap<>();
+        entities.createQuery("SELECT d.id, d.folder, d.slug, d.existence FROM Document d WHERE d.scopeId = :scope"
+                + " AND d.slug IN :slugs AND d.existence IN :states", Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter("slugs", slugs)
+            .setParameter("states", List.of(Document.LIVE, Document.TRASHED)).getResultList()
+            .forEach(row -> {
+                ids.put(new DocumentPath((String) row[1], (String) row[2], Optional.empty()), (UUID) row[0]);
+                states.put((UUID) row[0], Document.TRASHED.equals(row[3]) ? Occupancy.TRASHED : Occupancy.LIVE);
+            });
+        Set<UUID> holders = new HashSet<>();
+        Set<String> sectionSlugs = new HashSet<>();
+        for (DocumentPath path : paths) {
+            UUID document = ids.get(path.document());
+            if (document != null && path.section().isPresent()) {
+                holders.add(document);
+                sectionSlugs.add(path.section().get());
+            }
+        }
+        Set<String> live = new HashSet<>();
+        if (!holders.isEmpty()) {
+            entities.createQuery("SELECT s.documentId, s.slug FROM Section s WHERE s.documentId IN :documents"
+                    + " AND s.slug IN :slugs AND s.existence = :live", Object[].class)
+                .setParameter("documents", holders).setParameter("slugs", sectionSlugs)
+                .setParameter("live", Document.LIVE).getResultList()
+                .forEach(row -> live.add(row[0] + "/" + row[1]));
+        }
+        Map<DocumentPath, Occupancy> held = new HashMap<>();
+        for (DocumentPath path : paths) {
+            UUID document = ids.get(path.document());
+            if (document == null) {
+                continue;
+            }
+            held.put(path, path.section().isEmpty() || live.contains(document + "/" + path.section().get())
+                ? states.get(document) : Occupancy.DOCUMENT_ONLY);
+        }
+        return held;
+    }
+
+    /**
+     * The current address of every one of {@code formers} that is the former
+     * address of a redirect of the scope {@code scopeId}, both within the scope
+     * (V4). One statement, bound to the scope and, by the ORM and the policy,
+     * to the tenant -- the columns of {@code uq_redirect_former_address}
+     * (tenant, scope, former address), which can serve it --, so that a
+     * redirect of another scope or tenant is never read. Nothing here writes a
+     * redirect.
+     */
+    @Transactional
+    public Map<String, String> redirects(UUID scopeId, Collection<String> formers) {
+        if (formers.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> found = new HashMap<>();
+        entities.createQuery("SELECT r FROM Redirect r WHERE r.scopeId = :scope AND r.formerAddress IN :formers",
+                Redirect.class)
+            .setParameter(SCOPE, scopeId).setParameter("formers", Set.copyOf(formers)).getResultList()
+            .forEach(redirect -> found.put(redirect.formerAddress(), redirect.currentAddress()));
+        return found;
     }
 
     private TypedQuery<Document> byAddress(UUID scopeId, String folder, String slug) {

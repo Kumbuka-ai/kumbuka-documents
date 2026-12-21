@@ -12,19 +12,21 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * The answer about one object, a document or a section (C6.1, C7.1):
- * {@code address}, {@code fields}, {@code conflict_token} and {@code next}.
+ * {@code address}, {@code fields}, {@code conflict_token} and {@code next};
+ * a redirect has no conflict token, so its answer carries none (C7.2).
  *
  * @param address       its complete address
  * @param fields        its fields, the members without a value absent
- * @param conflictToken its conflict token (C10.1)
+ * @param conflictToken its conflict token (C10.1); absent for a redirect
  * @param next          the calls open to the caller
  */
 public record DocumentPayload(@JsonProperty("address") String address,
                               @JsonProperty("fields") Map<String, Object> fields,
-                              @JsonProperty("conflict_token") String conflictToken,
+                              @JsonProperty("conflict_token") Optional<String> conflictToken,
                               @JsonProperty("next") List<StepPayload> next) {
 
     /** The payload of an answer. */

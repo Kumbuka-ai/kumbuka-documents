@@ -9,16 +9,26 @@ package ai.kumbuka.documents.surface;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * The answer about one object, a document or a section (C6.1): its complete
  * address, its fields, its conflict token, and the calls open from it, named
- * on the caller's surface.
+ * on the caller's surface. The answer of a read on a former address is the
+ * answer about the redirect (REA-0001 A1): no conflict token, since a redirect
+ * has none, and the current address, to which REST answers 308.
  *
  * @param address the complete address, accepted unchanged by {@code read} (C6.4)
  * @param fields  the object as the caller reads it, the members without a value absent (C7.2)
- * @param token   its conflict token (C10.1)
+ * @param token   its conflict token (C10.1); empty for a redirect
  * @param next    the calls open to the caller
+ * @param current the complete current address, where the answer is about a redirect
  */
-public record Answer(String address, Map<String, Object> fields, String token, List<Step> next) {
+public record Answer(String address, Map<String, Object> fields, Optional<String> token, List<Step> next,
+                     Optional<String> current) {
+
+    /** The answer about a document or a section that stands, under its conflict token. */
+    public Answer(String address, Map<String, Object> fields, String token, List<Step> next) {
+        this(address, fields, Optional.of(token), next, Optional.empty());
+    }
 }

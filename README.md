@@ -111,17 +111,19 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 | Role | Grants | Effect |
 |---|---|---|
 | `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write` | Reads, lists, creates and edits documents, writes and removes sections. |
-| `documents-reader` | `documents.content.read` | Reads and lists; a create, edit, write or remove in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit or write to an absent document and a remove of an absent section answer `NOT_FOUND`. |
+| `documents-reader` | `documents.content.read` | Reads and lists; a create, edit, write or remove in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit or write to an absent document and a remove of an absent section answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
 `SCOPE_LOCKED`. The target of a call is resolved before the permission: an
 absent document (on a read, an edit or a write) and an absent section (on a
 read or a remove) answer `NOT_FOUND` to every caller who sees the scope, a
-reader included. The permission is decided before the rules of the object
--- the lock of the scope, the trash, the archive and the protection, the
-conflict token: a reader is refused with `SCOPE_READ_ONLY` also where the
-scope is locked or the document lies in the trash.
+reader included. A former address -- one a redirect holds where no object
+stands -- passes that resolution. The permission is decided before the rules
+of the object -- the lock of the scope, the former address, the trash, the
+archive and the protection, the conflict token: a reader is refused with
+`SCOPE_READ_ONLY` also where the scope is locked, the address is a former
+one or the document lies in the trash.
 
 ## The calls
 
@@ -132,10 +134,17 @@ scope is locked or the document lies in the trash.
 | read the outline or the full document | `GET /api/{scope}/{folder}/{document}?include=outline` or `include=fulldocument`, the next page with `&after={next_cursor}` | `documents_read` | `documents.content.read` |
 | read the edges of a document or a section | `GET /api/{scope}/{folder}/{document}?include=refs` or `GET /api/{scope}/{folder}/{document}/{section}?include=refs`, the next page with `&after={next_cursor}` | `documents_read` | `documents.content.read` |
 | read a section | `GET /api/{scope}/{folder}/{document}/{section}?include=meta` or `include=body` | `documents_read` | `documents.content.read` |
+| read a former address | any read above on the former path, answered `308` with `Location` | `documents_read`, answered with `current_address` | `documents.content.read` |
 | edit | `PATCH /api/{scope}/{folder}/{document}` | `documents_edit` | `documents.document.edit` |
 | query | `GET /api/{scope}/{folder}?target=document` | `documents_query` | `documents.content.read` |
 | write | `PUT /api/{scope}/{folder}/{document}/{section}` | `documents_write` | `documents.section.write` |
 | remove | `POST /api/{scope}/{folder}/{document}/{section}:remove` | `documents_remove` | `documents.document.edit` |
+
+The refusals each call declares are listed in the declaration
+(`GET /api/declaration`). Beside the shared codes, the service declares four
+of its own: `BODY_OVERSIZE`, `BODY_MALFORMED` and `REFERENCE_MALFORMED` (400)
+on a write, and `ADDRESS_MOVED` (409) on an edit, a write and a remove on a
+former address.
 
 <details>
 <summary><b>Arguments and behaviour</b></summary>
@@ -143,16 +152,40 @@ scope is locked or the document lies in the trash.
 - **create** takes `slug` and `fields` (`title`, `purpose`, `language`) in the
   body, and an optional `Idempotency-Key` header (`idempotency_key` on MCP).
   A slug is unique per scope and folder and fixed once the document stands; a
-  second create on an occupied address is refused with `ADDRESS_OCCUPIED`.
+  create on an occupied address is refused with `ADDRESS_OCCUPIED`, naming
+  the read of the address under `next`. An address is occupied by a document
+  that stands there, live or in the trash, and by a redirect whose former
+  address it is; its read leads on to the current address.
 - **read** takes `include`, which is required. On a document address it is
   `meta`, `outline`, `fulldocument` or `refs`; on a section address it is
   `meta`, `body` or `refs`. `meta` of a
   section answers `slug`, `title`, `ordinal` (its place in the order,
   ascending, with gaps where a section was removed), `size` (the body in bytes
   of UTF-8), `language_effective`, `availability`, `valid_from` and
-  `valid_until` where set, `protected`, `version`, `created_at` and
-  `updated_at`, with the section's `conflict_token`; `body` adds the body. A
-  section that does not stand answers `NOT_FOUND`.
+  `valid_until` where set, `protected`, `existence`, `version`, `created_at`
+  and `updated_at`, with the section's `conflict_token`; `body` adds the
+  body. A section of a document in the trash reports the state of its
+  document: its `existence` reads `trashed`; the document reports `trashed`
+  itself. A section that does not stand answers `NOT_FOUND`.
+- **read on a former address** -- an address a redirect holds, left by a move
+  -- answers the redirect, for every `include` the address takes and with or
+  without `after`: its `address` is the former address, `fields` holds
+  `current_address`, the complete current address, and nothing else; it
+  carries no `conflict_token`; and `next` names the read of the current
+  address, as `read <address>` (`documents_read <address>` on MCP). On REST
+  the status is `308` and `Location` the path of the current address with the
+  query of the call unchanged, so a client that follows it reads the same
+  view there. The redirect is answered whatever stands at the current
+  address now; its read says that. An object goes before a redirect: where a
+  document stands, live or in the trash, or a live section, its address is
+  read as the object's. A section address under a document that stands
+  follows a redirect of that section address only; under no document it
+  follows a redirect of the section address, else the redirect of its
+  document with the section's slug appended. A redirect is followed one hop,
+  and only within the scope read. The checks before it are those of every
+  read: the form of the arguments, then the scope's visibility, so an
+  invisible scope answers `NOT_FOUND`. No call of this service lays down a
+  redirect yet; the move that does comes later.
 - **read with `outline` or `fulldocument`** answers the document, its
   `address` and `conflict_token`, with `fields` holding the fields `meta`
   reads and, besides them, one page: `sections`, one row per section in the
@@ -197,11 +230,20 @@ scope is locked or the document lies in the trash.
   to join. Edges equal in direction, source, target and origin are one line.
   The lines run with every outgoing edge before every incoming one, each by
   source, target and origin in the order of their bytes (collation C). The
-  state is computed on the read: an address of this scope is `resolved`
-  where a live document, or a live section of a live document, stands at it
-  now, and `unresolved` otherwise -- a removed section, a document in the
-  trash or one never laid down; an address of another service or another
-  scope of this one is `cross-service-unchecked`, never resolved. A page
+  state is computed on the read, for the whole page at once: an address of
+  this scope is `resolved` where a live document, or a live section of a
+  live document, stands at it now; `trashed`, the marker of the trash, where
+  a document in the trash or a live section of one stands there; `moved`,
+  the marker of a redirect, where the address is a former address (by the
+  rule of the read above) and a live object stands at its current address,
+  and `trashed` where one in the trash stands there, both with `current`, the
+  complete current address; and `unresolved` otherwise -- a removed section,
+  a section of a document in the trash that does not stand, an address never
+  laid down, or a redirect to an address where nothing stands. `current` is
+  absent on every other line. An address of another service or another
+  scope of this one is `cross-service-unchecked`, never resolved. The state
+  the write stored is not changed by a read, and neither the state nor
+  `current` is part of the order or of the cursor. A page
   holds at most 200 edges, and the caller chooses no page size. The next page
   is read with `after` set to `next_cursor`, with `include=refs` on the same
   address. That cursor is a keyset over the direction, source, target and
@@ -268,13 +310,24 @@ scope is locked or the document lies in the trash.
   Each address becomes an edge of the section with origin `prose`, stored as
   written; each object of the attachment store it names becomes one
   attachment reference. An address whose target does not stand is no refusal:
-  the write goes through and the edge reads `unresolved`.
+  the write goes through, and the edge reads `unresolved`, or the marker
+  where the address is a former one (see read with `refs`).
 - **remove** takes the section's conflict token, which is required, and an
   optional idempotency key. It deletes the section at once: in this edition
   its content is gone and cannot be brought back, and its tag attachments,
   edges and attachment references go with it. Its address is free afterwards,
   and the answer is the document, which moves `updated_at` and its token but
   not its version.
+- **edit, write and remove on a former address** are refused with
+  `ADDRESS_MOVED` (409), and nothing is changed: `data` carries `attempted`
+  and, under `next`, the read of the current address, which the caller reads
+  before it writes there; the message names no address. A write on a free
+  section address a redirect holds is refused the same way and lays nothing
+  down. The address is resolved as a read resolves it, and the refusal falls
+  where an absent object would be refused, after the permission and the lock
+  of the scope (`SCOPE_READ_ONLY`, `SCOPE_LOCKED`) and after the checks of
+  the call that come before the object: an edit or a remove without a
+  conflict token is refused with `CONFLICT_TOKEN_MISSING` first.
 - **write and remove** are refused with `TRANSITION_REFUSED` where the document
   lies in the trash or the section is archived or protected. No call of this
   service sets these states yet; the calls that do come later.

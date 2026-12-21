@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.domain;
 
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -36,6 +37,27 @@ public record DocumentPath(String folder, String slug, Optional<String> section)
             throw new IllegalArgumentException("no address of a document or a section");
         }
         return new DocumentPath(parts[1], parts[2], parts.length == 4 ? Optional.of(parts[3]) : Optional.empty());
+    }
+
+    /**
+     * The path of an address within the scope, {@code <folder>/<document>} or
+     * {@code <folder>/<document>/<section>}, as a redirect holds it (V4).
+     *
+     * @throws IllegalStateException where {@code text} is not of that form: the store holds no check on it, and
+     *                               a redirect outside the form is a defect of the store, not of the call
+     */
+    public static DocumentPath within(String text) {
+        String[] parts = text.split("/", -1);
+        if (parts.length < 2 || parts.length > 3 || List.of(parts).contains("")) {
+            throw new IllegalStateException("a redirect holds an address outside the form <folder>/<document>"
+                + "[/<section>]");
+        }
+        return new DocumentPath(parts[0], parts[1], parts.length == 3 ? Optional.of(parts[2]) : Optional.empty());
+    }
+
+    /** The path of the document, or of the document of the section the path names. */
+    public DocumentPath document() {
+        return section.isEmpty() ? this : new DocumentPath(folder, slug, Optional.empty());
     }
 
     /** The path as text, {@code <folder>/<document>[/<section>]}. */
