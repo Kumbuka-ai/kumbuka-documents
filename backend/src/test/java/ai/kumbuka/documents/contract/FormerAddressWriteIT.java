@@ -30,7 +30,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * with the platform's read contract staged (C22.3): write, remove and edit are
  * refused with {@code ADDRESS_MOVED}, 409, {@code data} carrying
  * {@code attempted} and the read of the current address under {@code next}
- * and nothing else, and nothing in the store changes; a free section address a
+ * and nothing else, and nothing in the store changes -- neither the document,
+ * the sections, nor the edges and attachment references of the scope, which
+ * a write of the body sent, naming a document and an attachment, would lay
+ * down; a free section address a
  * redirect holds is never laid down; a reader is refused
  * {@code SCOPE_READ_ONLY} and a locked scope {@code SCOPE_LOCKED} before the
  * redirect is a reason; a create on a slug a redirect or a document in the
@@ -65,11 +68,12 @@ class FormerAddressWriteIT {
         String stored = SectionCalls.storedDocument(current);
         String storedSection = SectionCalls.storedSection(current, "intro");
         long sections = sections();
+        String references = references();
 
-        moved(surface, MoveCalls.write(surface, former + "/intro", section, Map.of("title", "Changed")),
-            current + "/intro", "write");
-        moved(surface, MoveCalls.write(surface, former + "/fresh", null, Map.of("title", "Fresh", "body", "B")),
-            current + "/fresh", "write");
+        moved(surface, MoveCalls.write(surface, former + "/intro", section, Map.of("title", "Changed", "body",
+            referring(current))), current + "/intro", "write");
+        moved(surface, MoveCalls.write(surface, former + "/fresh", null, Map.of("title", "Fresh", "body",
+            referring(current))), current + "/fresh", "write");
         moved(surface, MoveCalls.remove(surface, former + "/intro", section), current + "/intro", "remove");
         moved(surface, MoveCalls.edit(surface, former, document, Map.of("title", "Changed")), current, "edit");
 
@@ -77,6 +81,8 @@ class FormerAddressWriteIT {
         assertThat(SectionCalls.storedSection(current, "intro")).as("the section is untouched")
             .isEqualTo(storedSection);
         assertThat(sections()).as("no section laid down or removed").isEqualTo(sections);
+        assertThat(references()).as("no edge and no attachment reference laid down or removed")
+            .isEqualTo(references);
         assertThat(SectionCalls.count("SELECT count(*) FROM document WHERE folder = 'default' AND slug = '" + former
             + "'")).as("no document at the former address").isZero();
     }
@@ -99,12 +105,15 @@ class FormerAddressWriteIT {
         MoveCalls.redirect(document + "/gone", document + "/kept");
         long sections = sections();
         String stored = SectionCalls.storedDocument(document);
+        String references = references();
 
-        moved(surface, MoveCalls.write(surface, document + "/gone", null, Map.of("title", "Again", "body", "B")),
-            document + "/kept", "write");
+        moved(surface, MoveCalls.write(surface, document + "/gone", null, Map.of("title", "Again", "body",
+            referring(document))), document + "/kept", "write");
 
         assertThat(SectionCalls.storedSection(document, "gone")).as("no section at the held address").isEmpty();
         assertThat(sections()).isEqualTo(sections);
+        assertThat(references()).as("no edge and no attachment reference laid down")
+            .isEqualTo(references);
         assertThat(SectionCalls.storedDocument(document)).as("the outline is untouched").isEqualTo(stored);
     }
 
@@ -201,6 +210,34 @@ class FormerAddressWriteIT {
             .isEqualTo(surface == Surface.REST ? verb : "documents_" + verb);
         assertThat(MoveCalls.next(answer.body(), "data.next")).containsExactly(read + " " + address(current));
         assertThat(answer.body().getString("message")).as("the message names no address").doesNotContain("://");
+    }
+
+    /**
+     * A body that names the document {@code document} of this scope and an
+     * object of the attachment store, so that a write that went through would
+     * lay down an edge and an attachment reference.
+     */
+    private static String referring(String document) {
+        return "See " + address(document) + " and ![x](/attachments/" + SectionCalls.SCOPE + "/image/"
+            + "a1".repeat(32) + ").";
+    }
+
+    /**
+     * The edges and the attachment references of the scope the tests write in,
+     * as the runtime role reads them: their counts and their identities, each
+     * set in order. Fails loudly where the store answers nothing.
+     */
+    private static String references() {
+        String rows = DatabaseResource.textAsRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER,
+            "SELECT (SELECT count(*) FROM edge WHERE scope_id = '" + DatabaseResource.VISIBLE_ID + "') || '|' || "
+                + "(SELECT count(*) FROM attachment_reference WHERE scope_id = '" + DatabaseResource.VISIBLE_ID
+                + "') || '|' || coalesce((SELECT string_agg(id::text, ',' ORDER BY id) FROM edge WHERE scope_id = '"
+                + DatabaseResource.VISIBLE_ID + "'), '') || '|' || coalesce((SELECT string_agg(id::text, ',' "
+                + "ORDER BY id) FROM attachment_reference WHERE scope_id = '" + DatabaseResource.VISIBLE_ID
+                + "'), '')");
+        assertThat(rows).as("the edges and attachment references of the scope, as the store answers them")
+            .matches("\\d+\\|\\d+\\|.*");
+        return rows;
     }
 
     private static long sections() {
