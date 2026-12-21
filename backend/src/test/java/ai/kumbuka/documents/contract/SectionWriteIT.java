@@ -51,9 +51,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * reference for a link outside the form of an attachment path (the edges in
  * full are SectionEdgesIT's).
  *
- * <p>No call of this step moves a document to the trash or archives or
- * protects a section, so the tests set those states as the migrator bound to
- * the tenant ({@code SectionCalls.trash}, {@code SectionCalls.freeze}).
+ * <p>The tests set the trash, the archive and the protection as the migrator
+ * bound to the tenant ({@code SectionCalls.trash}, {@code SectionCalls.freeze}),
+ * past the verbs that set them, so that each test holds the write alone.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

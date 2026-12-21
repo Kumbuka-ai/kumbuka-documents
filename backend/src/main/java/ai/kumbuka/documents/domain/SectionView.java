@@ -21,7 +21,8 @@ import java.util.UUID;
  * only where the call asks for it, and its conflict token, the moment of its
  * last change at the microsecond, as ISO-8601 text (C10.1). A section of a
  * document in the trash reports the state of its document as its existence
- * (REA-0001 A5).
+ * (REA-0001 A5), and its availability as {@link Availability} computes it at
+ * the time of the read, {@code expired} among the values (REA-0001 S10).
  *
  * @param scope             the slug of the scope its document lies in
  * @param folder            the folder of its document
@@ -32,7 +33,7 @@ import java.util.UUID;
  * @param body              its body
  * @param ordinal           its place in the outline of its document, ascending; not dense
  * @param languageEffective the language it is written in
- * @param availability      its availability
+ * @param availability      its availability at the time of the read: as stored, or {@code expired}
  * @param validFrom         the start of its validity window; empty where it has none
  * @param validUntil        the end of its validity window; empty where it has none
  * @param guarded           whether it is protected
@@ -48,9 +49,14 @@ public record SectionView(String scope, String folder, String document, String s
                           String existence, long version, Instant createdAt, Instant updatedAt,
                           Instant conflictToken) {
 
-    static SectionView of(String scope, Document document, Section section) {
+    /**
+     * The section as a caller reads it at {@code now}, the time of the service
+     * clock at the read.
+     */
+    static SectionView of(String scope, Document document, Section section, Instant now) {
         return new SectionView(scope, document.folder(), document.slug(), section.slug(), section.id(),
-            section.title(), section.body(), section.ordinal(), section.languageEffective(), section.availability(),
+            section.title(), section.body(), section.ordinal(), section.languageEffective(),
+            Availability.at(section.availability(), section.validUntil(), now),
             section.validFrom().map(SectionView::micros), section.validUntil().map(SectionView::micros),
             section.guarded(), document.trashed() ? Document.TRASHED : section.existence(), section.version(),
             micros(section.createdAt()), micros(section.updatedAt()), micros(section.conflictToken()));

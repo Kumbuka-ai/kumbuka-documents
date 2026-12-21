@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -61,7 +62,7 @@ class ProjectionTest {
     private static List<SectionLine> lines(int count, long size) {
         List<SectionLine> lines = new ArrayList<>();
         for (int i = 1; i <= count; i++) {
-            lines.add(new SectionLine("part-" + size + "-" + i, "Part " + i, i, size, "active", 1));
+            lines.add(new SectionLine("part-" + size + "-" + i, "Part " + i, i, size, "active", Optional.empty(), 1));
         }
         return lines;
     }

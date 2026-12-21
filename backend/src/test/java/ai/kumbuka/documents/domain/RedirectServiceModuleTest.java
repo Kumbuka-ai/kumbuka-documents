@@ -212,13 +212,13 @@ class RedirectServiceModuleTest {
     void a_section_of_a_document_in_the_trash_reports_the_state_of_its_document()
             throws ReflectiveOperationException {
         Section intro = new Section(UUID.randomUUID(), guide, "intro", 1, "Intro", "Body", LAID);
-        assertThat(SectionView.of(SCOPE, guide, intro).fields(false)).containsEntry("existence", "live");
+        assertThat(SectionView.of(SCOPE, guide, intro, LAID).fields(false)).containsEntry("existence", "live");
 
         Field existence = Document.class.getDeclaredField("existence");
         existence.setAccessible(true);
         existence.set(guide, Document.TRASHED);
 
-        assertThat(SectionView.of(SCOPE, guide, intro).fields(true)).containsEntry("existence", "trashed");
+        assertThat(SectionView.of(SCOPE, guide, intro, LAID).fields(true)).containsEntry("existence", "trashed");
         assertThat(intro.existence()).as("the row of the section is not changed").isEqualTo("live");
     }
 

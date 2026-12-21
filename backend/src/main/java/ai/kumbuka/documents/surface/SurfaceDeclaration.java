@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.Availability;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.DocumentService;
@@ -34,8 +35,9 @@ import java.util.Optional;
  * (C4.2).
  *
  * <p>The calls are those of this step: {@code create}, {@code read},
- * {@code edit} and {@code query} on documents, {@code write} and
- * {@code remove} on sections, and {@code read} on a section address. A folder
+ * {@code edit}, {@code query} and {@code trash} on documents, {@code write},
+ * {@code remove}, {@code curate} and {@code protect} on sections, and
+ * {@code read} on a section address. A folder
  * is a selector a scope declares (ADR-0012), so the
  * declaration names no fixed value for it (C5.4); the service decides it in its
  * check order. The catalogue of the refusals is declared in full.
@@ -151,8 +153,9 @@ public class SurfaceDeclaration {
                 field("summary", false, arguments.summaryChange(Bound.of(DocumentEdit.SUMMARY_MAXIMUM))),
                 order()),
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.VERB_NOT_CARRIED, RefusalCode.SCOPE_READ_ONLY,
-                    RefusalCode.SCOPE_LOCKED, RefusalCode.ADDRESS_MOVED, RefusalCode.CONFLICT_TOKEN_MISSING,
-                    RefusalCode.CONFLICT_TOKEN_STALE, RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+                    RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED,
+                    RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED)),
             call(Verb.QUERY, tools.query(), ANSWER_PAGE, List.of(
                 argument("scope", true, arguments.scope()),
                 argument("folder", true, arguments.listedFolder()),
@@ -183,7 +186,34 @@ public class SurfaceDeclaration {
                 argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey())),
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
                     RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED, RefusalCode.CONFLICT_TOKEN_MISSING,
-                    RefusalCode.CONFLICT_TOKEN_STALE, RefusalCode.IDEMPOTENCY_KEY_REUSED))));
+                    RefusalCode.CONFLICT_TOKEN_STALE, RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+            call(Verb.CURATE, tools.curate(), ANSWER_OBJECT, List.of(
+                argument(ArgumentNames.ADDRESS, true, arguments.sectionAddress()),
+                argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.sectionConflictToken()),
+                argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey()),
+                fixed(field("availability", false, arguments.availability()), Optional.empty(), Availability.STORED,
+                    List.of(values.availabilityActive(), values.availabilityInactive(),
+                        values.availabilityArchived())),
+                field("valid_from", false, arguments.validFrom()),
+                field("valid_until", false, arguments.validUntil())),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
+                    RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED, RefusalCode.CONFLICT_TOKEN_MISSING,
+                    RefusalCode.CONFLICT_TOKEN_STALE, RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+            call(Verb.PROTECT, tools.protect(), ANSWER_OBJECT, List.of(
+                argument(ArgumentNames.ADDRESS, true, arguments.sectionAddress()),
+                argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.sectionConflictToken()),
+                argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey())),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
+                    RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED, RefusalCode.CONFLICT_TOKEN_MISSING,
+                    RefusalCode.CONFLICT_TOKEN_STALE, RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+            call(Verb.TRASH, tools.trash(), ANSWER_OBJECT, List.of(
+                argument(ArgumentNames.ADDRESS, true, arguments.address()),
+                argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.documentConflictToken()),
+                argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey())),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.VERB_NOT_CARRIED, RefusalCode.SCOPE_READ_ONLY,
+                    RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED,
+                    RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED))));
         List<Map<String, Object>> reasons = new ArrayList<>();
         for (RefusalCode code : RefusalCode.values()) {
             Map<String, Object> reason = new LinkedHashMap<>();

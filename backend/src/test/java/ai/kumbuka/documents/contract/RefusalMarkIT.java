@@ -34,8 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * service does not carry are declared in the guard profile. The document in
  * the trash that {@code TRANSITION_REFUSED} needs is set there by the migrator,
  * and the redirect that {@code ADDRESS_MOVED} needs laid down by the
- * superuser, since no call of this step moves a document or moves one to the
- * trash.
+ * superuser, since no call of this step moves a document.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

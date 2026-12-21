@@ -170,7 +170,7 @@ class OutlineServiceModuleTest {
     private static List<SectionLine> lines(int first, int last) {
         List<SectionLine> lines = new ArrayList<>();
         for (int i = first; i <= last; i++) {
-            lines.add(new SectionLine("part-" + i, "Part " + i, i, 4 + (i == 1 ? 1 : 0), "active", 1));
+            lines.add(new SectionLine("part-" + i, "Part " + i, i, 4 + (i == 1 ? 1 : 0), "active", Optional.empty(), 1));
         }
         return lines;
     }

@@ -203,8 +203,9 @@ public class DatabaseResource implements QuarkusTestResourceLifecycleManager {
      * Runs {@code statements} as the migrator with {@code app.tenant_id} bound
      * to {@link #TENANT} for its session, so that the forced tenant policies
      * admit the rows of the bound tenant: for a test that sets a state of a
-     * row that no call of this step sets, as the calls of a later step will --
-     * a document in the trash, an archived or a protected section.
+     * row past the verb that sets it -- a document in the trash, an archived
+     * or a protected section --, or one no call of the content surface takes
+     * away, such as the protection.
      */
     public static void asMigratorInTenant(String... statements) {
         String[] bound = new String[statements.length + 1];

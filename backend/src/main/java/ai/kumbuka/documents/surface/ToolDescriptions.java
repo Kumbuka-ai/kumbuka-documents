@@ -31,4 +31,13 @@ public interface ToolDescriptions {
 
     @Message
     String remove();
+
+    @Message
+    String curate();
+
+    @Message
+    String protect();
+
+    @Message
+    String trash();
 }

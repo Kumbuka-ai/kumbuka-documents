@@ -208,11 +208,11 @@ class DocumentQueryIT {
         return slugs;
     }
 
-    /** The slugs of the folder of the visible scope, in {@code order}, as the store holds them for the tenant. */
+    /** The slugs of the live documents of the folder of the visible scope, in {@code order}, as the store holds them. */
     private static List<String> stored(String order) {
         String joined = DatabaseResource.textAsRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER,
             "SELECT string_agg(slug, ',' " + order + ") FROM document WHERE scope_id = '"
-                + DatabaseResource.VISIBLE_ID + "' AND folder = 'default'");
+                + DatabaseResource.VISIBLE_ID + "' AND folder = 'default' AND existence = 'live'");
         return List.of(joined.split(","));
     }
 

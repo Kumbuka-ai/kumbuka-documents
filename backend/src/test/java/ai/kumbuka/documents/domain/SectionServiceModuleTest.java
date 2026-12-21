@@ -44,9 +44,9 @@ import static org.mockito.Mockito.when;
  * locks of the trash, the archive and the protection; the conflict token on a
  * free address; a remove and its effect on the document; the order of an
  * edit; and the order of the locks, the document before the section. The
- * states a later step sets -- trashed, archived, protected -- are set on the
- * objects here by reflection, since no call of this step sets them. The paths
- * through the store are the integration tests'.
+ * states trashed, archived and protected are set on the objects here by
+ * reflection, past the verbs that set them, so that each test holds the call
+ * it names alone. The paths through the store are the integration tests'.
  */
 class SectionServiceModuleTest {
 
@@ -327,7 +327,7 @@ class SectionServiceModuleTest {
             assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.TRANSITION_REFUSED));
     }
 
-    /** Sets a state no call of this step sets, as a later step's verb will. */
+    /** Sets a state past the verb that sets it. */
     private static void set(Object target, String field, Object value) throws ReflectiveOperationException {
         Field declared = target.getClass().getDeclaredField(field);
         declared.setAccessible(true);

@@ -21,8 +21,10 @@ import java.util.Objects;
  * The tools of {@code tools/list}, generated from the declaration (C4.2): one
  * per call, named by its identity, its arguments a JSON Schema closed at every
  * level, every fixed value of an argument enumerated as the declaration
- * declares it (C4.7), and an array argument as a list of texts, each held to
- * the pattern the declaration names for its items, where it names one.
+ * declares it (C4.7), an array argument as a list of texts, each held to the
+ * pattern the declaration names for its items, where it names one, and a
+ * member of {@code fields} the call clears with {@code null}
+ * ({@link Verb#clearable}) as its type or {@code null}.
  */
 public final class McpTools {
 
@@ -43,22 +45,29 @@ public final class McpTools {
         List<McpPayloads.Tool> tools = new ArrayList<>();
         for (Map<String, Object> call : (List<Map<String, Object>>) Objects.requireNonNull(
                 declaration.document().get("calls"), "calls")) {
-            tools.add(new McpPayloads.Tool((String) Objects.requireNonNull(call.get("identity"), "identity"),
+            String identity = (String) Objects.requireNonNull(call.get("identity"), "identity");
+            List<String> clearable = Verb.tool(identity).map(Verb::clearable).orElse(List.of());
+            tools.add(new McpPayloads.Tool(identity,
                 (String) Objects.requireNonNull(call.get(DESCRIPTION), DESCRIPTION),
                 schema((List<Map<String, Object>>) Objects.requireNonNull(call.get(ARGUMENTS), ARGUMENTS),
-                    declaration.fieldsDescription())));
+                    declaration.fieldsDescription(), clearable)));
         }
         return tools;
     }
 
-    private static Map<String, Object> schema(List<Map<String, Object>> arguments, String fieldsDescription) {
+    private static Map<String, Object> schema(List<Map<String, Object>> arguments, String fieldsDescription,
+                                              List<String> clearable) {
         Map<String, Object> top = new LinkedHashMap<>();
         List<String> required = new ArrayList<>();
         Map<String, Object> fields = new LinkedHashMap<>();
         List<String> requiredFields = new ArrayList<>();
         for (Map<String, Object> argument : arguments) {
             boolean underFields = "FIELDS".equals(argument.get("placement"));
-            (underFields ? fields : top).put((String) argument.get("name"), property(argument));
+            Map<String, Object> property = property(argument);
+            if (underFields && clearable.contains(argument.get("name"))) {
+                property.put("type", List.of(argument.get("type"), "null"));
+            }
+            (underFields ? fields : top).put((String) argument.get("name"), property);
             if (Boolean.TRUE.equals(argument.get("required"))) {
                 (underFields ? requiredFields : required).add((String) argument.get("name"));
             }

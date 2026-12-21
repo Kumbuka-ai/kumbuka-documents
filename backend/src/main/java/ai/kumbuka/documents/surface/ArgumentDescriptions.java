@@ -94,4 +94,16 @@ public interface ArgumentDescriptions {
 
     @Message
     String direction();
+
+    @Message
+    String documentConflictToken();
+
+    @Message
+    String availability();
+
+    @Message
+    String validFrom();
+
+    @Message
+    String validUntil();
 }

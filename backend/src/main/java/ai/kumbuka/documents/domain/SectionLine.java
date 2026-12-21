@@ -7,32 +7,38 @@
  */
 package ai.kumbuka.documents.domain;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * The row of one section in the outline of its document (the concept of
  * sections, section 6), read without its body: its slug, its title, the size
- * of its body in bytes of UTF-8 as the store counts it, its stored
- * availability and its version. The ordinal is its place in the outline; the
- * row does not show it, the order of the rows does.
+ * of its body in bytes of UTF-8 as the store counts it, its availability and
+ * its version. The availability is read as stored with the end of the
+ * validity window, and the row shows it as {@link Availability} computes it
+ * at the time of the read. The ordinal is its place in the outline; the row
+ * does not show it, the order of the rows does.
  *
  * @param slug         the slug of the section
  * @param title        its title
  * @param ordinal      its place in the outline
  * @param size         the size of its body, in bytes of UTF-8
  * @param availability its availability as stored
+ * @param validUntil   the end of its validity window; empty where it has none
  * @param version      its version
  */
-public record SectionLine(String slug, String title, long ordinal, long size, String availability, long version) {
+public record SectionLine(String slug, String title, long ordinal, long size, String availability,
+                          Optional<Instant> validUntil, long version) {
 
-    /** The members of the row, in their order, without the body. */
-    Map<String, Object> fields() {
+    /** The members of the row at {@code now}, the time of the read, in their order, without the body. */
+    Map<String, Object> fields(Instant now) {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("slug", slug);
         fields.put("title", title);
         fields.put("size", size);
-        fields.put("availability", availability);
+        fields.put("availability", Availability.at(availability, validUntil, now));
         fields.put("version", version);
         return fields;
     }

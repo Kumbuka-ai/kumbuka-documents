@@ -43,8 +43,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * the token it finds under it, told apart from a remove that takes no lock by
  * the same call beside a transaction that only reads the row; and an archived
  * section takes no remove, and the same remove goes through once the section
- * is active again. No call of this step archives a section, so the test sets
- * and takes away that state as the migrator bound to the tenant.
+ * is active again. The test sets and takes away that state as the migrator
+ * bound to the tenant, past the verb curate, so that the guard holds the
+ * remove alone.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

@@ -42,7 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * for a new section, and the document moves its time and its token and not
  * its version; the conflict token of the section; and the locks of the trash,
  * the archive and the protection, which the tests set as the migrator bound
- * to the tenant, since no call of this step sets them.
+ * to the tenant, past the verbs that set them.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -149,7 +149,7 @@ class SectionRemoveIT {
     }
 
     @Test
-    void the_section_path_carries_read_write_and_remove_alone() {
+    void the_section_path_carries_read_write_remove_curate_and_protect_and_a_remove_takes_no_fields() {
         document("remove-routes");
         String token = laid("remove-routes", "intro", "Intro", "Body").getString("conflict_token");
         String path = SectionCalls.FOLDER + "/remove-routes/intro";

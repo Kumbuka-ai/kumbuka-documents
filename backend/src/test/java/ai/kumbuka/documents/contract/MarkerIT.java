@@ -40,8 +40,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * does not stand, reads {@code unresolved}; the state stored by the write is
  * not changed. A section of a document in the trash reports the state of its
  * document as its existence, and the document reports its own. No call of
- * this step moves a document, or moves one to the trash, so the tests lay
- * those states down as the superuser and the migrator.
+ * this step moves a document, so the tests lay the redirect down as the
+ * superuser, and the trash as the migrator, past the verb trash.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

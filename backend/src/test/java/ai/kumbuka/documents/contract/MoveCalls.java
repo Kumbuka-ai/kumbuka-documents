@@ -185,12 +185,14 @@ final class MoveCalls {
         return calls;
     }
 
-    private static Answer rest(Response answer) {
+    /** The answer of a call on REST, as {@link Answer} holds it. */
+    static Answer rest(Response answer) {
         return new Answer(answer.statusCode(), answer.statusCode() >= 400, answer.jsonPath(),
             Optional.ofNullable(answer.header("Location")), answer.asString());
     }
 
-    private static Answer mcp(String tool, Map<String, Object> arguments) {
+    /** The answer of the tool {@code tool} with {@code arguments}, as {@link Answer} holds it; never a protocol error. */
+    static Answer mcp(String tool, Map<String, Object> arguments) {
         Response answer = SectionCalls.mcp(tool, arguments);
         assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(200);
         JsonPath result = answer.jsonPath();

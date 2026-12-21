@@ -17,6 +17,7 @@ import jakarta.persistence.LockModeType;
 import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -113,16 +114,18 @@ public class SectionRepository {
      * At most {@code limit} rows of the outline of the document
      * {@code documentId} after the ordinal {@code after}, in the order of the
      * outline, each with the size of its body as the store counts it in bytes
-     * of UTF-8; no body is loaded.
+     * of UTF-8, its stored availability and the end of its validity window;
+     * no body is loaded.
      */
     @Transactional
     public List<SectionLine> lines(UUID documentId, long after, int limit) {
         return entities.createQuery("SELECT s.slug, s.title, s.ordinal, octet_length(s.body), s.availability,"
-                + " s.version FROM Section s WHERE s.documentId = :document AND s.ordinal > :after"
+                + " s.validUntil, s.version FROM Section s WHERE s.documentId = :document AND s.ordinal > :after"
                 + " ORDER BY s.ordinal", Object[].class)
             .setParameter(DOCUMENT, documentId).setParameter(AFTER, after).setMaxResults(limit).getResultList()
             .stream().map(row -> new SectionLine((String) row[0], (String) row[1], ((Number) row[2]).longValue(),
-                ((Number) row[3]).longValue(), (String) row[4], ((Number) row[5]).longValue())).toList();
+                ((Number) row[3]).longValue(), (String) row[4], Optional.ofNullable((Instant) row[5]),
+                ((Number) row[6]).longValue())).toList();
     }
 
     /**

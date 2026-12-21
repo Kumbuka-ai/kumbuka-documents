@@ -112,7 +112,7 @@ The head of a document.
 |---|---|
 | `SELECT` | read, query |
 | `INSERT` | create |
-| `UPDATE` | edit (the row lock and the change) |
+| `UPDATE` | edit and trash (the row lock and the change); the row lock (`FOR UPDATE`) that write, remove, curate and protect take on the document before its section |
 
 No `DELETE`: it comes with the verb that empties the trash.
 
@@ -184,9 +184,9 @@ A section of a document, with its place in the order.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | read of a section; write, remove and the edit of the order, which read the section they lock |
+| `SELECT` | read of a section; write, remove, curate, protect and the edit of the order, which read the section they lock |
 | `INSERT` | write on a free section address |
-| `UPDATE` | write, the edit of the order, curate, protect; and the row lock (`FOR UPDATE`) that write, remove and the edit of the order take on a section |
+| `UPDATE` | write, the edit of the order, curate, protect; and the row lock (`FOR UPDATE`) that write, remove, curate, protect and the edit of the order take on a section |
 | `DELETE` | remove, which deletes a section at once in this edition |
 
 ### `folder` (V3)
