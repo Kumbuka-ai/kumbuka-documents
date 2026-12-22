@@ -284,14 +284,13 @@ public final class QueryModel {
                 return new Unreadable(tokenizer.stop());
             }
             return Filter.unresolved(refusal, fingerprint(UNRESOLVED));
-        } catch (UriParserException | UriValidationException unreadable) {
-            return tokenizer.exceeded() ? new Unreadable(0) : new Unreadable(tokenizer.stop());
-        } catch (NullPointerException | IllegalArgumentException | ClassCastException untyped) {
-            // Olingo 5.0.0 does not check the type of an operand that has none or no primitive one: on
-            // null in ('a') or $it in (1) the parser throws one of these instead of refusing. Such a text
-            // is not taken, as above; the exception's message is neither answered nor logged. The catch
-            // names these three measured types, not RuntimeException: every refusal of the service extends
-            // that, and RefusalCatchProbe (C8.2) refuses a catch of it here.
+        } catch (UriParserException | UriValidationException
+                 // Olingo 5.0.0 does not check the type of an operand that has none or no primitive one: on
+                 // null in ('a') or $it in (1) the parser throws one of the next three instead of refusing.
+                 // Such a text is not taken either; the exception's message is neither answered nor logged.
+                 // The catch names these three measured types, not RuntimeException: every refusal of the
+                 // service extends that, and RefusalCatchProbe (C8.2) refuses a catch of it here.
+                 | NullPointerException | IllegalArgumentException | ClassCastException unreadable) {
             return tokenizer.exceeded() ? new Unreadable(0) : new Unreadable(tokenizer.stop());
         }
         if (comparisons(expression) > COMPARISONS_MAXIMUM || nesting(expression) > NESTING_MAXIMUM
