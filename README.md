@@ -754,7 +754,8 @@ image this way beside a database and an issuer and drives a document through
 create, read, edit and query, finds it with its purpose in the catalogue of
 its scope, attaches a tag the scope declares and reads
 it, has an undeclared one refused with `VALUE_UNDECLARED`, detaches the tag
-and reads none, then drives the document through trash, a restore refused to
+and reads none, derives a summary on it and reads it back under `derived`,
+not stale, then drives the document through trash, a restore refused to
 another client and admitted to the console's, trash again, empty and read.
 
 ## Configuration

@@ -81,12 +81,17 @@ CREATE TABLE machine_field (
 -- of V3 holds it for a tag attachment: restrictive, so it holds beside the
 -- tenant policy and never widens it.
 --
--- Unlike the relations of V3 and V4, this one is changed in place: derive
--- writes a field anew. So an UPDATE is narrowed to the visible scopes too, on
--- both sides: USING reaches no row of a scope the subject does not see, and
--- WITH CHECK refuses a row that an UPDATE would move into one. An UPDATE
--- outside them, or without the tenant and the subject both bound, changes
--- nothing.
+-- derive writes the rows of this relation anew and deletes them, so an
+-- UPDATE and a DELETE are narrowed to the visible scopes too, each by a
+-- restrictive policy of its own. For an UPDATE on both sides: USING reaches no
+-- row of a scope the subject does not see, and WITH CHECK refuses a row that
+-- an UPDATE would move into one. For a DELETE, as document_scope_visible_delete
+-- of V5 holds it for a document: USING reaches no row of a scope the subject
+-- does not see. An UPDATE or a DELETE outside them, or without the tenant and
+-- the subject both bound, changes nothing. The cascades of the two keys above
+-- are referential actions of the owner of the table, which no forced policy of
+-- the runtime role narrows: emptying the trash and removing a section still
+-- take the fields with their owner.
 ALTER TABLE machine_field ENABLE ROW LEVEL SECURITY;
 ALTER TABLE machine_field FORCE ROW LEVEL SECURITY;
 CREATE POLICY machine_field_tenant_isolation ON machine_field
@@ -97,6 +102,8 @@ CREATE POLICY machine_field_scope_visible ON machine_field AS RESTRICTIVE FOR IN
 CREATE POLICY machine_field_scope_visible_update ON machine_field AS RESTRICTIVE FOR UPDATE
     USING (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible))
     WITH CHECK (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible));
+CREATE POLICY machine_field_scope_visible_delete ON machine_field AS RESTRICTIVE FOR DELETE
+    USING (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible));
 
 -- The runtime role holds what the verbs of REA-0001 need of the relation, and
 -- nothing beyond. No grant of V1 to V5 changes.

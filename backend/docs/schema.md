@@ -76,9 +76,10 @@ WITH CHECK (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visi
 It admits a new row only into a scope the bound tenant and subject see.
 Restrictive, it narrows the tenant policy and never widens it.
 
-`document` carries a second restrictive policy, for DELETE (V5), and is the
-one relation with a policy `FOR DELETE`; the tenant policies of every relation
-apply to every command:
+`document` carries a second restrictive policy, for DELETE (V5); `machine_field`
+carries one of the same form (V6, below), and these two are the relations with
+a policy `FOR DELETE`. The tenant policies of every relation apply to every
+command:
 
 ```sql
 CREATE POLICY document_scope_visible_delete ON document AS RESTRICTIVE FOR DELETE
@@ -91,20 +92,25 @@ The policy binds the owner too, as every forced policy does: the migrator holds
 no read of `platform.scope_access`, so a `DELETE` on `document` as the migrator
 is refused with `permission denied for view scope_access`.
 
-`machine_field` carries a restrictive policy for UPDATE (V6), the one relation
-with a policy `FOR UPDATE`, since it is the one relation of V3 to V6 a verb
-changes in place:
+`machine_field` is the one relation with a scope policy for UPDATE, because
+derive writes its rows anew; and it carries a scope policy for DELETE, because
+derive deletes them (V6). Both are restrictive:
 
 ```sql
 CREATE POLICY machine_field_scope_visible_update ON machine_field AS RESTRICTIVE FOR UPDATE
 USING (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible))
 WITH CHECK (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible))
+CREATE POLICY machine_field_scope_visible_delete ON machine_field AS RESTRICTIVE FOR DELETE
+USING (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible))
 ```
 
 An `UPDATE` of the runtime role reaches a field only in a scope the bound
 tenant and subject see (`USING`), and moves none into a scope they do not see,
-of their tenant or of another (`WITH CHECK`); without both bound it changes
-nothing.
+of their tenant or of another (`WITH CHECK`); a `DELETE` of the runtime role
+reaches a field only in such a scope, as `document_scope_visible_delete` holds
+it for a document. Without both bound, neither changes anything. The cascades
+from a document and a section to their fields are referential actions of the
+owner of `machine_field`, which these policies do not narrow.
 
 Every time is an instant, `timestamptz`, written by the service from its
 clock. No time column of a relation of the service has a default, so no such
@@ -153,8 +159,8 @@ The head of a document.
 |---|---|
 | `SELECT` | read, query, digest |
 | `INSERT` | create |
-| `UPDATE` | edit, trash and restore (the row lock and the change); the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, that tag_attach and tag_detach take on the document, on a section address before its section, without changing the row, and that empty takes on every document of its list before it deletes them |
-| `DELETE` | empty, on the administration surface, the one call that deletes a document (V5), in a scope the subject sees (`document_scope_visible_delete`, V5); the cascades of V3 and V4 take its sections, tag attachments, edges and attachment references with it |
+| `UPDATE` | edit, trash and restore (the row lock and the change); the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, that tag_attach, tag_detach and derive take on the document, on a section address before its section, without changing the row, and that empty takes on every document of its list before it deletes them |
+| `DELETE` | empty, on the administration surface, the one call that deletes a document (V5), in a scope the subject sees (`document_scope_visible_delete`, V5); the cascades of V3, V4 and V6 take its sections, tag attachments, edges, attachment references and machine fields with it |
 
 ### `idempotency_key` (V1)
 
@@ -224,9 +230,9 @@ A section of a document, with its place in the order.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | read of a section; write, remove, curate, protect, unprotect, tag_attach and tag_detach on a section address, and the edit of the order, which read the section they lock |
+| `SELECT` | read of a section; write, remove, curate, protect, unprotect, tag_attach, tag_detach and derive on a section address, and the edit of the order, which read the section they lock |
 | `INSERT` | write on a free section address |
-| `UPDATE` | write, the edit of the order, curate, protect, unprotect; and the row lock (`FOR UPDATE`) that write, remove, curate, protect, unprotect and the edit of the order take on a section, and that tag_attach and tag_detach on a section address take on it without changing the row |
+| `UPDATE` | write, the edit of the order, curate, protect, unprotect; and the row lock (`FOR UPDATE`) that write, remove, curate, protect, unprotect and the edit of the order take on a section, and that tag_attach, tag_detach and derive on a section address take on it without changing the row |
 | `DELETE` | remove, which deletes a section at once in this edition |
 
 ### `folder` (V3)
@@ -532,14 +538,14 @@ take the rows with their owner on a remove and on the emptying of the trash.
   only the owner that is set is checked.
 - Checks: `ck_machine_field_one_owner`, `num_nonnulls(document_id, section_id) = 1`.
 - Policies: `machine_field_tenant_isolation`, `machine_field_scope_visible` (INSERT),
-  `machine_field_scope_visible_update` (UPDATE).
+  `machine_field_scope_visible_update` (UPDATE), `machine_field_scope_visible_delete` (DELETE).
 
 | Privilege | Verb that needs it |
 |---|---|
 | `SELECT` | read with `include=meta` or `body`, for `derived`; derive, for the fields of the owner under its lock |
 | `INSERT` | derive, a name the owner does not carry yet |
 | `UPDATE` | derive, a name the owner carries, written anew |
-| `DELETE` | derive, a name sent as `null` |
+| `DELETE` | derive, a name sent as `null`, in a scope the subject sees (`machine_field_scope_visible_delete`) |
 
 ## Indexes
 
@@ -671,13 +677,23 @@ state refused keeps to that form. The tests below depart from it as stated:
   the row.
 - `MachineFieldGuardIT.an_update_moves_no_field_into_an_unseen_scope_or_a_scope_of_another_tenant`
   observes both `UPDATE`s refused by `WITH CHECK`; its red state drops the
-  same policy, under which the move into the private scope succeeds, and the
-  row is moved back as the superuser before the policy is put back.
+  same policy, under which the move into the private scope succeeds in the
+  transaction of the runtime role, which is rolled back; the statement of the
+  superuser in the `finally` that moves the row back is a safeguard and finds
+  it in place.
+- `MachineFieldGuardIT.a_delete_reaches_no_field_of_a_scope_the_subject_does_not_see`
+  observes the `DELETE` of a field in the private scope of another member
+  delete no row, not a refusal: `USING` hides the row; the same `DELETE` on a
+  field of the visible scope deletes one. Its red state drops
+  `machine_field_scope_visible_delete`, under which the `DELETE` in the private
+  scope deletes the row. Each `DELETE` runs in a transaction of the runtime
+  role that is rolled back, as every statement of `asRuntime` does.
 - `MachineFieldGuardIT.a_field_has_exactly_one_owner`,
   `..._on_a_document_or_a_section_of_another_scope_is_refused` and
-  `a_name_holds_one_value_per_owner` remove the rows of their red state as the
-  superuser before the guard is put back; the second takes the two composite
-  keys away one after the other.
+  `a_name_holds_one_value_per_owner` lay their red-state rows down in
+  transactions of the runtime role that are rolled back; the deletion as the
+  superuser in their `finally` is a safeguard before the guard is put back.
+  The second takes the two composite keys away one after the other.
 - `ExportJobGuardIT.two_starts_at_the_same_time_leave_one_waiting_job` commits
   both starts under the runtime role, each in a transaction of its own, the
   second while the first is still open, and observes the second wait and be
@@ -772,6 +788,7 @@ state refused keeps to that form. The tests below depart from it as stated:
 | One value per owner and name | `uq_machine_field_document_name`, `uq_machine_field_section_name` | `schema/MachineFieldGuardIT.a_name_holds_one_value_per_owner` |
 | A removed section and an emptied document take their machine fields | `fk_machine_field_section_scope`, `fk_machine_field_document_scope ... ON DELETE CASCADE` | `schema/MachineFieldGuardIT.the_fields_go_with_the_document_and_with_the_section_they_hang_on` |
 | An UPDATE reaches no machine field of an unseen scope and moves none into an unseen scope or a scope of another tenant | `machine_field_scope_visible_update` | `schema/MachineFieldGuardIT.an_update_reaches_no_field_of_a_scope_the_subject_does_not_see`, `schema/MachineFieldGuardIT.an_update_moves_no_field_into_an_unseen_scope_or_a_scope_of_another_tenant` |
+| A DELETE reaches no machine field of an unseen scope | `machine_field_scope_visible_delete` | `schema/MachineFieldGuardIT.a_delete_reaches_no_field_of_a_scope_the_subject_does_not_see` |
 | A tenant reads no machine field of another, through derive and read too | `machine_field_tenant_isolation` (and the tenant filter of the ORM) | `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_machine_field_of_another`, `architecture/DeriveIsolationGuardIT.derive_neither_writes_nor_shows_a_field_of_another_tenant` |
 | The runtime role holds what the calls need, no more and no less | the `GRANT`s of V1 to V6 | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_calls_need` |
 

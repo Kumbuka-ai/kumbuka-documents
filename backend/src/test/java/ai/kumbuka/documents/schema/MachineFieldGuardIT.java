@@ -37,9 +37,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * MachineField; REA-0001 S3, S12): exactly one owner, a document or a section, never none and never both;
  * no owner in another scope than the field; one value per owner and name; the
  * fields go with their owner when it is deleted -- the emptying of the trash
- * deletes the document, a remove the section --; and an UPDATE neither
- * reaches a field of a scope the bound subject does not see nor moves one
- * into such a scope or into a scope of another tenant. Each guard is observed
+ * deletes the document, a remove the section --; an UPDATE neither reaches a
+ * field of a scope the bound subject does not see nor moves one into such a
+ * scope or into a scope of another tenant; and a DELETE reaches no field of a
+ * scope the bound subject does not see. Each guard is observed
  * red on every build and put back (C22.4). The tenant policy and the policy
  * for INSERT are judged with those of the other relations, in
  * {@link RelationTenancyGuardIT}.
@@ -192,6 +193,38 @@ class MachineFieldGuardIT {
             restoreUpdatePolicy();
         }
         assertThat(DatabaseResource.asRuntime(TENANT, WRITER, update)).as("the policy is back in force").isZero();
+    }
+
+    @Test
+    void a_delete_reaches_no_field_of_a_scope_the_subject_does_not_see() {
+        String hidden = id();
+        String unseen = id();
+        String shown = id();
+        String seen = id();
+        DatabaseResource.execute(document(hidden, TENANT, PRIVATE_ID),
+            field(unseen, TENANT, PRIVATE_ID, hidden, null, "summary", "delete-unseen"),
+            document(shown, TENANT, VISIBLE_ID),
+            field(seen, TENANT, VISIBLE_ID, shown, null, "summary", "delete-seen"));
+        String deleteUnseen = "DELETE FROM machine_field WHERE id = '" + unseen + "'";
+        String deleteSeen = "DELETE FROM machine_field WHERE id = '" + seen + "'";
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, deleteUnseen))
+            .as("a DELETE of a field in the private scope of another member deletes nothing").isZero();
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, deleteSeen))
+            .as("a DELETE of a field in a scope the subject sees deletes it").isEqualTo(1);
+
+        DatabaseResource.asMigrator("DROP POLICY machine_field_scope_visible_delete ON " + TABLE);
+        try {
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, deleteUnseen))
+                .as("RED STATE: without the policy machine_field_scope_visible_delete, a DELETE deletes a field in a "
+                    + "scope the subject does not see").isEqualTo(1);
+        } finally {
+            DatabaseResource.asMigrator("CREATE POLICY machine_field_scope_visible_delete ON " + TABLE
+                + " AS RESTRICTIVE FOR DELETE USING " + VISIBLE_SCOPES);
+        }
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, deleteUnseen)).as("the policy is back in force")
+            .isZero();
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, deleteSeen))
+            .as("and a field of the visible scope is deleted as before").isEqualTo(1);
     }
 
     @Test
