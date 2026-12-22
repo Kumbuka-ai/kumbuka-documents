@@ -9,6 +9,7 @@ package ai.kumbuka.documents.contract;
 
 import ai.kumbuka.documents.DatabaseResource;
 import ai.kumbuka.documents.WithoutRealm;
+import ai.kumbuka.documents.domain.DigestCursor;
 import ai.kumbuka.documents.platform.CallerPermissions;
 import ai.kumbuka.documents.surface.RefusalCode;
 import io.quarkus.test.common.WithTestResource;
@@ -18,6 +19,8 @@ import io.quarkus.test.security.TestSecurity;
 import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
 import org.junit.jupiter.api.Test;
+
+import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,7 +43,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * undeclared token of {@code VALUE_UNDECLARED} is the marked value itself.
  * The caller's token
  * names no client, so a restore of the administration surface is refused with
- * {@code ACTOR_DELEGATED}, the call reserved for the console.
+ * {@code ACTOR_DELEGATED}, the call reserved for the console. The digest of a
+ * scope raises the codes it declares with the marked value too, in its body,
+ * its query, its path and its cursor.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -132,6 +137,32 @@ class RefusalMarkIT {
         augmentors = CallerPermissions.class)
     void no_refusal_of_the_reader_gives_the_marked_value_back() {
         refused(RefusalCode.SCOPE_READ_ONLY, json().body(body("mark-reader", MARK)).post(FOLDER));
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    void no_refusal_of_a_digest_gives_the_marked_value_back() {
+        String digest = "/api/" + DatabaseResource.VISIBLE + ":digest";
+        String foreign = new DigestCursor(UUID.fromString(DatabaseResource.TENANT), MARK, "default", MARK).write();
+
+        refused(RefusalCode.PAYLOAD_MALFORMED, json().body("{" + MARK).post(digest));
+        refused(RefusalCode.ARGUMENT_UNKNOWN, json().body("{\"" + MARK + "\":1}").post(digest));
+        refused(RefusalCode.ARGUMENT_UNKNOWN, given().queryParam(MARK, "1").post(digest));
+        refused(RefusalCode.ARGUMENT_MISSING, mcp("documents_digest", "{\"after\":\"" + MARK + "\"}"));
+        refused(RefusalCode.ARGUMENT_INVALID, mcp("documents_digest", "{\"scope\":\"" + DatabaseResource.VISIBLE
+            + "\",\"after\":[\"" + MARK + "\"]}"));
+        refused(RefusalCode.ADDRESS_MALFORMED, json().post("/api/" + MARK + "_x:digest"));
+        refused(RefusalCode.VERB_NOT_CARRIED, json().body("{}").post("/api/" + DatabaseResource.VISIBLE + ":" + MARK));
+        refused(RefusalCode.PAGE_SIZE_REJECTED, json().body("{\"page_size\":\"" + MARK + "\"}").post(digest));
+        refused(RefusalCode.CURSOR_MALFORMED, json().body("{\"after\":\"" + MARK + "\"}").post(digest));
+        refused(RefusalCode.CURSOR_FOREIGN, json().body("{\"after\":\"" + foreign + "\"}").post(digest));
+        refused(RefusalCode.NOT_FOUND, json().post("/api/" + MARK + ":digest"));
+        DatabaseResource.execute("REVOKE SELECT ON documents.folder FROM " + DatabaseResource.RUNTIME);
+        try {
+            refused(RefusalCode.UNEXPECTED_FAILURE, given().header("Kumbuka-Request-Id", MARK).post(digest));
+        } finally {
+            DatabaseResource.execute("GRANT SELECT ON documents.folder TO " + DatabaseResource.RUNTIME);
+        }
     }
 
     /** Lays down a document as the caller, and answers its REST path. */

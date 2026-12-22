@@ -9,6 +9,7 @@ package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.EdgeRepository;
+import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
@@ -57,7 +58,7 @@ class OutlineServiceModuleTest {
     private final TenantContext tenants = mock(TenantContext.class);
     private final DocumentService service = new DocumentService(documents, sections,
         mock(EdgeRepository.class), mock(IdempotencyRepository.class), mock(ScopeAccessRepository.class),
-        mock(TagAttachmentRepository.class),
+        mock(TagAttachmentRepository.class), mock(FolderRepository.class),
         tenants,
         Clock.fixed(LAID, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,

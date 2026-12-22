@@ -39,7 +39,9 @@ import java.util.Optional;
  * {@code edit}, {@code query} and {@code trash} on documents, {@code write},
  * {@code remove}, {@code curate} and {@code protect} on sections,
  * {@code read} on a section address, and {@code tag_attach} and
- * {@code tag_detach} on a document and on a section address. A tag is a
+ * {@code tag_detach} on a document and on a section address, and
+ * {@code digest} on a scope, whose answer is the catalogue of the scope
+ * (shape {@code catalogue}), no page of a listing (REA-0001 S8). A tag is a
  * value of a scope's vocabulary, which the platform keeps, so the declaration
  * names no fixed value for it either: the description of {@code tag} states
  * the form of a token, and the calls declare the refusals of the vocabulary.
@@ -64,6 +66,7 @@ public class SurfaceDeclaration {
     private static final String VERSION = "version";
     private static final String ANSWER_OBJECT = "object";
     private static final String ANSWER_PAGE = "page";
+    private static final String ANSWER_CATALOGUE = "catalogue";
 
     /** The value of {@code include} that reads the fields of a document or a section. */
     public static final String INCLUDE_META = "meta";
@@ -227,7 +230,13 @@ public class SurfaceDeclaration {
             call(Verb.TAG_DETACH, tools.tagDetach(), ANSWER_OBJECT, tagged(),
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.VALUE_UNDECLARED,
                     RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED,
-                    RefusalCode.ADDRESS_MOVED))));
+                    RefusalCode.ADDRESS_MOVED)),
+            call(Verb.DIGEST, tools.digest(), ANSWER_CATALOGUE, List.of(
+                argument("scope", true, arguments.scope()),
+                pageSize(),
+                argument("after", false, arguments.after())),
+                codes(common, RefusalCode.PAGE_SIZE_REJECTED, RefusalCode.CURSOR_FOREIGN,
+                    RefusalCode.CURSOR_MALFORMED))));
         List<Map<String, Object>> reasons = new ArrayList<>();
         for (RefusalCode code : RefusalCode.values()) {
             Map<String, Object> reason = new LinkedHashMap<>();

@@ -7,6 +7,8 @@
  */
 package ai.kumbuka.documents.repository;
 
+import ai.kumbuka.documents.domain.DigestCursor;
+import ai.kumbuka.documents.domain.DigestRequest;
 import ai.kumbuka.documents.domain.PageCursor;
 import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.SortKey;
@@ -21,7 +23,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The keyset clause of a page (C9.3, ADR-0049 C11, C17): one more row than the
  * page, no condition on the first page, and after the cursor by the sort key
- * with the slug as the last key, in the direction asked for.
+ * with the slug as the last key, in the direction asked for; and the clause of
+ * the catalogue of a scope, after the folder and the slug of the last
+ * document, both ascending, its count without a page.
  */
 class KeysetClauseTest {
 
@@ -57,5 +61,23 @@ class KeysetClauseTest {
         assertThat(descending.where("d")).isEqualTo(" AND (d.createdAt < :afterCreated OR (d.createdAt = :afterCreated"
             + " AND d.slug < :afterSlug))");
         assertThat(descending.order("d")).isEqualTo(" ORDER BY d.createdAt DESC, d.slug DESC");
+    }
+
+    @Test
+    void the_catalogue_goes_on_after_the_folder_and_the_slug_of_its_cursor_by_both_ascending() {
+        KeysetClause.Catalogue first = KeysetClause.Catalogue.of(new DigestRequest(50, Optional.empty()));
+        assertThat(first.where("d")).isEmpty();
+        assertThat(first.fetch()).isEqualTo(51);
+        assertThat(first.order("d")).isEqualTo(" ORDER BY d.folder ASC, d.slug ASC");
+
+        DigestCursor after = new DigestCursor(UUID.fromString("00000000-0000-4000-8000-000000000001"),
+            "probe-documents", "default", "guide");
+        KeysetClause.Catalogue next = KeysetClause.Catalogue.of(new DigestRequest(3, Optional.of(after)));
+        assertThat(next.where("d")).isEqualTo(" AND (d.folder > :afterFolder OR (d.folder = :afterFolder"
+            + " AND d.slug > :afterSlug))");
+        assertThat(next.fetch()).isEqualTo(4);
+        assertThat(KeysetClause.Catalogue.following(Optional.of(after)).where("d")).as("the count after a page")
+            .isEqualTo(next.where("d"));
+        assertThat(KeysetClause.Catalogue.following(Optional.empty()).where("d")).isEmpty();
     }
 }

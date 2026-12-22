@@ -9,6 +9,7 @@ package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.EdgeRepository;
+import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
@@ -209,7 +210,8 @@ class LifecycleServiceModuleTest {
     /** The service with the clock standing at {@code now}. */
     private DocumentService at(Instant now) {
         return new DocumentService(documents, sections, mock(EdgeRepository.class), mock(IdempotencyRepository.class),
-            scopes, mock(TagAttachmentRepository.class), mock(TenantContext.class), Clock.fixed(now, ZoneOffset.UTC));
+            scopes, mock(TagAttachmentRepository.class), mock(FolderRepository.class), mock(TenantContext.class),
+            Clock.fixed(now, ZoneOffset.UTC));
     }
 
     /** The token of the section as it stands. */

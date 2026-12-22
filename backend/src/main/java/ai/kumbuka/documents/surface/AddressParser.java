@@ -92,7 +92,7 @@ public final class AddressParser {
     /**
      * The verbs carried at {@code text} where it names a scope, or a scope and a
      * folder, and no document: a truncated address. A folder carries the create
-     * and the query call; a scope alone carries none in this step. Empty where
+     * and the query call; a scope alone carries the digest. Empty where
      * {@code text} is no truncated address.
      */
     public static Optional<List<Verb>> truncated(String text) {
@@ -101,7 +101,7 @@ public final class AddressParser {
             return Optional.empty();
         }
         if (parts.get().size() == 1) {
-            return Optional.of(List.of());
+            return Optional.of(List.of(Verb.DIGEST));
         }
         return isFolder(parts.get().get(1)) ? Optional.of(List.of(Verb.CREATE, Verb.QUERY)) : Optional.empty();
     }

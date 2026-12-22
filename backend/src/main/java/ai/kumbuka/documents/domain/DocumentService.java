@@ -9,7 +9,9 @@ package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.EdgeRepository;
+import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
+import ai.kumbuka.documents.repository.KeysetClause;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.repository.TagAttachmentRepository;
@@ -133,18 +135,20 @@ public class DocumentService {
     private final IdempotencyRepository keys;
     private final ScopeAccessRepository scopes;
     private final TagAttachmentRepository tags;
+    private final FolderRepository folders;
     private final TenantContext tenants;
     private final Clock clock;
 
     public DocumentService(DocumentRepository documents, SectionRepository sections, EdgeRepository edges,
                            IdempotencyRepository keys, ScopeAccessRepository scopes, TagAttachmentRepository tags,
-                           TenantContext tenants, Clock clock) {
+                           FolderRepository folders, TenantContext tenants, Clock clock) {
         this.documents = documents;
         this.sections = sections;
         this.index = new EdgeIndex(edges, documents);
         this.keys = keys;
         this.scopes = scopes;
         this.tags = tags;
+        this.folders = folders;
         this.tenants = tenants;
         this.clock = clock;
     }
@@ -1072,6 +1076,55 @@ public class DocumentService {
                 request.descending(), last.createdAt(), last.slug()).write());
         }
         return new Page<>(page, next);
+    }
+
+    /**
+     * One page of the catalogue of {@code scope} (REA-0001 S8): on the first
+     * page the folders the scope has ({@link Folders#of}), each with the title
+     * and the purpose of its row where the scope carries one; on every page
+     * the live documents of those folders after the cursor, by folder and slug
+     * ascending, at most {@code request.size()}, with their tags; and how many
+     * live documents follow the page. A document in the trash is neither on a
+     * page nor counted.
+     *
+     * <p>The statements are fixed in number, whatever the number of documents
+     * the page shows: the page itself, one more row than it shows
+     * ({@link KeysetClause.Catalogue}); the tags of its documents, which a
+     * page without a document does not read; the count of what follows its
+     * last document, or the cursor where it shows none, under the condition
+     * the page is read with; and, on the first page, the rows of the folders.
+     * The cursor of the next page follows from the one row more alone, and
+     * {@code remaining} never contradicts it: the page and the count are two
+     * statements, which under READ COMMITTED may see two states, so a count
+     * of 0 beside a further row answers 1, and a count without a further row
+     * answers 0.
+     *
+     * @param scope   the slug of the scope, as the call addresses it
+     * @param scopeId the technical identity of that scope, as the directory resolved it
+     * @param request the page asked for
+     */
+    @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
+    public Digest digest(String scope, UUID scopeId, DigestRequest request) {
+        List<String> held = Folders.of();
+        List<Document> found = documents.catalogue(scopeId, held, KeysetClause.Catalogue.of(request));
+        List<Document> shown = found.stream().limit(request.size()).toList();
+        Map<UUID, List<String>> attached = tags.ofDocuments(shown.stream().map(Document::id).toList());
+        List<DocumentView> page = shown.stream().map(document -> DocumentView.of(scope, document,
+            attached.getOrDefault(document.id(), List.of()))).toList();
+        Optional<DigestCursor> last = shown.isEmpty() ? request.after() : Optional.of(new DigestCursor(
+            tenants.current(), scope, shown.get(shown.size() - 1).folder(), shown.get(shown.size() - 1).slug()));
+        long following = documents.following(scopeId, held, KeysetClause.Catalogue.following(last));
+        boolean more = found.size() > request.size();
+        Optional<String> next = more ? last.map(DigestCursor::write) : Optional.empty();
+        long remaining = more ? Math.max(1, following) : 0;
+        Optional<List<FolderView>> named = Optional.empty();
+        if (request.first()) {
+            Map<String, Folder> rows = folders.of(scopeId, held).stream()
+                .collect(Collectors.toMap(Folder::selector, Function.identity()));
+            named = Optional.of(held.stream().sorted()
+                .map(selector -> FolderView.of(selector, Optional.ofNullable(rows.get(selector)))).toList());
+        }
+        return new Digest(scope, named, page, remaining, next);
     }
 
     /**

@@ -8,6 +8,9 @@
 package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.DeclaredTag;
+import ai.kumbuka.documents.domain.Digest;
+import ai.kumbuka.documents.domain.DigestCursor;
+import ai.kumbuka.documents.domain.DigestRequest;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.DocumentService;
@@ -57,7 +60,8 @@ import java.util.function.Supplier;
  * before the scope, as every refusal of a paging argument is decided without
  * knowing the scope (C1.3); a read of the outline or the full document does
  * the same for every binding of its cursor but the identity of the document,
- * which only the resolution of the document shows.
+ * which only the resolution of the document shows, and a digest for every
+ * binding of its cursor.
  *
  * <p>A read on a former address -- no object stands there and a redirect of
  * the scope holds it -- answers the redirect, whatever the read asks for,
@@ -140,9 +144,9 @@ public class VerbSurface {
 
     /**
      * Reads one page of the outline or of the full document of a document
-     * (REA-0001 S8). A cursor a query or a read of the edges handed out, or
-     * one handed out for another tenant, scope, folder, document address or
-     * view, is refused with
+     * (REA-0001 S8). A cursor a query, a digest or a read of the edges handed
+     * out, or one handed out for another tenant, scope, folder, document
+     * address or view, is refused with
      * {@code CURSOR_FOREIGN} before the scope is looked at, where a query
      * decides its own (C1.3); one handed out for another document at the same
      * address, and one whose conflict token is stale, are decided by the
@@ -170,7 +174,7 @@ public class VerbSurface {
 
     /**
      * Reads one page of the edges of a document or a section (REA-0001 S8).
-     * A cursor of another view or of a query, and one handed out for another
+     * A cursor of another view, of a query or of a digest, and one handed out for another
      * tenant, scope, folder, document address or section, is refused with
      * {@code CURSOR_FOREIGN} before the scope is looked at (C1.3); one handed
      * out for another document at the same address is decided by the domain
@@ -384,6 +388,30 @@ public class VerbSurface {
         Page<DocumentView> found = permitted(() -> documents.query(scope.slug(), scope.id(), listed.folder(), page));
         return new Listing(found.objects().stream().map(document -> shape.of(document, caller)).toList(),
             found.nextCursor());
+    }
+
+    /**
+     * One page of the catalogue of a scope (REA-0001 S8), in the check order
+     * of C1.3: a cursor a query, a view or a read of the edges handed out, or
+     * one handed out for another tenant or scope, is refused with
+     * {@code CURSOR_FOREIGN} before the scope is looked at; a scope the caller
+     * does not see answers {@code NOT_FOUND}; the domain service checks the
+     * read permission before its body. A locked or a retired scope is read as
+     * any other, as a query reads it.
+     */
+    public Catalogue digest(Arguments arguments, Caller caller) {
+        Arguments.Catalogued catalogued = arguments.digested();
+        Optional<DigestCursor> cursor = catalogued.after().map(after -> switch (after) {
+            case Arguments.CatalogueCursor(DigestCursor own) -> own;
+            case Arguments.ForeignCursor() -> throw foreignCursor();
+        });
+        if (cursor.isPresent() && !cursor.get().belongsTo(tenants.current(), arguments.scope())) {
+            throw foreignCursor();
+        }
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        Digest digest = permitted(() -> documents.digest(scope.slug(), scope.id(),
+            new DigestRequest(catalogued.size(), cursor)));
+        return shape.of(digest, caller);
     }
 
     /** The redirect at the address of the call, where it is a former address of the scope. */

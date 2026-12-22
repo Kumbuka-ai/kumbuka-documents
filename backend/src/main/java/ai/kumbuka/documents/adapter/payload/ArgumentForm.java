@@ -11,6 +11,7 @@ import ai.kumbuka.documents.domain.Availability;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.BodyReferences;
 import ai.kumbuka.documents.domain.DeclaredTag;
+import ai.kumbuka.documents.domain.DigestCursor;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.EdgeCursor;
 import ai.kumbuka.documents.domain.DocumentService;
@@ -38,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
@@ -48,8 +50,8 @@ import java.util.regex.Pattern;
  * Every refusal here is decided before any scope is looked at (C1.3): a missing
  * folder is {@code ARGUMENT_MISSING}, never a default (ADR-0012 C11), and an
  * upper-case part of an address is refused, never folded (REA-0001 S4). The
- * paging arguments of a query are decided here too, the cursor's form among
- * them (C1.3, ADR-0049 C4, C16), and the body of a section: its bound in bytes,
+ * paging arguments of a query and of a digest are decided here too, the
+ * cursor's form among them (C1.3, ADR-0049 C4, C16), and the body of a section: its bound in bytes,
  * the Markdown it is held against (REA-0001 S6), and the references it names
  * (REA-0001 S7).
  */
@@ -91,6 +93,9 @@ public final class ArgumentForm {
     private static final Pattern KEY = Pattern.compile("[\\x20-\\x7E]{1,255}");
     private static final Pattern LANGUAGE = Pattern.compile("[a-z]{2,3}+(?:-[A-Za-z0-9]{1,8}+)*+");
     private static final int LANGUAGE_MAXIMUM = 35;
+    /** The forms of the cursors the service hands out: of a query, a view, the edges and a digest. */
+    private static final List<Function<String, ?>> CURSOR_FORMS = List.of(PageCursor::read, OutlineCursor::read,
+        EdgeCursor::read, DigestCursor::read);
 
     private ArgumentForm() {
     }
@@ -112,6 +117,7 @@ public final class ArgumentForm {
             case CURATE -> curate(arguments, fields, caller);
             case TRASH -> trash(arguments, caller);
             case TAG_ATTACH, TAG_DETACH -> tagged(arguments, caller);
+            case DIGEST -> digest(arguments);
         };
     }
 
@@ -143,11 +149,11 @@ public final class ArgumentForm {
      * cursor {@code after} goes with {@code outline}, {@code fulldocument} and
      * {@code refs} alone, else it is refused with {@code ARGUMENT_INVALID}
      * naming {@code after}. With a view it is read as the cursor of a view,
-     * else as the cursor of a query or of the edges, which the verb surface
-     * refuses as foreign, else it is {@code CURSOR_MALFORMED}. With {@code refs} it is
-     * read as the cursor of the edges, else as the cursor of a view or of a
-     * query, both of which the verb surface refuses as foreign, else it is
-     * {@code CURSOR_MALFORMED}.
+     * else as the cursor of a query, a digest or the edges, which the verb
+     * surface refuses as foreign, else it is {@code CURSOR_MALFORMED}. With
+     * {@code refs} it is read as the cursor of the edges, else as the cursor of
+     * a view, a query or a digest, each of which the verb surface refuses as
+     * foreign, else it is {@code CURSOR_MALFORMED}.
      */
     private static Arguments read(Map<String, Object> arguments, Caller caller) {
         required(arguments, ADDRESS, INCLUDE);
@@ -178,44 +184,65 @@ public final class ArgumentForm {
     }
 
     /**
-     * The cursor of a view {@code text} spells; a cursor of a query or of the
-     * edges where it spells one, for the verb surface to refuse as foreign;
-     * else {@code CURSOR_MALFORMED} naming {@code after}, never the cursor.
+     * The cursor of a view {@code text} spells; a cursor of a query, of a
+     * digest or of the edges where it spells one, for the verb surface to
+     * refuse as foreign; else {@code CURSOR_MALFORMED} naming {@code after},
+     * never the cursor.
      */
     private static Arguments.After viewCursor(String text) {
         try {
             return new Arguments.OwnCursor(OutlineCursor.read(text));
         } catch (IllegalArgumentException notOfAView) {
-            return otherThanAView(text);
+            requireReadable(text);
+            return new Arguments.QueryCursor();
         }
-    }
-
-    /** A cursor of the edges or of a query, both foreign to a view; else {@code CURSOR_MALFORMED}. */
-    private static Arguments.After otherThanAView(String text) {
-        try {
-            EdgeCursor.read(text);
-        } catch (IllegalArgumentException notOfTheEdges) {
-            cursor(text);
-        }
-        return new Arguments.QueryCursor();
     }
 
     /**
-     * The cursor of the edges {@code text} spells; a cursor of a view or of a
-     * query where it spells one, for the verb surface to refuse as foreign;
-     * else {@code CURSOR_MALFORMED} naming {@code after}, never the cursor.
+     * The cursor of the edges {@code text} spells; a cursor of a view, of a
+     * query or of a digest where it spells one, for the verb surface to refuse
+     * as foreign; else {@code CURSOR_MALFORMED} naming {@code after}, never the
+     * cursor.
      */
     private static Arguments.RefsAfter edgeCursor(String text) {
         try {
             return new Arguments.EdgesCursor(EdgeCursor.read(text));
         } catch (IllegalArgumentException notOfTheEdges) {
-            try {
-                OutlineCursor.read(text);
-            } catch (IllegalArgumentException notOfAView) {
-                cursor(text);
-            }
+            requireReadable(text);
             return new Arguments.OtherCursor();
         }
+    }
+
+    /**
+     * The cursor of the catalogue {@code text} spells; a cursor of a query, of
+     * a view or of the edges where it spells one, for the verb surface to
+     * refuse as foreign; else {@code CURSOR_MALFORMED} naming {@code after},
+     * never the cursor.
+     */
+    private static Arguments.CatalogueAfter digestCursor(String text) {
+        try {
+            return new Arguments.CatalogueCursor(DigestCursor.read(text));
+        } catch (IllegalArgumentException notOfTheCatalogue) {
+            requireReadable(text);
+            return new Arguments.ForeignCursor();
+        }
+    }
+
+    /**
+     * Refuses {@code text} with {@code CURSOR_MALFORMED} naming {@code after}
+     * where it spells no cursor of this service: of a query, a view, the
+     * edges or a digest.
+     */
+    private static void requireReadable(String text) {
+        for (Function<String, ?> form : CURSOR_FORMS) {
+            try {
+                form.apply(text);
+                return;
+            } catch (IllegalArgumentException notOfThisForm) {
+                // the next form is tried; a text of none is refused below
+            }
+        }
+        throw SurfaceException.offenders(RefusalCode.CURSOR_MALFORMED, List.of(AFTER));
     }
 
     /**
@@ -483,10 +510,7 @@ public final class ArgumentForm {
         if (!DocumentService.TARGET_DOCUMENT.equals(arguments.get(TARGET))) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(TARGET));
         }
-        Object size = arguments.getOrDefault(PAGE_SIZE, PageRequest.DEFAULT_SIZE);
-        if (!(size instanceof Integer number) || number < 1 || number > PageRequest.MAXIMUM_SIZE) {
-            throw SurfaceException.offenders(RefusalCode.PAGE_SIZE_REJECTED, List.of(PAGE_SIZE));
-        }
+        int size = pageSize(arguments);
         SortKey sort = SortKey.spelled((String) arguments.getOrDefault(SORT, SortKey.SLUG.value()))
             .orElseThrow(() -> SurfaceException.offenders(RefusalCode.SORT_UNDECLARED, List.of(SORT)));
         String direction = (String) arguments.getOrDefault(DIRECTION, PageRequest.DIRECTION_ASCENDING);
@@ -494,8 +518,41 @@ public final class ArgumentForm {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(DIRECTION));
         }
         Optional<PageCursor> after = Optional.ofNullable((String) arguments.get(AFTER)).map(ArgumentForm::cursor);
-        return Arguments.query(scope, folder, new PageRequest(number, sort,
+        return Arguments.query(scope, folder, new PageRequest(size, sort,
             direction.equals(PageRequest.DIRECTION_DESCENDING), after));
+    }
+
+    /**
+     * The arguments of a digest (REA-0001 S8): the scope required and in its
+     * grammar, else {@code ADDRESS_MALFORMED} naming {@code scope}; the page
+     * size by the rule of a query ({@link #pageSize}); and the cursor a cursor
+     * of the catalogue, or of another call of the service, which the verb
+     * surface refuses as foreign, else {@code CURSOR_MALFORMED}. Every other
+     * argument -- a sort, a direction, a folder among them -- has been refused
+     * with {@code ARGUMENT_UNKNOWN} by the closing of the arguments.
+     */
+    private static Arguments digest(Map<String, Object> arguments) {
+        required(arguments, SCOPE);
+        text(arguments, SCOPE, AFTER);
+        String scope = AddressParser.scope(given(arguments, SCOPE));
+        int size = pageSize(arguments);
+        Optional<Arguments.CatalogueAfter> after = Optional.ofNullable((String) arguments.get(AFTER))
+            .map(ArgumentForm::digestCursor);
+        return Arguments.digest(scope, new Arguments.Catalogued(size, after));
+    }
+
+    /**
+     * The page size of a query and of a digest, the one rule of both
+     * (ADR-0049 C3, C4): a whole number from 1 to 200, 50 where the call
+     * leaves it out; anything else -- a text, a fraction, a number out of the
+     * bounds -- is refused with {@code PAGE_SIZE_REJECTED} and never capped.
+     */
+    private static int pageSize(Map<String, Object> arguments) {
+        Object size = arguments.getOrDefault(PAGE_SIZE, PageRequest.DEFAULT_SIZE);
+        if (!(size instanceof Integer number) || number < 1 || number > PageRequest.MAXIMUM_SIZE) {
+            throw SurfaceException.offenders(RefusalCode.PAGE_SIZE_REJECTED, List.of(PAGE_SIZE));
+        }
+        return number;
     }
 
     /** The cursor {@code text} spells, or {@code CURSOR_MALFORMED} naming {@code after}, never the cursor. */

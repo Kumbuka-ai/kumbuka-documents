@@ -9,7 +9,9 @@ package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.EdgeRepository;
+import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
+import ai.kumbuka.documents.repository.KeysetClause;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.repository.TagAttachmentRepository;
@@ -38,7 +40,8 @@ import static org.mockito.Mockito.when;
  * repositories, with the clock standing still: the lock and the retirement of
  * the scope, the occupied address, the idempotency key (C10.4), the conflict
  * token and the three outcomes of an edit (REA-0001 S6, C10.1), the page and
- * its cursor (ADR-0049), and the time from the clock (C20.1). The paths
+ * its cursor (ADR-0049), the page of the catalogue, its folders, its cursor and
+ * the rest it names (REA-0001 S8), and the time from the clock (C20.1). The paths
  * through the store are the integration tests'.
  */
 class DocumentServiceModuleTest {
@@ -54,9 +57,10 @@ class DocumentServiceModuleTest {
     private final IdempotencyRepository keys = mock(IdempotencyRepository.class);
     private final ScopeAccessRepository scopes = mock(ScopeAccessRepository.class);
     private final TenantContext tenants = mock(TenantContext.class);
+    private final FolderRepository folders = mock(FolderRepository.class);
     private final Scope scope = mock(Scope.class);
     private final DocumentService service = new DocumentService(documents, mock(SectionRepository.class),
-        mock(EdgeRepository.class), keys, scopes, mock(TagAttachmentRepository.class),
+        mock(EdgeRepository.class), keys, scopes, mock(TagAttachmentRepository.class), folders,
         tenants, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
@@ -321,6 +325,78 @@ class DocumentServiceModuleTest {
 
         assertThat(page.objects()).hasSize(2);
         assertThat(page.nextCursor()).isEmpty();
+    }
+
+    @Test
+    void the_first_page_of_the_catalogue_names_the_folders_and_hands_out_the_cursor_of_its_last_document() {
+        DigestRequest request = new DigestRequest(2, Optional.empty());
+        when(documents.catalogue(SCOPE_ID, List.of("default"), KeysetClause.Catalogue.of(request)))
+            .thenReturn(List.of(laid("a"), laid("b"), laid("c")));
+        DigestCursor last = new DigestCursor(TENANT, "probe-documents", "default", "b");
+        when(documents.following(SCOPE_ID, List.of("default"), KeysetClause.Catalogue.following(Optional.of(last))))
+            .thenReturn(7L);
+        Folder row = mock(Folder.class);
+        when(row.selector()).thenReturn("default");
+        when(row.title()).thenReturn("Handbook");
+        when(row.purpose()).thenReturn("What the team agreed on");
+        when(folders.of(SCOPE_ID, List.of("default"))).thenReturn(List.of(row));
+
+        Digest digest = service.digest("probe-documents", SCOPE_ID, request);
+
+        assertThat(digest.scope()).isEqualTo("probe-documents");
+        assertThat(digest.folders()).contains(List.of(new FolderView("default", Optional.of("Handbook"),
+            Optional.of("What the team agreed on"))));
+        assertThat(digest.documents()).extracting(DocumentView::slug).containsExactly("a", "b");
+        assertThat(digest.nextCursor()).map(DigestCursor::read).contains(last);
+        assertThat(digest.remaining()).isEqualTo(7);
+    }
+
+    @Test
+    void a_folder_without_a_row_is_named_without_title_and_purpose_and_a_later_page_names_no_folder() {
+        when(documents.catalogue(any(), any(), any())).thenReturn(List.of());
+        when(folders.of(SCOPE_ID, List.of("default"))).thenReturn(List.of());
+
+        assertThat(service.digest("probe-documents", SCOPE_ID, new DigestRequest(50, Optional.empty())).folders())
+            .contains(List.of(new FolderView("default", Optional.empty(), Optional.empty())));
+        Digest later = service.digest("probe-documents", SCOPE_ID, new DigestRequest(50,
+            Optional.of(new DigestCursor(TENANT, "probe-documents", "default", "a"))));
+        assertThat(later.folders()).isEmpty();
+        verify(folders).of(SCOPE_ID, List.of("default"));
+    }
+
+    @Test
+    void remaining_never_contradicts_the_cursor_that_follows_from_the_one_row_more() {
+        DigestRequest request = new DigestRequest(1, Optional.empty());
+        when(documents.catalogue(SCOPE_ID, List.of("default"), KeysetClause.Catalogue.of(request)))
+            .thenReturn(List.of(laid("a"), laid("b")));
+        when(documents.following(any(), any(), any())).thenReturn(0L);
+
+        Digest more = service.digest("probe-documents", SCOPE_ID, request);
+        assertThat(more.nextCursor()).as("one row more stands: a cursor").isPresent();
+        assertThat(more.remaining()).as("a count of 0 beside a cursor").isEqualTo(1);
+
+        when(documents.catalogue(SCOPE_ID, List.of("default"), KeysetClause.Catalogue.of(request)))
+            .thenReturn(List.of(laid("a")));
+        when(documents.following(any(), any(), any())).thenReturn(3L);
+
+        Digest last = service.digest("probe-documents", SCOPE_ID, request);
+        assertThat(last.nextCursor()).as("no row more: no cursor").isEmpty();
+        assertThat(last.remaining()).as("a count of 3 without a further row").isZero();
+    }
+
+    @Test
+    void an_empty_page_counts_after_the_cursor_it_was_asked_with() {
+        DigestCursor after = new DigestCursor(TENANT, "probe-documents", "default", "z");
+        DigestRequest request = new DigestRequest(10, Optional.of(after));
+        when(documents.catalogue(SCOPE_ID, List.of("default"), KeysetClause.Catalogue.of(request)))
+            .thenReturn(List.of());
+
+        Digest digest = service.digest("probe-documents", SCOPE_ID, request);
+
+        assertThat(digest.documents()).isEmpty();
+        assertThat(digest.remaining()).isZero();
+        assertThat(digest.nextCursor()).isEmpty();
+        verify(documents).following(SCOPE_ID, List.of("default"), KeysetClause.Catalogue.following(Optional.of(after)));
     }
 
     private DocumentView edit(Document standing, Optional<String> token, DocumentEdit change) {

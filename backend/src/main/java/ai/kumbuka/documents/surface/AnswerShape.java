@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.Digest;
 import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.EdgeLine;
@@ -25,9 +26,10 @@ import java.util.Optional;
 /**
  * The shape of an answer about one document or one section (C6.1): its address
  * and the calls named under {@code next}, in the names of the caller's surface
- * (C6.2). The verb surface answers with it, and the adapters build the read
- * named by the refusal of an occupied address and of a former address, and
- * the object a stale token is answered with, with it (C8.7, DEC-0041).
+ * (C6.2), and of the entries of the catalogue of a scope in the same form. The
+ * verb surface answers with it, and the adapters build the read named by the
+ * refusal of an occupied address and of a former address, and the object a
+ * stale token is answered with, with it (C8.7, DEC-0041).
  */
 @ApplicationScoped
 public class AnswerShape {
@@ -42,6 +44,20 @@ public class AnswerShape {
     public Answer of(DocumentView document, Caller caller) {
         return new Answer(AddressParser.render(document.scope(), document.folder(), document.slug()),
             document.fields(), document.token(), List.of(new Step(caller.name(Verb.READ), texts.read())));
+    }
+
+    /**
+     * A page of the catalogue of a scope (REA-0001 S8): each document in the
+     * form of a listing entry (C6.1), its fields its title, its purpose and its
+     * tags alone; reading it is the call open from it, and the read shows the
+     * rest of the document.
+     */
+    public Catalogue of(Digest digest, Caller caller) {
+        List<Answer> documents = digest.documents().stream()
+            .map(document -> new Answer(AddressParser.render(document.scope(), document.folder(), document.slug()),
+                document.catalogued(), document.token(), List.of(new Step(caller.name(Verb.READ), texts.read()))))
+            .toList();
+        return new Catalogue(digest.scope(), digest.folders(), documents, digest.remaining(), digest.nextCursor());
     }
 
     /**

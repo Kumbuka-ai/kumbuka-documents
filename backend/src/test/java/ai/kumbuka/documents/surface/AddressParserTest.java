@@ -75,7 +75,7 @@ class AddressParserTest {
     void an_address_without_its_document_is_truncated_and_names_what_it_carries() {
         assertThat(AddressParser.truncated("documents://probe-documents/default")).contains(List.of(Verb.CREATE, Verb.QUERY));
         assertThat(AddressParser.truncated("documents://probe-documents/default/")).contains(List.of(Verb.CREATE, Verb.QUERY));
-        assertThat(AddressParser.truncated("documents://probe-documents")).contains(List.of());
+        assertThat(AddressParser.truncated("documents://probe-documents")).contains(List.of(Verb.DIGEST));
         assertThat(AddressParser.truncated("documents://probe-documents/default/guide")).isEmpty();
         assertThat(AddressParser.truncated("documents://Probe/default")).isEmpty();
         assertThat(AddressParser.truncated("other://probe-documents/default")).isEmpty();

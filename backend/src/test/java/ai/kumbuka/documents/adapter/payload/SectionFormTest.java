@@ -60,7 +60,7 @@ class SectionFormTest {
             truncated(verb, "documents://probe-documents/default/guide", List.of("documents_read", "documents_edit",
                 "documents_trash", "documents_tag_attach", "documents_tag_detach"));
             truncated(verb, "documents://probe-documents/default", List.of("documents_create", "documents_query"));
-            truncated(verb, "documents://probe-documents", List.of());
+            truncated(verb, "documents://probe-documents", List.of("documents_digest"));
             Map<String, Object> sent = verb == Verb.WRITE ? write(Map.of("title", "t")) : remove();
             sent.put("address", "documents://probe-documents/default/guide/intro/more");
             refused(() -> ArgumentForm.close(verb, sent, ASSISTANT), RefusalCode.ADDRESS_MALFORMED,
