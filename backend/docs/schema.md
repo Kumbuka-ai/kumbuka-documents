@@ -77,6 +77,9 @@ USING (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible))
 
 A `DELETE` of the runtime role reaches a document only in a scope the bound
 tenant and subject see; outside them, or without both bound, it matches no row.
+The policy binds the owner too, as every forced policy does: the migrator holds
+no read of `platform.scope_access`, so a `DELETE` on `document` as the migrator
+is refused with `permission denied for view scope_access`.
 
 Every time is an instant, `timestamptz`, written by the service from its
 clock. No time column of a relation of the service has a default, so no such

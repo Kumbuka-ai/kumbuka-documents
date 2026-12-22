@@ -158,11 +158,11 @@ class TenancyGuardIT {
                 + "RESTRICTIVE FOR DELETE USING (scope_id IN (SELECT visible.scope_id FROM platform.scope_access "
                 + "visible))");
         }
-        DatabaseResource.execute(unseen);
         assertThat(DatabaseResource.asRuntime(TENANT, WRITER, deleteUnseen))
             .as("the policy is back in force").isZero();
-        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, unseenRows)).as("the document stands again")
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, unseenRows)).as("the document still stands")
             .isEqualTo(1);
-        DatabaseResource.execute("DELETE FROM documents.document WHERE slug = 'tenancy-delete-unseen'");
+        DatabaseResource.execute("DELETE FROM documents.document WHERE slug IN ('tenancy-delete-seen', "
+            + "'tenancy-delete-unseen')");
     }
 }

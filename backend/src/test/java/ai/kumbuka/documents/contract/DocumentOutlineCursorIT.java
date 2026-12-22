@@ -151,8 +151,8 @@ class DocumentOutlineCursorIT {
     void a_cursor_of_a_document_that_stood_at_the_same_address_before_is_foreign() {
         String document = paged("cursor-replaced");
         String cursor = cursor(Surface.REST, document, "fulldocument");
-        DatabaseResource.asMigratorInTenant("DELETE FROM documents.document WHERE slug = '" + document
-            + "' AND folder = 'default'");
+        DatabaseResource.execute("DELETE FROM documents.document WHERE slug = '" + document
+            + "' AND folder = 'default' AND tenant_id = '" + DatabaseResource.TENANT + "'");
         paged(document);
 
         for (Surface surface : Surface.values()) {
