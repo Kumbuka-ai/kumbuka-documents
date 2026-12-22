@@ -11,7 +11,8 @@ The physical schema of the documents service as the migrations under
 `backend/src/main/resources/db/migration/` lay it down: `V1__create_documents.sql`,
 `V2__edit_and_query_documents.sql`, `V3__sections_folders_and_tags.sql`,
 `V4__edges_references_redirects_and_exports.sql` and `V5__empty_the_trash.sql`,
-whose one grant gives the runtime role `DELETE` on `document`. The migrations are the source; this file describes them and names, for each
+whose grant gives the runtime role `DELETE` on `document` and whose policy
+`document_scope_visible_delete` binds that `DELETE` to the scopes the subject sees. The migrations are the source; this file describes them and names, for each
 invariant the database holds, the test that proves it against PostgreSQL:
 under the runtime role, except where the section "Invariants and the tests that
 prove them" names another role for the test.
@@ -66,6 +67,17 @@ WITH CHECK (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visi
 It admits a new row only into a scope the bound tenant and subject see.
 Restrictive, it narrows the tenant policy and never widens it.
 
+`document`, the one relation whose rows the runtime role deletes by name,
+carries a second restrictive policy, for DELETE (V5):
+
+```sql
+CREATE POLICY document_scope_visible_delete ON document AS RESTRICTIVE FOR DELETE
+USING (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible))
+```
+
+A `DELETE` of the runtime role reaches a document only in a scope the bound
+tenant and subject see; outside them, or without both bound, it matches no row.
+
 Every time is an instant, `timestamptz`, written by the service from its
 clock. No time column of a relation of the service has a default, so no such
 column takes a time of the database. The one default among the relations of
@@ -106,7 +118,7 @@ The head of a document.
   of a folder by creation time (V2).
 - Deletion: nothing references out of it. A document is deleted with its sections, its tag attachments
   and its edges (cascades below).
-- Policies: `document_tenant_isolation`, `document_scope_visible`.
+- Policies: `document_tenant_isolation`, `document_scope_visible`, `document_scope_visible_delete` (V5).
 - `folder` is text, not a reference to `folder`: the folder `default` is a constant of the service.
 
 | Privilege | Verb that needs it |
@@ -114,7 +126,7 @@ The head of a document.
 | `SELECT` | read, query |
 | `INSERT` | create |
 | `UPDATE` | edit, trash and restore (the row lock and the change); the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, and that empty takes on every document of its list before it deletes them |
-| `DELETE` | empty, on the administration surface, the one call that deletes a document (V5); the cascades of V3 and V4 take its sections, tag attachments, edges and attachment references with it |
+| `DELETE` | empty, on the administration surface, the one call that deletes a document (V5), in a scope the subject sees (`document_scope_visible_delete`, V5); the cascades of V3 and V4 take its sections, tag attachments, edges and attachment references with it |
 
 ### `idempotency_key` (V1)
 
@@ -582,6 +594,7 @@ state refused keeps to that form. The tests below depart from it as stated:
 | One lifecycle state, on the object | `existence` only on `document` and `section` | `schema/SchemaCatalogueGuardIT.the_existence_state_is_held_on_the_document_and_the_section_alone` |
 | A tenant reads no row of another | the tenant policies, forced | `architecture/TenancyGuardIT.a_session_of_one_tenant_reads_no_row_of_another` (V1), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another` (V3), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_edge_reference_redirect_or_export_job_of_another` (V4) |
 | No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_refused_by_the_database` (V1), `schema/RelationTenancyGuardIT.a_section_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_attachment_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_edge_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_reference_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_redirect_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_export_job_in_a_scope_the_subject_does_not_see_is_refused` |
+| No document deleted in a scope the subject does not see | `document_scope_visible_delete` | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_not_deleted_by_the_database` (V5) |
 | A removed section takes its attachments | `fk_tag_attachment_section_scope ... ON DELETE CASCADE` | `schema/SectionGuardIT.a_removed_section_takes_its_tag_attachments_with_it` |
 | An emptied document takes its sections and attachments | `fk_section_document_scope ... ON DELETE CASCADE` | `schema/SectionGuardIT.an_emptied_document_takes_its_sections_and_attachments_with_it` |
 | Exactly one source of an edge | `ck_edge_one_source` | `schema/EdgeGuardIT.an_edge_has_exactly_one_source` |
@@ -637,7 +650,8 @@ table carry no rule for them.
   `edge.field_definition_id` with it; `ck_edge_one_origin` already admits an edge with origin `field`.
 - **The verbs on sections, tags, edges, redirects and exports.** Write with the derivation of edges and
   attachment references, move, the start of an export and the upload use the grants V3 and V4 already
-  give. Emptying the trash has its `DELETE` on `document` from V5; the cascades of V3 and V4 take sections,
+  give. Emptying the trash has its `DELETE` on `document` from V5, bound to the scopes the subject sees by
+  `document_scope_visible_delete`; the cascades of V3 and V4 take sections,
   tag attachments, edges and attachment references with the document.
 - **The attachment store.** The store itself lies outside this schema; `attachment_reference` names its
   objects by kind and digest and references nothing there.

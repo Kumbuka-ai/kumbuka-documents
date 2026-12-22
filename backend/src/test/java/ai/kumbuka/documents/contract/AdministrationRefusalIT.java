@@ -47,7 +47,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>The separation of the tenants: a document in the trash of another
  * tenant, and one of a scope of the bound tenant the caller does not see, are
  * {@code NOT_FOUND} to every call, and a DELETE of the runtime role bound to
- * the own tenant deletes no row of the other tenant.
+ * the own tenant and the caller deletes neither the row of the other tenant
+ * nor the row of the scope the caller does not see.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -199,6 +200,13 @@ class AdministrationRefusalIT {
         assertThat(DatabaseResource.asRuntime(DatabaseResource.OTHER_TENANT, DatabaseResource.OTHER_MEMBER, other))
             .as("the document still stands in the other tenant").isEqualTo(1);
         assertThat(rows("refusal-private")).as("the document of the scope not seen is untouched")
+            .isEqualTo(privateRows);
+
+        assertThat(DatabaseResource.asRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER,
+            "DELETE FROM document WHERE slug = 'refusal-private'"))
+            .as("a DELETE of the runtime role bound to the own tenant and the caller deletes no row of the scope "
+                + "the caller does not see").isZero();
+        assertThat(rows("refusal-private")).as("the document of the scope not seen still stands, untouched")
             .isEqualTo(privateRows);
     }
 

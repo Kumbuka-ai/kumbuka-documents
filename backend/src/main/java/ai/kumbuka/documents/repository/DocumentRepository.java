@@ -36,7 +36,8 @@ import java.util.UUID;
  * down, read, listed, changed, moved into the trash and back, and deleted by
  * the emptying of the trash alone ({@link #delete}), which takes its
  * sections, tag attachments, edges and attachment references with it by the
- * cascades of V3 and V4. The
+ * cascades of V3 and V4, and which the policy document_scope_visible_delete
+ * of V5 binds to the scopes the bound subject sees. The
  * redirects a move leaves are read here ({@link #redirects}) and written
  * nowhere in this step. An address is laid down under a lock of its own
  * ({@link #lockAddress}); a document is changed under the lock of its row

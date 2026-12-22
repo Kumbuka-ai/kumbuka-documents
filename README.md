@@ -447,8 +447,9 @@ REST alone; the MCP surface never reaches them.
 **Who may call them.** A person acting directly, and nobody else: the call
 must come from the console's client, without a delegated identity. The
 service reads both facts from the verified token: the claim `azp` must equal
-`DOCUMENTS_CONSOLE_CLIENT_ID`, and the claim `act` must be absent; the content
-of `act` is never read, used, stored or logged. Every other call -- a token
+`DOCUMENTS_CONSOLE_CLIENT_ID`, and the name `act` must be absent from the
+claims of the token, whatever value it would hold, `null` included; the
+content of `act` is never read, used, stored or logged. Every other call -- a token
 with `act`, a token of another client, a token without `azp` -- is refused
 with `ACTOR_DELEGATED` (403), whatever roles it carries, and nothing is
 written. The permission is decided first: a reader is refused with
@@ -508,7 +509,11 @@ parameter, and a member of the body a call does not take, is refused with
   that names it reads `unresolved`. A document moved into the trash after the
   list was drawn up is deleted only where the list names it, and a repeated
   emptying is `NOT_FOUND`. The answer is `{"addresses": [...]}`, the deleted
-  addresses in the order of the call.
+  addresses in the order of the call. The database holds the same bounds:
+  besides the tenant policy, a restrictive policy binds a `DELETE` of the
+  runtime role to the scopes the bound subject sees, so not even a direct
+  `DELETE` reaches a document of another tenant or of a scope the caller
+  does not see.
 
 ## Quick start
 
