@@ -21,8 +21,6 @@ import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.Verb;
 import ai.kumbuka.documents.surface.VerbSurface;
 import ai.kumbuka.documents.surface.Written;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.security.identity.SecurityIdentity;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
@@ -85,12 +83,14 @@ import java.util.Optional;
  * takes its conflict token in {@code If-Match} and its idempotency key in
  * {@code Idempotency-Key}, as a remove does. A path of one segment
  * after {@code /api}, or of more than four, is no route and answers
- * {@code NOT_FOUND}, before its arguments are read (C8.3, C8.4).
+ * {@code NOT_FOUND}, before its arguments are read (C8.3, C8.4). Every path
+ * under {@code /api/{scope}/admin} is the administration surface's
+ * ({@link AdministrationResource}, C3.5), whose literal segment JAX-RS matches
+ * before this class's template; none reaches a verb here.
  */
 @Path("/api")
 public class DocumentResource {
 
-    private static final String SURFACE_HEADER = "Kumbuka-Surface";
     private static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
     private static final String SCOPE = "scope";
     private static final String FOLDER = "folder";
@@ -98,7 +98,6 @@ public class DocumentResource {
     private static final String IDEMPOTENCY_KEY = "idempotency_key";
     private static final String CONFLICT_TOKEN = "conflict_token";
     private static final String FIELDS = "fields";
-    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final VerbSurface surface;
     private final SecurityIdentity identity;
@@ -157,7 +156,7 @@ public class DocumentResource {
         if (identity.isAnonymous()) {
             return RestCall.challenge();
         }
-        Caller caller = new Caller(identity.getPrincipal().getName(), identity.getRoles(), assistant(headers));
+        Caller caller = new Caller(identity.getPrincipal().getName(), identity.getRoles(), RestCall.assistant(headers));
         call.caller(caller);
         String[] segments = path.isEmpty() ? new String[0] : path.split("/", -1);
         if (segments.length >= 1 && AddressParser.reserved(segments[0])) {
@@ -220,31 +219,10 @@ public class DocumentResource {
     }
 
     /** The answer about an object, its conflict token as {@code ETag} where it has one (C10.3). */
-    private static Response.ResponseBuilder answered(int status, Answer answer) {
+    static Response.ResponseBuilder answered(int status, Answer answer) {
         Response.ResponseBuilder built = Response.status(status).entity(DocumentPayload.of(answer))
             .type(MediaType.APPLICATION_JSON);
         return answer.token().map(token -> built.header("ETag", "\"" + token + "\"")).orElse(built);
-    }
-
-    /**
-     * Whether the call is answered in the names of the assistant surface (C14.4):
-     * {@code Kumbuka-Surface} absent, or once with the value {@code assistant};
-     * anything else is refused before anything else is read (C14.5).
-     */
-    private static boolean assistant(HttpHeaders headers) {
-        List<String> values = new ArrayList<>();
-        for (String value : Optional.ofNullable(headers.getRequestHeader(SURFACE_HEADER)).orElse(List.of())) {
-            for (String part : value.split(",", -1)) {
-                values.add(part.strip());
-            }
-        }
-        if (values.isEmpty()) {
-            return false;
-        }
-        if (values.size() == 1 && values.get(0).equals("assistant")) {
-            return true;
-        }
-        throw SurfaceException.of(RefusalCode.HEADER_INVALID).beforeTheRoute();
     }
 
     /**
@@ -360,7 +338,7 @@ public class DocumentResource {
     /** The members of the body the call takes; any other member that carries a value is refused (C7.8). */
     private static void bodyMembers(Verb verb, @Nullable String body, List<String> taken,
                                     Map<String, Object> arguments) {
-        for (Map.Entry<String, Object> member : members(body).entrySet()) {
+        for (Map.Entry<String, Object> member : RestCall.members(body).entrySet()) {
             if (!taken.contains(member.getKey())) {
                 if (member.getValue() != null) {
                     throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, verb.top());
@@ -401,20 +379,5 @@ public class DocumentResource {
             token = token.substring(1, token.length() - 1);
         }
         return Optional.of(token);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> members(@Nullable String body) {
-        if (body == null || body.isBlank()) {
-            return Map.of();
-        }
-        try {
-            if (JSON.readValue(body, Object.class) instanceof Map<?, ?> members) {
-                return (Map<String, Object>) members;
-            }
-        } catch (JsonProcessingException unreadable) {
-            throw SurfaceException.of(RefusalCode.PAYLOAD_MALFORMED);
-        }
-        throw SurfaceException.of(RefusalCode.PAYLOAD_MALFORMED);
     }
 }

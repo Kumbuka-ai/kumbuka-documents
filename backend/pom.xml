@@ -203,6 +203,14 @@
             <artifactId>quarkus-test-security</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- The claims of a token in the integration tests (azp, act), set through the
+             identity the bearer path builds, so that platform.CommunityCallFacts reads them
+             as it reads a verified token. -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-test-security-oidc</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.mockito</groupId>
             <artifactId>mockito-core</artifactId>

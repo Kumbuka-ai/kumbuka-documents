@@ -15,9 +15,11 @@
 # A create needs the slug and the three fields title, purpose and language; the
 # probe's {unique} (u and twelve hex digits) is a valid slug. A read names
 # include=meta, which the call requires, and a list target=document; the kit
-# appends its own arguments (paging) with &. No call plays remove: the service has
-# no verb that removes a document yet; the role is optional, and the probes read
-# it only where the fixture names it.
+# appends its own arguments (paging) with &. No call plays remove: no verb of the
+# service removes a document; the emptying of the trash does, on the
+# administration surface, and admits only a call from the console without a
+# delegated identity (REA-0001 S9, S12). The role is optional, and the probes
+# read it only where the fixture names it.
 scopes:
   visible: probe-documents
   invisible: other-documents
@@ -34,10 +36,10 @@ database:
     - probe/roles.sql
   after:
     - probe/directory.sql
-  # The privileges of the runtime role per relation, as V1 to V4 grant them,
+  # The privileges of the runtime role per relation, as V1 to V5 grant them,
   # and the read contract of the platform, as the platform grants it.
   grants:
-    documents.document: SELECT, INSERT, UPDATE
+    documents.document: SELECT, INSERT, UPDATE, DELETE
     documents.idempotency_key: SELECT, INSERT, DELETE
     documents.section: SELECT, INSERT, UPDATE, DELETE
     documents.folder: SELECT

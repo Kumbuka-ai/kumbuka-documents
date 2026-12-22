@@ -65,6 +65,7 @@ public class RefusalTexts {
             case IDEMPOTENCY_KEY_REUSED -> messages.idempotencyKeyReused();
             case TRANSITION_REFUSED -> messages.transitionRefused();
             case SCOPE_READ_ONLY -> messages.scopeReadOnly();
+            case ACTOR_DELEGATED -> messages.actorDelegated();
             case SCOPE_LOCKED -> messages.scopeLocked();
             case PAGE_SIZE_REJECTED -> messages.pageSizeRejected();
             case CURSOR_FOREIGN -> messages.cursorForeign();
@@ -139,6 +140,7 @@ public class RefusalTexts {
             case IDEMPOTENCY_KEY_REUSED -> remedies.idempotencyKeyReused();
             case TRANSITION_REFUSED -> remedies.transitionRefused();
             case SCOPE_READ_ONLY -> remedies.scopeReadOnly();
+            case ACTOR_DELEGATED -> remedies.actorDelegated();
             case SCOPE_LOCKED -> remedies.scopeLocked();
             case PAGE_SIZE_REJECTED -> remedies.pageSizeRejected();
             case CURSOR_FOREIGN -> remedies.cursorForeign();

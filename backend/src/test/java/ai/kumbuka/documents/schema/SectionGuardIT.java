@@ -53,9 +53,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *   <li>the two cascade tests observe first that the deletion takes the
  *       dependent rows with it; their red state replaces the foreign key by one
  *       without ON DELETE CASCADE, under which the deletion is refused;</li>
- *   <li>the test of the emptied document deletes as the migrator bound to the
- *       tenant, since the runtime role holds no DELETE on a document until the
- *       verb empty.</li>
+ *   <li>the test of the emptied document deletes under the runtime role, which
+ *       holds DELETE on a document for the emptying of the trash (V5).</li>
  * </ul>
  */
 @QuarkusTest
@@ -320,14 +319,14 @@ class SectionGuardIT {
             + "+ (SELECT count(*) FROM documents.tag_attachment WHERE document_id = '" + owner + "' OR section_id = '"
             + held + "')";
 
-        assertThat(emptyAsMigrator(owner, left))
+        assertThat(emptyAsRuntime(owner, left))
             .as("the document is deleted, and its section and both attachments with it").isEqualTo("0");
 
         DatabaseResource.asMigrator("ALTER TABLE " + SECTION + " DROP CONSTRAINT fk_section_document_scope",
             "ALTER TABLE " + SECTION + " ADD CONSTRAINT fk_section_document_scope FOREIGN KEY (document_id, "
                 + "scope_id) REFERENCES documents.document (id, scope_id)");
         try {
-            assertThatThrownBy(() -> emptyAsMigrator(owner, left))
+            assertThatThrownBy(() -> emptyAsRuntime(owner, left))
                 .as("RED STATE: with fk_section_document_scope without ON DELETE CASCADE, the deletion of a "
                     + "document that holds a section is refused").hasMessageContaining("fk_section_document_scope");
         } finally {
@@ -335,7 +334,7 @@ class SectionGuardIT {
                 "ALTER TABLE " + SECTION + " ADD CONSTRAINT fk_section_document_scope FOREIGN KEY (document_id, "
                     + "scope_id) REFERENCES documents.document (id, scope_id) ON DELETE CASCADE");
         }
-        assertThat(emptyAsMigrator(owner, left)).as("the cascade is back in force").isEqualTo("0");
+        assertThat(emptyAsRuntime(owner, left)).as("the cascade is back in force").isEqualTo("0");
     }
 
     private static String window(String owner, String slug, long ordinal, String from, String until) {
@@ -371,15 +370,15 @@ class SectionGuardIT {
     }
 
     /**
-     * Deletes the document {@code owner} as the migrator bound to the tenant --
-     * the runtime role holds no DELETE on a document until the verb empty --
-     * answers {@code left} in the same transaction, and rolls back.
+     * Deletes the document {@code owner} under the runtime role, bound to the
+     * tenant and the writer -- the grant of V5 the emptying of the trash uses
+     * --, answers {@code left} in the same transaction, and rolls back.
      */
-    private static String emptyAsMigrator(String owner, String left) throws SQLException {
-        try (Connection connection = DatabaseResource.openAsMigrator()) {
+    private static String emptyAsRuntime(String owner, String left) throws SQLException {
+        try (Connection connection = DatabaseResource.openAsRuntime(TENANT, WRITER)) {
             try {
-                return SchemaRows.query(connection, "SELECT set_config('app.tenant_id', '" + TENANT + "', true)",
-                    "DELETE FROM documents.document WHERE id = '" + owner + "'", left);
+                return SchemaRows.query(connection, "DELETE FROM documents.document WHERE id = '" + owner + "'",
+                    left);
             } finally {
                 connection.rollback();
             }

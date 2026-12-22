@@ -424,7 +424,16 @@ public final class ArgumentForm {
 
     /** The idempotency key, where the call sends one: 1 to 255 printable characters, else refused. */
     private static Optional<String> key(Map<String, Object> arguments) {
-        Optional<String> key = Optional.ofNullable((String) arguments.get(IDEMPOTENCY_KEY));
+        return key(Optional.ofNullable((String) arguments.get(IDEMPOTENCY_KEY)));
+    }
+
+    /**
+     * The idempotency key {@code key}, where the call sends one: 1 to 255
+     * printable characters, else refused with {@code ARGUMENT_INVALID} naming
+     * {@code idempotency_key} (C10.4). The calls of the administration surface
+     * that take a key hold it here too.
+     */
+    static Optional<String> key(Optional<String> key) {
         if (key.isPresent() && !KEY.matcher(key.get()).matches()) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(IDEMPOTENCY_KEY));
         }

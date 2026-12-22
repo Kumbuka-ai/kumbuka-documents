@@ -72,6 +72,9 @@ public interface RefusalRemedies {
     String scopeReadOnly();
 
     @Message
+    String actorDelegated();
+
+    @Message
     String scopeLocked();
 
     @Message

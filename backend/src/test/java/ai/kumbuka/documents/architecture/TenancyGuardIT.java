@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * application (REA-0001 S2, S3; C19.4): a session of one tenant reads no row of
  * another, an unbound session fails loudly instead of reading as empty, and a
  * document is refused by the policy where it would lie in a scope the bound
- * subject does not see. Each guard is observed red on every build: the
+ * subject does not see, and is not deleted where it lies in one. Each guard is observed red on every build: the
  * protection is taken away for the one statement, the same statement then
  * succeeds, and the protection is put back.
  */
@@ -129,5 +129,40 @@ class TenancyGuardIT {
         }
         assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, foreign))
             .as("the policy is back in force").hasMessageContaining("new row violates row-level security policy");
+    }
+
+    @Test
+    void a_document_in_a_scope_the_subject_does_not_see_is_not_deleted_by_the_database() {
+        String seen = COLUMNS.replace("INSERT INTO ", "INSERT INTO documents.") + "(gen_random_uuid(), '" + TENANT
+            + "', '" + VISIBLE_ID + "', 'default', 'tenancy-delete-seen', 't', 'p', 'en', " + TIMES;
+        String unseen = COLUMNS.replace("INSERT INTO ", "INSERT INTO documents.") + "(gen_random_uuid(), '" + TENANT
+            + "', '" + PRIVATE_ID + "', 'default', 'tenancy-delete-unseen', 't', 'p', 'en', " + TIMES;
+        String unseenRows = "SELECT count(*) FROM document WHERE slug = 'tenancy-delete-unseen'";
+        String deleteSeen = "DELETE FROM document WHERE slug = 'tenancy-delete-seen'";
+        String deleteUnseen = "DELETE FROM document WHERE slug = 'tenancy-delete-unseen'";
+        DatabaseResource.execute(seen, unseen);
+
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, deleteSeen))
+            .as("a document in a scope the subject sees is deleted").isEqualTo(1);
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, deleteUnseen))
+            .as("a document of the bound tenant in the private scope of another member is not deleted").isZero();
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, unseenRows)).as("it still stands").isEqualTo(1);
+
+        DatabaseResource.asMigrator("DROP POLICY document_scope_visible_delete ON documents.document");
+        try {
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, deleteUnseen))
+                .as("RED STATE: without the policy document_scope_visible_delete, the database deletes a document "
+                    + "in a scope the subject does not see").isEqualTo(1);
+        } finally {
+            DatabaseResource.asMigrator("CREATE POLICY document_scope_visible_delete ON documents.document AS "
+                + "RESTRICTIVE FOR DELETE USING (scope_id IN (SELECT visible.scope_id FROM platform.scope_access "
+                + "visible))");
+        }
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, deleteUnseen))
+            .as("the policy is back in force").isZero();
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, unseenRows)).as("the document still stands")
+            .isEqualTo(1);
+        DatabaseResource.execute("DELETE FROM documents.document WHERE slug IN ('tenancy-delete-seen', "
+            + "'tenancy-delete-unseen')");
     }
 }

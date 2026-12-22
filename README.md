@@ -42,7 +42,8 @@ repository root for the full licence text.
 > [!NOTE]
 > This service is young (latest release `v0.0.1`). This README describes what
 > is on `main` today: documents and their sections, in one folder per scope,
-> with nine calls.
+> with nine calls, and an administration surface of three calls reserved for
+> a person acting directly.
 
 ## What it is
 
@@ -60,6 +61,11 @@ order of the document is data of the document.
 
 The same nine calls are reachable on a REST surface under `/api` and on an
 MCP surface at `/mcp`, so a person, a router or an assistant can use them.
+Three more calls -- restoring a document from the trash, lifting the
+protection of a section and emptying the trash -- stand on an administration
+surface under `/api/{scope}/admin`, on REST alone, and admit only a person
+acting directly from the console
+([The administration surface](#the-administration-surface)).
 Every call is decided against the caller's bearer token, and every row is
 held inside its tenant by PostgreSQL row-level security.
 
@@ -72,11 +78,12 @@ by it on every build.
 | | |
 |---|---|
 | **Nine calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
+| **An administration surface for people** | `restore`, `unprotect` and `empty` under `/api/{scope}/admin`, on REST alone, no tool and no verb; only a call from the console without a delegated identity is admitted. |
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
 | **Scopes from the platform** | Scopes are read from the platform's view `platform.scope_access`; the service keeps no scope table of its own. |
-| **Optimistic concurrency** | `edit`, a `write` in place, `remove`, `curate`, `protect` and `trash` require the current conflict token of their object; a stale one is refused with the object as it stands. |
+| **Optimistic concurrency** | `edit`, a `write` in place, `remove`, `curate`, `protect`, `trash`, `restore` and `unprotect` require the current conflict token of their object; a stale one is refused with the object as it stands. |
 | **Markdown, checked** | A section body is CommonMark with GFM tables; raw HTML and every control character (U+0000 to U+001F and U+007F) other than tab, line feed and carriage return are refused, never removed, and a body over 64 KiB is refused, never cut. |
-| **Idempotent writes** | `create`, `edit`, `write`, `remove`, `curate`, `protect` and `trash` accept an idempotency key; a reused key with a different request is refused. |
+| **Idempotent writes** | `create`, `edit`, `write`, `remove`, `curate`, `protect`, `trash`, `restore` and `unprotect` accept an idempotency key; a reused key with a different request is refused. |
 | **One declaration** | Tools, schemas and refusal reasons are served from one declaration at `GET /api/declaration`. |
 | **Checked by the conformance kit** | Static, packaged-program, declaration and black-box probes run in every `mvn verify`. |
 
@@ -88,7 +95,9 @@ flowchart LR
     R["Router or HTTP client"] -->|"/api/..."| E[REST adapter]
     M --> V["Verb surface · one declaration"]
     E --> V
+    E -->|"/api/{scope}/admin/..."| AS["Administration surface · console only"]
     V --> P["Permission check · token roles"]
+    AS --> P
     P --> S[Document service]
     S --> DB[("PostgreSQL · schema documents · row-level security")]
     S -.->|reads| SA[("platform.scope_access")]
@@ -110,8 +119,8 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 
 | Role | Grants | Effect |
 |---|---|---|
-| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash` | Reads, lists, creates and edits documents and moves them into the trash; writes, removes, curates and protects sections. |
-| `documents-reader` | `documents.content.read` | Reads and lists; a create, edit, write, remove, curate, protect or trash in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit, write or trash of an absent document and a remove, curate or protect of an absent section answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. |
+| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty` | Reads, lists, creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; on the administration surface, from the console alone, restores documents, lifts protections and empties the trash. |
+| `documents-reader` | `documents.content.read` | Reads and lists; a create, edit, write, remove, curate, protect, trash, restore, unprotect or empty in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit, write or trash of an absent document and a remove, curate or protect of an absent section answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
@@ -367,8 +376,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   `protected`, moves `updated_at` and the token and not the version; a
   section already protected stays as it stands and is answered so. An
   archived section takes a protect; a section of a document in the trash
-  does not (`TRANSITION_REFUSED`). Lifting the protection belongs to the
-  administration surface, which is not part of this service yet.
+  does not (`TRANSITION_REFUSED`). Lifting the protection is `unprotect`, on
+  the administration surface.
 - **trash** takes the document's conflict token and an optional
   idempotency key, and no `fields`: `POST /api/{scope}/{folder}/{document}:trash`.
   The document's `existence` becomes `trashed`, `trashed_by` the subject of
@@ -378,8 +387,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   written, and its sections, edges and attachment references stay as they
   are. A document already in the trash is refused with `TRANSITION_REFUSED`.
   It stays readable; query leaves it out, and its edges leave the incoming
-  edges of their targets. Restoring and emptying belong to the
-  administration surface, which is not part of this service yet.
+  edges of their targets. Restoring it is `restore`, and deleting it for good
+  is `empty`, both on the administration surface.
 - **edit, write, remove, curate, protect and trash on a former address**
   are refused with `ADDRESS_MOVED` (409), and nothing is changed: `data` carries `attempted`
   and, under `next`, the read of the current address, which the caller reads
@@ -422,6 +431,90 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 
 </details>
 
+## The administration surface
+
+Three calls change the lifecycle the other way round, and none of them is a
+verb: they are not in the declaration, not in `tools/list`, and no answer or
+refusal names one under `next`. They stand under `/api/{scope}/admin`, on
+REST alone; the MCP surface never reaches them.
+
+| Call | REST | Permission |
+|---|---|---|
+| restore | `POST /api/{scope}/admin/{folder}/{document}:restore` | `documents.document.restore` |
+| unprotect | `POST /api/{scope}/admin/{folder}/{document}/{section}:unprotect` | `documents.section.unprotect` |
+| empty | `POST /api/{scope}/admin/trash:empty` | `documents.trash.empty` |
+
+**Who may call them.** A person acting directly, and nobody else: the call
+must come from the console's client, without a delegated identity. The
+service reads both facts from the verified token: the claim `azp` must equal
+`DOCUMENTS_CONSOLE_CLIENT_ID`, and the name `act` must be absent from the
+claims of the token, whatever value it would hold, `null` included; the
+content of `act` is never read, used, stored or logged. Every other call -- a token
+with `act`, a token of another client, a token without `azp` -- is refused
+with `ACTOR_DELEGATED` (403), whatever roles it carries, and nothing is
+written. The permission is decided first: a reader is refused with
+`SCOPE_READ_ONLY` before the reserved path is looked at. The verbs of the
+content surface do not read either claim and work for every client as before.
+The console asks for a fresh authentication with the person present before
+it makes one of these calls; this service does not check the freshness of the
+authentication.
+
+**The order of the checks.** The challenge to a call without a token, the
+header `Kumbuka-Surface`, the route, the form of the arguments; a scope the
+caller does not see (`NOT_FOUND`); for restore and unprotect the object,
+resolved as a read resolves it (an absent one is `NOT_FOUND`); the
+permission (`SCOPE_READ_ONLY`); the reserved path (`ACTOR_DELEGATED`); the
+lock of the scope (`SCOPE_LOCKED`); the conflict token (`CONFLICT_TOKEN_MISSING`)
+and the idempotency key; the object under its lock (`NOT_FOUND`,
+`ADDRESS_MOVED`); its state (`TRANSITION_REFUSED`); the token
+(`CONFLICT_TOKEN_STALE`). Every other method or colon verb on the path of one
+of the three calls is refused with `VERB_NOT_CARRIED` and `Allow: POST`;
+every other path under `/api/{scope}/admin` is `NOT_FOUND`. A query
+parameter, and a member of the body a call does not take, is refused with
+`ARGUMENT_UNKNOWN`.
+
+- **restore** takes the document's conflict token in `If-Match`, an optional
+  `Idempotency-Key`, and no member in the body. The document's `existence`
+  becomes `live`, and `trashed_by` and `trashed_at` are gone; `updated_at`
+  and the token move, the version does not. Its folder, its slug and its
+  address stay, and no row of its sections, edges, attachment references or
+  of the redirects changes. Query lists it again, and its edges are among the
+  incoming edges of their targets again. A live document is refused with
+  `TRANSITION_REFUSED`. Whether its folder is still declared is not asked. A
+  repeated key answers the document as it stands. The answer is the document
+  as `include=meta` reads it, with `ETag`.
+- **unprotect** takes the section's conflict token in `If-Match`, an optional
+  `Idempotency-Key`, and no member in the body. It lifts `protected`, moves
+  `updated_at` and the token and not the version; a section that is not
+  protected stays as it is and is answered so. An archived section is
+  admitted; a section of a document in the trash is refused with
+  `TRANSITION_REFUSED`. The answer is the section as `include=meta` reads it,
+  with `ETag`.
+- **empty** takes `{"addresses": [...]}`: 1 to 200 complete addresses of
+  documents of the scope in the path, each once, and nothing else. Missing
+  or empty, it is refused with `ARGUMENT_MISSING`; more than 200, an address
+  twice, the address of a section, an address of another scope or a member
+  that is no text with `ARGUMENT_INVALID`; an address outside the grammar
+  with `ADDRESS_MALFORMED`; each names `addresses`, never the address. These
+  are decided before the scope is looked at. A conflict token in `If-Match`
+  and an `Idempotency-Key` sent along are not read; there is no reason to
+  give and no emptying without a list. The call is atomic: all documents of
+  the list are locked in one fixed order and checked before any is deleted;
+  where one does not stand (`NOT_FOUND`), is a former address
+  (`ADDRESS_MOVED`) or is live (`TRANSITION_REFUSED`), none is deleted, and
+  the refusal names no address. Each document is deleted with its sections,
+  tag attachments, edges and attachment references; the redirects stay, the
+  objects of the attachment store are not touched, and no tombstone and no
+  record is kept. Its address is free for a create afterwards, and an edge
+  that names it reads `unresolved`. A document moved into the trash after the
+  list was drawn up is deleted only where the list names it, and a repeated
+  emptying is `NOT_FOUND`. The answer is `{"addresses": [...]}`, the deleted
+  addresses in the order of the call. The database holds the same bounds:
+  besides the tenant policy, a restrictive policy binds a `DELETE` of the
+  runtime role to the scopes the bound subject sees, so not even a direct
+  `DELETE` reaches a document of another tenant or of a scope the caller
+  does not see.
+
 ## Quick start
 
 The image is published on GHCR. It needs:
@@ -443,6 +536,7 @@ docker run --rm -p 8080:8080 \
   -e DOCUMENTS_MIGRATOR_PASSWORD=<migrator-password> \
   -e DOCUMENTS_OIDC_ISSUER=https://<issuer>/realms/<realm> \
   -e DOCUMENTS_OIDC_AUDIENCE=<audience> \
+  -e DOCUMENTS_CONSOLE_CLIENT_ID=<console-client-id> \
   ghcr.io/kumbuka-ai/kumbuka-documents:latest
 
 curl -s http://localhost:8080/q/health/ready
@@ -452,7 +546,8 @@ The container listens on port 8080 only, serves plain HTTP and runs as a
 non-root user; terminate TLS in front of it. Images are tagged `vX.Y.Z`,
 `X.Y.Z` and `latest`. [`ci/start-probe.sh`](ci/start-probe.sh) starts the
 image this way beside a database and an issuer and drives a document through
-create, read, edit and query.
+create, read, edit and query, then through trash, a restore refused to
+another client and admitted to the console's, trash again, empty and read.
 
 ## Configuration
 
@@ -466,6 +561,7 @@ create, read, edit and query.
 | `DOCUMENTS_MIGRATOR_PASSWORD` | `change-me-documents-migrator` | The migrating role's password. |
 | `DOCUMENTS_OIDC_ISSUER` | none, **required** | The issuer whose tokens are accepted. |
 | `DOCUMENTS_OIDC_AUDIENCE` | none, **required** | The audience a token must carry. |
+| `DOCUMENTS_CONSOLE_CLIENT_ID` | none, **required** | The client the console's tokens are issued to (claim `azp`); the administration surface admits a call from this client without `act` alone. The service does not start without it. |
 
 The OIDC client id is `documents`, and the acting identity is the token's
 `sub` claim (`backend/src/main/resources/application.properties`).
@@ -549,16 +645,16 @@ backend/
     │   ├── docker/Dockerfile        image from target/quarkus-app, used by the probes
     │   ├── java/ai/kumbuka/documents/
     │   │   ├── adapter/             REST (rest/), MCP (mcp/) and their payloads
-    │   │   ├── surface/             verbs, declaration, refusal catalogue, start guards
+    │   │   ├── surface/             verbs, administration surface, declaration, refusal catalogue, start guards
     │   │   ├── domain/              the document, the section, their service, paging
     │   │   ├── repository/          persistence
-    │   │   ├── platform/            scope directory and role mapping
+    │   │   ├── platform/            scope directory, role mapping, facts of a call
     │   │   └── tenancy/             tenant resolution and binding
     │   └── resources/
     │       ├── application.properties
     │       ├── db/migration/        Flyway migrations
     │       └── messages/            every caller-facing text
-    └── test/resources/              kit profile, probe fixture, probe SQL
+    └── test/resources/              kit profile, probe fixture, probe SQL, the two surface declarations
 ci/start-probe.sh                    starts the built image and drives it
 .github/workflows/                   ci, release, security, docs-fragment-check
 ```

@@ -30,8 +30,9 @@ import java.util.UUID;
  * the moment of the last change (C10.1).
  *
  * <p>A write changes the title or the body through {@link #change}; a curate
- * sets the availability and the validity window through {@link #curate}, and
- * a protect sets the protection through {@link #protect} (REA-0001 S10). The
+ * sets the availability and the validity window through {@link #curate}, a
+ * protect sets the protection through {@link #protect}, and an unprotect of the
+ * administration surface lifts it through {@link #unprotect} (REA-0001 S10). The
  * stored availability is never {@code expired}, which a read computes
  * ({@link Availability}). The language is the language of its document when
  * the section is laid down (REA-0001 S6); no call writes it.
@@ -257,6 +258,24 @@ public class Section {
             return false;
         }
         this.guarded = true;
+        this.conflictToken = at;
+        this.updatedAt = at;
+        return true;
+    }
+
+    /**
+     * Lifts the protection of the section, archived or not (REA-0001 S10). A
+     * section that is not protected moves nothing; else the time and the token
+     * move to {@code at} and the version stays, since no content changed.
+     *
+     * @param at the time of the change, never earlier than the token it replaces
+     * @return whether the section changed
+     */
+    boolean unprotect(Instant at) {
+        if (!guarded) {
+            return false;
+        }
+        this.guarded = false;
         this.conflictToken = at;
         this.updatedAt = at;
         return true;

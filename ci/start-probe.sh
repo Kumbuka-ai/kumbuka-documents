@@ -14,7 +14,10 @@
 # on /q/health/ready within a deadline, GET /api/declaration answered 200
 # with the declaration of the service documents by the started container, and
 # a document laid down, read back, edited under the token read and found by a
-# query of its folder, through the started container.
+# query of its folder, through the started container; then moved into the
+# trash, its restore refused with ACTOR_DELEGATED to the token of a client that
+# is not the console and admitted to the token of the console's client, moved
+# into the trash again, emptied, and read as absent.
 #
 # WHAT THE IMAGE NEEDS TO START. The service migrates and reads its database
 # at the start and answers its routes only to a bearer token. Beside the image
@@ -33,7 +36,11 @@
 #   - Keycloak with a realm of this script, whose token the service accepts:
 #     the declaration is served to an authenticated caller only (C5.2), so the
 #     declaration cannot be asked for without an issuer. Its user holds the
-#     realm role owner, from which the service takes its permissions.
+#     realm role owner, from which the service takes its permissions. The realm
+#     has two clients: the one every call above uses, and the console's, whose
+#     client id the image is given as DOCUMENTS_CONSOLE_CLIENT_ID; the
+#     administration surface admits a call from the console's client without a
+#     delegated identity alone, and the claim azp of a token names its client.
 # The edit is asked over MCP (POST /mcp, documents_edit): the busybox wget the
 # questions are asked with sends GET and POST and no PATCH, and the tool is the
 # same verb of the same verb surface as PATCH on REST.
@@ -72,6 +79,8 @@ network="kumbuka-documents-ci-net-$run"
 realm=documents-ci
 client=documents-ci
 client_secret=start-probe-test-only
+console_client=documents-ci-console
+console_secret=start-probe-test-only-console
 user=start-probe
 user_password=start-probe-test-only
 audience=kumbuka-documents
@@ -197,6 +206,26 @@ cat > "$workdir/realm.json" <<EOF
           }
         }
       ]
+    },
+    {
+      "clientId": "$console_client",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "$console_secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "service audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "$audience",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
     }
   ],
   "users": [
@@ -265,6 +294,7 @@ docker run -d --name "$name" --network "$network" \
   -e DOCUMENTS_OIDC_ISSUER="$ISSUER" \
   -e DOCUMENTS_OIDC_AUDIENCE="$audience" \
   -e DOCUMENTS_TENANT_ID="$tenant" \
+  -e DOCUMENTS_CONSOLE_CLIENT_ID="$console_client" \
   "$IMAGE" >/dev/null
 
 # ask <path> [wget option]...: the same, asked of the service on its own port.
@@ -374,4 +404,79 @@ echo "GET /api/$scope/default?target=document -> $status $(jq -c '{objects: [.ob
 jq -e --arg address "$address" '[.objects[] | select(.address == $address
   and .fields.title == "Start probe, edited" and .fields.version == 2)] | length == 1' <<<"$body" >/dev/null \
   || { echo "::error::the query of the folder does not find the edited document"; exit 1; }
-echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, lays down and reads back a document, edits it under the token read and finds it by a query of its folder"
+edited_token="$(jq -r '.result.structuredContent.conflict_token' <<<"$(printf '%s\n' "$edited" | tail -n +2)")"
+
+# The administration surface (REA-0001 S9, S10, S12): the reserved path is
+# decided on the image with real tokens of two clients. The token above is the
+# client documents-ci's, the console's is the second client's; both carry the
+# same user, so the permission is the same and only the client differs.
+console_grant="$(fetch "$name" "$ISSUER/protocol/openid-connect/token" \
+  --post-data "grant_type=password&client_id=$console_client&client_secret=$console_secret&username=$user&password=$user_password")"
+[ "$(printf '%s\n' "$console_grant" | sed -n 1p)" = 200 ] \
+  || { echo "::error::the issuer handed out no token to the console's client"; exit 1; }
+console_token="$(printf '%s\n' "$console_grant" | tail -n +2 | jq -r '.access_token')"
+for pair in "$client:$token" "$console_client:$console_token"; do
+  azp="$(printf '%s' "${pair#*:}" | cut -d. -f2 | tr '_-' '/+' | awk '{ while (length($0) % 4) $0 = $0 "="; print }' \
+    | base64 -d 2>/dev/null | jq -r '.azp // empty')"
+  [ "$azp" = "${pair%%:*}" ] \
+    || { echo "::error::the token of ${pair%%:*} names the client '$azp' under azp"; exit 1; }
+done
+echo "tokens: azp $client and azp $console_client"
+
+# trash <token>: moves the document into the trash under the conflict token, and
+# prints the token it then carries.
+trash() {
+  local answer status body
+  answer="$(ask "/api/$scope/default/start-probe:trash" --header "Authorization: Bearer $token" \
+    --header "If-Match: \"$1\"" --post-data '')"
+  status="$(printf '%s\n' "$answer" | sed -n 1p)"
+  body="$(printf '%s\n' "$answer" | tail -n +2)"
+  echo "POST /api/$scope/default/start-probe:trash -> $status $(jq -c '{existence: .fields.existence}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)" >&2
+  [ "$status" = 200 ] && jq -e '.fields.existence == "trashed"' <<<"$body" >/dev/null \
+    || { echo "::error::the trash answered $status, not 200 with the document in the trash" >&2; return 1; }
+  jq -r '.conflict_token' <<<"$body"
+}
+trashed_token="$(trash "$edited_token")"
+
+restore_path="/api/$scope/admin/default/start-probe:restore"
+refused="$(ask "$restore_path" --header "Authorization: Bearer $token" --header "If-Match: \"$trashed_token\"" \
+  --post-data '')"
+status="$(printf '%s\n' "$refused" | sed -n 1p)"
+body="$(printf '%s\n' "$refused" | tail -n +2)"
+echo "POST $restore_path with the token of $client -> $status $(jq -c '{reason, data}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 403 ] \
+  || { echo "::error::the restore with the token of another client answered $status, not 403"; exit 1; }
+# busybox wget keeps no body of an answer of 400 or above. Where a body came, it
+# must name ACTOR_DELEGATED; where none came, the 403 is that refusal all the
+# same: the user holds owner, so no permission is missing, and the same restore
+# of the same user is admitted below from the console's client alone.
+if [ -n "$body" ]; then
+  jq -e '.reason == "ACTOR_DELEGATED"' <<<"$body" >/dev/null \
+    || { echo "::error::the restore with the token of another client was refused for another reason"; exit 1; }
+fi
+
+restored="$(ask "$restore_path" --header "Authorization: Bearer $console_token" \
+  --header "If-Match: \"$trashed_token\"" --post-data '')"
+status="$(printf '%s\n' "$restored" | sed -n 1p)"
+body="$(printf '%s\n' "$restored" | tail -n +2)"
+echo "POST $restore_path with the token of $console_client -> $status $(jq -c '{existence: .fields.existence, version: .fields.version}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] && jq -e '.fields.existence == "live" and .fields.version == 2' <<<"$body" >/dev/null \
+  || { echo "::error::the restore with the token of the console answered $status, not 200 with the document live"; exit 1; }
+trashed_token="$(trash "$(jq -r '.conflict_token' <<<"$body")")"
+[ -n "$trashed_token" ] || exit 1
+
+empty_path="/api/$scope/admin/trash:empty"
+emptied="$(ask "$empty_path" --header "Authorization: Bearer $console_token" \
+  --header "Content-Type: application/json" --post-data "{\"addresses\":[\"$address\"]}")"
+status="$(printf '%s\n' "$emptied" | sed -n 1p)"
+body="$(printf '%s\n' "$emptied" | tail -n +2)"
+echo "POST $empty_path with the token of $console_client -> $status $(jq -c . <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] && jq -e --arg address "$address" '.addresses == [$address]' <<<"$body" >/dev/null \
+  || { echo "::error::the emptying answered $status, not 200 naming the document"; exit 1; }
+
+gone="$(ask "/api/$scope/default/start-probe?include=meta" --header "Authorization: Bearer $token")"
+status="$(printf '%s\n' "$gone" | sed -n 1p)"
+echo "GET /api/$scope/default/start-probe?include=meta after the emptying -> $status"
+[ "$status" = 404 ] \
+  || { echo "::error::the emptied document is read with $status, not 404"; exit 1; }
+echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, lays down and reads back a document, edits it under the token read and finds it by a query of its folder, refuses its restore to another client with ACTOR_DELEGATED, restores it for the console, empties it from the trash and reads it as absent"
