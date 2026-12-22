@@ -49,8 +49,9 @@ exceptions:
     reason: Two creates on one free address are serialised by pg_advisory_xact_lock over the scope, the folder and the slug, since no row exists to lock before the first has laid it down (REA-0001 S4, DEC-0013); JPQL has no form for the function (C17.2). Permanent while an address is allocated by the writer; it falls when the contract or a later step answers a broken uq_document_address as ADDRESS_OCCUPIED without a lock, which would replace this statement.
   # The table document carries, beside its tenant policy, the restrictive policy
   # document_scope_visible of V1 (FOR INSERT), and the tables section, folder and
-  # tag_attachment carry its like from V3, and the tables edge,
-  # attachment_reference, redirect and export_job from V4, which keeps a row
+  # tag_attachment carry its like from V3, the tables edge,
+  # attachment_reference, redirect and export_job from V4, and the table
+  # machine_field from V6, which keeps a row
   # inside a scope the bound tenant and subject see. PostgreSQL admits no USING on a
   # policy for INSERT, so the probe, which asks USING of every policy but those
   # for SELECT and DELETE, finds none there; and its WITH CHECK keys on the scope
@@ -59,7 +60,9 @@ exceptions:
   # document_tenant_isolation keys on tenant_id against app.tenant_id for USING
   # and WITH CHECK, and RowLevelSecurityProbe and FailClosedProbe hold the
   # separation of the table without a departure. The same holds for each tenant
-  # policy of V3 and V4.
+  # policy of V3, V4 and V6. The table machine_field carries, besides, the
+  # restrictive policy machine_field_scope_visible_update (FOR UPDATE), whose
+  # USING and WITH CHECK key on the scope through platform.scope_access as well.
   - guard: TenancyCompletenessProbe
     target: documents.document
     reason: The restrictive policy document_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition (REA-0001 S2, V1); the restrictive policy document_scope_visible_delete is FOR DELETE, for which PostgreSQL admits no WITH CHECK, and its USING reads the same read contract, so that a DELETE of the runtime role reaches a document only in a scope the bound subject sees (REA-0001 S2, S12, V5); the tenant policy document_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and one for DELETE by its USING alone, and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policies because the platform's security library takes over the check of the scope.
@@ -81,6 +84,9 @@ exceptions:
   - guard: TenancyCompletenessProbe
     target: documents.redirect
     reason: The restrictive policy redirect_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition (REA-0001 S2, S3, V4); the tenant policy redirect_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policy because the platform's security library takes over the check of the scope.
+  - guard: TenancyCompletenessProbe
+    target: documents.machine_field
+    reason: The restrictive policy machine_field_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition (REA-0001 S2, S3, V6); the restrictive policy machine_field_scope_visible_update is FOR UPDATE, and its USING and its WITH CHECK read the same read contract, so that an UPDATE of the runtime role reaches and leaves a machine field only in a scope the bound subject sees; the tenant policy machine_field_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policies because the platform's security library takes over the check of the scope.
   - guard: TenancyCompletenessProbe
     target: documents.export_job
     reason: The restrictive policy export_job_scope_visible is FOR INSERT, for which PostgreSQL admits no USING, and its WITH CHECK reads the platform's read contract platform.scope_access, which carries the tenant predicate in its own definition (REA-0001 S2, S3, V4); the tenant policy export_job_tenant_isolation of the table keys on tenant_id against app.tenant_id. Falls when the kit's probe judges a policy for INSERT by its WITH CHECK alone and accepts a restrictive policy that narrows within the tenant policy, or when a later migration removes the policy because the platform's security library takes over the check of the scope.
@@ -114,13 +120,13 @@ exceptions:
     reason: No call draws. Permanent by design of the service, which hands out no next object of a queue (REA-0001); it falls only with a drawing verb, which the concept would have to introduce first.
   - guard: SharedCodeTableProbe
     target: ROLE_INSUFFICIENT not carried
-    reason: Measured again with tag_attach and tag_detach and their permission documents.content.tag (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all eleven (documents.content.read, documents.document.create, documents.document.edit, documents.section.write, documents.section.curate, documents.section.protect, documents.document.trash, documents.content.tag, documents.document.restore, documents.section.unprotect, documents.trash.empty) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, restore, unprotect and empty (C8.7); a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. The reserved path of restore, unprotect and empty is no permission and answers ACTOR_DELEGATED. Falls with the first role that grants a write permission without another, such as a role that holds documents.section.write without documents.section.curate (REA-0001 A2), which the platform's catalogue does not name yet.
+    reason: Measured again with derive and its permission documents.derived.write (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all twelve (documents.content.read, documents.document.create, documents.document.edit, documents.section.write, documents.section.curate, documents.section.protect, documents.document.trash, documents.content.tag, documents.derived.write, documents.document.restore, documents.section.unprotect, documents.trash.empty) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect and empty (C8.7); a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. The reserved path of restore, unprotect and empty is no permission and answers ACTOR_DELEGATED. Falls with the first role that grants a write permission without another, such as a role that holds documents.section.write without documents.section.curate (REA-0001 A2), which the platform's catalogue does not name yet.
   - guard: SharedCodeTableProbe
     target: PROCESS_RULE_VIOLATED not carried
     reason: The service carries no process rule (DEC-0054). Permanent, since process rules are the process engine's and this service decides none; it falls only if the contract gives a documents verb a process rule of the instance.
 settings:
   ClockUsageProbe:
-    tokenColumns: document.conflict_token, document.updated_at, document.created_at, document.trashed_at, section.conflict_token, section.created_at, section.updated_at, folder.conflict_token, folder.created_at, folder.updated_at, tag_attachment.created_at, edge.created_at, attachment_reference.created_at, redirect.created_at, redirect.updated_at, export_job.created_at, export_job.started_at, export_job.finished_at
+    tokenColumns: document.conflict_token, document.updated_at, document.created_at, document.trashed_at, section.conflict_token, section.created_at, section.updated_at, folder.conflict_token, folder.created_at, folder.updated_at, tag_attachment.created_at, edge.created_at, attachment_reference.created_at, redirect.created_at, redirect.updated_at, export_job.created_at, export_job.started_at, export_job.finished_at, machine_field.written_at
   # Just below the count of the instructing texts the bundles hold (C12.5).
   PositivePhrasingLintProbe:
     floor: 68
@@ -128,7 +134,7 @@ settings:
   # schema guards under schema (named *GuardIT, so the gate word finds them),
   # each with its red state observed on every build (C22.4).
   RedStateAnnotationProbe:
-    minimumGates: 23
+    minimumGates: 25
   RefusalCoverageProbe:
     marked: contract/RefusalMarkIT.java
     marker: MARK
@@ -136,17 +142,19 @@ settings:
   # The locking reads of the repository: DocumentRepository.lock, which edit,
   # write, remove, curate, protect, trash, restore and unprotect take before they
   # compare a conflict token or change the outline, tag_attach and tag_detach
-  # before they decide the tags of the object, and empty before it deletes, and
+  # before they decide the tags of the object, derive before it decides the
+  # machine fields of the object, and empty before it deletes, and
   # SectionRepository.lock and lockOutline, which write, remove, curate, protect,
-  # unprotect, tag_attach and tag_detach on a section and the edit of the order
-  # take after it; each reads its rows again under the lock (C11.1).
+  # unprotect, tag_attach, tag_detach and derive on a section and the edit of the
+  # order take after it; each reads its rows again under the lock (C11.1).
   LockedReadRefreshProbe:
     minimumLocking: 1
   # The gates of the calls and the rows of the permission catalogue for them
   # (REA-0001 A2), and the community edition's role source, platform.SystemRoles:
-  # owner, which holds every permission of the platform's registry, grants the eleven
-  # of this service, documents.content.tag of tag_attach and tag_detach and the three
-  # of the administration surface among them; DocumentService.vocabulary, the read of
+  # owner, which holds every permission of the platform's registry, grants the twelve
+  # of this service, documents.content.tag of tag_attach and tag_detach,
+  # documents.derived.write of derive and the three of the administration surface
+  # among them; DocumentService.vocabulary, the read of
   # a scope's vocabulary that tag_attach and tag_detach decide before the object, is
   # a read under documents.content.read, as DocumentService.moved is, and so is DocumentService.digest, the
   # catalogue of a scope; documents-reader grants documents.content.read alone, so that
@@ -154,9 +162,9 @@ settings:
   # role of the platform grants none of them.
   PermissionConformanceProbe:
     gates: domain.DocumentService
-    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash, DocumentService.restore=documents.document.restore, DocumentService.unprotect=documents.section.unprotect, DocumentService.empty=documents.trash.empty, DocumentService.vocabulary=documents.content.read, DocumentService.tagAttach=documents.content.tag, DocumentService.tagDetach=documents.content.tag, DocumentService.digest=documents.content.read
+    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash, DocumentService.restore=documents.document.restore, DocumentService.unprotect=documents.section.unprotect, DocumentService.empty=documents.trash.empty, DocumentService.vocabulary=documents.content.read, DocumentService.tagAttach=documents.content.tag, DocumentService.tagDetach=documents.content.tag, DocumentService.digest=documents.content.read, DocumentService.derive=documents.derived.write
     roleSource: platform.SystemRoles
-    roles: owner=documents.content.read documents.document.create documents.document.edit documents.section.write documents.section.curate documents.section.protect documents.document.trash documents.content.tag documents.document.restore documents.section.unprotect documents.trash.empty; documents-reader=documents.content.read
+    roles: owner=documents.content.read documents.document.create documents.document.edit documents.section.write documents.section.curate documents.section.protect documents.document.trash documents.content.tag documents.derived.write documents.document.restore documents.section.unprotect documents.trash.empty; documents-reader=documents.content.read
     rolesWithoutPermission: administration, memory-reader, memory-author, memory-curator, worklist-reader, worklist-item-author, worklist-planner, dispatch-reader, dispatch-commissioner, dispatch-decider, dispatch-executor, platform-tag-steward
   # The service keeps the administration surface of the lifecycle (C1.6, C3.5):
   # restore, unprotect and empty under /api/{scope}/admin, closed against

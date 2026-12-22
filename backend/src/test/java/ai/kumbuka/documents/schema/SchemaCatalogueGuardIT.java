@@ -92,20 +92,21 @@ class SchemaCatalogueGuardIT {
      * administration; tag_attach and tag_detach (V3); the edges and attachment
      * references write derives anew, read and replaced, never updated; the
      * redirects move leaves, collapses and replaces; the export job started,
-     * read, advanced and deleted (V4).
+     * read, advanced and deleted (V4); the machine fields derive lays down,
+     * writes anew and deletes, and a read with include=meta reads (V6).
      */
     private static final String GRANTED = "attachment_reference=SELECT INSERT DELETE; "
         + "document=SELECT INSERT UPDATE DELETE; edge=SELECT INSERT DELETE; "
         + "export_job=SELECT INSERT UPDATE DELETE; folder=SELECT; idempotency_key=SELECT INSERT DELETE; "
-        + "redirect=SELECT INSERT UPDATE DELETE; section=SELECT INSERT UPDATE DELETE; "
-        + "tag_attachment=SELECT INSERT DELETE";
+        + "machine_field=SELECT INSERT UPDATE DELETE; redirect=SELECT INSERT UPDATE DELETE; "
+        + "section=SELECT INSERT UPDATE DELETE; tag_attachment=SELECT INSERT DELETE";
 
     @Test
     void every_time_column_holds_an_instant_in_utc() throws SQLException {
         assertThat(catalogue(UTC_COLUMNS))
             .as("the reading finds the time columns of the schema")
             .contains("section.valid_from", "section.valid_until", "section.conflict_token", "folder.created_at",
-                "tag_attachment.created_at", "document.trashed_at");
+                "tag_attachment.created_at", "document.trashed_at", "machine_field.written_at");
         assertThat(catalogue(TIME_COLUMNS_NOT_UTC)).as("a column of a date or time type other than timestamptz")
             .isEmpty();
 
@@ -144,8 +145,8 @@ class SchemaCatalogueGuardIT {
                 .isEqualTo("attachment_reference=SELECT INSERT DELETE; document=SELECT INSERT UPDATE DELETE TRUNCATE; "
                     + "edge=SELECT INSERT UPDATE DELETE; export_job=SELECT INSERT UPDATE DELETE; "
                     + "folder=SELECT UPDATE; idempotency_key=SELECT INSERT DELETE; "
-                    + "redirect=SELECT INSERT UPDATE DELETE; section=SELECT INSERT UPDATE DELETE; "
-                    + "tag_attachment=SELECT INSERT DELETE");
+                    + "machine_field=SELECT INSERT UPDATE DELETE; redirect=SELECT INSERT UPDATE DELETE; "
+                    + "section=SELECT INSERT UPDATE DELETE; tag_attachment=SELECT INSERT DELETE");
         } finally {
             DatabaseResource.asMigrator("REVOKE UPDATE ON documents.folder FROM " + DatabaseResource.RUNTIME,
                 "REVOKE TRUNCATE ON documents.document FROM " + DatabaseResource.RUNTIME,
@@ -156,21 +157,24 @@ class SchemaCatalogueGuardIT {
         DatabaseResource.asMigrator("REVOKE DELETE ON documents.section FROM " + DatabaseResource.RUNTIME,
             "REVOKE DELETE ON documents.document FROM " + DatabaseResource.RUNTIME,
             "REVOKE INSERT ON documents.tag_attachment FROM " + DatabaseResource.RUNTIME,
-            "REVOKE UPDATE ON documents.redirect FROM " + DatabaseResource.RUNTIME);
+            "REVOKE UPDATE ON documents.redirect FROM " + DatabaseResource.RUNTIME,
+            "REVOKE UPDATE ON documents.machine_field FROM " + DatabaseResource.RUNTIME);
         try {
             assertThat(privileges())
                 .as("RED STATE: a privilege a call needs and the role lacks, DELETE on a section for remove, DELETE "
                     + "on a document for empty, INSERT on an attachment for tag_attach and UPDATE on a redirect for "
-                    + "move, is found by the reading")
+                    + "move, and UPDATE on a machine field for derive, is found by the reading")
                 .isEqualTo("attachment_reference=SELECT INSERT DELETE; document=SELECT INSERT UPDATE; "
                     + "edge=SELECT INSERT DELETE; export_job=SELECT INSERT UPDATE DELETE; folder=SELECT; "
-                    + "idempotency_key=SELECT INSERT DELETE; redirect=SELECT INSERT DELETE; "
+                    + "idempotency_key=SELECT INSERT DELETE; machine_field=SELECT INSERT DELETE; "
+                    + "redirect=SELECT INSERT DELETE; "
                     + "section=SELECT INSERT UPDATE; tag_attachment=SELECT DELETE");
         } finally {
             DatabaseResource.asMigrator("GRANT DELETE ON documents.section TO " + DatabaseResource.RUNTIME,
                 "GRANT DELETE ON documents.document TO " + DatabaseResource.RUNTIME,
                 "GRANT INSERT ON documents.tag_attachment TO " + DatabaseResource.RUNTIME,
-                "GRANT UPDATE ON documents.redirect TO " + DatabaseResource.RUNTIME);
+                "GRANT UPDATE ON documents.redirect TO " + DatabaseResource.RUNTIME,
+                "GRANT UPDATE ON documents.machine_field TO " + DatabaseResource.RUNTIME);
         }
         assertThat(privileges()).as("the grants are back as the verbs need them").isEqualTo(GRANTED);
     }

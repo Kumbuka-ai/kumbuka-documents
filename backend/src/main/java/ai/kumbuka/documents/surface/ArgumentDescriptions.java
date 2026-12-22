@@ -112,4 +112,22 @@ public interface ArgumentDescriptions {
 
     @Message
     String tag(Bound maximum);
+
+    @Message
+    String derivedAddress();
+
+    @Message
+    String model(Bound maximum);
+
+    @Message
+    String node(Bound maximum);
+
+    @Message
+    String inputVersion();
+
+    @Message
+    String derivedSummary(Bound maximum);
+
+    @Message
+    String tagSuggestions(Bound most, Bound maximum);
 }

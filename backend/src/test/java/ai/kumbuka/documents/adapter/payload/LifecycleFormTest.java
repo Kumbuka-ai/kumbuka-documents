@@ -103,11 +103,11 @@ class LifecycleFormTest {
             sent.put("address", DOCUMENT);
             accepts(() -> ArgumentForm.close(verb, sent, ASSISTANT), RefusalCode.ADDRESS_TRUNCATED,
                 List.of("documents_read", "documents_edit", "documents_trash", "documents_tag_attach",
-                    "documents_tag_detach"));
+                    "documents_tag_detach", "documents_derive"));
         }
         accepts(() -> ArgumentForm.close(Verb.TRASH, addressed(SECTION), ASSISTANT), RefusalCode.VERB_NOT_CARRIED,
             List.of("documents_read", "documents_write", "documents_remove", "documents_curate", "documents_protect",
-                "documents_tag_attach", "documents_tag_detach"));
+                "documents_tag_attach", "documents_tag_detach", "documents_derive"));
         Arguments trash = ArgumentForm.close(Verb.TRASH, addressed(DOCUMENT), ASSISTANT);
         assertThat(trash.target().section()).isEmpty();
         assertThat(trash.conflictToken()).contains(TOKEN);
@@ -123,8 +123,10 @@ class LifecycleFormTest {
     @Test
     void the_tool_schema_of_a_curate_takes_null_for_a_limit_of_the_window_alone() {
         assertThat(Verb.CURATE.clearable()).containsExactly("valid_from", "valid_until");
+        assertThat(Verb.DERIVE.clearable()).as("null deletes a machine field").containsExactly("summary",
+            "tag_suggestions");
         for (Verb verb : Verb.values()) {
-            if (verb != Verb.CURATE) {
+            if (verb != Verb.CURATE && verb != Verb.DERIVE) {
                 assertThat(verb.clearable()).as(verb.tool()).isEmpty();
             }
         }

@@ -36,7 +36,7 @@ database:
     - probe/roles.sql
   after:
     - probe/directory.sql
-  # The privileges of the runtime role per relation, as V1 to V5 grant them,
+  # The privileges of the runtime role per relation, as V1 to V6 grant them,
   # and the two read contracts of the platform, the scopes and the vocabulary of
   # tags, as the platform grants them.
   grants:
@@ -49,6 +49,7 @@ database:
     documents.attachment_reference: SELECT, INSERT, DELETE
     documents.redirect: SELECT, INSERT, UPDATE, DELETE
     documents.export_job: SELECT, INSERT, UPDATE, DELETE
+    documents.machine_field: SELECT, INSERT, UPDATE, DELETE
     platform.scope_access: SELECT
     platform.tag_access: SELECT
 calls:

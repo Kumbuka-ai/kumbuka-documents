@@ -24,6 +24,7 @@ import static ai.kumbuka.documents.DatabaseResource.WRITER;
 import static ai.kumbuka.documents.schema.SchemaRows.digest;
 import static ai.kumbuka.documents.schema.SchemaRows.document;
 import static ai.kumbuka.documents.schema.SchemaRows.edge;
+import static ai.kumbuka.documents.schema.SchemaRows.field;
 import static ai.kumbuka.documents.schema.SchemaRows.folder;
 import static ai.kumbuka.documents.schema.SchemaRows.id;
 import static ai.kumbuka.documents.schema.SchemaRows.queued;
@@ -35,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The tenant and scope policies of every relation V3 and V4 add, held by the
+ * The tenant and scope policies of every relation V3, V4 and V6 add, held by the
  * database under the runtime role (C19.4; REA-0001 S2, S3): a session of one
  * tenant reads no row of the other, and a row is not laid down in a scope the
  * bound subject does not see -- the private scope of another member. Each
@@ -85,6 +86,25 @@ class RelationTenancyGuardIT {
         for (String table : new String[] {"edge", "attachment_reference", "redirect", "export_job"}) {
             assertTenantIsolation(table);
         }
+    }
+
+    @Test
+    void a_session_of_one_tenant_reads_no_machine_field_of_another() {
+        String owner = id();
+        String held = id();
+        DatabaseResource.execute(document(owner, OTHER_TENANT, OTHER_ID),
+            section(held, OTHER_TENANT, OTHER_ID, owner, "other-tenant", 1),
+            field(id(), OTHER_TENANT, OTHER_ID, null, held, "summary", "other-tenant"));
+
+        assertTenantIsolation("machine_field");
+    }
+
+    @Test
+    void a_machine_field_in_a_scope_the_subject_does_not_see_is_refused() {
+        String owner = id();
+        DatabaseResource.execute(document(owner, TENANT, PRIVATE_ID));
+        assertScopePolicy("machine_field", field(id(), TENANT, PRIVATE_ID, owner, null, "summary", "private"),
+            "machine_field_scope_visible");
     }
 
     @Test

@@ -49,4 +49,7 @@ public interface ToolDescriptions {
 
     @Message
     String digest();
+
+    @Message
+    String derive();
 }

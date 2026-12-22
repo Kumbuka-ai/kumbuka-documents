@@ -22,9 +22,11 @@ import java.util.Objects;
  * per call, named by its identity, its arguments a JSON Schema closed at every
  * level, every fixed value of an argument enumerated as the declaration
  * declares it (C4.7), an array argument as a list of texts, each held to the
- * pattern the declaration names for its items, where it names one, and a
+ * pattern the declaration names for its items, where it names one, a
  * member of {@code fields} the call clears with {@code null}
- * ({@link Verb#clearable}) as its type or {@code null}.
+ * ({@link Verb#clearable}) as its type or {@code null}, and {@code fields}
+ * required where a member of it is, or where the call requires the object
+ * itself ({@link Verb#requiresFields}).
  */
 public final class McpTools {
 
@@ -47,16 +49,17 @@ public final class McpTools {
                 declaration.document().get("calls"), "calls")) {
             String identity = (String) Objects.requireNonNull(call.get("identity"), "identity");
             List<String> clearable = Verb.tool(identity).map(Verb::clearable).orElse(List.of());
+            boolean fieldsRequired = Verb.tool(identity).map(Verb::requiresFields).orElse(false);
             tools.add(new McpPayloads.Tool(identity,
                 (String) Objects.requireNonNull(call.get(DESCRIPTION), DESCRIPTION),
                 schema((List<Map<String, Object>>) Objects.requireNonNull(call.get(ARGUMENTS), ARGUMENTS),
-                    declaration.fieldsDescription(), clearable)));
+                    declaration.fieldsDescription(), clearable, fieldsRequired)));
         }
         return tools;
     }
 
     private static Map<String, Object> schema(List<Map<String, Object>> arguments, String fieldsDescription,
-                                              List<String> clearable) {
+                                              List<String> clearable, boolean fieldsRequired) {
         Map<String, Object> top = new LinkedHashMap<>();
         List<String> required = new ArrayList<>();
         Map<String, Object> fields = new LinkedHashMap<>();
@@ -76,7 +79,7 @@ public final class McpTools {
             Map<String, Object> object = closed(fields, requiredFields);
             object.put(DESCRIPTION, fieldsDescription);
             top.put("fields", object);
-            if (!requiredFields.isEmpty()) {
+            if (!requiredFields.isEmpty() || fieldsRequired) {
                 required.add("fields");
             }
         }

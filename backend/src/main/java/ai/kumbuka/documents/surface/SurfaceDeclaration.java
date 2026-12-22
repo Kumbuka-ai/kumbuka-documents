@@ -13,6 +13,7 @@ import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.EdgePage;
+import ai.kumbuka.documents.domain.MachineField;
 import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.Projection;
 import ai.kumbuka.documents.domain.SectionWrite;
@@ -39,8 +40,9 @@ import java.util.Optional;
  * {@code edit}, {@code query} and {@code trash} on documents, {@code write},
  * {@code remove}, {@code curate} and {@code protect} on sections,
  * {@code read} on a section address, and {@code tag_attach} and
- * {@code tag_detach} on a document and on a section address, and
- * {@code digest} on a scope, whose answer is the catalogue of the scope
+ * {@code tag_detach} on a document and on a section address,
+ * {@code derive} on a document and on a section address, which writes their
+ * machine-maintained fields, and {@code digest} on a scope, whose answer is the catalogue of the scope
  * (shape {@code catalogue}), no page of a listing (REA-0001 S8). A tag is a
  * value of a scope's vocabulary, which the platform keeps, so the declaration
  * names no fixed value for it either: the description of {@code tag} states
@@ -236,7 +238,10 @@ public class SurfaceDeclaration {
                 pageSize(),
                 argument(ArgumentNames.AFTER, false, arguments.after())),
                 codes(common, RefusalCode.PAGE_SIZE_REJECTED, RefusalCode.CURSOR_FOREIGN,
-                    RefusalCode.CURSOR_MALFORMED))));
+                    RefusalCode.CURSOR_MALFORMED)),
+            call(Verb.DERIVE, tools.derive(), ANSWER_OBJECT, derived(),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
+                    RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED))));
         List<Map<String, Object>> reasons = new ArrayList<>();
         for (RefusalCode code : RefusalCode.values()) {
             Map<String, Object> reason = new LinkedHashMap<>();
@@ -354,6 +359,29 @@ public class SurfaceDeclaration {
     private List<Map<String, Object>> tagged() {
         return List.of(argument(ArgumentNames.ADDRESS, true, arguments.taggedAddress()),
             argument(ArgumentNames.TAG, true, arguments.tag(Bound.of(DeclaredTag.LONGEST))));
+    }
+
+    /**
+     * The arguments of {@code derive}: the address of a document or a
+     * section, the model and the input version required, the node free, and
+     * under {@code fields} the built-in machine fields, each optional and each
+     * taking {@code null}, which deletes it; the tag suggestions an array of
+     * tokens in the form of a tag (C5.4: {@code item_pattern}). No conflict
+     * token and no idempotency key.
+     */
+    private List<Map<String, Object>> derived() {
+        Map<String, Object> inputVersion = argument("input_version", "integer", true, arguments.inputVersion());
+        inputVersion.put("minimum", 1);
+        Map<String, Object> suggestions = field(MachineField.TAG_SUGGESTIONS, false,
+            arguments.tagSuggestions(Bound.of(MachineField.TAG_SUGGESTIONS_MOST), Bound.of(DeclaredTag.LONGEST)));
+        suggestions.put("type", "array");
+        suggestions.put("item_pattern", DeclaredTag.SPELLING);
+        return List.of(argument(ArgumentNames.ADDRESS, true, arguments.derivedAddress()),
+            argument("model", true, arguments.model(Bound.of(MachineField.PROVENANCE_MAXIMUM))),
+            argument("node", false, arguments.node(Bound.of(MachineField.PROVENANCE_MAXIMUM))),
+            inputVersion,
+            field(MachineField.SUMMARY, false, arguments.derivedSummary(Bound.of(MachineField.SUMMARY_MAXIMUM))),
+            suggestions);
     }
 
     /** {@code order}, an array of slugs under {@code fields} (C5.4: {@code item_pattern}). */

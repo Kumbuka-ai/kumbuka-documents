@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.Derivation;
 import ai.kumbuka.documents.domain.DigestCursor;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
@@ -41,12 +42,14 @@ import java.util.Optional;
  * @param curation       what a curate sets
  * @param tag            the token a tag attach or a tag detach names, in its form (ADR-0054 C18)
  * @param catalogued     the page of the catalogue a digest reads, and its cursor
+ * @param derivation     what a derive writes: the fields, their values and the provenance the caller states
  */
 public record Arguments(String scope, Optional<AddressParser.Address> address, Optional<DocumentDraft> draft,
                         Optional<DocumentEdit> edit, Optional<SectionWrite> write, boolean withBody,
                         Optional<String> conflictToken, Optional<String> idempotencyKey,
                         Optional<Query> listing, Optional<Paged> paged, Optional<Refs> refs,
-                        Optional<SectionCuration> curation, Optional<String> tag, Optional<Catalogued> catalogued) {
+                        Optional<SectionCuration> curation, Optional<String> tag, Optional<Catalogued> catalogued,
+                        Optional<Derivation> derivation) {
 
     /**
      * The edges a read asks for ({@code include=refs}), and the cursor of the
@@ -140,28 +143,28 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
     public static Arguments create(String scope, DocumentDraft draft, Optional<String> idempotencyKey) {
         return new Arguments(scope, Optional.empty(), Optional.of(draft), Optional.empty(), Optional.empty(), false,
             Optional.empty(), idempotencyKey, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty());
+            Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     /** The arguments of a read, of the body too where {@code withBody} asks for it. */
     public static Arguments read(AddressParser.Address address, boolean withBody) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
             Optional.empty(), withBody, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     /** The arguments of a read of a view of a whole document. */
     public static Arguments readPaged(AddressParser.Address address, Paged paged) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
             Optional.empty(), false, Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(paged),
-            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     /** The arguments of a read of the edges of a document or a section. */
     public static Arguments readRefs(AddressParser.Address address, Refs refs) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
             Optional.empty(), false, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-            Optional.of(refs), Optional.empty(), Optional.empty(), Optional.empty());
+            Optional.of(refs), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     /** The arguments of an edit. */
@@ -169,7 +172,7 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
                                  Optional<String> idempotencyKey) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.of(edit),
             Optional.empty(), false, conflictToken, idempotencyKey, Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     /** The arguments of a write. */
@@ -177,7 +180,7 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
                                   Optional<String> idempotencyKey) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
             Optional.of(write), false, conflictToken, idempotencyKey, Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     /**
@@ -188,7 +191,7 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
                                       Optional<String> idempotencyKey) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
             Optional.empty(), false, conflictToken, idempotencyKey, Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     /** The arguments of a curate. */
@@ -196,28 +199,35 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
                                    SectionCuration curation, Optional<String> idempotencyKey) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
             Optional.empty(), false, conflictToken, idempotencyKey, Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.of(curation), Optional.empty(), Optional.empty());
+            Optional.empty(), Optional.of(curation), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     /** The arguments of a tag attach or a tag detach: the address of a document or a section, and the token. */
     public static Arguments tagged(AddressParser.Address address, String tag) {
         return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
             Optional.empty(), false, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty(), Optional.of(tag), Optional.empty());
+            Optional.empty(), Optional.empty(), Optional.of(tag), Optional.empty(), Optional.empty());
+    }
+
+    /** The arguments of a derive: the address of a document or a section, and what it writes. */
+    public static Arguments derive(AddressParser.Address address, Derivation derivation) {
+        return new Arguments(address.scope(), Optional.of(address), Optional.empty(), Optional.empty(),
+            Optional.empty(), false, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(derivation));
     }
 
     /** The arguments of a query. */
     public static Arguments query(String scope, String folder, PageRequest page) {
         return new Arguments(scope, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), false,
             Optional.empty(), Optional.empty(), Optional.of(new Query(folder, page)), Optional.empty(),
-            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+            Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     /** The arguments of a digest of {@code scope}. */
     public static Arguments digest(String scope, Catalogued catalogued) {
         return new Arguments(scope, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), false,
             Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.of(catalogued));
+            Optional.empty(), Optional.of(catalogued), Optional.empty());
     }
 
     /** The address a read, an edit, a write or a remove names. */
@@ -256,6 +266,11 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
     /** The token a tag attach or a tag detach names. */
     public String token() {
         return tag.orElseThrow(() -> new IllegalStateException("the call names no tag"));
+    }
+
+    /** What a derive writes. */
+    public Derivation derived() {
+        return derivation.orElseThrow(() -> new IllegalStateException("the call derives nothing"));
     }
 
     /** What a digest reads. */

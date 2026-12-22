@@ -24,8 +24,9 @@ import java.util.UUID;
  * {@link #FOLDER}, a section slug and a tag token beginning {@link #MARK}, a
  * folder row with the purpose {@link #FOLDER}, the target address of an edge,
  * the former and current address of a redirect and the requester of an export
- * job beginning {@link #MARK}, and an attachment reference on a marked section
- * -- and {@link #clear()} removes
+ * job beginning {@link #MARK}, an attachment reference on a marked section,
+ * and the writer of a machine field beginning {@link #MARK} -- and
+ * {@link #clear()} removes
  * the marked rows after each test, so that the other integration tests, which
  * list the documents of the folder default and count those of the other
  * tenant, see none of them.
@@ -83,6 +84,19 @@ final class SchemaRows {
         return "INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, document_id, section_id, token, "
             + "created_at) VALUES ('" + id + "', '" + tenant + "', '" + scope + "', " + literal(document) + ", "
             + literal(section) + ", '" + MARK + token + "', " + TIME + ")";
+    }
+
+    /**
+     * A machine field {@code name} of a document or a section, the other owner
+     * given as null, with the text {@code "v"} as its value, written by
+     * {@link #MARK} followed by {@code writer} at {@link #TIME}.
+     */
+    static String field(String id, String tenant, String scope, String document, String section, String name,
+                        String writer) {
+        return "INSERT INTO documents.machine_field (id, tenant_id, scope_id, document_id, section_id, name, value, "
+            + "written_by, model, node, witnessed, input_version, written_at) VALUES ('" + id + "', '" + tenant
+            + "', '" + scope + "', " + literal(document) + ", " + literal(section) + ", '" + name + "', '\"v\"', '"
+            + MARK + writer + "', 'schema-model', NULL, false, 1, " + TIME + ")";
     }
 
     /**
@@ -151,6 +165,7 @@ final class SchemaRows {
             "DELETE FROM documents.redirect WHERE former_address LIKE '" + MARK + "%'",
             "DELETE FROM documents.export_job WHERE requested_by LIKE '" + MARK + "%'",
             "DELETE FROM documents.tag_attachment WHERE token LIKE '" + MARK + "%'",
+            "DELETE FROM documents.machine_field WHERE written_by LIKE '" + MARK + "%'",
             "DELETE FROM documents.section WHERE slug LIKE '" + MARK + "%'",
             "DELETE FROM documents.document WHERE folder = '" + FOLDER + "'",
             "DELETE FROM documents.folder WHERE purpose = '" + FOLDER + "'");

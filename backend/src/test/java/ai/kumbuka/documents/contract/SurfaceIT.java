@@ -35,7 +35,7 @@ class SurfaceIT {
 
     @Test
     @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
-    void the_mcp_protocol_answers_its_methods_and_lists_the_twelve_tools() {
+    void the_mcp_protocol_answers_its_methods_and_lists_the_thirteen_tools() {
         Response initialized = rpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}");
         assertThat(initialized.jsonPath().getString("result.protocolVersion")).isEqualTo("2025-06-18");
         assertThat(initialized.jsonPath().getString("result.serverInfo.name")).isEqualTo("documents");
@@ -45,7 +45,7 @@ class SurfaceIT {
         assertThat(tools.jsonPath().getList("result.tools.name")).containsExactly("documents_create", "documents_read",
             "documents_edit", "documents_query", "documents_write", "documents_remove", "documents_curate",
             "documents_protect", "documents_trash", "documents_tag_attach", "documents_tag_detach",
-            "documents_digest");
+            "documents_digest", "documents_derive");
         assertThat(tools.jsonPath().getList("result.tools[0].inputSchema.required"))
             .containsExactly("scope", "folder", "slug", "fields");
         assertThat(tools.jsonPath().getList("result.tools[1].inputSchema.properties.include.enum"))
@@ -100,13 +100,29 @@ class SurfaceIT {
         assertThat(tools.jsonPath().getBoolean("result.tools[11].inputSchema.additionalProperties")).isFalse();
         assertThat(tools.jsonPath().getString("result.tools[11].inputSchema.properties.page_size.type"))
             .isEqualTo("integer");
+        assertThat(tools.jsonPath().getMap("result.tools[12].inputSchema.properties").keySet())
+            .as("a derive takes the address, the fields, the model, the node and the input version alone")
+            .containsExactly("address", "model", "node", "input_version", "fields");
+        assertThat(tools.jsonPath().getList("result.tools[12].inputSchema.required"))
+            .containsExactly("address", "model", "input_version", "fields");
+        assertThat(tools.jsonPath().getBoolean("result.tools[12].inputSchema.additionalProperties")).isFalse();
+        assertThat(tools.jsonPath().getString("result.tools[12].inputSchema.properties.input_version.type"))
+            .isEqualTo("integer");
+        assertThat(tools.jsonPath().getMap("result.tools[12].inputSchema.properties.fields.properties").keySet())
+            .containsExactly("summary", "tag_suggestions");
+        assertThat(tools.jsonPath().getList("result.tools[12].inputSchema.properties.fields.properties.summary.type"))
+            .as("null deletes a machine field").containsExactly("string", "null");
+        assertThat(tools.jsonPath().getList("result.tools[12].inputSchema.properties.fields.properties"
+            + ".tag_suggestions.type")).containsExactly("array", "null");
+        assertThat(tools.jsonPath().getString("result.tools[12].inputSchema.properties.fields.properties"
+            + ".tag_suggestions.items.pattern")).isEqualTo("^[a-z0-9][a-z0-9:-]{0,62}$");
         Response unknown = rpc("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":"
             + "\"documents_restore\"}}");
         assertThat(unknown.jsonPath().getInt("error.code")).isEqualTo(-32602);
         assertThat(unknown.jsonPath().getList("error.data.accepts")).containsExactly("documents_create",
             "documents_read", "documents_edit", "documents_query", "documents_write", "documents_remove",
             "documents_curate", "documents_protect", "documents_trash", "documents_tag_attach",
-            "documents_tag_detach", "documents_digest");
+            "documents_tag_detach", "documents_digest", "documents_derive");
         Response notArguments = rpc("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":"
             + "\"documents_read\",\"arguments\":7}}");
         assertThat(notArguments.jsonPath().getString("result.structuredContent.reason")).isEqualTo("PAYLOAD_MALFORMED");
@@ -148,13 +164,18 @@ class SurfaceIT {
         assertThat(change.statusCode()).as(change.asString()).isEqualTo(405);
         assertThat(change.header("Allow")).isEqualTo("GET, PATCH, POST");
         assertThat(change.jsonPath().getList("data.accepts")).containsExactly("read", "edit", "trash", "tag_attach",
-            "tag_detach");
+            "tag_detach", "derive");
         Response folderTag = given().body("{\"tag\":\"x\"}").post(folder + ":tag_attach");
         assertThat(folderTag.statusCode()).as("a folder carries no tag_attach: " + folderTag.asString())
             .isEqualTo(405);
         assertThat(folderTag.header("Allow")).isEqualTo("POST, GET");
         assertThat(folderTag.jsonPath().getList("data.accepts")).containsExactly("create", "query");
         assertThat(given().get(folder + "/any:tag_attach").statusCode()).isEqualTo(405);
+        assertThat(given().get(folder + "/any:derive").statusCode()).as("derive is carried by POST alone")
+            .isEqualTo(405);
+        Response folderDerive = given().body("{}").post(folder + ":derive");
+        assertThat(folderDerive.statusCode()).as("a folder carries no derive: " + folderDerive.asString())
+            .isEqualTo(405);
         assertThat(given().body("{}").post(folder + "/any:restore").statusCode()).isEqualTo(405);
         assertThat(given().get(folder + "/any:trash").statusCode()).isEqualTo(405);
         assertThat(given().delete(folder + "/any").statusCode()).isEqualTo(405);
@@ -174,7 +195,7 @@ class SurfaceIT {
         assertThat(section.statusCode()).as(section.asString()).isEqualTo(405);
         assertThat(section.header("Allow")).isEqualTo("GET, PUT, POST");
         assertThat(section.jsonPath().getList("data.accepts")).containsExactly("read", "write", "remove", "curate",
-            "protect", "tag_attach", "tag_detach");
+            "protect", "tag_attach", "tag_detach", "derive");
         assertThat(given().body("{}").post(folder + "/any/section:unprotect").statusCode()).isEqualTo(405);
     }
 

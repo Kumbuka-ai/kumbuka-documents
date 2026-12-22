@@ -12,6 +12,7 @@ import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.KeysetClause;
+import ai.kumbuka.documents.repository.MachineFieldRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.repository.TagAttachmentRepository;
@@ -31,6 +32,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -76,6 +78,15 @@ import java.util.stream.Collectors;
  * {@code platform.tag_access} and never written. Every answer that shows a
  * document or a section carries the tokens attached to it under
  * {@code fields.tags}, read with a fixed number of statements per answer.
+ *
+ * <p>A derive writes the machine-maintained fields of one document or one
+ * section (REA-0001 A2; the concept of the documents, section 4): a summary
+ * and tag suggestions, each with its provenance, and nothing of the object:
+ * neither its version, nor its time, nor its token moves. A read with
+ * {@code include=meta} shows them under {@code fields.derived}, each marked
+ * stale once the version of the object has moved past the version whose text
+ * the writer read, read with one statement whatever their number; every other
+ * answer reads none.
  */
 @ApplicationScoped
 public class DocumentService {
@@ -119,6 +130,9 @@ public class DocumentService {
     /** The permission to attach a tag to a document or a section and to detach it (REA-0001 A2). */
     public static final String PERMISSION_TAG = "documents.content.tag";
 
+    /** The permission to write the machine-maintained fields of a document or a section (REA-0001 A2). */
+    public static final String PERMISSION_DERIVE = "documents.derived.write";
+
     /** The most addresses an emptying of the trash takes (REA-0001 S12, as the page size bounds a listing). */
     public static final int EMPTY_MAXIMUM = 200;
 
@@ -128,6 +142,7 @@ public class DocumentService {
     private static final String ORDER = "fields.order";
     private static final String AFTER = "after";
     private static final List<String> WINDOW = List.of("fields.valid_from", "fields.valid_until");
+    private static final String INPUT_VERSION = "input_version";
 
     private final DocumentRepository documents;
     private final SectionRepository sections;
@@ -135,19 +150,22 @@ public class DocumentService {
     private final IdempotencyRepository keys;
     private final ScopeAccessRepository scopes;
     private final TagAttachmentRepository tags;
+    private final MachineFieldRepository machineFields;
     private final FolderRepository folders;
     private final TenantContext tenants;
     private final Clock clock;
 
     public DocumentService(DocumentRepository documents, SectionRepository sections, EdgeRepository edges,
                            IdempotencyRepository keys, ScopeAccessRepository scopes, TagAttachmentRepository tags,
-                           FolderRepository folders, TenantContext tenants, Clock clock) {
+                           MachineFieldRepository machineFields, FolderRepository folders, TenantContext tenants,
+                           Clock clock) {
         this.documents = documents;
         this.sections = sections;
         this.index = new EdgeIndex(edges, documents);
         this.keys = keys;
         this.scopes = scopes;
         this.tags = tags;
+        this.machineFields = machineFields;
         this.folders = folders;
         this.tenants = tenants;
         this.clock = clock;
@@ -204,7 +222,8 @@ public class DocumentService {
     }
 
     /**
-     * The document at {@code folder}/{@code slug} of {@code scope}.
+     * The document at {@code folder}/{@code slug} of {@code scope}, with its
+     * machine-maintained fields.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
@@ -213,7 +232,7 @@ public class DocumentService {
      */
     @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
     public DocumentView read(String scope, UUID scopeId, String folder, String slug) {
-        return documents.find(scopeId, folder, slug).map(document -> view(scope, document))
+        return documents.find(scopeId, folder, slug).map(document -> described(scope, document))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
     }
 
@@ -374,8 +393,9 @@ public class DocumentService {
 
     /**
      * The section {@code section} of the document at {@code folder}/{@code slug}
-     * of {@code scope}, its availability computed at the time of the read;
-     * {@code NOT_FOUND} where the document or the section does not stand.
+     * of {@code scope}, its availability computed at the time of the read,
+     * with its own machine-maintained fields; {@code NOT_FOUND} where the
+     * document or the section does not stand.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
@@ -388,7 +408,7 @@ public class DocumentService {
         Document document = documents.find(scopeId, folder, slug)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
         Instant now = now();
-        return sections.find(document.id(), section).map(found -> view(scope, document, found, now))
+        return sections.find(document.id(), section).map(found -> described(scope, document, found, now))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
     }
 
@@ -859,6 +879,63 @@ public class DocumentService {
     }
 
     /**
+     * Writes the machine-maintained fields {@code derivation} names on the
+     * document at {@code folder}/{@code slug} of {@code scope}, or on its
+     * section {@code section} where the call names one (REA-0001 A2; the
+     * concept of the documents, section 4). The checks run as for a tag
+     * attach: the permission, by the security layer before the body; the lock
+     * and the retirement of the scope ({@code SCOPE_LOCKED}); the document
+     * locked and read again under the lock, a former address refused with
+     * {@code ADDRESS_MOVED}, an absent one with {@code NOT_FOUND}, a document
+     * in the trash with {@code TRANSITION_REFUSED}; for a section, the section
+     * locked after it, and an archived or a protected one refused with
+     * {@code TRANSITION_REFUSED} (REA-0001 A3). Then the input version against
+     * the version of the object -- of the section, or of the document --: one
+     * above it names a text the caller cannot have read and is refused with
+     * {@code ARGUMENT_INVALID} naming {@code input_version}; one below it is
+     * taken, and the field is stale at once. No conflict token and no
+     * idempotency key: a machine field is no content of its object and carries
+     * no token of its own.
+     *
+     * <p>Per field the call names: a value lays the field down where the
+     * object does not carry it, and writes it anew -- value, model, node,
+     * input version, the caller as the writer and the time of the service
+     * clock -- where it carries it with another value, model, node or input
+     * version; where all four are the same, nothing is written, not even the
+     * time. An empty value deletes the field; deleting one the object lacks
+     * writes nothing. {@code witnessed} is false: the platform sees no call of
+     * a model in this edition. Neither the version, nor the time, nor the
+     * token of the object moves, and no idempotency key is spent. The fields
+     * of the document are not those of its sections, nor the other way round.
+     *
+     * @param scope      the slug of the scope, as the call addresses it
+     * @param caller     the acting subject, the writer of every field written
+     * @param folder     the folder of the document
+     * @param slug       the slug of the document
+     * @param section    the slug of the section, where the call names a section
+     * @param derivation the fields, their values and the provenance the caller states
+     * @return the object as it stands after the derive, with its machine-maintained fields
+     */
+    @PermissionsAllowed(value = PERMISSION_DERIVE, permission = ScopePermission.class, params = "scope")
+    public Derived derive(String scope, String caller, String folder, String slug, Optional<String> section,
+                          Derivation derivation) {
+        Scope target = writable(scope, caller);
+        Instant now = now();
+        Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, section));
+        if (section.isEmpty()) {
+            requireRead(derivation, document.version());
+            derived(derivation, machineFields.ofDocument(document.id()),
+                (name, value) -> MachineField.of(document, name, value, caller, derivation, now), caller, now);
+            return described(scope, document);
+        }
+        Section standing = unfrozen(scope, target.id(), document, section.get());
+        requireRead(derivation, standing.version());
+        derived(derivation, machineFields.ofSection(standing.id()),
+            (name, value) -> MachineField.of(standing, name, value, caller, derivation, now), caller, now);
+        return described(scope, document, standing, now);
+    }
+
+    /**
      * Restores the document at {@code folder}/{@code slug} of {@code scope}
      * from the trash (REA-0001 S10, A5), a call of the administration surface
      * reserved for a person acting directly. The checks run in this order: the
@@ -1290,6 +1367,54 @@ public class DocumentService {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
         return standing;
+    }
+
+    /**
+     * Refuses {@code derivation} where its input version lies above
+     * {@code version}, the version of the object now: no caller can have read
+     * that text.
+     */
+    private static void requireRead(Derivation derivation, long version) {
+        if (derivation.inputVersion() > version) {
+            throw DocumentsException.offenders(DocumentsException.Reason.ARGUMENT_INVALID, List.of(INPUT_VERSION));
+        }
+    }
+
+    /**
+     * Writes the fields {@code derivation} names against {@code standing}, the
+     * fields of one object as this transaction read them under the lock of the
+     * object: a new one laid down by {@code laid}, one that changes written
+     * anew, one sent empty deleted, and one that holds what the call sends
+     * left as it is.
+     */
+    private void derived(Derivation derivation, List<MachineField> standing,
+                         BiFunction<String, Object, MachineField> laid, String caller,
+                         Instant now) {
+        Map<String, MachineField> byName = standing.stream()
+            .collect(Collectors.toMap(MachineField::name, Function.identity()));
+        derivation.values().forEach((name, value) -> {
+            Optional<MachineField> found = Optional.ofNullable(byName.get(name));
+            if (value.isEmpty()) {
+                found.ifPresent(machineFields::delete);
+            } else if (found.isEmpty()) {
+                machineFields.insert(laid.apply(name, value.get()));
+            } else if (!found.get().holds(value.get(), derivation)) {
+                found.get().write(value.get(), caller, derivation, now);
+                machineFields.save(found.get());
+            }
+        });
+    }
+
+    /** The document as a read with {@code include=meta} shows it: with its tags and its machine fields. */
+    private DocumentView described(String scope, Document document) {
+        return view(scope, document).withDerived(machineFields.ofDocument(document.id()).stream()
+            .map(field -> DerivedField.of(field, document.version())).toList());
+    }
+
+    /** The section as a read with {@code include=meta} shows it at {@code now}: with its tags and its machine fields. */
+    private SectionView described(String scope, Document document, Section section, Instant now) {
+        return view(scope, document, section, now).withDerived(machineFields.ofSection(section.id()).stream()
+            .map(field -> DerivedField.of(field, section.version())).toList());
     }
 
     /** The document as a caller reads it, with its tags: one statement for them. */

@@ -11,9 +11,11 @@ import ai.kumbuka.documents.domain.Availability;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.BodyReferences;
 import ai.kumbuka.documents.domain.DeclaredTag;
+import ai.kumbuka.documents.domain.Derivation;
 import ai.kumbuka.documents.domain.DigestCursor;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.EdgeCursor;
+import ai.kumbuka.documents.domain.MachineField;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.OutlineCursor;
 import ai.kumbuka.documents.domain.PageCursor;
@@ -22,6 +24,7 @@ import ai.kumbuka.documents.domain.Projection;
 import ai.kumbuka.documents.domain.SectionCuration;
 import ai.kumbuka.documents.domain.SectionWrite;
 import ai.kumbuka.documents.domain.SortKey;
+import ai.kumbuka.documents.domain.TagAttachment;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Caller;
@@ -34,6 +37,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -81,13 +85,16 @@ public final class ArgumentForm {
     private static final String VALID_FROM = "valid_from";
     private static final String VALID_UNTIL = "valid_until";
     private static final String TAG = "tag";
+    private static final String MODEL = "model";
+    private static final String NODE = "node";
+    private static final String INPUT_VERSION = "input_version";
     private static final int NANOS_PER_MICRO = 1_000;
     /** The calls a document address carries, as a refusal on it names them. */
     private static final List<Verb> DOCUMENT_VERBS = List.of(Verb.READ, Verb.EDIT, Verb.TRASH, Verb.TAG_ATTACH,
-        Verb.TAG_DETACH);
+        Verb.TAG_DETACH, Verb.DERIVE);
     /** The calls a section address carries, as a refusal on it names them. */
     private static final List<Verb> SECTION_VERBS = List.of(Verb.READ, Verb.WRITE, Verb.REMOVE, Verb.CURATE,
-        Verb.PROTECT, Verb.TAG_ATTACH, Verb.TAG_DETACH);
+        Verb.PROTECT, Verb.TAG_ATTACH, Verb.TAG_DETACH, Verb.DERIVE);
     /** The form of the token of a tag (ADR-0054 C18), the platform's, refused and never folded. */
     private static final Pattern TAG_SPELLING = Pattern.compile(DeclaredTag.SPELLING);
     private static final Pattern KEY = Pattern.compile("[\\x20-\\x7E]{1,255}");
@@ -118,6 +125,7 @@ public final class ArgumentForm {
             case TRASH -> trash(arguments, caller);
             case TAG_ATTACH, TAG_DETACH -> tagged(arguments, caller);
             case DIGEST -> digest(arguments);
+            case DERIVE -> derive(arguments, fields, caller);
         };
     }
 
@@ -389,6 +397,74 @@ public final class ArgumentForm {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(TAG));
         }
         return Arguments.tagged(complete(given(arguments, ADDRESS), caller), token);
+    }
+
+    /**
+     * The arguments of a derive: the address of a document or a section, the
+     * fields, the model and the input version required, the node free, and
+     * nothing else -- a conflict token or an idempotency key is an unknown
+     * argument here, as for a tag attach. {@code fields} names at least one
+     * field, else {@code ARGUMENT_MISSING} naming {@code fields}; a member
+     * other than the built-in fields has been refused with
+     * {@code ARGUMENT_UNKNOWN} by the closing of the fields. A field sent as
+     * {@code null} deletes it. A summary is a text of 1 to 1500 characters, not
+     * blank, as the summary of an edit; tag suggestions a list of 1 to 20
+     * tokens, each in the form of a tag ({@link DeclaredTag#SPELLING}), never
+     * folded, kept once each in {@link TagAttachment#BYTE_ORDER}; anything else
+     * is {@code ARGUMENT_INVALID} naming the field. The model and the node are
+     * texts of 1 to 200 characters, not blank, the input version a whole
+     * number from 1; anything else is {@code ARGUMENT_INVALID} naming the
+     * argument. The vocabulary of the scope is not read: a suggestion is a
+     * finding and may name a token the scope does not declare. An address that
+     * names a scope or a folder is truncated, as for every call on an object.
+     */
+    private static Arguments derive(Map<String, Object> arguments, Map<String, Object> fields, Caller caller) {
+        required(arguments, ADDRESS, FIELDS, MODEL, INPUT_VERSION);
+        text(arguments, ADDRESS, MODEL, NODE);
+        if (fields.isEmpty()) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(FIELDS));
+        }
+        Optional<Optional<String>> summary = fields.containsKey(MachineField.SUMMARY)
+            ? Optional.of(Optional.ofNullable(fields.get(MachineField.SUMMARY))
+                .map(sent -> bounded(fields, MachineField.SUMMARY, MachineField.SUMMARY_MAXIMUM)))
+            : Optional.empty();
+        Optional<Optional<List<String>>> suggestions = fields.containsKey(MachineField.TAG_SUGGESTIONS)
+            ? Optional.of(Optional.ofNullable(fields.get(MachineField.TAG_SUGGESTIONS))
+                .map(ArgumentForm::suggestions))
+            : Optional.empty();
+        String model = provenance(arguments, MODEL);
+        Optional<String> node = arguments.containsKey(NODE) ? Optional.of(provenance(arguments, NODE))
+            : Optional.empty();
+        Object version = arguments.get(INPUT_VERSION);
+        if (!(version instanceof Integer || version instanceof Long) || ((Number) version).longValue() < 1) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(INPUT_VERSION));
+        }
+        return Arguments.derive(complete(given(arguments, ADDRESS), caller),
+            Derivation.of(summary, suggestions, model, node, ((Number) version).longValue()));
+    }
+
+    /**
+     * The tag suggestions of a derive: a list of 1 to 20 tokens, each in the
+     * form of a tag, kept once each and in byte order; anything else is
+     * refused naming {@code fields.tag_suggestions}.
+     */
+    private static List<String> suggestions(Object sent) {
+        if (!(sent instanceof List<?> tokens) || tokens.isEmpty() || tokens.size() > MachineField.TAG_SUGGESTIONS_MOST
+                || !tokens.stream().allMatch(token -> token instanceof String text
+                    && TAG_SPELLING.matcher(text).matches())) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID,
+                List.of(FIELD + MachineField.TAG_SUGGESTIONS));
+        }
+        return TagAttachment.inByteOrder(new LinkedHashSet<>(tokens.stream().map(String.class::cast).toList()));
+    }
+
+    /** The model or the node of a derive: a text of 1 to 200 characters, not blank, else refused naming it. */
+    private static String provenance(Map<String, Object> arguments, String name) {
+        String text = given(arguments, name);
+        if (text.isBlank() || text.length() > MachineField.PROVENANCE_MAXIMUM) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(name));
+        }
+        return text;
     }
 
     /** The availability a curate stores: one of the stored values, else refused. */
