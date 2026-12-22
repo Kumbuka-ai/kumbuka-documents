@@ -85,8 +85,6 @@ class FilterClauseTest {
             + " WHERE t0.documentId = d.id AND t0.scopeId = :scope AND NOT (t0.token IN :f0))");
         assertThat(clause("tags/any(t: t eq 'a') and tags/any(u: u eq 'b' or u eq 'c')"))
             .contains("TagAttachment t0").contains("TagAttachment t1").contains("(t1.token = :f1) OR (t1.token = :f2)");
-        assertThat(clause("tags/any()")).isEqualTo("EXISTS (SELECT 1 FROM TagAttachment t0 WHERE t0.documentId = d.id"
-            + " AND t0.scopeId = :scope)");
     }
 
     @Test
@@ -114,6 +112,7 @@ class FilterClauseTest {
             Map.entry("tags/$count gt 1", "filter.tags"),
             Map.entry("tags/any(t: contains(t, 'a'))", "filter.tags"),
             Map.entry("tags/all(t: t ne 'a')", "filter.tags"),
+            Map.entry("tags/any()", "filter.tags"),
             Map.entry("title", "filter"),
             Map.entry("@p eq 1", "filter"),
             Map.entry("title eq title", "filter.title"),

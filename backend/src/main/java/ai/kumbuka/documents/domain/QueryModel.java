@@ -69,9 +69,14 @@ import java.util.stream.Collectors;
  * A type the parser refuses before it has read the whole text -- {@code
  * title eq} with nothing after it, which the parser reads as a member of the
  * wrong type -- is a grammar defect at the character it stopped at.
- * The bounds of a filter ({@link #TEXT_MAXIMUM}, {@link #COMPARISONS_MAXIMUM},
- * {@link #NESTING_MAXIMUM}, {@link #LIST_MAXIMUM}) are provisional, as the
- * values of the annex table A4 are, until a measurement confirms them.
+ * The bounds of a filter ({@link #TEXT_MAXIMUM}, {@link #BRACKETS_MAXIMUM},
+ * {@link #COMPARISONS_MAXIMUM}, {@link #NESTING_MAXIMUM}, {@link #LIST_MAXIMUM})
+ * are provisional, as the values of the annex table A4 are, until a
+ * measurement confirms them. The length and the brackets held open at once
+ * are counted on the text before the parser runs: the parser descends once
+ * per bracket and keeps no grouping bracket in its tree, so a bound measured
+ * on the tree alone comes after the depth of the parser's own recursion. The
+ * count reads no grammar; it skips text literals and nothing else.
  */
 public final class QueryModel {
 
@@ -86,6 +91,13 @@ public final class QueryModel {
 
     /** The most values in the list after {@code in}. */
     public static final int LIST_MAXIMUM = 50;
+
+    /**
+     * The most brackets a filter holds open at once, round, square and curly
+     * together, outside its text literals ({@link #depth}): counted on the
+     * text before the parser runs, which descends once per bracket.
+     */
+    public static final int BRACKETS_MAXIMUM = 32;
 
     /** The text a refusal path of the filter begins with: {@code filter}, and {@code filter.<field>} for a field. */
     public static final String ARGUMENT = "filter";
@@ -207,12 +219,14 @@ public final class QueryModel {
     /**
      * The filter {@code text} spells, read by Olingo's expression parser
      * against the model of the system fields; {@link Unreadable} where the
-     * text is longer than {@value #TEXT_MAXIMUM} characters, is not in the
+     * text is longer than {@value #TEXT_MAXIMUM} characters or holds more than
+     * {@value #BRACKETS_MAXIMUM} brackets open at once -- both decided before
+     * the parser runs --, is not in the
      * grammar of a {@code $filter} expression, or exceeds a bound of the
      * filter.
      */
     public static Reading parse(String text) {
-        if (text.length() > TEXT_MAXIMUM) {
+        if (text.length() > TEXT_MAXIMUM || depth(text) > BRACKETS_MAXIMUM) {
             return new Unreadable(0);
         }
         Edm edm = new EdmProviderImpl(new Provider());
@@ -261,6 +275,32 @@ public final class QueryModel {
             return new Filter.Refusal(DocumentsException.Reason.PREDICATE_UNKNOWN, List.of(ARGUMENT));
         }
         return new Filter.Refusal(DocumentsException.Reason.ARGUMENT_INVALID, List.of(ARGUMENT));
+    }
+
+    /**
+     * The most brackets {@code text} holds open at once, round, square and
+     * curly together, whatever each opens -- a group, a function, the list
+     * after {@code in}, a lambda --, outside its text literals: a quote opens
+     * a literal and the next closes it, so a doubled quote inside a literal
+     * closes and opens it again and keeps it a literal. A closing bracket
+     * without an opening one counts nothing; the parser refuses it.
+     */
+    static int depth(String text) {
+        int open = 0;
+        int deepest = 0;
+        boolean quoted = false;
+        for (int at = 0; at < text.length(); at++) {
+            char character = text.charAt(at);
+            if (character == '\'') {
+                quoted = !quoted;
+            } else if (!quoted && (character == '(' || character == '[' || character == '{')) {
+                open++;
+                deepest = Math.max(deepest, open);
+            } else if (!quoted && (character == ')' || character == ']' || character == '}')) {
+                open = Math.max(0, open - 1);
+            }
+        }
+        return deepest;
     }
 
     /** How many comparisons {@code expression} holds: every comparison, {@code in} and function, in a lambda too. */

@@ -107,8 +107,12 @@
         <!-- The parser of the Markdown a section body is held against: the
              current release of commonmark-java on Maven Central, pinned. -->
         <commonmark.version>0.33.0</commonmark.version>
-        <!-- The parser of the filter of query, OData 4.01 $filter: the current
-             release of Apache Olingo OData 4 on Maven Central, pinned. -->
+        <!-- The parser of the filter of query, OData 4.01 $filter: Apache
+             Olingo OData 4, pinned at its last release. The project has been
+             retired to the Apache Attic since December 2025, so 5.0.0 receives
+             no further maintenance; the parser and its tree are used in
+             domain.QueryModel, domain.Filter and repository.FilterClause
+             alone. -->
         <olingo.version>5.0.0</olingo.version>
         <!-- null inside the service: NullAway on every main source (C7.5). -->
         <compiler-plugin.version>3.14.1</compiler-plugin.version>

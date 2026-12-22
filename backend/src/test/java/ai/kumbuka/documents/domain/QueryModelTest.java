@@ -9,6 +9,7 @@ package ai.kumbuka.documents.domain;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -88,6 +89,9 @@ class QueryModelTest {
     void the_bounds_of_a_filter_hold_at_their_limit_and_refuse_beyond_it() {
         assertThat(QueryModel.parse(comparisons(32))).isInstanceOf(Filter.class);
         assertThat(QueryModel.parse(comparisons(33))).isEqualTo(new QueryModel.Unreadable(0));
+        assertThat(QueryModel.parse(lambdas(32))).as("32 lambdas with one eq each").isInstanceOf(Filter.class);
+        assertThat(QueryModel.parse(lambdas(33))).as("33 lambdas: one comparison each, over the bound")
+            .isEqualTo(new QueryModel.Unreadable(0));
         assertThat(QueryModel.parse(negations(7))).as("seven negations and a comparison: nesting 8")
             .isInstanceOf(Filter.class);
         assertThat(QueryModel.parse(negations(8))).isEqualTo(new QueryModel.Unreadable(0));
@@ -97,6 +101,41 @@ class QueryModelTest {
         assertThat(padded).hasSize(QueryModel.TEXT_MAXIMUM);
         assertThat(QueryModel.parse(padded)).isInstanceOf(Filter.class);
         assertThat(QueryModel.parse(padded + " ")).isEqualTo(new QueryModel.Unreadable(0));
+    }
+
+    @Test
+    void the_brackets_held_open_at_once_are_bounded_before_the_parser() {
+        assertThat(QueryModel.parse(grouped(32))).as("32 brackets open at once").isInstanceOf(Filter.class);
+        assertThat(QueryModel.parse(grouped(33))).isEqualTo(new QueryModel.Unreadable(0));
+        assertThat(QueryModel.parse("title in (" + "(".repeat(32) + "'a'" + ")".repeat(32) + ")"))
+            .as("a list after in opens a bracket too").isEqualTo(new QueryModel.Unreadable(0));
+        assertThat(QueryModel.parse("tags/any(t: t in ('a'))")).isInstanceOf(Filter.class);
+    }
+
+    @Test
+    void brackets_in_a_text_literal_count_nothing_also_after_a_doubled_quote() {
+        String brackets = "(".repeat(40) + "[{";
+        assertThat(QueryModel.depth("title eq '" + brackets + "'")).isZero();
+        assertThat(QueryModel.depth("title eq 'it''s " + brackets + "'")).isZero();
+        assertThat(QueryModel.parse("title eq 'it''s " + brackets + "'")).isInstanceOf(Filter.class);
+        assertThat(QueryModel.depth("(title eq 'a(') and (slug eq ')')")).isEqualTo(1);
+    }
+
+    @Test
+    void the_forms_that_overflowed_the_parser_are_refused_on_a_small_stack_and_nothing_is_thrown()
+            throws InterruptedException {
+        List<String> forms = List.of(grouped(900), "(".repeat(1990),
+            "title in (" + "(".repeat(900) + "'a'" + ")".repeat(900) + ")",
+            "tolower(".repeat(220) + "title" + ")".repeat(220) + " eq 'a'", grouped(300));
+        assertThat(forms).allSatisfy(form -> assertThat(form).hasSizeLessThanOrEqualTo(QueryModel.TEXT_MAXIMUM));
+        List<Object> read = Collections.synchronizedList(new ArrayList<>());
+        Thread small = new Thread(null, () -> forms.forEach(form -> read.add(QueryModel.parse(form))),
+            "small-stack", 512 * 1024);
+        small.setUncaughtExceptionHandler((thread, thrown) -> read.add(thrown));
+        small.start();
+        small.join();
+        assertThat(read).hasSize(forms.size()).allSatisfy(result ->
+            assertThat(result).isEqualTo(new QueryModel.Unreadable(0)));
     }
 
     @Test
@@ -127,8 +166,16 @@ class QueryModelTest {
         assertThat(QueryModel.canonical(filter.expression().orElseThrow())).contains("'tags/any( t : x'");
     }
 
+    private static String grouped(int count) {
+        return "(".repeat(count) + "title eq 'a'" + ")".repeat(count);
+    }
+
     private static String comparisons(int count) {
         return String.join(" and ", Collections.nCopies(count, "version gt 1"));
+    }
+
+    private static String lambdas(int count) {
+        return String.join(" and ", Collections.nCopies(count, "tags/any(t: t eq 'a')"));
     }
 
     private static String negations(int count) {

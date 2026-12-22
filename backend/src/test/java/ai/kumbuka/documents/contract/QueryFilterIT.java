@@ -46,6 +46,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class QueryFilterIT {
 
     private static final String SCOPE = "query-filter";
+    private static final String BARE = "query-filter-bare";
     private static final String DEFAULT = "default";
     private static final String ROUTER = "component:router";
 
@@ -71,6 +72,10 @@ class QueryFilterIT {
             "'2026-04-01T00:00:00Z'"), List.of(ROUTER));
         QueryCalls.seeded(scopeId, "reports", "echo", Map.of("title", "'Echo'", "version", "2", "created_at",
             "'2026-05-01T00:00:00Z'"), List.of("team:a"));
+        String bareId = DatabaseResource.scope(BARE);
+        DatabaseResource.declare(bareId, ROUTER, "declared");
+        QueryCalls.seeded(bareId, DEFAULT, "golf", Map.of("title", "'Golf'"), List.of());
+        QueryCalls.seeded(bareId, DEFAULT, "hotel", Map.of("title", "'Hotel'"), List.of(ROUTER));
         QueryCalls.seeded(scopeId, "reports", "foxtrot", Map.of("title", "'Foxtrot'", "existence", "'trashed'",
             "trashed_by", "'" + DatabaseResource.WRITER + "'", "trashed_at", "'2026-05-03T00:00:00Z'"), List.of());
     }
@@ -114,7 +119,6 @@ class QueryFilterIT {
         expected.put("tags/any(t: t eq 'team:a') and tags/any(t: t eq '" + ROUTER + "')", List.of("alpha"));
         expected.put("tags/any(t: t eq 'never:declared')", List.of());
         expected.put("tags/all(t: t eq 'never:declared')", List.of());
-        expected.put("tags/any()", List.of("alpha", "bravo", "charlie"));
         expected.forEach((filter, slugs) -> {
             for (Way way : Way.values()) {
                 JsonPath page = QueryCalls.page(way, SCOPE, DEFAULT, Map.of("filter", filter));
@@ -133,6 +137,29 @@ class QueryFilterIT {
                 "tags/any(t: t eq 'team:a')")))).as(way.toString()).containsExactly("default/alpha", "reports/echo");
             assertThat(QueryCalls.paths(QueryCalls.page(way, SCOPE, "*", Map.of()))).as(way + ": every live one")
                 .containsExactly("default/alpha", "default/bravo", "default/charlie", "reports/echo");
+        }
+    }
+
+    @Test
+    void any_leaves_out_a_document_without_tags_and_all_names_it_whether_the_token_is_declared_or_not() {
+        for (Way way : Way.values()) {
+            for (String token : new String[] {ROUTER, "never:declared"}) {
+                assertThat(QueryCalls.paths(QueryCalls.page(way, BARE, DEFAULT, Map.of("filter",
+                    "tags/any(t: t eq '" + token + "')")))).as(way + ": any " + token)
+                    .doesNotContain("default/golf");
+                assertThat(QueryCalls.paths(QueryCalls.page(way, BARE, DEFAULT, Map.of("filter",
+                    "tags/all(t: t eq '" + token + "')")))).as(way + ": all " + token).contains("default/golf");
+            }
+            assertThat(QueryCalls.paths(QueryCalls.page(way, BARE, DEFAULT, Map.of("filter",
+                "tags/any(t: t eq '" + ROUTER + "')")))).as(way.toString()).containsExactly("default/hotel");
+            assertThat(QueryCalls.paths(QueryCalls.page(way, BARE, DEFAULT, Map.of("filter",
+                "tags/all(t: t eq '" + ROUTER + "')")))).as(way.toString())
+                .containsExactly("default/golf", "default/hotel");
+            assertThat(QueryCalls.paths(QueryCalls.page(way, BARE, DEFAULT, Map.of("filter",
+                "tags/any(t: t eq 'never:declared')")))).as(way.toString()).isEmpty();
+            assertThat(QueryCalls.paths(QueryCalls.page(way, BARE, DEFAULT, Map.of("filter",
+                "tags/all(t: t eq 'never:declared')")))).as(way + ": exactly the documents without tags")
+                .containsExactly("default/golf");
         }
     }
 

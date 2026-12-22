@@ -255,7 +255,12 @@ public final class FilterClause {
             return field.absent() ? present(field, compared) : compared;
         }
 
-        /** {@code tags/any(t: ...)} or {@code tags/all(t: ...)}, in the relation of the tags. */
+        /**
+         * {@code tags/any(t: ...)} or {@code tags/all(t: ...)}, in the relation
+         * of the tags, each with its predicate; {@code tags/any()} without one is
+         * refused, so that every subquery holds a comparison and
+         * {@link QueryModel#COMPARISONS_MAXIMUM} bounds their number.
+         */
         private String lambda(Member member) {
             List<UriResource> parts = member.getResourcePath().getUriResourceParts();
             if (parts.size() != 2 || !(parts.get(0) instanceof UriResourcePrimitiveProperty property)) {
@@ -269,8 +274,8 @@ public final class FilterClause {
             String bound = "SELECT 1 FROM TagAttachment " + alias + " WHERE " + alias + ".documentId = " + DOCUMENT
                 + ".id AND " + alias + ".scopeId = :scope";
             return switch (parts.get(1)) {
-                case UriResourceLambdaAny any -> "EXISTS (" + bound + (any.getExpression() == null ? ""
-                    : " AND " + token(any.getExpression(), any.getLambdaVariable(), alias, field)) + ")";
+                case UriResourceLambdaAny any when any.getExpression() != null -> "EXISTS (" + bound + " AND "
+                    + token(any.getExpression(), any.getLambdaVariable(), alias, field) + ")";
                 case UriResourceLambdaAll all -> "NOT EXISTS (" + bound + " AND NOT "
                     + token(all.getExpression(), all.getLambdaVariable(), alias, field) + ")";
                 default -> throw invalid(field);

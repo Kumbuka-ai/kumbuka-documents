@@ -42,7 +42,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * and the tag of a scope the writer does not see, and bound to the other
  * tenant the document and the tag of that tenant that name the scope read;
  * and the document of the other scope, moved into the scope read for one
- * call, comes into the page and into the count, and is moved back.
+ * call, comes into the page and into the count, and is moved back. And
+ * {@code tags/all}, which a single foreign token on a document would turn to
+ * false, reads a tag of another tenant on a document of the scope read as
+ * absent: the same tag, moved into the tenant of the call for one call,
+ * leaves the document out, and is moved back.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -91,6 +95,49 @@ class QueryGuardIT {
         } finally {
             DatabaseResource.execute("DELETE FROM documents.document WHERE slug IN ('guard-query-private', "
                 + "'guard-query-tenant')");
+        }
+    }
+
+    @Test
+    void a_tag_of_another_tenant_on_the_document_changes_no_result_of_all() {
+        String scopeId = DatabaseResource.scope("guard-query-all");
+        seeded(TENANT, scopeId, "guard-query-all");
+        DatabaseResource.execute("INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, document_id, "
+            + "section_id, token, created_at) SELECT gen_random_uuid(), '" + OTHER_TENANT + "', d.scope_id, d.id, "
+            + "NULL, 'guard:foreign', now() FROM documents.document d WHERE d.tenant_id = '" + TENANT
+            + "' AND d.scope_id = '" + scopeId + "' AND d.slug = 'guard-query-all' ON CONFLICT DO NOTHING");
+        try {
+            assertThat(DatabaseResource.asRuntime(OTHER_TENANT, OTHER_MEMBER, "SELECT count(*) FROM tag_attachment "
+                + "WHERE scope_id = '" + scopeId + "' AND token = 'guard:foreign'")).as("RED STATE: bound to the "
+                + "other tenant, the runtime role reads its tag on the document of the scope read")
+                .isEqualTo(1L);
+            Response all = given().queryParam("target", "document").queryParam("filter",
+                "tags/all(t: t eq '" + TAG + "')").queryParam("count", true).get("/api/guard-query-all/*");
+            assertThat(all.statusCode()).as(all.asString()).isEqualTo(200);
+            assertThat(slugs(all.jsonPath())).as("the tag of the other tenant changes nothing")
+                .containsExactly("guard-query-all");
+            assertThat(all.jsonPath().getLong("count")).isEqualTo(1L);
+            Response any = given().queryParam("target", "document").queryParam("filter",
+                "tags/any(t: t eq 'guard:foreign')").get("/api/guard-query-all/*");
+            assertThat(slugs(any.jsonPath())).as("nor is it found by any").isEmpty();
+
+            DatabaseResource.execute("UPDATE documents.tag_attachment SET tenant_id = '" + TENANT
+                + "' WHERE token = 'guard:foreign'");
+            try {
+                Response leaked = given().queryParam("target", "document").queryParam("filter",
+                    "tags/all(t: t eq '" + TAG + "')").get("/api/guard-query-all/*");
+                assertThat(slugs(leaked.jsonPath())).as("RED STATE: the same tag in the tenant of the call leaves "
+                    + "the document out of all: " + leaked.asString()).isEmpty();
+            } finally {
+                DatabaseResource.execute("UPDATE documents.tag_attachment SET tenant_id = '" + OTHER_TENANT
+                    + "' WHERE token = 'guard:foreign'");
+            }
+            Response back = given().queryParam("target", "document").queryParam("filter",
+                "tags/all(t: t eq '" + TAG + "')").get("/api/guard-query-all/*");
+            assertThat(slugs(back.jsonPath())).as("moved back, all names the document again")
+                .containsExactly("guard-query-all");
+        } finally {
+            DatabaseResource.execute("DELETE FROM documents.tag_attachment WHERE token = 'guard:foreign'");
         }
     }
 

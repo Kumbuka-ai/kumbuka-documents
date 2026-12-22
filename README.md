@@ -506,7 +506,13 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     URI and expression parser of [Apache Olingo](https://olingo.apache.org/)
     OData 4 (`odata-server-core`, Apache License 2.0) against a fixed model of
     the system fields of a document, and only the parser is used: there is
-    no OData endpoint, no OData answer and no `$metadata`. The tree the parser
+    no OData endpoint, no OData answer and no `$metadata`. The Apache
+    Olingo project has been retired to the Apache Attic since December 2025
+    (<https://attic.apache.org/projects/olingo.html>), so 5.0.0 receives no
+    further maintenance; the parser and its tree are therefore used in three
+    classes alone -- `domain.QueryModel` (the model and the parse),
+    `domain.Filter` (which carries the tree) and `repository.FilterClause`
+    (the translation) --, and no other class imports Olingo. The tree the parser
     delivers is translated into the condition of the statement that reads the
     page; every value is a bound parameter and every field name comes from
     the fixed table of the model, so no text of the caller becomes part of a
@@ -525,14 +531,22 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     `contains`, `startswith` and `endswith` on a text, upper and lower case
     apart, with `%`, `_` and the escape character of the pattern escaped, so
     that a value is matched literally; and on `tags` the lambdas `any` and
-    `all` with `eq` and `in` (`tags/any(t: t eq 'component:router')`). A
-    comparison on a field a document lacks is false, and `ne` true, as OData
-    reads it. A token the scope does not declare gives an empty result, never
-    a refusal, and the vocabulary is not read.
+    `all`, each with a predicate of `eq` and `in` on its variable
+    (`tags/any(t: t eq 'component:router')`); `tags/any()` without one is
+    refused with `ARGUMENT_INVALID` naming `filter.tags`. `all` is true on a
+    document without tags, as OData reads it, so it includes such a
+    document. A comparison on a field a document lacks is false, and `ne`
+    true, as OData reads it. A token the scope does not declare is never
+    refused and matches no tag: `any` on it is empty, `all` on it names
+    exactly the documents without tags. The vocabulary is not read.
   - **Bounds**, provisional until a measurement confirms them: at most 2000
-    characters, 32 comparisons (each comparison, `in` and text function,
-    inside a lambda too), a nesting of 8 (a chain of one logical operator is
-    one level), and 50 values after `in`.
+    characters; at most 32 brackets open at once, round, square and curly
+    together, whatever they open (a group, a function, the list after `in`,
+    a lambda), outside text literals; 32 comparisons (each comparison, `in`
+    and text function, inside a lambda too, so at most 32 lambdas); a nesting
+    of 8 (a chain of one logical operator is one level); and 50 values after
+    `in`. The length and the brackets are counted on the text before the
+    parser runs, which descends once per bracket.
   - **Refusals of the filter**: a text the parser does not take is
     `ARGUMENT_INVALID` naming `filter`, its message naming the character at
     which the parser stopped; a filter over a bound is `ARGUMENT_INVALID`

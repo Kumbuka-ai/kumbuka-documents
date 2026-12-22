@@ -10,18 +10,27 @@ package ai.kumbuka.documents.contract;
 import ai.kumbuka.documents.DatabaseResource;
 import ai.kumbuka.documents.WithoutRealm;
 import ai.kumbuka.documents.contract.QueryCalls.Way;
+import ai.kumbuka.documents.domain.PageCursor;
+import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.platform.CallerPermissions;
 import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import io.quarkus.test.security.TestSecurity;
 import io.restassured.response.Response;
+import io.restassured.specification.RequestSpecification;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -70,12 +79,15 @@ class QueryRefusalIT {
         String nesting = "not (".repeat(9) + "slug eq '" + SENT + "'" + ")".repeat(9);
         String list = "slug in (" + String.join(",", Collections.nCopies(51, "'" + SENT + "'")) + ")";
         String length = "slug eq '" + SENT + "x".repeat(2000) + "'";
+        String brackets = "(".repeat(900) + "slug eq '" + SENT + "'" + ")".repeat(900);
         for (Way way : Way.values()) {
-            for (String filter : new String[] {comparisons, nesting, list, length}) {
+            for (String filter : new String[] {comparisons, nesting, list, length, brackets}) {
                 refusedNaming(way, QueryCalls.query(way, SCOPE, "default", Map.of("filter", filter)),
                     "ARGUMENT_INVALID", 400, "filter");
             }
         }
+        refusedNaming(Way.GET, QueryCalls.query(Way.GET, "no-such-scope", "default", Map.of("filter", brackets)),
+            "ARGUMENT_INVALID", 400, "filter");
     }
 
     @Test
@@ -99,6 +111,7 @@ class QueryRefusalIT {
             "version eq 1.5", "filter.version",
             "title eq null", "filter.title",
             "tags/any(t: contains(t, '" + SENT + "'))", "filter.tags",
+            "tags/any()", "filter.tags",
             "title eq 5", "filter",
             "created_at gt '" + SENT + "'", "filter");
         for (Way way : Way.values()) {
@@ -194,6 +207,87 @@ class QueryRefusalIT {
         assertThat(answered.statusCode()).as(answered.asString()).isEqualTo(200);
         assertThat(answered.jsonPath().getLong("count")).isEqualTo(3L);
         assertThat(answered.jsonPath().getList("objects")).hasSize(2);
+    }
+
+    @Test
+    void every_code_the_declaration_names_for_query_is_raised_on_it_and_none_beyond() {
+        Set<String> raised = new LinkedHashSet<>();
+        String foreign = new PageCursor(UUID.fromString(DatabaseResource.TENANT), SENT, "default", "document",
+            SortKey.SLUG, false, PageCursor.UNFILTERED, Instant.parse("2026-12-14T06:00:00Z"), "default", SENT).write();
+        for (Way way : Way.values()) {
+            raise(raised, way, call(way, SCOPE, "default", Map.of("target", "document", SENT, 1)),
+                "ARGUMENT_UNKNOWN", 400);
+            raise(raised, way, call(way, SCOPE, "default", Map.of("filter", "slug eq '" + SENT + "'")),
+                "ARGUMENT_MISSING", 400);
+            raise(raised, way, call(way, SCOPE, "default", Map.of("target", "document", "filter",
+                "slug eq '" + SENT + "' and (")), "ARGUMENT_INVALID", 400);
+            raise(raised, way, call(way, "Query-" + SENT, "default", Map.of("target", "document")),
+                "ADDRESS_MALFORMED", 400);
+            raise(raised, way, call(way, SCOPE, "Folder-" + SENT, Map.of("target", "document")),
+                "ADDRESS_MALFORMED", 400);
+            raise(raised, way, call(way, "no-" + SENT, "default", Map.of("target", "document")), "NOT_FOUND", 404);
+            raise(raised, way, call(way, SCOPE, "x" + SENT, Map.of("target", "document")), "SELECTOR_UNDECLARED",
+                422);
+            raise(raised, way, call(way, SCOPE, "*", Map.of("target", "document", "filter",
+                "creator eq '" + SENT + "'")), "PREDICATE_UNKNOWN", 422);
+            raise(raised, way, call(way, SCOPE, "default", Map.of("target", "document", "page_size", SENT)),
+                "PAGE_SIZE_REJECTED", 400);
+            raise(raised, way, call(way, SCOPE, "default", Map.of("target", "document", "after", foreign)),
+                "CURSOR_FOREIGN", 400);
+            raise(raised, way, call(way, SCOPE, "default", Map.of("target", "document", "after", SENT)),
+                "CURSOR_MALFORMED", 400);
+            raise(raised, way, call(way, SCOPE, "default", Map.of("target", "document", "sort", SENT)),
+                "SORT_UNDECLARED", 400);
+        }
+        DatabaseResource.execute("REVOKE SELECT ON documents.document FROM " + DatabaseResource.RUNTIME);
+        try {
+            for (Way way : Way.values()) {
+                raise(raised, way, call(way, SCOPE, "default", Map.of("target", "document", "filter",
+                    "slug ne '" + SENT + "'")), "UNEXPECTED_FAILURE", 500);
+            }
+        } finally {
+            DatabaseResource.execute("GRANT SELECT ON documents.document TO " + DatabaseResource.RUNTIME);
+        }
+        assertThat(QueryCalls.page(Way.GET, SCOPE, "default", Map.of()).getList("objects"))
+            .as("the grant back, the query answers").isNotEmpty();
+
+        List<String> declared = given().get("/api/declaration").jsonPath()
+            .getList("calls.find { it.rest_name == 'query' }.refusals");
+        assertThat(new ArrayList<>(raised)).as("every code declared for query, and none beyond")
+            .containsExactlyInAnyOrderElementsOf(declared);
+    }
+
+    /** A query on {@code way} with exactly {@code arguments}, the target among them where the test sends it. */
+    private static MoveCalls.Answer call(Way way, String scope, String folder, Map<String, Object> arguments) {
+        return switch (way) {
+            case GET -> {
+                RequestSpecification call = given().redirects().follow(false);
+                arguments.forEach(call::queryParam);
+                yield MoveCalls.rest(call.get("/api/" + scope + "/" + folder));
+            }
+            case BODY -> MoveCalls.rest(SectionCalls.json().redirects().follow(false)
+                .body(SectionCalls.text(arguments)).post("/api/" + scope + "/" + folder + "/$query"));
+            case MCP -> {
+                Map<String, Object> tool = new LinkedHashMap<>();
+                tool.put("scope", scope);
+                tool.put("folder", folder);
+                tool.putAll(arguments);
+                yield MoveCalls.mcp("documents_query", tool);
+            }
+        };
+    }
+
+    /** That {@code answer} is the refusal {@code reason} of query, repeating no value sent; records the code. */
+    private static void raise(Set<String> raised, Way way, MoveCalls.Answer answer, String reason, int status) {
+        MoveCalls.refused(way == Way.MCP ? OutlineCalls.Surface.MCP : OutlineCalls.Surface.REST, answer, reason,
+            status);
+        assertThat(answer.raw()).as(way + " " + reason + ": no refusal repeats a value the call sent")
+            .doesNotContain(SENT);
+        if (!reason.equals("NOT_FOUND")) {
+            assertThat(answer.body().getString("data.attempted")).as(answer.raw())
+                .isEqualTo(way == Way.MCP ? "documents_query" : "query");
+        }
+        raised.add(reason);
     }
 
     private static void refusedNaming(Way way, MoveCalls.Answer answer, String reason, int status, String offender) {
