@@ -250,6 +250,36 @@ public class DatabaseResource implements QuarkusTestResourceLifecycleManager {
         execute("DELETE FROM platform.tag WHERE scope_id = '" + scopeId + "' AND token = '" + token + "'");
     }
 
+    /**
+     * Lays down, as the platform does and past every policy, a scope of kind
+     * {@code project} named {@code slug} in the tenant {@code tenant}, which
+     * every active member of that tenant sees, where the tenant holds no scope
+     * of that name yet, and answers its technical identity: for a test that
+     * reads a whole scope no other test writes in, such as its catalogue.
+     */
+    public static String scope(String tenant, String slug) {
+        String named = "FROM platform.scope WHERE tenant_id = '" + tenant + "' AND slug = '" + slug + "'";
+        try (Connection connection = DriverManager.getConnection(database.getJdbcUrl(), database.getUsername(),
+                database.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO platform.scope (id, tenant_id, slug, kind) SELECT gen_random_uuid(), '"
+                + tenant + "', '" + slug + "', 'project' WHERE NOT EXISTS (SELECT 1 " + named + ")");
+            try (ResultSet rows = statement.executeQuery("SELECT id " + named)) {
+                if (!rows.next()) {
+                    throw new IllegalStateException("the scope " + slug + " was not laid down");
+                }
+                return rows.getString(1);
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("a statement of the test failed: " + e.getMessage(), e);
+        }
+    }
+
+    /** Lays down a scope named {@code slug} in the bound tenant, as {@link #scope(String, String)} does. */
+    public static String scope(String slug) {
+        return scope(TENANT, slug);
+    }
+
     @Override
     public void stop() {
         if (database != null) {

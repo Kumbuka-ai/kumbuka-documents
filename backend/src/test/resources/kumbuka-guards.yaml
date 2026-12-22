@@ -128,7 +128,7 @@ settings:
   # schema guards under schema (named *GuardIT, so the gate word finds them),
   # each with its red state observed on every build (C22.4).
   RedStateAnnotationProbe:
-    minimumGates: 22
+    minimumGates: 23
   RefusalCoverageProbe:
     marked: contract/RefusalMarkIT.java
     marker: MARK
@@ -148,12 +148,13 @@ settings:
   # of this service, documents.content.tag of tag_attach and tag_detach and the three
   # of the administration surface among them; DocumentService.vocabulary, the read of
   # a scope's vocabulary that tag_attach and tag_detach decide before the object, is
-  # a read under documents.content.read, as DocumentService.moved is; documents-reader grants documents.content.read alone, so that
+  # a read under documents.content.read, as DocumentService.moved is, and so is DocumentService.digest, the
+  # catalogue of a scope; documents-reader grants documents.content.read alone, so that
   # a caller who reads and never writes exists (REA-0001 S9); every other system
   # role of the platform grants none of them.
   PermissionConformanceProbe:
     gates: domain.DocumentService
-    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash, DocumentService.restore=documents.document.restore, DocumentService.unprotect=documents.section.unprotect, DocumentService.empty=documents.trash.empty, DocumentService.vocabulary=documents.content.read, DocumentService.tagAttach=documents.content.tag, DocumentService.tagDetach=documents.content.tag
+    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash, DocumentService.restore=documents.document.restore, DocumentService.unprotect=documents.section.unprotect, DocumentService.empty=documents.trash.empty, DocumentService.vocabulary=documents.content.read, DocumentService.tagAttach=documents.content.tag, DocumentService.tagDetach=documents.content.tag, DocumentService.digest=documents.content.read
     roleSource: platform.SystemRoles
     roles: owner=documents.content.read documents.document.create documents.document.edit documents.section.write documents.section.curate documents.section.protect documents.document.trash documents.content.tag documents.document.restore documents.section.unprotect documents.trash.empty; documents-reader=documents.content.read
     rolesWithoutPermission: administration, memory-reader, memory-author, memory-curator, worklist-reader, worklist-item-author, worklist-planner, dispatch-reader, dispatch-commissioner, dispatch-decider, dispatch-executor, platform-tag-steward

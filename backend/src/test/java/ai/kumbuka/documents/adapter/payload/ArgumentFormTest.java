@@ -140,7 +140,7 @@ class ArgumentFormTest {
                 "include", "meta"), new Caller("probe-writer", Set.of("owner"), false)))
             .isInstanceOfSatisfying(SurfaceException.class, refused -> {
                 assertThat(refused.code()).isEqualTo(RefusalCode.ADDRESS_TRUNCATED);
-                assertThat(refused.accepts()).isEmpty();
+                assertThat(refused.accepts()).as("a scope carries the digest alone").containsExactly("digest");
             });
     }
 

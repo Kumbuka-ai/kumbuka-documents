@@ -9,6 +9,7 @@ package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.EdgeRepository;
+import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
@@ -67,7 +68,7 @@ class EdgeServiceModuleTest {
     private final TenantContext tenants = mock(TenantContext.class);
     private final Scope scope = mock(Scope.class);
     private final DocumentService service = new DocumentService(documents, sections, edges,
-        mock(IdempotencyRepository.class), scopes, mock(TagAttachmentRepository.class),
+        mock(IdempotencyRepository.class), scopes, mock(TagAttachmentRepository.class), mock(FolderRepository.class),
         tenants, Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
         new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), LAID);

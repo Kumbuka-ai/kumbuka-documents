@@ -14,7 +14,8 @@
 # on /q/health/ready within a deadline, GET /api/declaration answered 200
 # with the declaration of the service documents by the started container, and
 # a document laid down, read back, edited under the token read and found by a
-# query of its folder, through the started container; a tag the scope declares
+# query of its folder and with its purpose in the catalogue of its scope, whose
+# folders name default, through the started container; a tag the scope declares
 # attached to it and read back, an undeclared one refused with
 # VALUE_UNDECLARED, the tag detached and the document read without it; then
 # moved into the trash under the token of the edit, which the tags left
@@ -451,6 +452,21 @@ jq -e --arg address "$address" '[.objects[] | select(.address == $address
   || { echo "::error::the query of the folder does not find the edited document"; exit 1; }
 edited_token="$(jq -r '.result.structuredContent.conflict_token' <<<"$(printf '%s\n' "$edited" | tail -n +2)")"
 
+# The catalogue of the scope (digest, REA-0001 S8): the document is on its first
+# page with its purpose, and the folders name default.
+catalogue="$(ask "/api/$scope:digest" --header "Authorization: Bearer $token" \
+  --header "Content-Type: application/json" --post-data '{}')"
+status="$(printf '%s\n' "$catalogue" | sed -n 1p)"
+body="$(printf '%s\n' "$catalogue" | tail -n +2)"
+echo "POST /api/$scope:digest -> $status $(jq -c '{scope, folders, documents: [.documents[] | {address, purpose: .fields.purpose}], remaining}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] \
+  || { echo "::error::POST /api/$scope:digest answered $status, not 200"; exit 1; }
+jq -e --arg address "$address" '[.documents[] | select(.address == $address
+  and .fields.purpose == "Proves the started image.")] | length == 1' <<<"$body" >/dev/null \
+  || { echo "::error::the catalogue of the scope does not name the document with its purpose"; exit 1; }
+jq -e '[.folders[] | select(.folder == "default")] | length == 1' <<<"$body" >/dev/null \
+  || { echo "::error::the catalogue of the scope does not name the folder default"; exit 1; }
+
 # Tags (ADR-0054): the tag the scope declares is attached to the document and
 # read back, an undeclared one is refused with VALUE_UNDECLARED, and the tag is
 # detached again; neither call moves the version or the conflict token of the
@@ -577,4 +593,4 @@ status="$(printf '%s\n' "$gone" | sed -n 1p)"
 echo "GET /api/$scope/default/start-probe?include=meta after the emptying -> $status"
 [ "$status" = 404 ] \
   || { echo "::error::the emptied document is read with $status, not 404"; exit 1; }
-echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, lays down and reads back a document, edits it under the token read and finds it by a query of its folder, attaches a declared tag and reads it, refuses an undeclared one with VALUE_UNDECLARED, detaches the tag and reads none, refuses its restore to another client with ACTOR_DELEGATED, restores it for the console, empties it from the trash and reads it as absent"
+echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, lays down and reads back a document, edits it under the token read and finds it by a query of its folder and with its purpose in the catalogue of its scope, attaches a declared tag and reads it, refuses an undeclared one with VALUE_UNDECLARED, detaches the tag and reads none, refuses its restore to another client with ACTOR_DELEGATED, restores it for the console, empties it from the trash and reads it as absent"

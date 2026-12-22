@@ -42,7 +42,9 @@ import java.util.UUID;
  * nowhere in this step. An address is laid down under a lock of its own
  * ({@link #lockAddress}); a document is changed under the lock of its row
  * ({@link #lock}), read again under it (C11.1); the outline and the full
- * document read it under a shared lock ({@link #share}).
+ * document read it under a shared lock ({@link #share}). The catalogue of a
+ * scope reads a page of its live documents ({@link #catalogue}) and counts
+ * those that follow it ({@link #following}).
  */
 @ApplicationScoped
 @TenantBound
@@ -50,6 +52,7 @@ public class DocumentRepository {
 
     private static final String SCOPE = "scope";
     private static final String FOLDER = "folder";
+    private static final String FOLDERS = "folders";
 
     private final EntityManager entities;
 
@@ -149,6 +152,41 @@ public class DocumentRepository {
             .setMaxResults(keyset.fetch());
         keyset.bind(query);
         return query.getResultList();
+    }
+
+    /**
+     * At most {@code clause.fetch()} live documents of the folders
+     * {@code folders} of the scope {@code scopeId} after the cursor, by folder
+     * and slug ascending, cut by keyset in the store (ADR-0049 C11, C9.3): a
+     * page of the catalogue of the scope ({@code digest}, REA-0001 S8). The
+     * statement binds the scope and the folders; the tenant is bound by the
+     * ORM and the tenant policy. A document in the trash is left out by the
+     * statement itself, as in {@link #page}.
+     */
+    @Transactional
+    public List<Document> catalogue(UUID scopeId, Collection<String> folders, KeysetClause.Catalogue clause) {
+        TypedQuery<Document> query = entities.createQuery("SELECT d FROM Document d WHERE d.scopeId = :scope"
+                + " AND d.folder IN :folders AND d.existence = :live" + clause.where("d") + clause.order("d"),
+                Document.class)
+            .setParameter(SCOPE, scopeId).setParameter(FOLDERS, folders).setParameter("live", Document.LIVE)
+            .setMaxResults(clause.fetch());
+        clause.bind(query);
+        return query.getResultList();
+    }
+
+    /**
+     * How many live documents of the folders {@code folders} of the scope
+     * {@code scopeId} follow the cursor of {@code clause}: the rest of the
+     * catalogue after a page, counted in the store under the condition the
+     * page is read with ({@link #catalogue}), one statement.
+     */
+    @Transactional
+    public long following(UUID scopeId, Collection<String> folders, KeysetClause.Catalogue clause) {
+        TypedQuery<Long> query = entities.createQuery("SELECT COUNT(d) FROM Document d WHERE d.scopeId = :scope"
+                + " AND d.folder IN :folders AND d.existence = :live" + clause.where("d"), Long.class)
+            .setParameter(SCOPE, scopeId).setParameter(FOLDERS, folders).setParameter("live", Document.LIVE);
+        clause.bind(query);
+        return query.getSingleResult();
     }
 
     /** The document {@code id} of the scope {@code scopeId}. */

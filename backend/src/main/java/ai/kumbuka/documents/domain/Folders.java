@@ -7,6 +7,8 @@
  */
 package ai.kumbuka.documents.domain;
 
+import java.util.List;
+
 /**
  * The folders of a scope. {@code default} exists in every scope as a constant
  * of the service, without a stored row (REA-0001 D8); a scope declares no
@@ -15,6 +17,11 @@ package ai.kumbuka.documents.domain;
  * {@code trash} and {@code admin} can never be declared (REA-0001 S4), so they
  * are refused alike. Declared folders come additively, through the
  * administration of a scope's vocabulary.
+ *
+ * <p>The catalogue of a scope ({@code digest}, REA-0001 S8) names the folders
+ * the scope has ({@link #of}), and with them the settings row a scope may
+ * carry for each ({@link Folder}); a row of any other selector stays out of
+ * it, since no scope can declare a folder of that name in this step.
  */
 public final class Folders {
 
@@ -22,6 +29,11 @@ public final class Folders {
     public static final String DEFAULT = "default";
 
     private Folders() {
+    }
+
+    /** The folders every scope has, by selector: in this step, {@code default} alone. */
+    public static List<String> of() {
+        return List.of(DEFAULT);
     }
 
     /** Whether the scope has the folder {@code folder}: in this step, {@code default} alone. */

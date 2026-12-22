@@ -35,7 +35,8 @@ import java.util.TreeSet;
  * restoring a document, lifting the protection of a section and emptying the
  * trash; these three admit a call only on the reserved path besides, which
  * no role grants (REA-0001 S9). {@code documents-reader} holds
- * {@code documents.content.read} alone: it reads and lists, and a write it
+ * {@code documents.content.read} alone: it reads, lists and reads the
+ * catalogue of a scope, and a write it
  * attempts in a scope it sees is refused with {@code SCOPE_READ_ONLY}
  * (REA-0001 S9, C8.7), except where the target of the write is absent: the
  * target is resolved before the permission, so an edit, a write or a trash of

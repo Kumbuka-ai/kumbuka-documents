@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.adapter.rest;
 
 import ai.kumbuka.documents.adapter.payload.ArgumentForm;
+import ai.kumbuka.documents.adapter.payload.DigestPayload;
 import ai.kumbuka.documents.adapter.payload.DocumentPayload;
 import ai.kumbuka.documents.adapter.payload.PagePayload;
 import ai.kumbuka.documents.domain.DocumentsException;
@@ -86,9 +87,24 @@ import java.util.Optional;
  * the same two on the section path, attach a tag to the object and detach it,
  * the token in the body as {@code {"tag": "<token>"}} (ADR-0054 C17): they
  * take no conflict token and no idempotency key, and a sent {@code If-Match}
- * or {@code Idempotency-Key} is not read. A path of one segment
- * after {@code /api}, or of more than four, is no route and answers
- * {@code NOT_FOUND}, before its arguments are read (C8.3, C8.4). Every path
+ * or {@code Idempotency-Key} is not read.
+ *
+ * <p>A path of one segment after {@code /api} is the scope, and carries one
+ * verb: {@code POST /api/{scope}:digest} reads the catalogue of the scope
+ * (REA-0001 S8), its page size and cursor in the body as
+ * {@code {"page_size": <n>, "after": "<cursor>"}}, both optional, an absent or
+ * empty body the first page of the standard size; a query parameter, and
+ * every other member of the body, is refused with {@code ARGUMENT_UNKNOWN}
+ * (C7.8), and {@code If-Match} and {@code Idempotency-Key} are not read. Every
+ * other method on the scope, with or without the colon segment, and every
+ * other colon verb there answers {@code VERB_NOT_CARRIED} with
+ * {@code Allow: POST} and the digest under {@code accepts} (C3.3), before the
+ * scope is looked at. The reserved names stay reserved: a path of one segment
+ * whose scope part, before its colon, is {@code declaration} or {@code whoami}
+ * answers {@code ADDRESS_MALFORMED} naming {@code scope}, and the two literal
+ * paths themselves are {@link LiteralPathResource}'s. The empty path, and a
+ * path of more than four segments, is no route and answers {@code NOT_FOUND},
+ * before its arguments are read (C8.3, C8.4). Every path
  * under {@code /api/{scope}/admin} is the administration surface's
  * ({@link AdministrationResource}, C3.5), whose literal segment JAX-RS matches
  * before this class's template; none reaches a verb here.
@@ -104,6 +120,8 @@ public class DocumentResource {
     private static final String CONFLICT_TOKEN = "conflict_token";
     private static final String FIELDS = "fields";
     private static final String TAG = "tag";
+    private static final String PAGE_SIZE = "page_size";
+    private static final String AFTER = "after";
 
     private final VerbSurface surface;
     private final SecurityIdentity identity;
@@ -165,7 +183,8 @@ public class DocumentResource {
         Caller caller = new Caller(identity.getPrincipal().getName(), identity.getRoles(), RestCall.assistant(headers));
         call.caller(caller);
         String[] segments = path.isEmpty() ? new String[0] : path.split("/", -1);
-        if (segments.length >= 1 && AddressParser.reserved(segments[0])) {
+        if (segments.length >= 1 && AddressParser.reserved(segments.length == 1 ? scopeOf(segments[0])
+                : segments[0])) {
             throw SurfaceException.offenders(RefusalCode.ADDRESS_MALFORMED, List.of(SCOPE)).beforeTheRoute();
         }
         Route route = route(method, segments)
@@ -191,6 +210,8 @@ public class DocumentResource {
             case TRASH -> object(200, surface.trash(arguments, caller));
             case TAG_ATTACH -> object(200, surface.tagAttach(arguments, caller));
             case TAG_DETACH -> object(200, surface.tagDetach(arguments, caller));
+            case DIGEST -> Response.ok(DigestPayload.of(surface.digest(arguments, caller)),
+                MediaType.APPLICATION_JSON).build();
         };
     }
 
@@ -235,16 +256,20 @@ public class DocumentResource {
 
     /**
      * The route a method and a path stand for; empty where no route of the
-     * service is at the path: a folder (two segments), a document (three) and
-     * a section (four). The colon verbs are {@code :trash} on a document,
+     * service is at the path: a scope (one segment), a folder (two), a
+     * document (three) and a section (four). The colon verbs are
+     * {@code :digest} on a scope, {@code :trash} on a document,
      * {@code :remove}, {@code :curate} and {@code :protect} on a section, and
      * {@code :tag_attach} and {@code :tag_detach} on both, each with
      * {@code POST} on the last segment alone; every other colon segment
      * carries no verb.
      */
     private static Optional<Route> route(String method, String[] segments) {
-        if (segments.length < 2 || segments.length > 4) {
+        if (segments.length < 1 || segments.length > 4) {
             return Optional.empty();
+        }
+        if (segments.length == 1) {
+            return Optional.of(scopeRoute(method, segments[0]));
         }
         List<String> rest = List.of(segments).subList(1, segments.length);
         List<Verb> carried = switch (segments.length) {
@@ -272,10 +297,29 @@ public class DocumentResource {
         return Optional.of(new Route(verb, carried, segments[0], rest));
     }
 
+    /**
+     * The route of a path of one segment, the scope: it carries the digest
+     * alone, as {@code POST /api/{scope}:digest} (REA-0001 S8); every other
+     * method, the bare segment and every other colon verb carry nothing.
+     */
+    private static Route scopeRoute(String method, String segment) {
+        int colon = segment.indexOf(':');
+        boolean digest = colon >= 0 && method.equals(method(Verb.DIGEST))
+            && segment.substring(colon + 1).equals(Verb.DIGEST.rest());
+        return new Route(digest ? Optional.of(Verb.DIGEST) : Optional.empty(), List.of(Verb.DIGEST),
+            scopeOf(segment), List.of());
+    }
+
+    /** The scope a path of one segment names: the segment before its first colon. */
+    private static String scopeOf(String segment) {
+        int colon = segment.indexOf(':');
+        return colon >= 0 ? segment.substring(0, colon) : segment;
+    }
+
     /** Whether {@code verb} is carried by a colon segment on its object's path, never by the bare path. */
     private static boolean colonVerb(Verb verb) {
         return switch (verb) {
-            case REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH -> true;
+            case REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST -> true;
             case CREATE, READ, EDIT, QUERY, WRITE -> false;
         };
     }
@@ -289,7 +333,7 @@ public class DocumentResource {
     private static String method(Verb verb) {
         return switch (verb) {
             case READ, QUERY -> "GET";
-            case CREATE, REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH -> "POST";
+            case CREATE, REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST -> "POST";
             case EDIT -> "PATCH";
             case WRITE -> "PUT";
         };
@@ -305,9 +349,9 @@ public class DocumentResource {
     private static Map<String, Object> arguments(Verb verb, Route route, HttpHeaders headers, UriInfo uri,
                                                  @Nullable String body) {
         List<String> queryNames = switch (verb) {
-            case READ -> List.of("include", "after");
-            case QUERY -> List.of("target", "page_size", "after", "sort", "direction");
-            case CREATE, EDIT, WRITE, REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH -> List.of();
+            case READ -> List.of("include", AFTER);
+            case QUERY -> List.of("target", PAGE_SIZE, AFTER, "sort", "direction");
+            case CREATE, EDIT, WRITE, REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST -> List.of();
         };
         Map<String, Object> arguments = new LinkedHashMap<>();
         for (Map.Entry<String, List<String>> parameter : uri.getQueryParameters().entrySet()) {
@@ -315,7 +359,7 @@ public class DocumentResource {
                 throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, verb.top());
             }
             String value = parameter.getValue().get(0);
-            arguments.put(parameter.getKey(), parameter.getKey().equals("page_size") ? number(value) : value);
+            arguments.put(parameter.getKey(), parameter.getKey().equals(PAGE_SIZE) ? number(value) : value);
         }
         switch (verb) {
             case CREATE -> {
@@ -344,6 +388,10 @@ public class DocumentResource {
             case TAG_ATTACH, TAG_DETACH -> {
                 bodyMembers(verb, body, List.of(TAG), arguments);
                 arguments.put(ADDRESS, address(route));
+            }
+            case DIGEST -> {
+                bodyMembers(verb, body, List.of(PAGE_SIZE, AFTER), arguments);
+                arguments.put(SCOPE, route.scope());
             }
         }
         return arguments;

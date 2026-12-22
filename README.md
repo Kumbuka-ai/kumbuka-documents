@@ -42,7 +42,7 @@ repository root for the full licence text.
 > [!NOTE]
 > This service is young (latest release `v0.0.1`). This README describes what
 > is on `main` today: documents and their sections, in one folder per scope,
-> with eleven calls, and an administration surface of three calls reserved for
+> with twelve calls, and an administration surface of three calls reserved for
 > a person acting directly.
 
 ## What it is
@@ -65,7 +65,7 @@ the vocabulary its scope declares on the platform (`status:open`,
 attaches and detaches them and reads the vocabulary from the platform; it
 declares, withdraws and keeps no tag of its own.
 
-The same eleven calls are reachable on a REST surface under `/api` and on an
+The same twelve calls are reachable on a REST surface under `/api` and on an
 MCP surface at `/mcp`, so a person, a router or an assistant can use them.
 Three more calls -- restoring a document from the trash, lifting the
 protection of a section and emptying the trash -- stand on an administration
@@ -83,7 +83,8 @@ by it on every build.
 
 | | |
 |---|---|
-| **Eleven calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, `tag_attach`, `tag_detach`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
+| **Twelve calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, `tag_attach`, `tag_detach`, `digest`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
+| **A catalogue of each scope** | `digest` answers what there is in a scope -- its folders, and its live documents with their title, purpose and tags, a page at a time, with the number that follows -- so that an assistant can look before it loads a text. |
 | **An administration surface for people** | `restore`, `unprotect` and `empty` under `/api/{scope}/admin`, on REST alone, no tool and no verb; only a call from the console without a delegated identity is admitted. |
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
 | **Scopes and tags from the platform** | Scopes are read from the platform's view `platform.scope_access`, the tag vocabulary of a scope from `platform.tag_access`; the service keeps no scope table and no copy of the vocabulary. |
@@ -127,8 +128,8 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 
 | Role | Grants | Effect |
 |---|---|---|
-| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty` | Reads, lists, creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; on the administration surface, from the console alone, restores documents, lifts protections and empties the trash. |
-| `documents-reader` | `documents.content.read` | Reads and lists; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, restore, unprotect or empty in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach or tag_detach of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
+| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; on the administration surface, from the console alone, restores documents, lifts protections and empties the trash. |
+| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, restore, unprotect or empty in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach or tag_detach of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
@@ -165,6 +166,7 @@ one or the document lies in the trash.
 | trash | `POST /api/{scope}/{folder}/{document}:trash` | `documents_trash` | `documents.document.trash` |
 | tag_attach | `POST /api/{scope}/{folder}/{document}:tag_attach` or `POST /api/{scope}/{folder}/{document}/{section}:tag_attach` | `documents_tag_attach` | `documents.content.tag` |
 | tag_detach | `POST /api/{scope}/{folder}/{document}:tag_detach` or `POST /api/{scope}/{folder}/{document}/{section}:tag_detach` | `documents_tag_detach` | `documents.content.tag` |
+| digest | `POST /api/{scope}:digest`, the next page with `{"after": "{next_cursor}"}` in the body | `documents_digest` | `documents.content.read` |
 
 The refusals each call declares are listed in the declaration
 (`GET /api/declaration`). Beside the shared codes, the service declares five
@@ -182,6 +184,7 @@ code.
 | trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | tag_attach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `VALUE_WITHDRAWN`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 | tag_detach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
+| digest | `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED` |
 
 The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 `ARGUMENT_MISSING`, `ARGUMENT_INVALID`, `ADDRESS_MALFORMED`, `NOT_FOUND` and
@@ -214,8 +217,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   section: a read with `meta` or `body`, the answers of create, edit, write,
   remove, curate, protect, trash, tag_attach and tag_detach, and of restore
   and unprotect on the administration surface, the objects of query, the
-  object `CONFLICT_TOKEN_STALE` carries, and the document and every row of
-  `outline` and `fulldocument`. It is the list of the tokens attached to the
+  documents of digest, the object `CONFLICT_TOKEN_STALE` carries, and the
+  document and every row of `outline` and `fulldocument`. It is the list of the tokens attached to the
   object itself, sorted by their bytes, and `[]` where there are none; a tag
   the platform has withdrawn is read like any other. A section's `tags` are
   its own and a document's are its own. The read of the edges, the answer of
@@ -261,7 +264,7 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   and not signed: a text that is not of its form is refused with
   `CURSOR_MALFORMED`, and a cursor of its form that is bound to another
   tenant, scope, folder or document, to the other `include`, or a cursor of a
-  query or of the edges, with `CURSOR_FOREIGN`. The cursor binds the document's conflict token of the
+  query, of a digest or of the edges, with `CURSOR_FOREIGN`. The cursor binds the document's conflict token of the
   first page: a section laid down or removed, a new order or an edit that
   changes the document between two pages moves that token, and the next page
   is refused with `CONFLICT_TOKEN_STALE`, carrying the document as it stands,
@@ -312,8 +315,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   and not to a conflict token: incoming edges change with writes on other
   objects. So no edge comes twice and none that stands throughout the walk is
   missed. A text that is not of its form is refused with `CURSOR_MALFORMED`;
-  a cursor of another object, of the outline, the full document or a query,
-  with `CURSOR_FOREIGN`.
+  a cursor of another object, of the outline, the full document, a query or a
+  digest, with `CURSOR_FOREIGN`.
 - **edit** takes `fields` (`title`, `purpose`, `summary`, `order`, at least
   one) in the body and the conflict token in `If-Match` (`conflict_token` on
   MCP), with an optional idempotency key. Without a token it is refused with
@@ -481,9 +484,51 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   are its bindings -- the tenant, the scope, the folder, the target, the sort
   and the direction --, checked on every page: a cursor bound to another
   listing is refused with `CURSOR_FOREIGN`, and a text that is not of its form,
-  the cursor of a read among them, with `CURSOR_MALFORMED`. Each object
-  carries its `tags`; a filter by tags is no argument of query yet and comes
-  with the query surface.
+  the cursor of a read or of a digest among them, with `CURSOR_MALFORMED`. Each
+  object carries its `tags`; a filter by tags is no argument of query yet and
+  comes with the query surface.
+- **digest** is the catalogue of a scope: what there is in it, read before a
+  text is loaded, and no search with an empty query. On REST it is
+  `POST /api/{scope}:digest` with `{"page_size": <n>, "after": "<cursor>"}` in
+  the body, both optional; an absent or empty body asks for the first page of
+  50. On MCP the tool `documents_digest` takes `scope`, `page_size` and `after`.
+  It takes nothing else: `sort`, `direction`, `folder`, any other member of
+  the body and any query parameter are refused with `ARGUMENT_UNKNOWN`, and
+  `If-Match` and `Idempotency-Key` are not read. `page_size` is 1 to 200,
+  default 50, by the rule of query (`PAGE_SIZE_REJECTED`). It answers `200`
+  with exactly `scope`, the name of the scope (no address: read takes none of
+  a scope); `folders`, on the first page alone, the folders of the scope by
+  their selector -- today always `default`, also in a scope without a
+  document --, each as `folder` with `title` and `purpose` where the scope
+  carries a settings row for it, and without both where it carries none;
+  `documents`, the live documents of the page, each in the form of an entry
+  of query -- `address`, `fields`, `conflict_token` and `next` (the read) --
+  with `fields` holding exactly `title`, `purpose` and `tags`; `remaining`,
+  the number of live documents after this page, 0 on the last; and
+  `next_cursor`, present exactly where `remaining` is above 0. What it leaves
+  out: documents in the trash, which neither come into a page nor count in
+  `remaining`; every other field of a document (`language`, `summary`, the
+  version, the times, the existence) and its sections, which a read shows;
+  and any summary, language, time or count per folder, per tag or per
+  person. The order is fixed, by folder and then by slug, ascending; whoever
+  wants another order uses query. The next page is read with `after` set to
+  `next_cursor`, with any page size. The cursor is opaque, versioned and not
+  signed, a form of its own beside those of query, the outline and the
+  edges: it carries the folder and the slug of the last document handed out
+  and is bound to the tenant and the scope, and to neither the page size nor
+  a conflict token. So a document laid down during a walk comes where it lies
+  after the cursor, and no document comes twice. A text that is not of a
+  cursor's form is refused with `CURSOR_MALFORMED`; a cursor of another
+  scope or tenant, or of query, the outline, the full document or the edges,
+  with `CURSOR_FOREIGN`, before the scope is looked at. The rest is counted
+  in the database under the condition the page is read with, and never
+  contradicts the cursor; a page is read with a fixed number of statements,
+  whatever the number of its documents. A locked or archived scope is read
+  as any other; a scope the caller does not see answers `NOT_FOUND`. Every
+  other method on `/api/{scope}`, and every other colon verb there, answers
+  `VERB_NOT_CARRIED` with `Allow: POST`; `/api/declaration:digest` and
+  `/api/whoami:digest` answer `ADDRESS_MALFORMED`, since both names are
+  reserved.
 
 </details>
 
@@ -616,7 +661,8 @@ The container listens on port 8080 only, serves plain HTTP and runs as a
 non-root user; terminate TLS in front of it. Images are tagged `vX.Y.Z`,
 `X.Y.Z` and `latest`. [`ci/start-probe.sh`](ci/start-probe.sh) starts the
 image this way beside a database and an issuer and drives a document through
-create, read, edit and query, attaches a tag the scope declares and reads
+create, read, edit and query, finds it with its purpose in the catalogue of
+its scope, attaches a tag the scope declares and reads
 it, has an undeclared one refused with `VALUE_UNDECLARED`, detaches the tag
 and reads none, then drives the document through trash, a restore refused to
 another client and admitted to the console's, trash again, empty and read.

@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.adapter.mcp;
 
 import ai.kumbuka.documents.adapter.payload.ArgumentForm;
+import ai.kumbuka.documents.adapter.payload.DigestPayload;
 import ai.kumbuka.documents.adapter.payload.DocumentPayload;
 import ai.kumbuka.documents.adapter.payload.Envelopes;
 import ai.kumbuka.documents.adapter.payload.McpPayloads;
@@ -134,6 +135,7 @@ public class McpAdapter {
                 case TRASH -> DocumentPayload.of(surface.trash(arguments, caller));
                 case TAG_ATTACH -> DocumentPayload.of(surface.tagAttach(arguments, caller));
                 case TAG_DETACH -> DocumentPayload.of(surface.tagDetach(arguments, caller));
+                case DIGEST -> DigestPayload.of(surface.digest(arguments, caller));
             };
             return result(id, tool(answer, false));
         } catch (SurfaceException refused) {

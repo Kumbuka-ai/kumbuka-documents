@@ -8,9 +8,12 @@
 package ai.kumbuka.documents.surface;
 
 import static ai.kumbuka.documents.surface.ArgumentNames.ADDRESS;
+import static ai.kumbuka.documents.surface.ArgumentNames.AFTER;
 import static ai.kumbuka.documents.surface.ArgumentNames.CONFLICT_TOKEN;
 import static ai.kumbuka.documents.surface.ArgumentNames.FIELDS;
 import static ai.kumbuka.documents.surface.ArgumentNames.IDEMPOTENCY_KEY;
+import static ai.kumbuka.documents.surface.ArgumentNames.PAGE_SIZE;
+import static ai.kumbuka.documents.surface.ArgumentNames.SCOPE;
 import static ai.kumbuka.documents.surface.ArgumentNames.TAG;
 import static ai.kumbuka.documents.surface.ArgumentNames.TITLE;
 
@@ -38,13 +41,13 @@ import java.util.Optional;
  */
 public enum Verb {
 
-    CREATE("create", "ITEM_CREATE", List.of("scope", "folder", "slug", FIELDS, IDEMPOTENCY_KEY),
+    CREATE("create", "ITEM_CREATE", List.of(SCOPE, "folder", "slug", FIELDS, IDEMPOTENCY_KEY),
         List.of(TITLE, "purpose", "language")),
-    READ("read", "ITEM_READ", List.of(ADDRESS, "include", "after"), List.of()),
+    READ("read", "ITEM_READ", List.of(ADDRESS, "include", AFTER), List.of()),
     EDIT("edit", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
         List.of(TITLE, "purpose", "summary", "order")),
-    QUERY("query", "COLLECTION_READ", List.of("scope", "folder", "target", "page_size", "after", "sort", "direction"),
-        List.of()),
+    QUERY("query", Effect.COLLECTION_READ, List.of(SCOPE, "folder", "target", PAGE_SIZE, AFTER, "sort",
+        "direction"), List.of()),
     WRITE("write", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
         List.of(TITLE, "body")),
     REMOVE("remove", "ITEM_DELETE", List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of()),
@@ -53,12 +56,14 @@ public enum Verb {
     PROTECT("protect", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of()),
     TRASH("trash", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of()),
     TAG_ATTACH("tag_attach", Effect.ITEM_TRANSITION, List.of(ADDRESS, TAG), List.of()),
-    TAG_DETACH("tag_detach", Effect.ITEM_TRANSITION, List.of(ADDRESS, TAG), List.of());
+    TAG_DETACH("tag_detach", Effect.ITEM_TRANSITION, List.of(ADDRESS, TAG), List.of()),
+    DIGEST("digest", Effect.COLLECTION_READ, List.of(SCOPE, PAGE_SIZE, AFTER), List.of());
 
     /** The effect class several verbs share, named once. */
     private static final class Effect {
         static final String ITEM_UPDATE = "ITEM_UPDATE";
         static final String ITEM_TRANSITION = "ITEM_TRANSITION";
+        static final String COLLECTION_READ = "COLLECTION_READ";
 
         private Effect() {
         }

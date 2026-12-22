@@ -134,7 +134,7 @@ The head of a document.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | read, query |
+| `SELECT` | read, query, digest |
 | `INSERT` | create |
 | `UPDATE` | edit, trash and restore (the row lock and the change); the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, that tag_attach and tag_detach take on the document, on a section address before its section, without changing the row, and that empty takes on every document of its list before it deletes them |
 | `DELETE` | empty, on the administration surface, the one call that deletes a document (V5), in a scope the subject sees (`document_scope_visible_delete`, V5); the cascades of V3 and V4 take its sections, tag attachments, edges and attachment references with it |
@@ -239,10 +239,18 @@ first setting written for it.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | the read of the folder row |
+| `SELECT` | digest, which reads on its first page the row of each folder the scope has (today `default`), for its title and purpose |
 
 No `INSERT` or `UPDATE`: writing the folder row is folder administration, which
-brings its grant with it.
+brings its grant with it. No call of this step writes a row; digest reads one
+where it stands, and shows a folder without a row by its selector alone. Its
+statement binds `scope_id` and the selectors, not the policies alone:
+`folder_scope_visible` holds for `INSERT` alone, so without that binding a
+session of the tenant would read the rows of every scope of the tenant
+(`repository.FolderRepository`; guarded by
+`architecture/DigestGuardIT.neither_the_documents_nor_the_rest_nor_the_folder_row_of_another_scope_come_into_the_catalogue`).
+The column `withdrawn` is not read; it comes into use with the folder
+declarations.
 
 ### `tag_attachment` (V3)
 
@@ -460,7 +468,10 @@ leading column: `uq_section_document_slug` for `fk_section_document_scope`,
 `uq_tag_attachment_document_token` and `uq_tag_attachment_section_token` for
 the two keys of `tag_attachment`. The outline of a document is served by
 `uq_section_document_ordinal`, and the folder row of a scope by
-`uq_folder_selector`.
+`uq_folder_selector`. The catalogue of a scope (digest) -- its live documents
+by folder and slug, the keyset after the last one and the count of the rest --
+brings no index of its own: `uq_document_address` (`tenant_id, scope_id,
+folder, slug`) leads with its scope and holds its order, so it can serve it.
 
 V4 adds four indexes beyond its keys, each where a foreign key on the child
 side or a known read path needs one and no unique index covers it:

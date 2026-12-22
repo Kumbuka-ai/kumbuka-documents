@@ -83,6 +83,19 @@ public record DocumentView(String scope, String folder, String slug, UUID id, St
         return fields;
     }
 
+    /**
+     * The content of {@code fields} as the catalogue of a scope shows the
+     * document (REA-0001 S8): its title, its purpose and its tags, in this
+     * order, and no other member; the other fields are read with {@code read}.
+     */
+    public Map<String, Object> catalogued() {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("title", title);
+        fields.put("purpose", purpose);
+        fields.put("tags", tags);
+        return fields;
+    }
+
     private static Instant micros(Instant instant) {
         return instant.truncatedTo(ChronoUnit.MICROS);
     }
