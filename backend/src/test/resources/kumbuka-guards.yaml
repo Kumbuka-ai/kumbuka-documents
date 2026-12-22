@@ -95,9 +95,6 @@ exceptions:
   # (C8.7, the rows bound "conditional"). A service that gains the condition
   # carries the code and removes the line.
   - guard: SharedCodeTableProbe
-    target: VALUE_UNDECLARED not carried
-    reason: No argument takes a value from a scope's vocabulary; the folder is a selector, refused as SELECTOR_UNDECLARED. Falls with the first argument whose value a scope declares, the declared fields of a folder (REA-0002), which carry the code.
-  - guard: SharedCodeTableProbe
     target: PREDICATE_UNKNOWN not carried
     reason: No call takes a filter on declared fields; query lists a folder without filter in this step (REA-0001 S8), and the filter comes with a later step of query, together with the fields a folder declares (REA-0002), which falls this line.
   - guard: SharedCodeTableProbe
@@ -117,7 +114,7 @@ exceptions:
     reason: No call draws. Permanent by design of the service, which hands out no next object of a queue (REA-0001); it falls only with a drawing verb, which the concept would have to introduce first.
   - guard: SharedCodeTableProbe
     target: ROLE_INSUFFICIENT not carried
-    reason: Measured again with restore, unprotect and empty and their three permissions (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all ten (documents.content.read, documents.document.create, documents.document.edit, documents.section.write, documents.section.curate, documents.section.protect, documents.document.trash, documents.document.restore, documents.section.unprotect, documents.trash.empty) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create, edit, write, remove, curate, protect, trash, restore, unprotect and empty (C8.7); a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. The reserved path of restore, unprotect and empty is no permission and answers ACTOR_DELEGATED. Falls with the first role that grants a write permission without another, such as a role that holds documents.section.write without documents.section.curate (REA-0001 A2), which the platform's catalogue does not name yet.
+    reason: Measured again with tag_attach and tag_detach and their permission documents.content.tag (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all eleven (documents.content.read, documents.document.create, documents.document.edit, documents.section.write, documents.section.curate, documents.section.protect, documents.document.trash, documents.content.tag, documents.document.restore, documents.section.unprotect, documents.trash.empty) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, restore, unprotect and empty (C8.7); a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. The reserved path of restore, unprotect and empty is no permission and answers ACTOR_DELEGATED. Falls with the first role that grants a write permission without another, such as a role that holds documents.section.write without documents.section.curate (REA-0001 A2), which the platform's catalogue does not name yet.
   - guard: SharedCodeTableProbe
     target: PROCESS_RULE_VIOLATED not carried
     reason: The service carries no process rule (DEC-0054). Permanent, since process rules are the process engine's and this service decides none; it falls only if the contract gives a documents verb a process rule of the instance.
@@ -131,30 +128,34 @@ settings:
   # schema guards under schema (named *GuardIT, so the gate word finds them),
   # each with its red state observed on every build (C22.4).
   RedStateAnnotationProbe:
-    minimumGates: 21
+    minimumGates: 22
   RefusalCoverageProbe:
     marked: contract/RefusalMarkIT.java
     marker: MARK
     raised: '\brefused\(\s*RefusalCode\.([A-Z_]+)'
   # The locking reads of the repository: DocumentRepository.lock, which edit,
   # write, remove, curate, protect, trash, restore and unprotect take before they
-  # compare a conflict token or change the outline, and empty before it deletes,
-  # and SectionRepository.lock and lockOutline, which write, remove, curate,
-  # protect, unprotect and the edit of the order take after it; each reads its
-  # rows again under the lock (C11.1).
+  # compare a conflict token or change the outline, tag_attach and tag_detach
+  # before they decide the tags of the object, and empty before it deletes, and
+  # SectionRepository.lock and lockOutline, which write, remove, curate, protect,
+  # unprotect, tag_attach and tag_detach on a section and the edit of the order
+  # take after it; each reads its rows again under the lock (C11.1).
   LockedReadRefreshProbe:
     minimumLocking: 1
   # The gates of the calls and the rows of the permission catalogue for them
   # (REA-0001 A2), and the community edition's role source, platform.SystemRoles:
-  # owner, which holds every permission of the platform's registry, grants the ten
-  # of this service, the three of the administration surface among them; documents-reader grants documents.content.read alone, so that
+  # owner, which holds every permission of the platform's registry, grants the eleven
+  # of this service, documents.content.tag of tag_attach and tag_detach and the three
+  # of the administration surface among them; DocumentService.vocabulary, the read of
+  # a scope's vocabulary that tag_attach and tag_detach decide before the object, is
+  # a read under documents.content.read, as DocumentService.moved is; documents-reader grants documents.content.read alone, so that
   # a caller who reads and never writes exists (REA-0001 S9); every other system
   # role of the platform grants none of them.
   PermissionConformanceProbe:
     gates: domain.DocumentService
-    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash, DocumentService.restore=documents.document.restore, DocumentService.unprotect=documents.section.unprotect, DocumentService.empty=documents.trash.empty
+    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash, DocumentService.restore=documents.document.restore, DocumentService.unprotect=documents.section.unprotect, DocumentService.empty=documents.trash.empty, DocumentService.vocabulary=documents.content.read, DocumentService.tagAttach=documents.content.tag, DocumentService.tagDetach=documents.content.tag
     roleSource: platform.SystemRoles
-    roles: owner=documents.content.read documents.document.create documents.document.edit documents.section.write documents.section.curate documents.section.protect documents.document.trash documents.document.restore documents.section.unprotect documents.trash.empty; documents-reader=documents.content.read
+    roles: owner=documents.content.read documents.document.create documents.document.edit documents.section.write documents.section.curate documents.section.protect documents.document.trash documents.content.tag documents.document.restore documents.section.unprotect documents.trash.empty; documents-reader=documents.content.read
     rolesWithoutPermission: administration, memory-reader, memory-author, memory-curator, worklist-reader, worklist-item-author, worklist-planner, dispatch-reader, dispatch-commissioner, dispatch-decider, dispatch-executor, platform-tag-steward
   # The service keeps the administration surface of the lifecycle (C1.6, C3.5):
   # restore, unprotect and empty under /api/{scope}/admin, closed against

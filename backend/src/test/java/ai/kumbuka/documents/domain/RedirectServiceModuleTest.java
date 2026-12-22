@@ -12,6 +12,7 @@ import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
+import ai.kumbuka.documents.repository.TagAttachmentRepository;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -70,7 +71,8 @@ class RedirectServiceModuleTest {
     private final TenantContext tenants = mock(TenantContext.class);
     private final Scope scope = mock(Scope.class);
     private final DocumentService service = new DocumentService(documents, sections, edges,
-        mock(IdempotencyRepository.class), scopes, tenants, Clock.fixed(NOW, ZoneOffset.UTC));
+        mock(IdempotencyRepository.class), scopes, mock(TagAttachmentRepository.class),
+        tenants, Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document guide = new Document(UUID.randomUUID(), SCOPE_ID,
         new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), LAID);
 
@@ -212,13 +214,15 @@ class RedirectServiceModuleTest {
     void a_section_of_a_document_in_the_trash_reports_the_state_of_its_document()
             throws ReflectiveOperationException {
         Section intro = new Section(UUID.randomUUID(), guide, "intro", 1, "Intro", "Body", LAID);
-        assertThat(SectionView.of(SCOPE, guide, intro, LAID).fields(false)).containsEntry("existence", "live");
+        assertThat(SectionView.of(SCOPE, guide, intro, List.of(), LAID).fields(false))
+            .containsEntry("existence", "live");
 
         Field existence = Document.class.getDeclaredField("existence");
         existence.setAccessible(true);
         existence.set(guide, Document.TRASHED);
 
-        assertThat(SectionView.of(SCOPE, guide, intro, LAID).fields(true)).containsEntry("existence", "trashed");
+        assertThat(SectionView.of(SCOPE, guide, intro, List.of(), LAID).fields(true))
+            .containsEntry("existence", "trashed");
         assertThat(intro.existence()).as("the row of the section is not changed").isEqualTo("live");
     }
 

@@ -108,18 +108,6 @@ final class AdministrationCalls {
             + "(SELECT count(*) FROM attachment_reference WHERE section_id IN " + sections + ")");
     }
 
-    /** Attaches the tag {@code token} to the document {@code document}, past every policy, as no call does yet. */
-    static void tagged(String document, String token) {
-        DatabaseResource.execute("INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, document_id, "
-            + "section_id, token, created_at) SELECT gen_random_uuid(), d.tenant_id, d.scope_id, d.id, NULL, '" + token
-            + "', now() FROM documents.document d WHERE d.slug = '" + document + "' AND d.folder = 'default' AND "
-            + "d.scope_id = '" + DatabaseResource.VISIBLE_ID + "'",
-            "INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, document_id, section_id, token, "
-                + "created_at) SELECT gen_random_uuid(), s.tenant_id, s.scope_id, NULL, s.id, '" + token + "', now() "
-                + "FROM documents.section s JOIN documents.document d ON d.id = s.document_id WHERE d.slug = '"
-                + document + "' AND d.folder = 'default' AND d.scope_id = '" + DatabaseResource.VISIBLE_ID + "'");
-    }
-
     /**
      * Lays down, past every policy, the document {@code slug} in the trash of
      * the scope {@code scopeId} of {@code tenant}, with a protected section

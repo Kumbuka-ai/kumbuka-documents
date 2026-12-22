@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -19,7 +20,8 @@ import java.util.UUID;
  * A section as a caller reads it, outside the transaction (C1.5): the one
  * mapping of the section to the content of {@code fields} (C7.1), its body
  * only where the call asks for it, and its conflict token, the moment of its
- * last change at the microsecond, as ISO-8601 text (C10.1). A section of a
+ * last change at the microsecond, as ISO-8601 text (C10.1), and its own tags,
+ * never those of its document (ADR-0054 C9). A section of a
  * document in the trash reports the state of its document as its existence
  * (REA-0001 A5), and its availability as {@link Availability} computes it at
  * the time of the read, {@code expired} among the values (REA-0001 S10).
@@ -42,24 +44,31 @@ import java.util.UUID;
  * @param createdAt         when it was laid down
  * @param updatedAt         when it last changed
  * @param conflictToken     the moment its conflict token names
+ * @param tags              the tokens attached to the section itself, by {@link TagAttachment#BYTE_ORDER}
  */
 public record SectionView(String scope, String folder, String document, String slug, UUID id, String title,
                           String body, long ordinal, String languageEffective, String availability,
                           Optional<Instant> validFrom, Optional<Instant> validUntil, boolean guarded,
                           String existence, long version, Instant createdAt, Instant updatedAt,
-                          Instant conflictToken) {
+                          Instant conflictToken, List<String> tags) implements Tagged {
+
+    public SectionView {
+        tags = List.copyOf(tags);
+    }
 
     /**
      * The section as a caller reads it at {@code now}, the time of the service
-     * clock at the read.
+     * clock at the read, with the tokens attached to it, {@code tags}, in any
+     * order.
      */
-    static SectionView of(String scope, Document document, Section section, Instant now) {
+    static SectionView of(String scope, Document document, Section section, List<String> tags, Instant now) {
         return new SectionView(scope, document.folder(), document.slug(), section.slug(), section.id(),
             section.title(), section.body(), section.ordinal(), section.languageEffective(),
             Availability.at(section.availability(), section.validUntil(), now),
             section.validFrom().map(SectionView::micros), section.validUntil().map(SectionView::micros),
             section.guarded(), document.trashed() ? Document.TRASHED : section.existence(), section.version(),
-            micros(section.createdAt()), micros(section.updatedAt()), micros(section.conflictToken()));
+            micros(section.createdAt()), micros(section.updatedAt()), micros(section.conflictToken()),
+            TagAttachment.inByteOrder(tags));
     }
 
     /** The conflict token, as the answer carries it. */
@@ -91,6 +100,7 @@ public record SectionView(String scope, String folder, String document, String s
         fields.put("version", version);
         fields.put("created_at", createdAt);
         fields.put("updated_at", updatedAt);
+        fields.put("tags", tags);
         if (withBody) {
             fields.put("body", body);
         }

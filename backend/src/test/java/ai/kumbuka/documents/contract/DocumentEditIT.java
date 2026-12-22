@@ -193,18 +193,19 @@ class DocumentEditIT {
             .patch(FOLDER + "/edit-sections/intro");
         assertThat(section.statusCode()).as(section.asString()).isEqualTo(405);
         assertThat(section.jsonPath().getList("data.accepts")).containsExactly("read", "write", "remove", "curate",
-            "protect");
+            "protect", "tag_attach", "tag_detach");
         Response tool = mcp("documents_edit", "{\"address\":\"documents://" + DatabaseResource.VISIBLE
             + "/default/edit-sections/intro\",\"conflict_token\":\"" + token + "\",\"fields\":{\"title\":\"t\"}}");
         assertThat(tool.jsonPath().getString("result.structuredContent.reason")).as(tool.asString())
             .isEqualTo("VERB_NOT_CARRIED");
         assertThat(tool.jsonPath().getList("result.structuredContent.data.accepts"))
             .containsExactly("documents_read", "documents_write", "documents_remove", "documents_curate",
-                "documents_protect");
+                "documents_protect", "documents_tag_attach", "documents_tag_detach");
         Response put = json().body("{\"fields\":{\"title\":\"t\"}}").put(FOLDER + "/edit-sections");
         assertThat(put.statusCode()).as(put.asString()).isEqualTo(405);
         assertThat(put.header("Allow")).isEqualTo("GET, PATCH, POST");
-        assertThat(put.jsonPath().getList("data.accepts")).containsExactly("read", "edit", "trash");
+        assertThat(put.jsonPath().getList("data.accepts")).containsExactly("read", "edit", "trash", "tag_attach",
+            "tag_detach");
     }
 
     /** Lays down a document and answers the answer of its create. */

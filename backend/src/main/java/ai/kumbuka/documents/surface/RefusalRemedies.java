@@ -78,6 +78,12 @@ public interface RefusalRemedies {
     String scopeLocked();
 
     @Message
+    String valueUndeclared();
+
+    @Message
+    String valueWithdrawn();
+
+    @Message
     String pageSizeRejected();
 
     @Message

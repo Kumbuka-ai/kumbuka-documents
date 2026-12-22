@@ -102,10 +102,12 @@ class LifecycleFormTest {
                 : addressed(SECTION);
             sent.put("address", DOCUMENT);
             accepts(() -> ArgumentForm.close(verb, sent, ASSISTANT), RefusalCode.ADDRESS_TRUNCATED,
-                List.of("documents_read", "documents_edit", "documents_trash"));
+                List.of("documents_read", "documents_edit", "documents_trash", "documents_tag_attach",
+                    "documents_tag_detach"));
         }
         accepts(() -> ArgumentForm.close(Verb.TRASH, addressed(SECTION), ASSISTANT), RefusalCode.VERB_NOT_CARRIED,
-            List.of("documents_read", "documents_write", "documents_remove", "documents_curate", "documents_protect"));
+            List.of("documents_read", "documents_write", "documents_remove", "documents_curate", "documents_protect",
+                "documents_tag_attach", "documents_tag_detach"));
         Arguments trash = ArgumentForm.close(Verb.TRASH, addressed(DOCUMENT), ASSISTANT);
         assertThat(trash.target().section()).isEmpty();
         assertThat(trash.conflictToken()).contains(TOKEN);

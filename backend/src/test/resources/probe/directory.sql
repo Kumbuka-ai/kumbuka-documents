@@ -25,7 +25,8 @@
 -- the service.
 --
 -- THE SEED. Every tenant-bound table of the schema documents holds rows of both
--- tenants, so that the database probes tell a policy apart from an empty table.
+-- tenants, so that the database probes tell a policy apart from an empty table,
+-- and the vocabulary declares the token the seeded tag attachments carry.
 
 INSERT INTO platform.scope (id, tenant_id, slug, kind, locked) VALUES
     ('3d1f5b7a-9c2e-4a6b-8d0f-2e4c6a8b0d1f', '{tenant.a}', 'probe-documents', 'project', false),
@@ -53,6 +54,14 @@ INSERT INTO documents.idempotency_key (tenant_id, scope_id, caller, key, fingerp
      'b1d3f5a7-2c4e-4a6b-9d8f-0e1c3b5d7f9a', '2026-01-01T00:00:00Z'),
     ('{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f', 'seed', 'seed-b', 'seed',
      'a0c2e4f6-1b3d-4f5a-8c7e-9d0b2a4c6e8f', '2026-01-01T00:00:00Z');
+
+-- The vocabulary of tags (platform.tag, the base table of platform.tag_access):
+-- the token the seeded tag attachments below carry, declared in the scope of
+-- each seeded document, as the platform declares a tag before any service
+-- attaches it.
+INSERT INTO platform.tag (tenant_id, scope_id, token, created_by) VALUES
+    ('{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f', 'seed', 'seed'),
+    ('{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b', 'seed', 'seed');
 
 -- A section under each of the two seeded documents, a folder row and a tag
 -- attachment per tenant (V3), each in the scope of its document.

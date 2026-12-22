@@ -26,6 +26,9 @@ import java.util.UUID;
  * nothing else (REA-0001 S2). The service holds no scope table of its own and
  * never reads the platform's base tables; the view answers whether the bound
  * subject may enter the scope, and a scope it may not enter is no row at all.
+ * The vocabulary of tags of a scope comes from the platform's second read
+ * contract, {@code platform.tag_access} ({@link Tag}), which answers the tags
+ * of exactly the scopes this view answers.
  *
  * <p>Immutable: the service reads the contract and writes nothing to it.
  * {@code archived} and {@code locked} are the platform's axes of the scope,

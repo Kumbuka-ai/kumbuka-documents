@@ -29,6 +29,9 @@ public final class ArgumentNames {
     /** The field title, of a document and of a section. */
     public static final String TITLE = "title";
 
+    /** The token of a tag, of a tag attach and a tag detach. */
+    public static final String TAG = "tag";
+
     private ArgumentNames() {
     }
 }

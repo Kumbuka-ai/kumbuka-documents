@@ -23,8 +23,9 @@ import java.util.Optional;
  * document or the section as the caller's own read answers it (DEC-0041), or
  * nothing where the section the token was read from no longer stands. A
  * refusal of an argument that is decided against what stands -- the fields a
- * new section needs, an order that is no permutation of the sections -- names
- * the arguments under {@code offenders}. {@code surface.RefusalCode}
+ * new section needs, an order that is no permutation of the sections, a token
+ * the vocabulary of the scope does not admit ({@link DeclaredTag}) -- names the
+ * arguments under {@code offenders}. {@code surface.RefusalCode}
  * maps every reason to its code by one exhaustive switch (C8.5); the adapters
  * answer it at the edge (C8.2).
  */
@@ -47,7 +48,9 @@ public class DocumentsException extends RuntimeException {
         ARGUMENT_INVALID,
         CURSOR_FOREIGN,
         ADDRESS_MOVED,
-        ACTOR_DELEGATED
+        ACTOR_DELEGATED,
+        VALUE_UNDECLARED,
+        VALUE_WITHDRAWN
     }
 
     private final Reason reason;

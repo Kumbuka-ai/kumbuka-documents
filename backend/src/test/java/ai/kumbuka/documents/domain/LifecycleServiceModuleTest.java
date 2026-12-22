@@ -12,6 +12,7 @@ import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
+import ai.kumbuka.documents.repository.TagAttachmentRepository;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +22,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -78,7 +80,9 @@ class LifecycleServiceModuleTest {
             .isEqualTo(Availability.EXPIRED);
         assertThat(at(NOW.minus(1, ChronoUnit.MICROS)).readSection(SCOPE, SCOPE_ID, "default", "guide", "intro")
             .availability()).isEqualTo(Availability.ACTIVE);
-        assertThat(new SectionLine("intro", "Intro", 1, 4, Availability.INACTIVE, Optional.of(NOW), 1).fields(NOW))
+        assertThat(new SectionLine(UUID.randomUUID(), "intro", "Intro", 1, 4, Availability.INACTIVE,
+                Optional.of(NOW), 1)
+            .fields(NOW, List.of()))
             .as("a row of the outline").containsEntry("availability", Availability.EXPIRED);
         assertThat(section.availability()).as("the read stores nothing").isEqualTo(Availability.ACTIVE);
         verify(sections, never()).save(any());
@@ -199,13 +203,13 @@ class LifecycleServiceModuleTest {
 
     @Test
     void a_live_document_carries_no_member_of_the_trash() {
-        assertThat(DocumentView.of(SCOPE, document).fields()).doesNotContainKeys("trashed_by", "trashed_at");
+        assertThat(DocumentView.of(SCOPE, document, List.of()).fields()).doesNotContainKeys("trashed_by", "trashed_at");
     }
 
     /** The service with the clock standing at {@code now}. */
     private DocumentService at(Instant now) {
         return new DocumentService(documents, sections, mock(EdgeRepository.class), mock(IdempotencyRepository.class),
-            scopes, mock(TenantContext.class), Clock.fixed(now, ZoneOffset.UTC));
+            scopes, mock(TagAttachmentRepository.class), mock(TenantContext.class), Clock.fixed(now, ZoneOffset.UTC));
     }
 
     /** The token of the section as it stands. */

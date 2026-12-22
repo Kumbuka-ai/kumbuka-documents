@@ -12,7 +12,7 @@
 #
 # None of its routes lies under /api/{scope}/admin, which is the
 # administration surface's (C3.5). The verbs of the content surface are the
-# nine of the declaration and of tools/list; restore, unprotect and empty are
+# eleven of the declaration and of tools/list; restore, unprotect and empty are
 # none of them.
 #
 # Columns, tab-separated:
@@ -31,11 +31,15 @@ carried	query	GET	/api/{scope}/{folder}
 carried	read	GET	/api/{scope}/{folder}/{document}
 carried	edit	PATCH	/api/{scope}/{folder}/{document}
 carried	trash	POST	/api/{scope}/{folder}/{document}:trash
+carried	tag_attach	POST	/api/{scope}/{folder}/{document}:tag_attach
+carried	tag_detach	POST	/api/{scope}/{folder}/{document}:tag_detach
 carried	read	GET	/api/{scope}/{folder}/{document}/{section}
 carried	write	PUT	/api/{scope}/{folder}/{document}/{section}
 carried	remove	POST	/api/{scope}/{folder}/{document}/{section}:remove
 carried	curate	POST	/api/{scope}/{folder}/{document}/{section}:curate
 carried	protect	POST	/api/{scope}/{folder}/{document}/{section}:protect
+carried	tag_attach	POST	/api/{scope}/{folder}/{document}/{section}:tag_attach
+carried	tag_detach	POST	/api/{scope}/{folder}/{document}/{section}:tag_detach
 
 # The adapter of the verbs takes every method on every path under /api that no
 # other route takes, and answers what it does not carry itself: NOT_FOUND for a

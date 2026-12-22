@@ -8,7 +8,7 @@
 # black-box probes" and "The database probes"): which calls play which role for
 # the black-box probes of the kit, the scopes the writer of the kit realm does
 # and does not see and the locked one, the SQL that lays down the roles, the
-# platform's read contract and the seed, and the grants of the runtime role,
+# platform's read contracts and the seed, and the grants of the runtime role,
 # which the probes hold in both directions.
 #
 # The calls are those of the service, on its one folder default (REA-0001 D8).
@@ -37,7 +37,8 @@ database:
   after:
     - probe/directory.sql
   # The privileges of the runtime role per relation, as V1 to V5 grant them,
-  # and the read contract of the platform, as the platform grants it.
+  # and the two read contracts of the platform, the scopes and the vocabulary of
+  # tags, as the platform grants them.
   grants:
     documents.document: SELECT, INSERT, UPDATE, DELETE
     documents.idempotency_key: SELECT, INSERT, DELETE
@@ -49,6 +50,7 @@ database:
     documents.redirect: SELECT, INSERT, UPDATE, DELETE
     documents.export_job: SELECT, INSERT, UPDATE, DELETE
     platform.scope_access: SELECT
+    platform.tag_access: SELECT
 calls:
   create:
     rest:

@@ -50,7 +50,7 @@ class DocumentOutlineIT {
     private static final String WALKED = "outline-walk";
     private static final int WALKED_SECTIONS = 250;
     private static final int HARD_BOUND = 65_536;
-    private static final List<String> ROW = List.of("slug", "title", "size", "availability", "version");
+    private static final List<String> ROW = List.of("slug", "title", "size", "availability", "version", "tags");
     private static final String READ_BY_THE_READER = "00000000-0000-4000-8000-0000000000e1";
 
     /**
@@ -172,7 +172,7 @@ class DocumentOutlineIT {
         pages.forEach(page -> read.addAll(page.getList("fields.sections.body")));
         assertThat(read).as("each body whole and in order").isEqualTo(bodies);
         assertThat(pages.get(0).getMap("fields.sections[0]").keySet()).containsExactlyInAnyOrder("slug", "title",
-            "size", "availability", "version", "body");
+            "size", "availability", "version", "tags", "body");
         assertThat(pages.get(0).getLong("fields.totals.size")).isEqualTo(5L * HARD_BOUND);
         assertThat(pages.get(0).getLong("fields.totals.tokens_estimated")).isEqualTo(5L * HARD_BOUND / 4);
     }

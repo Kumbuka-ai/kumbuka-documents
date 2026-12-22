@@ -12,6 +12,7 @@ import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
+import ai.kumbuka.documents.repository.TagAttachmentRepository;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import io.quarkus.security.PermissionsAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -63,6 +64,16 @@ import java.util.stream.Collectors;
  * and refuses every other caller with {@code ACTOR_DELEGATED}, whatever
  * permissions it holds. A restore and an unprotect move the time and the
  * token and not the version, as their counterparts do; the emptying deletes.
+ *
+ * <p>A tag attach and a tag detach write the relation between a token of the
+ * scope's vocabulary and one document or one section (ADR-0054), and nothing
+ * of the object: neither its version, nor its time, nor its token moves
+ * (ADR-0054 C16). The token reaches them only as a {@link DeclaredTag}, which
+ * {@link #vocabulary} hands out after the one rule of the vocabulary; the
+ * vocabulary is the platform's, read from its read contract
+ * {@code platform.tag_access} and never written. Every answer that shows a
+ * document or a section carries the tokens attached to it under
+ * {@code fields.tags}, read with a fixed number of statements per answer.
  */
 @ApplicationScoped
 public class DocumentService {
@@ -103,6 +114,9 @@ public class DocumentService {
     /** The permission to delete documents in the trash for good, on the administration surface (REA-0001 A2). */
     public static final String PERMISSION_TRASH_EMPTY = "documents.trash.empty";
 
+    /** The permission to attach a tag to a document or a section and to detach it (REA-0001 A2). */
+    public static final String PERMISSION_TAG = "documents.content.tag";
+
     /** The most addresses an emptying of the trash takes (REA-0001 S12, as the page size bounds a listing). */
     public static final int EMPTY_MAXIMUM = 200;
 
@@ -118,17 +132,19 @@ public class DocumentService {
     private final EdgeIndex index;
     private final IdempotencyRepository keys;
     private final ScopeAccessRepository scopes;
+    private final TagAttachmentRepository tags;
     private final TenantContext tenants;
     private final Clock clock;
 
     public DocumentService(DocumentRepository documents, SectionRepository sections, EdgeRepository edges,
-                           IdempotencyRepository keys, ScopeAccessRepository scopes, TenantContext tenants,
-                           Clock clock) {
+                           IdempotencyRepository keys, ScopeAccessRepository scopes, TagAttachmentRepository tags,
+                           TenantContext tenants, Clock clock) {
         this.documents = documents;
         this.sections = sections;
         this.index = new EdgeIndex(edges, documents);
         this.keys = keys;
         this.scopes = scopes;
+        this.tags = tags;
         this.tenants = tenants;
         this.clock = clock;
     }
@@ -170,7 +186,7 @@ public class DocumentService {
         documents.lockAddress(target.id(), draft.folder(), draft.slug());
         Optional<Document> occupant = documents.find(target.id(), draft.folder(), draft.slug());
         if (occupant.isPresent()) {
-            throw DocumentsException.occupied(DocumentView.of(scope, occupant.get()));
+            throw DocumentsException.occupied(view(scope, occupant.get()));
         }
         Optional<Moved> redirect = redirect(scope, target.id(), new DocumentPath(draft.folder(), draft.slug(),
             Optional.empty()), Optional.empty());
@@ -180,7 +196,7 @@ public class DocumentService {
         Document document = documents.insert(new Document(UUID.randomUUID(), target.id(), draft, now));
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return DocumentView.of(scope, document);
+        return view(scope, document);
     }
 
     /**
@@ -193,7 +209,7 @@ public class DocumentService {
      */
     @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
     public DocumentView read(String scope, UUID scopeId, String folder, String slug) {
-        return documents.find(scopeId, folder, slug).map(document -> DocumentView.of(scope, document))
+        return documents.find(scopeId, folder, slug).map(document -> view(scope, document))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
     }
 
@@ -232,7 +248,8 @@ public class DocumentService {
      *
      * <p>The sums come from one aggregate of the store, and the rows of the
      * outline are read without their bodies; the full document reads the bodies
-     * of the rows of its page alone, once the page is cut. The availability of
+     * of the rows of its page alone, once the page is cut, and the tags of the
+     * rows of its page by one statement for the page. The availability of
      * each row is computed at the time of the read ({@link Availability}).
      *
      * @param scope   the slug of the scope, as the call addresses it
@@ -245,7 +262,7 @@ public class DocumentService {
     public Outline outline(String scope, UUID scopeId, String folder, String slug, OutlineRequest request) {
         Document document = documents.share(scopeId, folder, slug)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
-        DocumentView standing = DocumentView.of(scope, document);
+        DocumentView standing = view(scope, document);
         long after = 0;
         if (request.after().isPresent()) {
             OutlineCursor cursor = request.after().get();
@@ -267,9 +284,10 @@ public class DocumentService {
         SectionLine last = page.get(page.size() - 1);
         Map<Long, String> bodies = request.projection().withBodies()
             ? sections.bodies(document.id(), page.get(0).ordinal(), last.ordinal()) : Map.of();
+        Map<UUID, List<String>> attached = tags.ofSections(page.stream().map(SectionLine::id).toList());
         List<Map<String, Object>> rows = new ArrayList<>();
         for (SectionLine line : page) {
-            Map<String, Object> row = line.fields(now);
+            Map<String, Object> row = line.fields(now, attached.getOrDefault(line.id(), List.of()));
             if (request.projection().withBodies()) {
                 row.put("body", Objects.requireNonNull(bodies.get(line.ordinal()), "the body of a row of the page"));
             }
@@ -337,7 +355,7 @@ public class DocumentService {
             }
         }
         Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.empty()));
-        DocumentView standing = DocumentView.of(scope, document);
+        DocumentView standing = view(scope, document);
         if (!standing.token().equals(token)) {
             throw DocumentsException.stale(standing);
         }
@@ -347,7 +365,7 @@ public class DocumentService {
         }
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return DocumentView.of(scope, document);
+        return view(scope, document);
     }
 
     /**
@@ -366,7 +384,7 @@ public class DocumentService {
         Document document = documents.find(scopeId, folder, slug)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
         Instant now = now();
-        return sections.find(document.id(), section).map(found -> SectionView.of(scope, document, found, now))
+        return sections.find(document.id(), section).map(found -> view(scope, document, found, now))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
     }
 
@@ -415,7 +433,9 @@ public class DocumentService {
         if (request.after().isPresent() && !request.after().get().document().equals(document.id())) {
             throw DocumentsException.offenders(DocumentsException.Reason.CURSOR_FOREIGN, List.of(AFTER));
         }
-        return index.page(scope, scopeId, document, section, request, tenants.current(), now());
+        Instant now = now();
+        return index.page(scope, scopeId, view(scope, document), section.map(found -> view(scope, document, found,
+            now)), request, tenants.current());
     }
 
     /**
@@ -556,16 +576,13 @@ public class DocumentService {
         if (standing.frozen()) {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
-        SectionView current = SectionView.of(scope, document, standing, now);
-        if (!current.token().equals(token)) {
-            throw DocumentsException.stale(current);
-        }
+        current(scope, document, standing, token, now);
         sections.delete(standing);
-        document.touch(after(DocumentView.of(scope, document).conflictToken(), now));
+        document.touch(after(DocumentView.conflictTokenOf(document), now));
         documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return DocumentView.of(scope, document);
+        return view(scope, document);
     }
 
     /**
@@ -631,7 +648,7 @@ public class DocumentService {
         }
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             standing.id(), now)));
-        return SectionView.of(scope, document, standing, now);
+        return view(scope, document, standing, now);
     }
 
     /**
@@ -675,7 +692,7 @@ public class DocumentService {
         }
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             standing.id(), now)));
-        return SectionView.of(scope, document, standing, now);
+        return view(scope, document, standing, now);
     }
 
     /**
@@ -720,7 +737,7 @@ public class DocumentService {
             }
         }
         Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.empty()));
-        DocumentView standing = DocumentView.of(scope, document);
+        DocumentView standing = view(scope, document);
         if (!standing.token().equals(token)) {
             throw DocumentsException.stale(standing);
         }
@@ -728,7 +745,113 @@ public class DocumentService {
         documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return DocumentView.of(scope, document);
+        return view(scope, document);
+    }
+
+    /**
+     * The token {@code token} of the vocabulary of {@code scope}, admitted for
+     * {@code use} by the one rule of the vocabulary ({@link DeclaredTag}):
+     * {@code VALUE_UNDECLARED} where the scope declares no tag of that token,
+     * {@code VALUE_WITHDRAWN} where a {@code tag_attach} names a withdrawn one.
+     * The vocabulary is read from the platform's read contract
+     * {@code platform.tag_access}, by the scope and the token together, in the
+     * transaction that bound the tenant and the subject when it resolved the
+     * scope; it is never written and never kept (ADR-0054 C20 to C22). Decided
+     * before the object is resolved (C1.3): a reader learns from it no more
+     * than the vocabulary of a scope it sees.
+     *
+     * @param scope   the slug of the scope, as the call addresses it
+     * @param scopeId the technical identity of that scope, as the directory resolved it
+     * @param token   the token, in its form (ADR-0054 C18)
+     * @param use     whether the call attaches or detaches it
+     */
+    @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
+    public DeclaredTag vocabulary(String scope, UUID scopeId, String token, DeclaredTag.Use use) {
+        return DeclaredTag.admitted(scopeId, token, scopes.tag(scopeId, token), use);
+    }
+
+    /**
+     * Attaches the token {@code tag} to the document at {@code folder}/
+     * {@code slug} of {@code scope}, or to its section {@code section} where
+     * the call names one (ADR-0054, REA-0001 A2). The checks run in this
+     * order: the permission, by the security layer before the body; the lock
+     * and the retirement of the scope ({@code SCOPE_LOCKED}); the document
+     * locked and read again under the lock, a former address refused with
+     * {@code ADDRESS_MOVED}, an absent one with {@code NOT_FOUND}, a document
+     * in the trash with {@code TRANSITION_REFUSED}; for a section, the section
+     * locked after it, as a protect locks them, and an archived or a protected
+     * one refused with {@code TRANSITION_REFUSED} (REA-0001 A3). An inactive or
+     * an expired section takes it. No conflict token and no idempotency key
+     * (ADR-0054 C17).
+     *
+     * <p>Where the object does not carry the token, one attachment is laid
+     * down: the object its one owner, the time from the service clock. Where
+     * it does, nothing is written. Under the lock of the object, two attaches
+     * of one token decide one after the other, and the second finds the
+     * first's row. Neither the version, nor the time, nor the token of the
+     * object moves (ADR-0054 C16), and no idempotency key is spent. The
+     * document's tags are not the section's, and the section's not the
+     * document's.
+     *
+     * @param scope   the slug of the scope, as the call addresses it
+     * @param caller  the acting subject
+     * @param folder  the folder of the document
+     * @param slug    the slug of the document
+     * @param section the slug of the section, where the call names a section
+     * @param tag     the token, as the vocabulary of the scope admitted it for an attach
+     * @return the object as it stands after the attach, with its tags
+     */
+    @PermissionsAllowed(value = PERMISSION_TAG, permission = ScopePermission.class, params = "scope")
+    public Tagged tagAttach(String scope, String caller, String folder, String slug, Optional<String> section,
+                            DeclaredTag tag) {
+        Scope target = writable(scope, caller);
+        String token = tag.tokenFor(target.id(), DeclaredTag.Use.ATTACH);
+        Instant now = now();
+        Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, section));
+        if (section.isEmpty()) {
+            if (tags.onDocument(document.id(), token).isEmpty()) {
+                tags.insert(TagAttachment.of(document, token, now));
+            }
+            return view(scope, document);
+        }
+        Section standing = unfrozen(scope, target.id(), document, section.get());
+        if (tags.onSection(standing.id(), token).isEmpty()) {
+            tags.insert(TagAttachment.of(standing, token, now));
+        }
+        return view(scope, document, standing, now);
+    }
+
+    /**
+     * Detaches the token {@code tag} from the document at {@code folder}/
+     * {@code slug} of {@code scope}, or from its section {@code section} where
+     * the call names one (ADR-0054, REA-0001 A2). The checks run as for an
+     * attach; a withdrawn token is detached like any other (ADR-0054 C12,
+     * C13). Where the object carries the token, its one attachment is
+     * deleted; where it does not, nothing is written. The object does not
+     * move, as for an attach.
+     *
+     * @param scope   the slug of the scope, as the call addresses it
+     * @param caller  the acting subject
+     * @param folder  the folder of the document
+     * @param slug    the slug of the document
+     * @param section the slug of the section, where the call names a section
+     * @param tag     the token, as the vocabulary of the scope admitted it for a detach
+     * @return the object as it stands after the detach, with its tags
+     */
+    @PermissionsAllowed(value = PERMISSION_TAG, permission = ScopePermission.class, params = "scope")
+    public Tagged tagDetach(String scope, String caller, String folder, String slug, Optional<String> section,
+                            DeclaredTag tag) {
+        Scope target = writable(scope, caller);
+        String token = tag.tokenFor(target.id(), DeclaredTag.Use.DETACH);
+        Instant now = now();
+        Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, section));
+        if (section.isEmpty()) {
+            tags.onDocument(document.id(), token).ifPresent(tags::delete);
+            return view(scope, document);
+        }
+        Section standing = unfrozen(scope, target.id(), document, section.get());
+        tags.onSection(standing.id(), token).ifPresent(tags::delete);
+        return view(scope, document, standing, now);
     }
 
     /**
@@ -784,7 +907,7 @@ public class DocumentService {
         if (!document.trashed()) {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
-        DocumentView standing = DocumentView.of(scope, document);
+        DocumentView standing = view(scope, document);
         if (!standing.token().equals(token)) {
             throw DocumentsException.stale(standing);
         }
@@ -792,7 +915,7 @@ public class DocumentService {
         documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return DocumentView.of(scope, document);
+        return view(scope, document);
     }
 
     /**
@@ -845,7 +968,7 @@ public class DocumentService {
         }
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             standing.id(), now)));
-        return SectionView.of(scope, document, standing, now);
+        return view(scope, document, standing, now);
     }
 
     /**
@@ -896,10 +1019,11 @@ public class DocumentService {
         if (locked.values().stream().anyMatch(document -> !document.trashed())) {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
+        Map<UUID, List<String>> attached = tags.ofDocuments(locked.values().stream().map(Document::id).toList());
         List<DocumentView> deleted = new ArrayList<>();
         for (DocumentPath path : paths) {
             Document document = Objects.requireNonNull(locked.get(path), "a document of the list, locked");
-            deleted.add(DocumentView.of(scope, document));
+            deleted.add(DocumentView.of(scope, document, attached.getOrDefault(document.id(), List.of())));
             documents.delete(document);
         }
         return deleted;
@@ -926,6 +1050,8 @@ public class DocumentService {
      * heads, and the cursor of the next page where one more stands, bound to
      * this listing (C9.1). A document in the trash leaves the listing (the
      * sections concept, section 13); the pages run over the live documents.
+     * The tags of the heads of the page are read by one statement for the
+     * page.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
@@ -935,8 +1061,10 @@ public class DocumentService {
     @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
     public Page<DocumentView> query(String scope, UUID scopeId, String folder, PageRequest request) {
         List<Document> found = documents.page(scopeId, folder, request);
-        List<DocumentView> page = found.stream().limit(request.size()).map(document -> DocumentView.of(scope,
-            document)).toList();
+        List<Document> shown = found.stream().limit(request.size()).toList();
+        Map<UUID, List<String>> attached = tags.ofDocuments(shown.stream().map(Document::id).toList());
+        List<DocumentView> page = shown.stream().map(document -> DocumentView.of(scope, document,
+            attached.getOrDefault(document.id(), List.of()))).toList();
         Optional<String> next = Optional.empty();
         if (found.size() > request.size()) {
             DocumentView last = page.get(page.size() - 1);
@@ -955,7 +1083,7 @@ public class DocumentService {
     private Optional<DocumentView> repeated(String scope, String caller, String key, String fingerprint,
                                             Instant now) {
         return spent(caller, key, fingerprint, now).map(first -> documents.find(first.scopeId(), first.objectId())
-            .map(document -> DocumentView.of(scope, document))
+            .map(document -> view(scope, document))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED)));
     }
 
@@ -966,7 +1094,7 @@ public class DocumentService {
     private SectionView repeatedSection(String scope, IdempotencyKey first, Instant now) {
         return sections.find(first.objectId())
             .flatMap(section -> documents.find(first.scopeId(), section.documentId())
-                .map(document -> SectionView.of(scope, document, section, now)))
+                .map(document -> view(scope, document, section, now)))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED));
     }
 
@@ -1004,9 +1132,9 @@ public class DocumentService {
         Section laid = sections.insert(new Section(UUID.randomUUID(), document, section,
             sections.lastOrdinal(document.id()) + 1, write.title().orElseThrow(), write.body().orElseThrow(), now));
         index.derive(scope, laid, write.references(), now);
-        document.touch(after(DocumentView.of(scope, document).conflictToken(), now));
+        document.touch(after(DocumentView.conflictTokenOf(document), now));
         documents.save(document);
-        return SectionView.of(scope, document, laid, now);
+        return view(scope, document, laid, now);
     }
 
     /** Writes a section that stands, locked after its document, under its conflict token (REA-0001 S6). */
@@ -1017,10 +1145,7 @@ public class DocumentService {
         }
         String token = conflictToken
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
-        SectionView current = SectionView.of(scope, document, section, now);
-        if (!current.token().equals(token)) {
-            throw DocumentsException.stale(current);
-        }
+        SectionView current = current(scope, document, section, token, now);
         Section.Outcome outcome = section.change(write, after(current.conflictToken(), now));
         if (outcome != Section.Outcome.NOTHING) {
             sections.save(section);
@@ -1028,7 +1153,7 @@ public class DocumentService {
         if (outcome == Section.Outcome.BODY) {
             index.derive(scope, section, write.references(), now);
         }
-        return SectionView.of(scope, document, section, now);
+        return view(scope, document, section, now);
     }
 
     /**
@@ -1101,10 +1226,34 @@ public class DocumentService {
             Optional.of(Occupancy.DOCUMENT_ONLY)));
     }
 
+    /**
+     * The section {@code section} of a document this transaction has locked,
+     * locked after it, as {@link #lockedSection}; {@code TRANSITION_REFUSED}
+     * where it is archived or protected (REA-0001 A3).
+     */
+    private Section unfrozen(String scope, UUID scopeId, Document document, String section) {
+        Section standing = lockedSection(scope, scopeId, document, section);
+        if (standing.frozen()) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        return standing;
+    }
+
+    /** The document as a caller reads it, with its tags: one statement for them. */
+    private DocumentView view(String scope, Document document) {
+        return DocumentView.of(scope, document, tags.ofDocuments(List.of(document.id()))
+            .getOrDefault(document.id(), List.of()));
+    }
+
+    /** The section as a caller reads it at {@code now}, with its own tags: one statement for them. */
+    private SectionView view(String scope, Document document, Section section, Instant now) {
+        return SectionView.of(scope, document, section, tags.ofSections(List.of(section.id()))
+            .getOrDefault(section.id(), List.of()), now);
+    }
+
     /** The section as it stands, where {@code token} is its token; else refused with it (C10.2). */
-    private static SectionView current(String scope, Document document, Section section, String token,
-                                       Instant now) {
-        SectionView current = SectionView.of(scope, document, section, now);
+    private SectionView current(String scope, Document document, Section section, String token, Instant now) {
+        SectionView current = view(scope, document, section, now);
         if (!current.token().equals(token)) {
             throw DocumentsException.stale(current);
         }

@@ -14,8 +14,11 @@
 # on /q/health/ready within a deadline, GET /api/declaration answered 200
 # with the declaration of the service documents by the started container, and
 # a document laid down, read back, edited under the token read and found by a
-# query of its folder, through the started container; then moved into the
-# trash, its restore refused with ACTOR_DELEGATED to the token of a client that
+# query of its folder, through the started container; a tag the scope declares
+# attached to it and read back, an undeclared one refused with
+# VALUE_UNDECLARED, the tag detached and the document read without it; then
+# moved into the trash under the token of the edit, which the tags left
+# standing, its restore refused with ACTOR_DELEGATED to the token of a client that
 # is not the console and admitted to the token of the console's client, moved
 # into the trash again, emptied, and read as absent.
 #
@@ -30,9 +33,13 @@
 #     platform, owned by the platform's role kumbuka (neither a superuser nor
 #     BYPASSRLS), its base tables of scopes and members under forced row level
 #     security, and the view platform.scope_access with its own tenant and
-#     subject predicate. The runtime role holds USAGE on the schema and SELECT
-#     on the view, the migrator USAGE on the schema, to name the view in the
-#     policy of V1. The service's migration creates none of it;
+#     subject predicate, and the vocabulary of tags as the migration
+#     V26__platform_tag_vocabulary.sql of kumbuka-server lays it down: the
+#     table platform.tag under forced row level security and the view
+#     platform.tag_access joined with platform.scope_access, owned by kumbuka.
+#     The runtime role holds USAGE on the schema and SELECT on the two views
+#     and nothing on the tables, the migrator USAGE on the schema, to name the
+#     view in the policy of V1. The service's migration creates none of it;
 #   - Keycloak with a realm of this script, whose token the service accepts:
 #     the declaration is served to an authenticated caller only (C5.2), so the
 #     declaration cannot be asked for without an issuer. Its user holds the
@@ -87,6 +94,8 @@ audience=kumbuka-documents
 tenant=00000000-0000-4000-8000-000000000001
 scope=start-probe
 scope_id=00000000-0000-4000-8000-000000000010
+tag=start-probe-tag
+undeclared_tag=start-probe-undeclared
 runtime_password=start-probe-test-only-runtime
 migrator_password=start-probe-test-only-migrator
 
@@ -167,10 +176,40 @@ CREATE VIEW platform.scope_access AS
 ALTER TABLE platform.scope OWNER TO kumbuka;
 ALTER TABLE platform.user_account OWNER TO kumbuka;
 ALTER VIEW platform.scope_access OWNER TO kumbuka;
+CREATE TABLE platform.tag (
+    id           uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id    uuid        NOT NULL,
+    scope_id     uuid        NOT NULL REFERENCES platform.scope(id) ON DELETE CASCADE,
+    token        text        NOT NULL
+                 CONSTRAINT tag_token_format CHECK (token ~ '^[a-z0-9][a-z0-9:-]{0,62}\$'),
+    description  text        NULL
+                 CONSTRAINT tag_description_length CHECK (char_length(description) <= 500),
+    status       text        NOT NULL DEFAULT 'declared'
+                 CONSTRAINT tag_status_values CHECK (status IN ('declared', 'withdrawn')),
+    created_by   text        NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    withdrawn_at timestamptz NULL,
+    CONSTRAINT uq_tag_scope_token UNIQUE (scope_id, token)
+);
+ALTER TABLE platform.tag ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.tag FORCE ROW LEVEL SECURITY;
+CREATE POLICY tag_tenant_isolation ON platform.tag
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+CREATE VIEW platform.tag_access AS
+    SELECT t.id AS tag_id, t.scope_id AS scope_id, t.token AS token, t.description AS description,
+           t.status AS status
+    FROM platform.tag t
+    JOIN platform.scope_access sa ON sa.scope_id = t.scope_id;
+ALTER TABLE platform.tag OWNER TO kumbuka;
+ALTER VIEW platform.tag_access OWNER TO kumbuka;
 GRANT USAGE ON SCHEMA platform TO kumbuka_$SERVICE;
 GRANT SELECT ON platform.scope_access TO kumbuka_$SERVICE;
+GRANT SELECT ON platform.tag_access TO kumbuka_$SERVICE;
 GRANT USAGE ON SCHEMA platform TO documents_migrator;
 INSERT INTO platform.scope (id, tenant_id, slug, kind) VALUES ('$scope_id', '$tenant', '$scope', 'project');
+INSERT INTO platform.tag (tenant_id, scope_id, token, created_by)
+    VALUES ('$tenant', '$scope_id', '$tag', 'start-probe');
 SQL
 owner="$(docker exec "$database" psql -At -U postgres -d "$SERVICE" -c "
   SELECT r.rolname || ' ' || r.rolsuper || ' ' || r.rolbypassrls FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
@@ -178,6 +217,12 @@ owner="$(docker exec "$database" psql -At -U postgres -d "$SERVICE" -c "
 echo "substrate: platform.scope_access, owner $owner (name, superuser, bypassrls)"
 [ "$owner" = "kumbuka false false" ] \
   || { echo "::error::the view platform.scope_access is owned by '$owner', not by kumbuka without superuser and bypassrls"; exit 1; }
+tag_owner="$(docker exec "$database" psql -At -U postgres -d "$SERVICE" -c "
+  SELECT r.rolname || ' ' || r.rolsuper || ' ' || r.rolbypassrls FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+  WHERE c.oid = 'platform.tag_access'::regclass")"
+echo "substrate: platform.tag_access, owner $tag_owner (name, superuser, bypassrls), the tag $tag declared in $scope"
+[ "$tag_owner" = "kumbuka false false" ] \
+  || { echo "::error::the view platform.tag_access is owned by '$tag_owner', not by kumbuka without superuser and bypassrls"; exit 1; }
 
 # --- the issuer ---------------------------------------------------------------
 cat > "$workdir/realm.json" <<EOF
@@ -340,8 +385,8 @@ jq -e --arg service "$SERVICE" '.service == $service and .scheme == $service' <<
 # A document laid down and read back by the started image, through the scope of
 # the substrate: the migration, the policies, the grants and the read contract
 # under the real roles. The token's subject is made a member of the tenant, and
-# its realm role owner, the system role platform.SystemRoles maps to the three
-# permissions of the service, must be in the token.
+# its realm role owner, the system role platform.SystemRoles maps to every
+# permission of the service, must be in the token.
 subject="$(printf '%s' "$token" | cut -d. -f2 | tr '_-' '/+' | awk '{ while (length($0) % 4) $0 = $0 "="; print }' \
   | base64 -d 2>/dev/null | jq -r '.sub // empty')"
 [ -n "$subject" ] || { echo "::error::the token carries no subject"; exit 1; }
@@ -405,6 +450,59 @@ jq -e --arg address "$address" '[.objects[] | select(.address == $address
   and .fields.title == "Start probe, edited" and .fields.version == 2)] | length == 1' <<<"$body" >/dev/null \
   || { echo "::error::the query of the folder does not find the edited document"; exit 1; }
 edited_token="$(jq -r '.result.structuredContent.conflict_token' <<<"$(printf '%s\n' "$edited" | tail -n +2)")"
+
+# Tags (ADR-0054): the tag the scope declares is attached to the document and
+# read back, an undeclared one is refused with VALUE_UNDECLARED, and the tag is
+# detached again; neither call moves the version or the conflict token of the
+# document, so the trash below goes through under the token of the edit.
+# tagged <verb> <token>: the answer of POST .../start-probe:<verb> with the tag.
+tagged() {
+  ask "/api/$scope/default/start-probe:$1" --header "Authorization: Bearer $token" \
+    --header "Content-Type: application/json" --post-data "{\"tag\":\"$2\"}"
+}
+# read_tags: the tags of the document as include=meta reads them.
+read_tags() {
+  local answer status body
+  answer="$(ask "/api/$scope/default/start-probe?include=meta" --header "Authorization: Bearer $token")"
+  status="$(printf '%s\n' "$answer" | sed -n 1p)"
+  body="$(printf '%s\n' "$answer" | tail -n +2)"
+  echo "GET /api/$scope/default/start-probe?include=meta -> $status $(jq -c '{tags: .fields.tags}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)" >&2
+  [ "$status" = 200 ] || { echo "::error::the read answered $status, not 200" >&2; return 1; }
+  jq -c '.fields.tags' <<<"$body"
+}
+attached="$(tagged tag_attach "$tag")"
+status="$(printf '%s\n' "$attached" | sed -n 1p)"
+body="$(printf '%s\n' "$attached" | tail -n +2)"
+echo "POST /api/$scope/default/start-probe:tag_attach $tag -> $status $(jq -c '{tags: .fields.tags, version: .fields.version, conflict_token}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] && jq -e --arg tag "$tag" --arg token "$edited_token" '.fields.tags == [$tag]
+  and .fields.version == 2 and .conflict_token == $token' <<<"$body" >/dev/null \
+  || { echo "::error::tag_attach answered $status, not 200 with the tag and the document unmoved"; exit 1; }
+[ "$(read_tags)" = "[\"$tag\"]" ] \
+  || { echo "::error::the read does not show the attached tag"; exit 1; }
+
+undeclared="$(tagged tag_attach "$undeclared_tag")"
+status="$(printf '%s\n' "$undeclared" | sed -n 1p)"
+body="$(printf '%s\n' "$undeclared" | tail -n +2)"
+echo "POST /api/$scope/default/start-probe:tag_attach $undeclared_tag -> $status $(jq -c '{reason, data}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 422 ] \
+  || { echo "::error::tag_attach of an undeclared tag answered $status, not 422"; exit 1; }
+# busybox wget keeps no body of an answer of 400 or above. Where a body came, it
+# must name VALUE_UNDECLARED; 422 is the class of no other refusal of this call
+# but VALUE_WITHDRAWN, and the tag was never declared, let alone withdrawn.
+if [ -n "$body" ]; then
+  jq -e '.reason == "VALUE_UNDECLARED"' <<<"$body" >/dev/null \
+    || { echo "::error::tag_attach of an undeclared tag was refused for another reason"; exit 1; }
+fi
+
+detached="$(tagged tag_detach "$tag")"
+status="$(printf '%s\n' "$detached" | sed -n 1p)"
+body="$(printf '%s\n' "$detached" | tail -n +2)"
+echo "POST /api/$scope/default/start-probe:tag_detach $tag -> $status $(jq -c '{tags: .fields.tags, version: .fields.version, conflict_token}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] && jq -e --arg token "$edited_token" '.fields.tags == [] and .fields.version == 2
+  and .conflict_token == $token' <<<"$body" >/dev/null \
+  || { echo "::error::tag_detach answered $status, not 200 without the tag and the document unmoved"; exit 1; }
+[ "$(read_tags)" = "[]" ] \
+  || { echo "::error::the read still shows the detached tag"; exit 1; }
 
 # The administration surface (REA-0001 S9, S10, S12): the reserved path is
 # decided on the image with real tokens of two clients. The token above is the
@@ -479,4 +577,4 @@ status="$(printf '%s\n' "$gone" | sed -n 1p)"
 echo "GET /api/$scope/default/start-probe?include=meta after the emptying -> $status"
 [ "$status" = 404 ] \
   || { echo "::error::the emptied document is read with $status, not 404"; exit 1; }
-echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, lays down and reads back a document, edits it under the token read and finds it by a query of its folder, refuses its restore to another client with ACTOR_DELEGATED, restores it for the console, empties it from the trash and reads it as absent"
+echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, lays down and reads back a document, edits it under the token read and finds it by a query of its folder, attaches a declared tag and reads it, refuses an undeclared one with VALUE_UNDECLARED, detaches the tag and reads none, refuses its restore to another client with ACTOR_DELEGATED, restores it for the console, empties it from the trash and reads it as absent"

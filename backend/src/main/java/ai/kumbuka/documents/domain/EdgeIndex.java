@@ -64,14 +64,13 @@ final class EdgeIndex {
      *
      * @param scope    the slug of the scope
      * @param scopeId  its technical identity
-     * @param document the document read, or the document of the section read
-     * @param section  the section read; empty where the document is
+     * @param document the document read, or the document of the section read, as it is read
+     * @param section  the section read, as it is read; empty where the document is
      * @param request  the address of the object and the cursor of the page before
      * @param tenant   the tenant, which the cursor of the next page binds
-     * @param now      the time of the read, at which the section's availability is computed
      */
-    EdgePage page(String scope, UUID scopeId, Document document, Optional<Section> section, EdgeRequest request,
-                  UUID tenant, Instant now) {
+    EdgePage page(String scope, UUID scopeId, DocumentView document, Optional<SectionView> section,
+                  EdgeRequest request, UUID tenant) {
         TreeSet<EdgeLine> lines = new TreeSet<>(EdgeLine.ORDER);
         lines.addAll(section.map(found -> edges.outOfSection(found.id()))
             .orElseGet(() -> edges.outOfDocument(document.id())));
@@ -86,8 +85,7 @@ final class EdgeIndex {
             next = Optional.of(new EdgeCursor(tenant, scope, request.folder(), request.slug(), document.id(),
                 request.section(), page.get(page.size() - 1).key()).write());
         }
-        return new EdgePage(DocumentView.of(scope, document), section.map(found -> SectionView.of(scope, document,
-            found, now)), computed(scopeId, page), remaining, next);
+        return new EdgePage(document, section, computed(scopeId, page), remaining, next);
     }
 
     /**

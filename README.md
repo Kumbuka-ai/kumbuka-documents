@@ -42,7 +42,7 @@ repository root for the full licence text.
 > [!NOTE]
 > This service is young (latest release `v0.0.1`). This README describes what
 > is on `main` today: documents and their sections, in one folder per scope,
-> with nine calls, and an administration surface of three calls reserved for
+> with eleven calls, and an administration surface of three calls reserved for
 > a person acting directly.
 
 ## What it is
@@ -59,7 +59,13 @@ its own, `documents://<scope>/<folder>/<document>/<section>`, a `title`, a
 `body` in Markdown, and its own version and conflict token; its place in the
 order of the document is data of the document.
 
-The same nine calls are reachable on a REST surface under `/api` and on an
+A document and a section carry tags, each for itself: a tag is a token of
+the vocabulary its scope declares on the platform (`status:open`,
+`component:api`), and a section takes none from its document. The service
+attaches and detaches them and reads the vocabulary from the platform; it
+declares, withdraws and keeps no tag of its own.
+
+The same eleven calls are reachable on a REST surface under `/api` and on an
 MCP surface at `/mcp`, so a person, a router or an assistant can use them.
 Three more calls -- restoring a document from the trash, lifting the
 protection of a section and emptying the trash -- stand on an administration
@@ -77,13 +83,14 @@ by it on every build.
 
 | | |
 |---|---|
-| **Nine calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
+| **Eleven calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, `tag_attach`, `tag_detach`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
 | **An administration surface for people** | `restore`, `unprotect` and `empty` under `/api/{scope}/admin`, on REST alone, no tool and no verb; only a call from the console without a delegated identity is admitted. |
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
-| **Scopes from the platform** | Scopes are read from the platform's view `platform.scope_access`; the service keeps no scope table of its own. |
-| **Optimistic concurrency** | `edit`, a `write` in place, `remove`, `curate`, `protect`, `trash`, `restore` and `unprotect` require the current conflict token of their object; a stale one is refused with the object as it stands. |
+| **Scopes and tags from the platform** | Scopes are read from the platform's view `platform.scope_access`, the tag vocabulary of a scope from `platform.tag_access`; the service keeps no scope table and no copy of the vocabulary. |
+| **Tags on documents and sections** | `tag_attach` and `tag_detach` attach a tag the scope declares to a document or a section and detach it, without moving its version or its conflict token; every answer that shows a document or a section carries its `tags`. |
+| **Optimistic concurrency** | `edit`, a `write` in place, `remove`, `curate`, `protect`, `trash`, `restore` and `unprotect` require the current conflict token of their object; a stale one is refused with the object as it stands. `tag_attach` and `tag_detach` take none: they move no token, and two of them on one object decide one after the other. |
 | **Markdown, checked** | A section body is CommonMark with GFM tables; raw HTML and every control character (U+0000 to U+001F and U+007F) other than tab, line feed and carriage return are refused, never removed, and a body over 64 KiB is refused, never cut. |
-| **Idempotent writes** | `create`, `edit`, `write`, `remove`, `curate`, `protect`, `trash`, `restore` and `unprotect` accept an idempotency key; a reused key with a different request is refused. |
+| **Idempotent writes** | `create`, `edit`, `write`, `remove`, `curate`, `protect`, `trash`, `restore` and `unprotect` accept an idempotency key; a reused key with a different request is refused. `tag_attach` and `tag_detach` take none: a repeat writes nothing. |
 | **One declaration** | Tools, schemas and refusal reasons are served from one declaration at `GET /api/declaration`. |
 | **Checked by the conformance kit** | Static, packaged-program, declaration and black-box probes run in every `mvn verify`. |
 
@@ -101,6 +108,7 @@ flowchart LR
     P --> S[Document service]
     S --> DB[("PostgreSQL · schema documents · row-level security")]
     S -.->|reads| SA[("platform.scope_access")]
+    S -.->|reads| TA[("platform.tag_access")]
 ```
 
 <a id="tenant-isolation"></a>
@@ -119,15 +127,19 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 
 | Role | Grants | Effect |
 |---|---|---|
-| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty` | Reads, lists, creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; on the administration surface, from the console alone, restores documents, lifts protections and empties the trash. |
-| `documents-reader` | `documents.content.read` | Reads and lists; a create, edit, write, remove, curate, protect, trash, restore, unprotect or empty in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit, write or trash of an absent document and a remove, curate or protect of an absent section answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. |
+| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty` | Reads, lists, creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; on the administration surface, from the console alone, restores documents, lifts protections and empties the trash. |
+| `documents-reader` | `documents.content.read` | Reads and lists; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, restore, unprotect or empty in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach or tag_detach of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
 `SCOPE_LOCKED`. The target of a call is resolved before the permission: an
-absent document (on a read, an edit, a write or a trash) and an absent
-section (on a read, a remove, a curate or a protect) answer `NOT_FOUND` to
-every caller who sees the scope, a reader included. A former address -- one a redirect holds where no object
+absent document (on a read, an edit, a write, a trash, a tag_attach or a
+tag_detach) and an absent section (on a read, a remove, a curate, a protect,
+a tag_attach or a tag_detach) answer `NOT_FOUND` to every caller who sees the
+scope, a reader included. The vocabulary of the scope is decided before
+that: a tag_attach or a tag_detach of a token the scope does not declare
+answers `VALUE_UNDECLARED`, and a tag_attach of a withdrawn one
+`VALUE_WITHDRAWN`, whether the object stands or not. A former address -- one a redirect holds where no object
 stands -- passes that resolution. The permission is decided before the rules
 of the object -- the lock of the scope, the former address, the trash, the
 archive and the protection, the conflict token: a reader is refused with
@@ -151,18 +163,25 @@ one or the document lies in the trash.
 | curate | `POST /api/{scope}/{folder}/{document}/{section}:curate` | `documents_curate` | `documents.section.curate` |
 | protect | `POST /api/{scope}/{folder}/{document}/{section}:protect` | `documents_protect` | `documents.section.protect` |
 | trash | `POST /api/{scope}/{folder}/{document}:trash` | `documents_trash` | `documents.document.trash` |
+| tag_attach | `POST /api/{scope}/{folder}/{document}:tag_attach` or `POST /api/{scope}/{folder}/{document}/{section}:tag_attach` | `documents_tag_attach` | `documents.content.tag` |
+| tag_detach | `POST /api/{scope}/{folder}/{document}:tag_detach` or `POST /api/{scope}/{folder}/{document}/{section}:tag_detach` | `documents_tag_detach` | `documents.content.tag` |
 
 The refusals each call declares are listed in the declaration
-(`GET /api/declaration`). Beside the shared codes, the service declares four
+(`GET /api/declaration`). Beside the shared codes, the service declares five
 of its own: `BODY_OVERSIZE`, `BODY_MALFORMED` and `REFERENCE_MALFORMED` (400)
-on a write, and `ADDRESS_MOVED` (409) on an edit, a write, a remove, a
-curate, a protect and a trash on a former address.
+on a write, `ADDRESS_MOVED` (409) on an edit, a write, a remove, a curate, a
+protect, a trash, a tag_attach and a tag_detach on a former address, and
+`VALUE_WITHDRAWN` (422) on a tag_attach of a tag the platform has withdrawn.
+`VALUE_UNDECLARED` (422), a token the scope does not declare, is a shared
+code.
 
 | Call | Refusals besides the shared form and lookup codes |
 |---|---|
 | curate | `ADDRESS_TRUNCATED` (a document address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a protected section, a section of a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | protect | `ADDRESS_TRUNCATED` (a document address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a section of a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
+| tag_attach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `VALUE_WITHDRAWN`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
+| tag_detach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 
 The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 `ARGUMENT_MISSING`, `ARGUMENT_INVALID`, `ADDRESS_MALFORMED`, `NOT_FOUND` and
@@ -184,13 +203,25 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   section answers `slug`, `title`, `ordinal` (its place in the order,
   ascending, with gaps where a section was removed), `size` (the body in bytes
   of UTF-8), `language_effective`, `availability`, `valid_from` and
-  `valid_until` where set, `protected`, `existence`, `version`, `created_at`
-  and `updated_at`, with the section's `conflict_token`; `body` adds the
-  body. Its `availability` is computed on the read (see curate). A section
+  `valid_until` where set, `protected`, `existence`, `version`, `created_at`,
+  `updated_at` and `tags`, with the section's `conflict_token`; `body` adds
+  the body. Its `availability` is computed on the read (see curate). A section
   of a document in the trash reports the state of its document: its
   `existence` reads `trashed`; the document reports `trashed` itself, and
   its `fields` carry `trashed_by` and `trashed_at`, which a live document
   lacks. A section that does not stand answers `NOT_FOUND`.
+- **`tags` under `fields`** is in every answer that shows a document or a
+  section: a read with `meta` or `body`, the answers of create, edit, write,
+  remove, curate, protect, trash, tag_attach and tag_detach, and of restore
+  and unprotect on the administration surface, the objects of query, the
+  object `CONFLICT_TOKEN_STALE` carries, and the document and every row of
+  `outline` and `fulldocument`. It is the list of the tokens attached to the
+  object itself, sorted by their bytes, and `[]` where there are none; a tag
+  the platform has withdrawn is read like any other. A section's `tags` are
+  its own and a document's are its own. The read of the edges, the answer of
+  a former address and the answer of `empty` carry no `tags`. The tags of a
+  page are read with a fixed number of statements, whatever the number of
+  its rows.
 - **read on a former address** -- an address a redirect holds, left by a move
   -- answers the redirect, for every `include` the address takes and with or
   without `after`: its `address` is the former address, `fields` holds
@@ -214,8 +245,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   `address` and `conflict_token`, with `fields` holding the fields `meta`
   reads and, besides them, one page: `sections`, one row per section in the
   order of the outline with `slug`, `title`, `size` (the body in bytes of
-  UTF-8), `availability` (computed on the read, as for `meta`) and
-  `version`, and with `body` for
+  UTF-8), `availability` (computed on the read, as for `meta`), `version`
+  and `tags`, and with `body` for
   `fulldocument`; `totals` over every section of the document,
   `section_count`, `size` (bytes of UTF-8) and `tokens_estimated`, an
   estimate: `size` divided by 4, rounded up; `remaining`, the number of
@@ -237,7 +268,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   so that no section drops out of a walk unseen and none comes twice; the walk
   starts again from the first page. A write in place of
   a section does not move the document's token: the cursor stays valid, and
-  the section's row shows its new version.
+  the section's row shows its new version. Neither does a tag_attach or a
+  tag_detach, on the document or on a section.
 - **read with `refs`** answers the document or the section, its `address`
   and `conflict_token`, with `fields` holding one page of its edges: `edges`,
   each with `direction` (`outgoing` or `incoming`), `source` (the complete
@@ -389,7 +421,41 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   It stays readable; query leaves it out, and its edges leave the incoming
   edges of their targets. Restoring it is `restore`, and deleting it for good
   is `empty`, both on the administration surface.
-- **edit, write, remove, curate, protect and trash on a former address**
+- **tag_attach and tag_detach** take two arguments, both required and
+  nothing else: the address of a document or a section and `tag`, the token.
+  On REST the address is the path and the body is `{"tag": "<token>"}`; a
+  conflict token in `If-Match` and an `Idempotency-Key` sent along are not
+  read. On MCP every further argument is refused with `ARGUMENT_UNKNOWN`. A
+  folder address is refused with `ADDRESS_TRUNCATED` on MCP and
+  `VERB_NOT_CARRIED` on REST. The token is a text of the form
+  `^[a-z0-9][a-z0-9:-]{0,62}$`; without it the call is refused with
+  `ARGUMENT_MISSING`, in any other form -- an upper-case letter among them,
+  which is never folded -- with `ARGUMENT_INVALID`, both naming `tag` and
+  decided before the scope is looked at. The token is held against the
+  vocabulary the scope declares on the platform, by the scope and the token
+  together: a token this scope does not declare, also one only another scope
+  declares, is refused with `VALUE_UNDECLARED`; a tag_attach of a tag the
+  platform has withdrawn is refused with `VALUE_WITHDRAWN`, also where the
+  object carries it already, and a tag_detach detaches it like any other.
+  Neither refusal repeats the token. tag_attach lays down one attachment
+  where the object lacks the token and writes nothing where it carries it;
+  tag_detach deletes the one attachment where the object carries the token
+  and writes nothing where it does not. Neither moves the version,
+  `updated_at` or the conflict token of the document or the section, and
+  neither spends an idempotency key. The object is read under the same lock
+  as for protect and trash, the document first, so two calls with one token
+  on one object decide one after the other. A document in the trash and
+  every section of it, and an archived or a protected section, refuse both
+  calls with `TRANSITION_REFUSED`; an inactive or an expired section takes
+  them. The answer is the object as `include=meta` reads it, with `ETag`.
+  The order of the checks: the form of the arguments; the scope's
+  visibility (`NOT_FOUND`); the vocabulary (`VALUE_UNDECLARED`, and
+  `VALUE_WITHDRAWN` on tag_attach); the object, resolved as a read resolves
+  it (`NOT_FOUND`; a former address passes); the permission
+  (`SCOPE_READ_ONLY`); the lock of the scope (`SCOPE_LOCKED`); the object
+  under its lock (`NOT_FOUND`, `ADDRESS_MOVED`); its state
+  (`TRANSITION_REFUSED`).
+- **edit, write, remove, curate, protect, trash, tag_attach and tag_detach on a former address**
   are refused with `ADDRESS_MOVED` (409), and nothing is changed: `data` carries `attempted`
   and, under `next`, the read of the current address, which the caller reads
   before it writes there; the message names no address. A write on a free
@@ -399,10 +465,11 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   of the scope (`SCOPE_READ_ONLY`, `SCOPE_LOCKED`) and after the checks of
   the call that come before the object: an edit, a remove, a curate, a
   protect or a trash without a conflict token is refused with
-  `CONFLICT_TOKEN_MISSING` first.
-- **write and remove** are refused with `TRANSITION_REFUSED` where the document
-  lies in the trash or the section is archived or protected; curate, protect
-  and trash set these states.
+  `CONFLICT_TOKEN_MISSING` first, and a tag_attach or a tag_detach of an
+  undeclared token with `VALUE_UNDECLARED`.
+- **write, remove, tag_attach and tag_detach** are refused with
+  `TRANSITION_REFUSED` where the document lies in the trash or the section
+  is archived or protected; curate, protect and trash set these states.
 - **query** lists the live documents of the folder: a document in the
   trash is left out, and the pages, their cursors and their order run over
   the live documents alone. It takes `page_size` (1 to 200, default 50), `sort` (`slug`, the
@@ -414,7 +481,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   are its bindings -- the tenant, the scope, the folder, the target, the sort
   and the direction --, checked on every page: a cursor bound to another
   listing is refused with `CURSOR_FOREIGN`, and a text that is not of its form,
-  the cursor of a read among them, with `CURSOR_MALFORMED`.
+  the cursor of a read among them, with `CURSOR_MALFORMED`. Each object
+  carries its `tags`; a filter by tags is no argument of query yet and comes
+  with the query surface.
 
 </details>
 
@@ -520,10 +589,11 @@ parameter, and a member of the body a call does not take, is refused with
 The image is published on GHCR. It needs:
 
 - a **PostgreSQL** database in which the platform's schema `platform` and its
-  view `platform.scope_access` already stand, and in which the runtime role
-  `kumbuka_documents` already exists, with `USAGE` on the schema `platform`
-  and `SELECT` on the view; the migrating role needs `USAGE` on the schema
-  `platform`. Neither role may carry superuser or `BYPASSRLS`;
+  views `platform.scope_access` and `platform.tag_access` already stand, and
+  in which the runtime role `kumbuka_documents` already exists, with `USAGE`
+  on the schema `platform` and `SELECT` on both views and nothing on their
+  base tables; the migrating role needs `USAGE` on the schema `platform`.
+  Neither role may carry superuser or `BYPASSRLS`;
 - an **OpenID Connect issuer** whose tokens carry the configured audience and
   the realm roles above.
 
@@ -546,7 +616,9 @@ The container listens on port 8080 only, serves plain HTTP and runs as a
 non-root user; terminate TLS in front of it. Images are tagged `vX.Y.Z`,
 `X.Y.Z` and `latest`. [`ci/start-probe.sh`](ci/start-probe.sh) starts the
 image this way beside a database and an issuer and drives a document through
-create, read, edit and query, then through trash, a restore refused to
+create, read, edit and query, attaches a tag the scope declares and reads
+it, has an undeclared one refused with `VALUE_UNDECLARED`, detaches the tag
+and reads none, then drives the document through trash, a restore refused to
 another client and admitted to the console's, trash again, empty and read.
 
 ## Configuration
@@ -601,7 +673,7 @@ what the image migrated. What they need of this service stands in the profile
 `backend/src/test/resources/kumbuka-guards.yaml` and in the probe fixture
 `backend/src/test/resources/kumbuka-guards-probe.yaml`, with the SQL under
 `backend/src/test/resources/probe/` that lays down the roles and the platform's
-read contract. Without Docker each is reported as skipped. The board entry
+read contracts, the scopes and the vocabulary of tags. Without Docker each is reported as skipped. The board entry
 fails the build where a probe the profile binds is red or left no report.
 
 The code every service carries alike (the tenancy template, the page, the
@@ -646,7 +718,7 @@ backend/
     │   ├── java/ai/kumbuka/documents/
     │   │   ├── adapter/             REST (rest/), MCP (mcp/) and their payloads
     │   │   ├── surface/             verbs, administration surface, declaration, refusal catalogue, start guards
-    │   │   ├── domain/              the document, the section, their service, paging
+    │   │   ├── domain/              the document, the section, their tags, their service, paging
     │   │   ├── repository/          persistence
     │   │   ├── platform/            scope directory, role mapping, facts of a call
     │   │   └── tenancy/             tenant resolution and binding

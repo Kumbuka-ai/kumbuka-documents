@@ -10,6 +10,7 @@ package ai.kumbuka.documents.adapter.payload;
 import ai.kumbuka.documents.domain.Availability;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.BodyReferences;
+import ai.kumbuka.documents.domain.DeclaredTag;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.EdgeCursor;
 import ai.kumbuka.documents.domain.DocumentService;
@@ -77,12 +78,16 @@ public final class ArgumentForm {
     private static final String AVAILABILITY = "availability";
     private static final String VALID_FROM = "valid_from";
     private static final String VALID_UNTIL = "valid_until";
+    private static final String TAG = "tag";
     private static final int NANOS_PER_MICRO = 1_000;
     /** The calls a document address carries, as a refusal on it names them. */
-    private static final List<Verb> DOCUMENT_VERBS = List.of(Verb.READ, Verb.EDIT, Verb.TRASH);
+    private static final List<Verb> DOCUMENT_VERBS = List.of(Verb.READ, Verb.EDIT, Verb.TRASH, Verb.TAG_ATTACH,
+        Verb.TAG_DETACH);
     /** The calls a section address carries, as a refusal on it names them. */
     private static final List<Verb> SECTION_VERBS = List.of(Verb.READ, Verb.WRITE, Verb.REMOVE, Verb.CURATE,
-        Verb.PROTECT);
+        Verb.PROTECT, Verb.TAG_ATTACH, Verb.TAG_DETACH);
+    /** The form of the token of a tag (ADR-0054 C18), the platform's, refused and never folded. */
+    private static final Pattern TAG_SPELLING = Pattern.compile(DeclaredTag.SPELLING);
     private static final Pattern KEY = Pattern.compile("[\\x20-\\x7E]{1,255}");
     private static final Pattern LANGUAGE = Pattern.compile("[a-z]{2,3}+(?:-[A-Za-z0-9]{1,8}+)*+");
     private static final int LANGUAGE_MAXIMUM = 35;
@@ -106,6 +111,7 @@ public final class ArgumentForm {
             case REMOVE, PROTECT -> sectionAddressed(arguments, caller);
             case CURATE -> curate(arguments, fields, caller);
             case TRASH -> trash(arguments, caller);
+            case TAG_ATTACH, TAG_DETACH -> tagged(arguments, caller);
         };
     }
 
@@ -336,6 +342,26 @@ public final class ArgumentForm {
         }
         return Arguments.addressed(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
             key(arguments));
+    }
+
+    /**
+     * The arguments of a tag attach and a tag detach: the address of a
+     * document or a section, and the token, both required, and nothing else
+     * (ADR-0054 C17) -- a conflict token or an idempotency key is an unknown
+     * argument here. The token is a text in the form of the platform's
+     * vocabulary (ADR-0054 C18): missing, {@code ARGUMENT_MISSING}; any other
+     * form, an upper-case letter among them, {@code ARGUMENT_INVALID}, both
+     * naming {@code tag} and never folded. An address that names a scope or a
+     * folder is truncated, as for every call on an object.
+     */
+    private static Arguments tagged(Map<String, Object> arguments, Caller caller) {
+        required(arguments, ADDRESS, TAG);
+        text(arguments, ADDRESS, TAG);
+        String token = given(arguments, TAG);
+        if (!TAG_SPELLING.matcher(token).matches()) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(TAG));
+        }
+        return Arguments.tagged(complete(given(arguments, ADDRESS), caller), token);
     }
 
     /** The availability a curate stores: one of the stored values, else refused. */
