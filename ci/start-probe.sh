@@ -385,8 +385,8 @@ jq -e --arg service "$SERVICE" '.service == $service and .scheme == $service' <<
 # A document laid down and read back by the started image, through the scope of
 # the substrate: the migration, the policies, the grants and the read contract
 # under the real roles. The token's subject is made a member of the tenant, and
-# its realm role owner, the system role platform.SystemRoles maps to the three
-# permissions of the service, must be in the token.
+# its realm role owner, the system role platform.SystemRoles maps to every
+# permission of the service, must be in the token.
 subject="$(printf '%s' "$token" | cut -d. -f2 | tr '_-' '/+' | awk '{ while (length($0) % 4) $0 = $0 "="; print }' \
   | base64 -d 2>/dev/null | jq -r '.sub // empty')"
 [ -n "$subject" ] || { echo "::error::the token carries no subject"; exit 1; }

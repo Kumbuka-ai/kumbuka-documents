@@ -136,7 +136,7 @@ The head of a document.
 |---|---|
 | `SELECT` | read, query |
 | `INSERT` | create |
-| `UPDATE` | edit, trash and restore (the row lock and the change); the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, and that empty takes on every document of its list before it deletes them |
+| `UPDATE` | edit, trash and restore (the row lock and the change); the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, that tag_attach and tag_detach take on the document, on a section address before its section, without changing the row, and that empty takes on every document of its list before it deletes them |
 | `DELETE` | empty, on the administration surface, the one call that deletes a document (V5), in a scope the subject sees (`document_scope_visible_delete`, V5); the cascades of V3 and V4 take its sections, tag attachments, edges and attachment references with it |
 
 ### `idempotency_key` (V1)
@@ -207,9 +207,9 @@ A section of a document, with its place in the order.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | read of a section; write, remove, curate, protect, unprotect and the edit of the order, which read the section they lock |
+| `SELECT` | read of a section; write, remove, curate, protect, unprotect, tag_attach and tag_detach on a section address, and the edit of the order, which read the section they lock |
 | `INSERT` | write on a free section address |
-| `UPDATE` | write, the edit of the order, curate, protect, unprotect; and the row lock (`FOR UPDATE`) that write, remove, curate, protect, unprotect and the edit of the order take on a section |
+| `UPDATE` | write, the edit of the order, curate, protect, unprotect; and the row lock (`FOR UPDATE`) that write, remove, curate, protect, unprotect and the edit of the order take on a section, and that tag_attach and tag_detach on a section address take on it without changing the row |
 | `DELETE` | remove, which deletes a section at once in this edition |
 
 ### `folder` (V3)
@@ -258,8 +258,11 @@ Who attached a token is not stored.
 stands; `tag_detach` deletes it, and writes nothing where none stands. Neither
 changes a row of `document` or `section`, so neither moves a version, an
 `updated_at` or a conflict token. Every answer that shows a document or a
-section reads the tokens its owners carry with one statement for the answer, by
-`document_id IN (...)` or `section_id IN (...)`, served by the leading column of
+section reads the tokens its owners carry with a fixed number of statements,
+whatever the number of its rows: one per kind of owner it reads, by
+`document_id IN (...)` for the documents and by `section_id IN (...)` for the
+sections -- an outline or a full document thus one for its document and one for
+the sections of its page --, served by the leading column of
 `uq_tag_attachment_document_token` and `uq_tag_attachment_section_token`. The
 cascades take the rows with their owner on a remove and on the emptying of the
 trash.

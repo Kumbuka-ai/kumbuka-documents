@@ -27,8 +27,10 @@ import java.util.UUID;
  * public method (C19.3). The runtime role holds SELECT, INSERT and DELETE on
  * the table and no UPDATE (V3): {@code tag_attach} inserts a row,
  * {@code tag_detach} deletes it, and a read reads the tokens of the objects it
- * answers. The tokens of the objects of one answer are read by one statement,
- * whatever the number of objects, never by one statement per row of a page.
+ * answers. The tokens of the objects of one answer are read with a fixed
+ * number of statements, whatever the number of objects: one per kind of owner
+ * the answer reads, {@link #ofDocuments} for its documents and
+ * {@link #ofSections} for its sections, never one per row of a page.
  * The order of the tokens is the domain's ({@link TagAttachment#BYTE_ORDER}),
  * not the collation's, so no statement here sorts.
  */
