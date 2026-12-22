@@ -67,8 +67,9 @@ WITH CHECK (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visi
 It admits a new row only into a scope the bound tenant and subject see.
 Restrictive, it narrows the tenant policy and never widens it.
 
-`document`, the one relation whose rows the runtime role deletes by name,
-carries a second restrictive policy, for DELETE (V5):
+`document` carries a second restrictive policy, for DELETE (V5), and is the
+one relation with a policy `FOR DELETE`; the tenant policies of every relation
+apply to every command:
 
 ```sql
 CREATE POLICY document_scope_visible_delete ON document AS RESTRICTIVE FOR DELETE
