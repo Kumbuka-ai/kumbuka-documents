@@ -210,10 +210,10 @@ public final class FilterClause {
             return operator == Operator.NE ? "(" + path + " IS NULL OR " + compared + ")" : present(field, compared);
         }
 
-        /** {@code field in (literal, ...)}. */
+        /** {@code field in (literal, ...)}; {@code in} without a list ({@code title in 'a'}) is not carried. */
         private String in(Binary binary) {
             QueryModel.Field field = field(binary.getLeftOperand(), binary);
-            if (field.kind() == QueryModel.Kind.TOKENS) {
+            if (field.kind() == QueryModel.Kind.TOKENS || binary.getExpressions() == null) {
                 throw invalid(field);
             }
             List<Object> values = new ArrayList<>();
@@ -309,7 +309,7 @@ public final class FilterClause {
                     yield "(" + alias + ".token = " + bound(unquoted(literal)) + ")";
                 }
                 case Binary binary when binary.getOperator() == BinaryOperatorKind.IN -> {
-                    if (!variable(binary.getLeftOperand(), variable)) {
+                    if (!variable(binary.getLeftOperand(), variable) || binary.getExpressions() == null) {
                         throw invalid(field);
                     }
                     List<Object> tokens = new ArrayList<>();
@@ -449,7 +449,8 @@ public final class FilterClause {
 
         private static Optional<QueryModel.Field> first(Expression expression) {
             return switch (expression) {
-                case Binary binary -> first(binary.getLeftOperand()).or(() -> first(binary.getRightOperand()))
+                case Binary binary -> first(binary.getLeftOperand())
+                    .or(() -> Optional.ofNullable(binary.getRightOperand()).flatMap(Translation::first))
                     .or(() -> binary.getExpressions() == null ? Optional.empty() : binary.getExpressions().stream()
                         .map(Translation::first).flatMap(Optional::stream).findFirst());
                 case Unary unary -> first(unary.getOperand());

@@ -70,20 +70,26 @@ import java.util.stream.Collectors;
  * fields will depend on the folder once a folder declares its own (REA-0002).
  * A type the parser refuses before it has read the whole text -- {@code
  * title eq} with nothing after it, which the parser reads as a member of the
- * wrong type -- is a grammar defect at the character it stopped at.
+ * wrong type -- is a grammar defect at the character it stopped at, and so is
+ * an operand the parser throws on instead of refusing it ({@code null in
+ * ('a')}, see {@link #parse}).
  * The bounds of a filter ({@link #TEXT_MAXIMUM}, {@link #BRACKETS_MAXIMUM},
  * {@link #COMPARISONS_MAXIMUM}, {@link #OPERATORS_MAXIMUM},
  * {@link #NESTING_MAXIMUM}, {@link #LIST_MAXIMUM}) are provisional, as the
  * values of the annex table A4 are, until a measurement confirms them. The
- * parser descends once per bracket, and once per operator too -- after
- * {@code in} without a bracket, for the right operand of a comparison or an
- * arithmetic operator --, and keeps no grouping bracket in its tree, so a
- * bound measured on the tree alone comes after the depth of the parser's own
- * recursion. Therefore the length and the brackets held open at once are
- * counted on the text before the parser runs (a count that reads no grammar
- * and skips text literals and nothing else), and the operators are counted
- * by the tokenizer the parser reads with, while it reads: the comparison
- * operators up to {@link #COMPARISONS_MAXIMUM}, every other operator up to
+ * parser calls itself once per opening bracket, for the right operand of
+ * {@code eq} and {@code ne}, and after {@code in} without a bracket; it reads
+ * {@code and}, {@code or}, {@code gt}, {@code ge}, {@code lt}, {@code le},
+ * {@code add}, {@code sub}, {@code mul}, {@code div} and {@code mod} in
+ * loops, but each of them makes the tree it builds one level deeper, and the
+ * walks of this service over the tree recurse through every level. It keeps
+ * no grouping bracket in its tree, so a bound measured on the tree alone
+ * comes after the depth of the parser's own recursion. Therefore the length
+ * and the brackets held open at once are counted on the text before the
+ * parser runs (a count that reads no grammar and skips text literals and
+ * nothing else), and the operators are counted by the tokenizer the parser
+ * reads with, while it reads: the comparison operators up to
+ * {@link #COMPARISONS_MAXIMUM}, every other operator up to
  * {@link #OPERATORS_MAXIMUM}, beyond which the tokenizer hands out no token
  * and the parser ends. The bounds on the tree are measured after. A JSON
  * literal and a literal of geography or geometry, which the service does not
@@ -108,8 +114,9 @@ public final class QueryModel {
     /**
      * The most brackets a filter holds open at once, round, square and curly
      * together, outside its text literals ({@link #depth}): counted on the
-     * text before the parser runs, which descends once per bracket; the
-     * operators, over which it descends too, are counted while it reads.
+     * text before the parser runs, which calls itself once per opening
+     * bracket; the operators, of which each makes the tree one level deeper,
+     * are counted while it reads.
      */
     public static final int BRACKETS_MAXIMUM = 32;
 
@@ -249,8 +256,8 @@ public final class QueryModel {
      * comparison operators or {@value #OPERATORS_MAXIMUM} other operators --
      * both counted by the tokenizer while the parser reads, which stops it --,
      * is not in the
-     * grammar of a {@code $filter} expression, or exceeds a bound of the
-     * filter.
+     * grammar of a {@code $filter} expression, holds an operand the parser
+     * throws on, or exceeds a bound of the filter.
      */
     public static Reading parse(String text) {
         if (text.length() > TEXT_MAXIMUM || depth(text) > BRACKETS_MAXIMUM) {
@@ -278,6 +285,13 @@ public final class QueryModel {
             }
             return Filter.unresolved(refusal, fingerprint(UNRESOLVED));
         } catch (UriParserException | UriValidationException unreadable) {
+            return tokenizer.exceeded() ? new Unreadable(0) : new Unreadable(tokenizer.stop());
+        } catch (NullPointerException | IllegalArgumentException | ClassCastException untyped) {
+            // Olingo 5.0.0 does not check the type of an operand that has none or no primitive one: on
+            // null in ('a') or $it in (1) the parser throws one of these instead of refusing. Such a text
+            // is not taken, as above; the exception's message is neither answered nor logged. The catch
+            // names these three measured types, not RuntimeException: every refusal of the service extends
+            // that, and RefusalCatchProbe (C8.2) refuses a catch of it here.
             return tokenizer.exceeded() ? new Unreadable(0) : new Unreadable(tokenizer.stop());
         }
         if (comparisons(expression) > COMPARISONS_MAXIMUM || nesting(expression) > NESTING_MAXIMUM
@@ -374,8 +388,8 @@ public final class QueryModel {
     /** The longest list after {@code in} in {@code expression}; 0 where it holds none. */
     static int longestList(Expression expression) {
         return switch (expression) {
-            case Binary binary when binary.getOperator() == BinaryOperatorKind.IN -> Math.max(
-                binary.getExpressions().size(), longestList(binary.getLeftOperand()));
+            case Binary binary when listed(binary) -> Math.max(binary.getExpressions().size(),
+                longestList(binary.getLeftOperand()));
             case Binary binary -> Math.max(longestList(binary.getLeftOperand()), operands(binary).stream()
                 .mapToInt(QueryModel::longestList).max().orElse(0));
             case Unary unary -> longestList(unary.getOperand());
@@ -393,9 +407,8 @@ public final class QueryModel {
      */
     static String canonical(Expression expression) {
         return switch (expression) {
-            case Binary binary when binary.getOperator() == BinaryOperatorKind.IN -> "(" + canonical(
-                binary.getLeftOperand()) + " in [" + binary.getExpressions().stream().map(QueryModel::canonical)
-                .collect(Collectors.joining(",")) + "])";
+            case Binary binary when listed(binary) -> "(" + canonical(binary.getLeftOperand()) + " in ["
+                + binary.getExpressions().stream().map(QueryModel::canonical).collect(Collectors.joining(",")) + "])";
             case Binary binary -> "(" + canonical(binary.getLeftOperand()) + " " + binary.getOperator() + " "
                 + canonical(binary.getRightOperand()) + ")";
             case Unary unary -> "(" + unary.getOperator() + " " + canonical(unary.getOperand()) + ")";
@@ -430,9 +443,18 @@ public final class QueryModel {
         };
     }
 
+    /**
+     * The operands right of {@code binary}: the list after {@code in}, or its
+     * one right operand -- which {@code in} without a list ({@code title in
+     * 'a'}) has instead of a list.
+     */
     private static List<Expression> operands(Binary binary) {
-        return binary.getOperator() == BinaryOperatorKind.IN ? binary.getExpressions()
-            : List.of(binary.getRightOperand());
+        return listed(binary) ? binary.getExpressions() : List.of(binary.getRightOperand());
+    }
+
+    /** Whether {@code binary} is an {@code in} with a list after it. */
+    private static boolean listed(Binary binary) {
+        return binary.getOperator() == BinaryOperatorKind.IN && binary.getExpressions() != null;
     }
 
     private static int chained(Expression operand, BinaryOperatorKind operator) {
@@ -510,7 +532,7 @@ public final class QueryModel {
         }
 
         /**
-         * Takes the next token of {@code kind}, as the parent does, with three
+         * Takes the next token of {@code kind}, as the parent does, with two
          * refusals before it: a literal form of {@link #UNREAD} is never
          * offered to the parser, so that the single quote stays the one bound
          * of a text literal; and once more operators were taken than the

@@ -13,6 +13,7 @@ import ai.kumbuka.documents.domain.QueryModel;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -122,6 +123,54 @@ class FilterClauseTest {
         assertThat(FilterClause.of(filter("creator eq 'a'")).refusal()).as("the refusal the parser found")
             .contains(new Filter.Refusal(DocumentsException.Reason.PREDICATE_UNKNOWN, List.of("filter.creator")));
         assertThat(FilterClause.of(filter("slug eq 'a'")).refusal()).isEmpty();
+    }
+
+    @Test
+    void an_in_without_a_list_and_an_in_inside_a_comparison_are_refused() {
+        Map<String, String> refused = Map.of(
+            "title in null", "filter.title",
+            "title in 'a'", "filter.title",
+            "title in slug", "filter.title",
+            "tags/any(t:t in 'a')", "filter.tags",
+            "(1 in (1)) eq true", "filter",
+            "1 in (1) eq true", "filter");
+        refused.forEach((text, offender) -> assertThat(FilterClause.of(filter(text)).refusal()).as(text)
+            .contains(new Filter.Refusal(DocumentsException.Reason.ARGUMENT_INVALID, List.of(offender))));
+    }
+
+    @Test
+    void no_filter_of_the_matrix_of_operands_operators_and_forms_throws() {
+        String[] operands = {"null", "1", "'a'", "true", "title", "trashed_by", "version", "created_at", "tags",
+            "$it", "@p", "(null)", "2026-12-22T10:00:00Z", "(1 in (1))"};
+        String[] operators = {"eq", "ne", "gt", "ge", "lt", "le", "in", "has", "and", "or", "add", "sub", "mul",
+            "div", "mod"};
+        List<String> forms = new ArrayList<>();
+        for (String left : operands) {
+            for (String operator : operators) {
+                for (String right : operands) {
+                    forms.add(left + " " + operator + " " + right);
+                    forms.add(left + " " + operator + " (" + right + ")");
+                    forms.add("not (" + left + " " + operator + " " + right + ")");
+                    forms.add("(" + left + " " + operator + " " + right + ") eq true");
+                    forms.add("tags/any(t:" + left + " " + operator + " " + right + ")");
+                    forms.add("tags/any(t:t " + operator + " " + right + ")");
+                    forms.add("tags/all(t:" + left + " " + operator + " (" + right + "))");
+                }
+            }
+        }
+        assertThat(forms).hasSize(20580);
+        List<String> thrown = new ArrayList<>();
+        for (String form : forms) {
+            try {
+                if (QueryModel.parse(form) instanceof Filter filter) {
+                    FilterClause.of(filter);
+                }
+            } catch (RuntimeException exception) {
+                thrown.add(form + " -> " + exception);
+            }
+        }
+        assertThat(thrown.size()).as("forms that threw, the first: %s", thrown.stream().findFirst().orElse(""))
+            .isZero();
     }
 
     private static String clause(String text) {

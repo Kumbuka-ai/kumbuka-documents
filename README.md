@@ -547,12 +547,16 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     of 8 (a chain of one logical operator is one level); at most 64 other
     operators (`and`, `or`, `not`, the sign, `add`, `sub`, `mul`, `div`,
     `mod` together; 32 comparisons need 31 links and at most 32 `not`); and
-    50 values after `in`. The parser descends once per bracket and once per
-    operator, so the length and the brackets are counted on the text before
-    it runs, and the operators (the comparison operators against the 32
-    comparisons, the others against the 64) by the tokenizer it reads with,
-    while it reads, which ends the reading once a count is exceeded; the
-    comparisons, the nesting and the list are measured on the tree after.
+    50 values after `in`. The parser calls itself once per opening bracket,
+    for the right operand of `eq` and `ne` and after `in` without a bracket;
+    `and`, `or`, `gt`, `ge`, `lt`, `le` and the arithmetic operators it reads
+    in loops, but each of them makes the tree one level deeper, and the
+    service walks the tree recursively. So the length and the brackets are
+    counted on the text before it runs, and the operators (the comparison
+    operators against the 32 comparisons, the others against the 64) by the
+    tokenizer it reads with, while it reads, which ends the reading once a
+    count is exceeded; the comparisons, the nesting and the list are
+    measured on the tree after.
     A JSON literal (`[...]`, `{...}`) and a literal of geography or geometry
     are not read: the service carries neither, and such a text is refused as
     out of the grammar (`ARGUMENT_INVALID` with its position) or, where the

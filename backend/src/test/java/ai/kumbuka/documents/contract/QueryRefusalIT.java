@@ -99,6 +99,20 @@ class QueryRefusalIT {
     }
 
     @Test
+    void a_filter_the_parser_throws_on_or_an_in_without_a_list_is_invalid_and_no_unexpected_failure() {
+        Map<String, String> cases = Map.of(
+            "null in ('" + SENT + "')", "filter",
+            "title in '" + SENT + "'", "filter.title",
+            "(1 in (1)) eq true", "filter");
+        for (Way way : Way.values()) {
+            cases.forEach((filter, offender) -> refusedNaming(way, QueryCalls.query(way, SCOPE, "default",
+                Map.of("filter", filter)), "ARGUMENT_INVALID", 400, offender));
+        }
+        refusedNaming(Way.GET, QueryCalls.query(Way.GET, "no-such-scope", "default", Map.of("filter",
+            "null in ('" + SENT + "')")), "ARGUMENT_INVALID", 400, "filter");
+    }
+
+    @Test
     void a_field_the_model_does_not_know_is_predicate_unknown_naming_it() {
         for (Way way : Way.values()) {
             for (String field : new String[] {"creator", "contributor", "body", "ordinal", "availability"}) {

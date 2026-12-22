@@ -173,6 +173,30 @@ class QueryModelTest {
     }
 
     @Test
+    void an_operand_without_a_primitive_type_that_the_parser_throws_on_is_unreadable_with_its_position() {
+        assertThat(QueryModel.parse("null in ('a')")).isEqualTo(new QueryModel.Unreadable(9));
+        assertThat(QueryModel.parse("(null) in (1)")).isEqualTo(new QueryModel.Unreadable(11));
+        assertThat(QueryModel.parse("@p in (1)")).isEqualTo(new QueryModel.Unreadable(7));
+        assertThat(QueryModel.parse("tags/any(t:null in ('a'))")).isEqualTo(new QueryModel.Unreadable(20));
+        assertThat(QueryModel.parse("$it in (1)")).isEqualTo(new QueryModel.Unreadable(8));
+        assertThat(QueryModel.parse("5 in ($it)")).isEqualTo(new QueryModel.Unreadable(11));
+        assertThat(QueryModel.parse("null add 'a' eq 1")).isEqualTo(new QueryModel.Unreadable(14));
+        assertThat(QueryModel.parse(String.join(" and ", Collections.nCopies(32, "version gt 1"))
+            + " and null in ('a')")).as("the operator over the bound is an in without a typed left operand")
+            .isEqualTo(new QueryModel.Unreadable(0));
+    }
+
+    @Test
+    void an_in_without_a_list_is_read_and_its_form_differs_from_the_one_with_a_list() {
+        for (String text : new String[] {"title in null", "title in 'a'", "title in slug", "tags/any(t:t in 'a')"}) {
+            assertThat(QueryModel.parse(text)).as(text).isInstanceOfSatisfying(Filter.class, filter ->
+                assertThat(filter.refusal()).isEmpty());
+        }
+        assertThat(((Filter) QueryModel.parse("title in 'a'")).fingerprint())
+            .isNotEqualTo(((Filter) QueryModel.parse("title in ('a')")).fingerprint());
+    }
+
+    @Test
     void a_json_literal_is_never_read_and_is_unreadable_with_its_position() {
         assertThat(QueryModel.parse("title eq [1]")).isEqualTo(new QueryModel.Unreadable(10));
         assertThat(QueryModel.parse("title eq {\"a\":1}")).isEqualTo(new QueryModel.Unreadable(10));
