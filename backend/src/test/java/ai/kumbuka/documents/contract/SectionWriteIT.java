@@ -374,7 +374,8 @@ class SectionWriteIT {
             + "/default/write-address", "fields", Map.of("title", "t", "body", "b")));
         assertThat(truncated.jsonPath().getString("result.structuredContent.reason")).isEqualTo("ADDRESS_TRUNCATED");
         assertThat(truncated.jsonPath().getList("result.structuredContent.data.accepts"))
-            .containsExactly("documents_read", "documents_edit", "documents_trash");
+            .containsExactly("documents_read", "documents_edit", "documents_trash", "documents_tag_attach",
+                "documents_tag_detach");
         Response put = SectionCalls.json().body(SectionCalls.text(Map.of("fields", Map.of("title", "t"))))
             .put(SectionCalls.FOLDER + "/write-address");
         assertThat(put.statusCode()).as("a document path carries no write: " + put.asString()).isEqualTo(405);

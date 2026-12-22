@@ -127,7 +127,7 @@ class SectionProtectIT {
             MoveCalls.address(document), "conflict_token", token));
         MoveCalls.refused(Surface.MCP, onDocument, "ADDRESS_TRUNCATED", 405);
         assertThat(onDocument.body().getList("data.accepts")).containsExactly("documents_read", "documents_edit",
-            "documents_trash");
+            "documents_trash", "documents_tag_attach", "documents_tag_detach");
         MoveCalls.Answer tokenless = protect(Surface.REST, document + "/intro", null);
         MoveCalls.refused(Surface.REST, tokenless, "CONFLICT_TOKEN_MISSING", 428);
 

@@ -207,6 +207,7 @@ class TagReadIT {
             assertThat(second.getList("fields.tags")).as("the document reads its tag").contains(token);
             assertThat(second.getList("fields.sections[0].tags")).contains(token);
             TagCalls.tagged(surface, TagCalls.detach(surface, "read-tags-cursor", token), List.of());
+            TagCalls.tagged(surface, TagCalls.detach(surface, "read-tags-cursor/big-4", token), List.of());
             assertThat(OutlineCalls.page(surface, "read-tags-cursor", "fulldocument", Optional.of(cursor))
                 .getList("fields.sections.slug")).as("a detach leaves it good too").containsExactly("big-4");
         }

@@ -71,7 +71,6 @@ class TagRefusalIT {
         DatabaseResource.declare(DatabaseResource.ARCHIVED_ID, ELSEWHERE, "declared");
         DatabaseResource.declare(DatabaseResource.PRIVATE_ID, ELSEWHERE, "declared");
         DatabaseResource.declare(DatabaseResource.OTHER_TENANT, DatabaseResource.OTHER_ID, FOREIGN, "declared");
-        seed(DatabaseResource.OTHER_TENANT, DatabaseResource.OTHER_ID, SEEDED);
     }
 
     @Test
