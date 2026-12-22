@@ -496,8 +496,8 @@ public final class QueryModel {
         private final int[] origin;
         private int position;
         private int saved;
-        private int comparing;
-        private int operating;
+        private int comparisonsTaken;
+        private int operatorsTaken;
 
         private Tracking(Normalised normalised) {
             super(normalised.text());
@@ -524,9 +524,9 @@ public final class QueryModel {
             }
             boolean taken = super.next(kind);
             if (taken && COMPARING.contains(kind)) {
-                comparing++;
+                comparisonsTaken++;
             } else if (taken && OPERATING.contains(kind)) {
-                operating++;
+                operatorsTaken++;
             }
             if (taken) {
                 String token = getText();
@@ -566,7 +566,7 @@ public final class QueryModel {
          * and {@link #OPERATORS_MAXIMUM} admit.
          */
         boolean exceeded() {
-            return comparing > COMPARISONS_MAXIMUM || operating > OPERATORS_MAXIMUM;
+            return comparisonsTaken > COMPARISONS_MAXIMUM || operatorsTaken > OPERATORS_MAXIMUM;
         }
 
         /** Whether the parser took every character but blanks. */
