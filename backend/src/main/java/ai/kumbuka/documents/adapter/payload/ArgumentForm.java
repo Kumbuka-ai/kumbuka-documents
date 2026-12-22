@@ -87,7 +87,7 @@ public final class ArgumentForm {
     private static final List<Verb> SECTION_VERBS = List.of(Verb.READ, Verb.WRITE, Verb.REMOVE, Verb.CURATE,
         Verb.PROTECT, Verb.TAG_ATTACH, Verb.TAG_DETACH);
     /** The form of the token of a tag (ADR-0054 C18), the platform's, refused and never folded. */
-    private static final Pattern TOKEN = Pattern.compile(DeclaredTag.TOKEN_FORM);
+    private static final Pattern TAG_SPELLING = Pattern.compile(DeclaredTag.SPELLING);
     private static final Pattern KEY = Pattern.compile("[\\x20-\\x7E]{1,255}");
     private static final Pattern LANGUAGE = Pattern.compile("[a-z]{2,3}+(?:-[A-Za-z0-9]{1,8}+)*+");
     private static final int LANGUAGE_MAXIMUM = 35;
@@ -358,7 +358,7 @@ public final class ArgumentForm {
         required(arguments, ADDRESS, TAG);
         text(arguments, ADDRESS, TAG);
         String token = given(arguments, TAG);
-        if (!TOKEN.matcher(token).matches()) {
+        if (!TAG_SPELLING.matcher(token).matches()) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(TAG));
         }
         return Arguments.tagged(complete(given(arguments, ADDRESS), caller), token);

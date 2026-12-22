@@ -40,10 +40,10 @@ public final class DeclaredTag {
      * vocabulary holds it: a lower-case letter or a digit, then at most 62 of
      * lower-case letters, digits, colons and hyphens.
      */
-    public static final String TOKEN_FORM = "^[a-z0-9][a-z0-9:-]{0,62}$";
+    public static final String SPELLING = "^[a-z0-9][a-z0-9:-]{0,62}$";
 
     /** The most characters a token has. */
-    public static final int TOKEN_MAXIMUM = 63;
+    public static final int LONGEST = 63;
 
     /** The argument a refusal of the vocabulary names. */
     static final String ARGUMENT = "tag";

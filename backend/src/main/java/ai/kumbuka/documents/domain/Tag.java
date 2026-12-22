@@ -37,11 +37,8 @@ import java.util.UUID;
 @Table(name = "tag_access", schema = "platform")
 public class Tag {
 
-    /** The status of a tag that takes new attachments. */
-    public static final String DECLARED = "declared";
-
     /** The status of a tag that takes no new attachment; the standing ones stay (ADR-0054 C11 to C13). */
-    public static final String WITHDRAWN = "withdrawn";
+    private static final String STATUS_WITHDRAWN = "withdrawn";
 
     @Id
     @Column(name = "tag_id", nullable = false)
@@ -61,10 +58,13 @@ public class Tag {
         this.id = new UUID(0, 0);
         this.scopeId = new UUID(0, 0);
         this.token = "";
-        this.status = WITHDRAWN;
+        this.status = STATUS_WITHDRAWN;
     }
 
-    /** Its identity in the platform's vocabulary; no attachment stores it, since the token is the tag's identity in its scope. */
+    /**
+     * Its identity in the platform's vocabulary; no attachment stores it,
+     * since within its scope the token is the identity of the tag.
+     */
     public UUID id() {
         return id;
     }
@@ -81,6 +81,6 @@ public class Tag {
 
     /** Whether the platform has withdrawn it. */
     public boolean withdrawn() {
-        return WITHDRAWN.equals(status);
+        return STATUS_WITHDRAWN.equals(status);
     }
 }

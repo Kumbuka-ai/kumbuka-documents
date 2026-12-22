@@ -344,7 +344,7 @@ public class SurfaceDeclaration {
      */
     private List<Map<String, Object>> tagged() {
         return List.of(argument(ArgumentNames.ADDRESS, true, arguments.taggedAddress()),
-            argument(ArgumentNames.TAG, true, arguments.tag(Bound.of(DeclaredTag.TOKEN_MAXIMUM))));
+            argument(ArgumentNames.TAG, true, arguments.tag(Bound.of(DeclaredTag.LONGEST))));
     }
 
     /** {@code order}, an array of slugs under {@code fields} (C5.4: {@code item_pattern}). */
