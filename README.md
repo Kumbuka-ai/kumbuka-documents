@@ -544,9 +544,19 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     together, whatever they open (a group, a function, the list after `in`,
     a lambda), outside text literals; 32 comparisons (each comparison, `in`
     and text function, inside a lambda too, so at most 32 lambdas); a nesting
-    of 8 (a chain of one logical operator is one level); and 50 values after
-    `in`. The length and the brackets are counted on the text before the
-    parser runs, which descends once per bracket.
+    of 8 (a chain of one logical operator is one level); at most 64 other
+    operators (`and`, `or`, `not`, the sign, `add`, `sub`, `mul`, `div`,
+    `mod` together; 32 comparisons need 31 links and at most 32 `not`); and
+    50 values after `in`. The parser descends once per bracket and once per
+    operator, so the length and the brackets are counted on the text before
+    it runs, and the operators (the comparison operators against the 32
+    comparisons, the others against the 64) by the tokenizer it reads with,
+    while it reads, which ends the reading once a count is exceeded; the
+    comparisons, the nesting and the list are measured on the tree after.
+    A JSON literal (`[...]`, `{...}`) and a literal of geography or geometry
+    are not read: the service carries neither, and such a text is refused as
+    out of the grammar (`ARGUMENT_INVALID` with its position) or, where the
+    parser reads a name in its place (`geography`), with `PREDICATE_UNKNOWN`.
   - **Refusals of the filter**: a text the parser does not take is
     `ARGUMENT_INVALID` naming `filter`, its message naming the character at
     which the parser stopped; a filter over a bound is `ARGUMENT_INVALID`

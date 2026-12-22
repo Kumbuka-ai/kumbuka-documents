@@ -42,9 +42,11 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -70,13 +72,24 @@ import java.util.stream.Collectors;
  * title eq} with nothing after it, which the parser reads as a member of the
  * wrong type -- is a grammar defect at the character it stopped at.
  * The bounds of a filter ({@link #TEXT_MAXIMUM}, {@link #BRACKETS_MAXIMUM},
- * {@link #COMPARISONS_MAXIMUM}, {@link #NESTING_MAXIMUM}, {@link #LIST_MAXIMUM})
- * are provisional, as the values of the annex table A4 are, until a
- * measurement confirms them. The length and the brackets held open at once
- * are counted on the text before the parser runs: the parser descends once
- * per bracket and keeps no grouping bracket in its tree, so a bound measured
- * on the tree alone comes after the depth of the parser's own recursion. The
- * count reads no grammar; it skips text literals and nothing else.
+ * {@link #COMPARISONS_MAXIMUM}, {@link #OPERATORS_MAXIMUM},
+ * {@link #NESTING_MAXIMUM}, {@link #LIST_MAXIMUM}) are provisional, as the
+ * values of the annex table A4 are, until a measurement confirms them. The
+ * parser descends once per bracket, and once per operator too -- after
+ * {@code in} without a bracket, for the right operand of a comparison or an
+ * arithmetic operator --, and keeps no grouping bracket in its tree, so a
+ * bound measured on the tree alone comes after the depth of the parser's own
+ * recursion. Therefore the length and the brackets held open at once are
+ * counted on the text before the parser runs (a count that reads no grammar
+ * and skips text literals and nothing else), and the operators are counted
+ * by the tokenizer the parser reads with, while it reads: the comparison
+ * operators up to {@link #COMPARISONS_MAXIMUM}, every other operator up to
+ * {@link #OPERATORS_MAXIMUM}, beyond which the tokenizer hands out no token
+ * and the parser ends. The bounds on the tree are measured after. A JSON
+ * literal and a literal of geography or geometry, which the service does not
+ * carry and the tokenizer would read by descending into them, are never
+ * offered to the parser, so the single quote stays the one bound of a text
+ * literal.
  */
 public final class QueryModel {
 
@@ -95,9 +108,20 @@ public final class QueryModel {
     /**
      * The most brackets a filter holds open at once, round, square and curly
      * together, outside its text literals ({@link #depth}): counted on the
-     * text before the parser runs, which descends once per bracket.
+     * text before the parser runs, which descends once per bracket; the
+     * operators, over which it descends too, are counted while it reads.
      */
     public static final int BRACKETS_MAXIMUM = 32;
+
+    /**
+     * The most operators beside the comparisons a filter holds -- {@code and},
+     * {@code or}, {@code not}, the sign, {@code add}, {@code sub},
+     * {@code mul}, {@code div} and {@code mod} together --, counted while the
+     * parser reads, as {@link #COMPARISONS_MAXIMUM} bounds the comparison
+     * operators there: 32 comparisons need 31 links and at most 32
+     * {@code not}.
+     */
+    public static final int OPERATORS_MAXIMUM = 64;
 
     /** The text a refusal path of the filter begins with: {@code filter}, and {@code filter.<field>} for a field. */
     public static final String ARGUMENT = "filter";
@@ -221,7 +245,10 @@ public final class QueryModel {
      * against the model of the system fields; {@link Unreadable} where the
      * text is longer than {@value #TEXT_MAXIMUM} characters or holds more than
      * {@value #BRACKETS_MAXIMUM} brackets open at once -- both decided before
-     * the parser runs --, is not in the
+     * the parser runs --, holds more than {@value #COMPARISONS_MAXIMUM}
+     * comparison operators or {@value #OPERATORS_MAXIMUM} other operators --
+     * both counted by the tokenizer while the parser reads, which stops it --,
+     * is not in the
      * grammar of a {@code $filter} expression, or exceeds a bound of the
      * filter.
      */
@@ -235,17 +262,23 @@ public final class QueryModel {
         try {
             expression = new FilterParser(edm, OData.newInstance())
                 .parse(tokenizer, edm.getEntityType(DOCUMENT), null, Map.of()).getExpression();
+            if (tokenizer.exceeded()) {
+                return new Unreadable(0);
+            }
             if (!tokenizer.next(UriTokenizer.TokenKind.EOF)) {
                 return new Unreadable(tokenizer.stop());
             }
         } catch (UriParserSemanticException unresolved) {
+            if (tokenizer.exceeded()) {
+                return new Unreadable(0);
+            }
             Filter.Refusal refusal = refusal(unresolved, tokenizer);
             if (refusal.reason() == DocumentsException.Reason.ARGUMENT_INVALID && !tokenizer.atEnd()) {
                 return new Unreadable(tokenizer.stop());
             }
             return Filter.unresolved(refusal, fingerprint(UNRESOLVED));
         } catch (UriParserException | UriValidationException unreadable) {
-            return new Unreadable(tokenizer.stop());
+            return tokenizer.exceeded() ? new Unreadable(0) : new Unreadable(tokenizer.stop());
         }
         if (comparisons(expression) > COMPARISONS_MAXIMUM || nesting(expression) > NESTING_MAXIMUM
                 || longestList(expression) > LIST_MAXIMUM) {
@@ -439,10 +472,32 @@ public final class QueryModel {
         private static final Pattern LAMBDA_HEAD =
             Pattern.compile("(?:any|all)\\(([\\x20\\t]*)[A-Za-z_]\\w*([\\x20\\t]*):([\\x20\\t]*)");
 
+        /** The operators that compare, bounded by {@link #COMPARISONS_MAXIMUM}. */
+        private static final Set<TokenKind> COMPARING = EnumSet.of(TokenKind.EqualsOperator,
+            TokenKind.NotEqualsOperator, TokenKind.GreaterThanOperator, TokenKind.GreaterThanOrEqualsOperator,
+            TokenKind.LessThanOperator, TokenKind.LessThanOrEqualsOperator, TokenKind.InOperator,
+            TokenKind.HasOperator);
+
+        /** Every other operator, bounded together by {@link #OPERATORS_MAXIMUM}. */
+        private static final Set<TokenKind> OPERATING = EnumSet.of(TokenKind.AndOperator, TokenKind.OrOperator,
+            TokenKind.NotOperator, TokenKind.MinusOperator, TokenKind.AddOperator, TokenKind.SubOperator,
+            TokenKind.MulOperator, TokenKind.DivOperator, TokenKind.ModOperator);
+
+        /**
+         * The literal forms the service does not carry and the tokenizer reads
+         * by descending into them: a JSON array or object, and the fourteen
+         * literals of geography and geometry.
+         */
+        private static final Set<TokenKind> UNREAD = EnumSet.copyOf(Arrays.stream(TokenKind.values())
+            .filter(kind -> kind == TokenKind.jsonArrayOrObject || kind.name().startsWith("Geography")
+                || kind.name().startsWith("Geometry")).toList());
+
         private final String text;
         private final int[] origin;
         private int position;
         private int saved;
+        private int comparing;
+        private int operating;
 
         private Tracking(Normalised normalised) {
             super(normalised.text());
@@ -454,9 +509,25 @@ public final class QueryModel {
             this(Normalised.of(sent));
         }
 
+        /**
+         * Takes the next token of {@code kind}, as the parent does, with three
+         * refusals before it: a literal form of {@link #UNREAD} is never
+         * offered to the parser, so that the single quote stays the one bound
+         * of a text literal; and once more operators were taken than the
+         * bounds admit, no token of any kind is, so that the parser ends. The
+         * counts stay where they are on {@link #returnToSavedState}.
+         */
         @Override
         public boolean next(TokenKind kind) {
+            if (UNREAD.contains(kind) || exceeded()) {
+                return false;
+            }
             boolean taken = super.next(kind);
+            if (taken && COMPARING.contains(kind)) {
+                comparing++;
+            } else if (taken && OPERATING.contains(kind)) {
+                operating++;
+            }
             if (taken) {
                 String token = getText();
                 int start = position;
@@ -488,6 +559,14 @@ public final class QueryModel {
          */
         int stop() {
             return origin[skipped()] + 1;
+        }
+
+        /**
+         * Whether more operators were taken than {@link #COMPARISONS_MAXIMUM}
+         * and {@link #OPERATORS_MAXIMUM} admit.
+         */
+        boolean exceeded() {
+            return comparing > COMPARISONS_MAXIMUM || operating > OPERATORS_MAXIMUM;
         }
 
         /** Whether the parser took every character but blanks. */

@@ -11,7 +11,9 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -124,18 +126,62 @@ class QueryModelTest {
     @Test
     void the_forms_that_overflowed_the_parser_are_refused_on_a_small_stack_and_nothing_is_thrown()
             throws InterruptedException {
-        List<String> forms = List.of(grouped(900), "(".repeat(1990),
-            "title in (" + "(".repeat(900) + "'a'" + ")".repeat(900) + ")",
-            "tolower(".repeat(220) + "title" + ")".repeat(220) + " eq 'a'", grouped(300));
-        assertThat(forms).allSatisfy(form -> assertThat(form).hasSizeLessThanOrEqualTo(QueryModel.TEXT_MAXIMUM));
-        List<Object> read = Collections.synchronizedList(new ArrayList<>());
-        Thread small = new Thread(null, () -> forms.forEach(form -> read.add(QueryModel.parse(form))),
-            "small-stack", 512 * 1024);
-        small.setUncaughtExceptionHandler((thread, thrown) -> read.add(thrown));
+        Map<String, Object> forms = new LinkedHashMap<>();
+        Object unreadable = new QueryModel.Unreadable(0);
+        forms.put(grouped(900), unreadable);
+        forms.put("(".repeat(1990), unreadable);
+        forms.put("title in (" + "(".repeat(900) + "'a'" + ")".repeat(900) + ")", unreadable);
+        forms.put("tolower(".repeat(220) + "title" + ")".repeat(220) + " eq 'a'", unreadable);
+        forms.put(grouped(300), unreadable);
+        forms.put("1" + " in 1".repeat(399), unreadable);
+        forms.put("true" + " eq true".repeat(249), unreadable);
+        forms.put("1" + " add 1".repeat(332) + " gt 1", unreadable);
+        forms.put("true" + " and true".repeat(221), unreadable);
+        forms.put("slug" + " in slug".repeat(249), unreadable);
+        forms.put("true" + " or true".repeat(249), unreadable);
+        forms.put("[\"'\"," + "[".repeat(990), new QueryModel.Unreadable(1));
+        forms.put("tolower(".repeat(32) + "1" + ")".repeat(32) + " in 1".repeat(90), new QueryModel.Unreadable(258));
+        forms.put("not ".repeat(400) + "slug eq 'a'", new Filter.Refusal(DocumentsException.Reason.PREDICATE_UNKNOWN,
+            List.of("filter.not")));
+        forms.put("title eq geography'SRID=0;Collection(Point(1 2),Point(3 4))'", new Filter.Refusal(
+            DocumentsException.Reason.PREDICATE_UNKNOWN, List.of("filter.geography")));
+        assertThat(forms.keySet()).allSatisfy(form -> assertThat(form).hasSizeLessThanOrEqualTo(
+            QueryModel.TEXT_MAXIMUM));
+        Map<String, Object> read = Collections.synchronizedMap(new LinkedHashMap<>());
+        List<Throwable> thrown = Collections.synchronizedList(new ArrayList<>());
+        Thread small = new Thread(null, () -> forms.keySet().forEach(form -> read.put(form, answer(
+            QueryModel.parse(form)))), "small-stack", 256 * 1024);
+        small.setUncaughtExceptionHandler((thread, error) -> thrown.add(error));
         small.start();
         small.join();
-        assertThat(read).hasSize(forms.size()).allSatisfy(result ->
-            assertThat(result).isEqualTo(new QueryModel.Unreadable(0)));
+        assertThat(thrown).as("nothing is thrown on 256 KB").isEmpty();
+        forms.forEach((form, expected) -> assertThat(read.get(form)).as(form.substring(0, Math.min(40,
+            form.length()))).isEqualTo(expected));
+    }
+
+    @Test
+    void the_operators_are_bounded_while_the_parser_reads() {
+        String negated = String.join(" and ", Collections.nCopies(32, "not tags/any(t:t eq 'a')"));
+        assertThat(QueryModel.parse(negated)).as("32 comparisons, 31 and, 32 not").isInstanceOf(Filter.class);
+        assertThat(QueryModel.parse(negated + " and slug eq 'a'")).as("one comparison more")
+            .isEqualTo(new QueryModel.Unreadable(0));
+        assertThat(QueryModel.parse("(" + String.join(" or ", Collections.nCopies(32,
+            "not (tags/any(t: t in ('a','b')))")) + ")")).isInstanceOf(Filter.class);
+        assertThat(QueryModel.parse("true" + " and true".repeat(64))).as("64 operators beside the comparisons")
+            .isInstanceOf(Filter.class);
+        assertThat(QueryModel.parse("true" + " and true".repeat(65))).isEqualTo(new QueryModel.Unreadable(0));
+    }
+
+    @Test
+    void a_json_literal_is_never_read_and_is_unreadable_with_its_position() {
+        assertThat(QueryModel.parse("title eq [1]")).isEqualTo(new QueryModel.Unreadable(10));
+        assertThat(QueryModel.parse("title eq {\"a\":1}")).isEqualTo(new QueryModel.Unreadable(10));
+        assertThat(QueryModel.parse("[\"'\",[[1]]]")).isEqualTo(new QueryModel.Unreadable(1));
+    }
+
+    /** What a reading answers: the refusal of a filter that holds one, the reading itself otherwise. */
+    private static Object answer(QueryModel.Reading reading) {
+        return reading instanceof Filter filter && filter.refusal().isPresent() ? filter.refusal().get() : reading;
     }
 
     @Test

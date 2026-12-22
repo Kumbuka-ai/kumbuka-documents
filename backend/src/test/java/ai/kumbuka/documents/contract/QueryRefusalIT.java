@@ -70,6 +70,11 @@ class QueryRefusalIT {
             assertThat(refused.body().getString("message")).as(way.toString()).contains("character 19");
             refusedNaming(way, QueryCalls.query(way, SCOPE, "default", Map.of("filter",
                 "slug eq '" + SENT + "' and (")), "ARGUMENT_INVALID", 400, "filter");
+            MoveCalls.Answer json = QueryCalls.query(way, SCOPE, "default", Map.of("filter",
+                "title eq [\"" + SENT + "\"]"));
+            refusedNaming(way, json, "ARGUMENT_INVALID", 400, "filter");
+            assertThat(json.body().getString("message")).as(way + ": a JSON literal is never read")
+                .contains("character 10");
         }
     }
 
@@ -80,13 +85,16 @@ class QueryRefusalIT {
         String list = "slug in (" + String.join(",", Collections.nCopies(51, "'" + SENT + "'")) + ")";
         String length = "slug eq '" + SENT + "x".repeat(2000) + "'";
         String brackets = "(".repeat(900) + "slug eq '" + SENT + "'" + ")".repeat(900);
+        String chain = "'" + SENT + "'" + " in 1".repeat(300);
         for (Way way : Way.values()) {
-            for (String filter : new String[] {comparisons, nesting, list, length, brackets}) {
+            for (String filter : new String[] {comparisons, nesting, list, length, brackets, chain}) {
                 refusedNaming(way, QueryCalls.query(way, SCOPE, "default", Map.of("filter", filter)),
                     "ARGUMENT_INVALID", 400, "filter");
             }
         }
         refusedNaming(Way.GET, QueryCalls.query(Way.GET, "no-such-scope", "default", Map.of("filter", brackets)),
+            "ARGUMENT_INVALID", 400, "filter");
+        refusedNaming(Way.GET, QueryCalls.query(Way.GET, "no-such-scope", "default", Map.of("filter", chain)),
             "ARGUMENT_INVALID", 400, "filter");
     }
 
