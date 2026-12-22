@@ -349,8 +349,8 @@ public class DocumentResource {
     private static Map<String, Object> arguments(Verb verb, Route route, HttpHeaders headers, UriInfo uri,
                                                  @Nullable String body) {
         List<String> queryNames = switch (verb) {
-            case READ -> List.of("include", "after");
-            case QUERY -> List.of("target", "page_size", "after", "sort", "direction");
+            case READ -> List.of("include", AFTER);
+            case QUERY -> List.of("target", PAGE_SIZE, AFTER, "sort", "direction");
             case CREATE, EDIT, WRITE, REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST -> List.of();
         };
         Map<String, Object> arguments = new LinkedHashMap<>();

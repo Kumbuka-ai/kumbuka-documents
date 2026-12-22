@@ -32,6 +32,15 @@ public final class ArgumentNames {
     /** The token of a tag, of a tag attach and a tag detach. */
     public static final String TAG = "tag";
 
+    /** The scope a create, a query and a digest name. */
+    public static final String SCOPE = "scope";
+
+    /** The cursor of the page before, of a paged read, a query and a digest. */
+    public static final String AFTER = "after";
+
+    /** The size of a page of a query and of a digest. */
+    public static final String PAGE_SIZE = "page_size";
+
     private ArgumentNames() {
     }
 }

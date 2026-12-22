@@ -38,6 +38,8 @@ import java.util.Optional;
  */
 public record KeysetClause(SortKey sort, Optional<PageCursor> after, boolean descending, int fetch) {
 
+    private static final String ORDER_BY = " ORDER BY ";
+
     /** The clause of {@code request}. */
     public static KeysetClause of(PageRequest request) {
         return new KeysetClause(request.sort(), request.after(), request.descending(), request.size() + 1);
@@ -60,8 +62,8 @@ public record KeysetClause(SortKey sort, Optional<PageCursor> after, boolean des
     public String order(String alias) {
         String direction = descending ? " DESC" : " ASC";
         return switch (sort) {
-            case SLUG -> " ORDER BY " + alias + ".slug" + direction;
-            case CREATED_AT -> " ORDER BY " + alias + ".createdAt" + direction + ", " + alias + ".slug" + direction;
+            case SLUG -> ORDER_BY + alias + ".slug" + direction;
+            case CREATED_AT -> ORDER_BY + alias + ".createdAt" + direction + ", " + alias + ".slug" + direction;
         };
     }
 
@@ -112,7 +114,7 @@ public record KeysetClause(SortKey sort, Optional<PageCursor> after, boolean des
 
         /** The order of the page, for the entity named {@code alias}. */
         public String order(String alias) {
-            return " ORDER BY " + alias + ".folder ASC, " + alias + ".slug ASC";
+            return ORDER_BY + alias + ".folder ASC, " + alias + ".slug ASC";
         }
 
         /** Binds the parameters of {@link #where} to {@code query}. */

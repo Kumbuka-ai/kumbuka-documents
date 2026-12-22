@@ -138,7 +138,7 @@ public class SurfaceDeclaration {
         declaration.put("rule_carrying", List.of());
         declaration.put("calls", List.of(
             call(Verb.CREATE, tools.create(), ANSWER_OBJECT, List.of(
-                argument("scope", true, arguments.scope()),
+                argument(ArgumentNames.SCOPE, true, arguments.scope()),
                 argument("folder", true, arguments.folder()),
                 argument("slug", true, arguments.slug(Bound.of(AddressParser.SLUG_MAXIMUM))),
                 argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey()),
@@ -150,7 +150,7 @@ public class SurfaceDeclaration {
             call(Verb.READ, tools.read(), ANSWER_OBJECT, List.of(
                 argument(ArgumentNames.ADDRESS, true, arguments.readAddress()),
                 include(),
-                argument("after", false, arguments.readAfter())),
+                argument(ArgumentNames.AFTER, false, arguments.readAfter())),
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.CURSOR_FOREIGN, RefusalCode.CURSOR_MALFORMED,
                     RefusalCode.CONFLICT_TOKEN_STALE)),
             call(Verb.EDIT, tools.edit(), ANSWER_OBJECT, List.of(
@@ -166,11 +166,11 @@ public class SurfaceDeclaration {
                     RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
                     RefusalCode.IDEMPOTENCY_KEY_REUSED)),
             call(Verb.QUERY, tools.query(), ANSWER_PAGE, List.of(
-                argument("scope", true, arguments.scope()),
+                argument(ArgumentNames.SCOPE, true, arguments.scope()),
                 argument("folder", true, arguments.listedFolder()),
                 target(),
                 pageSize(),
-                argument("after", false, arguments.after()),
+                argument(ArgumentNames.AFTER, false, arguments.after()),
                 fixed(argument("sort", false, arguments.sort()), SortKey.SLUG.value(), SortKey.spellings(),
                     List.of(values.sortSlug(), values.sortCreatedAt())),
                 fixed(argument("direction", false, arguments.direction()), PageRequest.DIRECTION_ASCENDING,
@@ -232,9 +232,9 @@ public class SurfaceDeclaration {
                     RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED,
                     RefusalCode.ADDRESS_MOVED)),
             call(Verb.DIGEST, tools.digest(), ANSWER_CATALOGUE, List.of(
-                argument("scope", true, arguments.scope()),
+                argument(ArgumentNames.SCOPE, true, arguments.scope()),
                 pageSize(),
-                argument("after", false, arguments.after())),
+                argument(ArgumentNames.AFTER, false, arguments.after())),
                 codes(common, RefusalCode.PAGE_SIZE_REJECTED, RefusalCode.CURSOR_FOREIGN,
                     RefusalCode.CURSOR_MALFORMED))));
         List<Map<String, Object>> reasons = new ArrayList<>();
@@ -377,7 +377,7 @@ public class SurfaceDeclaration {
 
     /** {@code page_size}, a whole number from 1 to 200, 50 where the call leaves it out (ADR-0049 C3). */
     private Map<String, Object> pageSize() {
-        Map<String, Object> argument = argument("page_size", "integer", false, arguments.pageSize(Bound.of(1),
+        Map<String, Object> argument = argument(ArgumentNames.PAGE_SIZE, "integer", false, arguments.pageSize(Bound.of(1),
             Bound.of(PageRequest.MAXIMUM_SIZE), Bound.of(PageRequest.DEFAULT_SIZE)));
         argument.put("default", PageRequest.DEFAULT_SIZE);
         argument.put("minimum", 1);
