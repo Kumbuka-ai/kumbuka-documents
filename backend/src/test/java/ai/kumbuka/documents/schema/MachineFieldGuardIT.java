@@ -15,6 +15,9 @@ import io.quarkus.test.junit.TestProfile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.sql.Connection;
+import java.sql.SQLException;
+
 import static ai.kumbuka.documents.DatabaseResource.LOCKED_ID;
 import static ai.kumbuka.documents.DatabaseResource.OTHER_ID;
 import static ai.kumbuka.documents.DatabaseResource.PRIVATE_ID;
@@ -143,7 +146,7 @@ class MachineFieldGuardIT {
     }
 
     @Test
-    void the_fields_go_with_the_document_and_with_the_section_they_hang_on() {
+    void the_fields_go_with_the_document_and_with_the_section_they_hang_on() throws SQLException {
         String emptied = id();
         String kept = id();
         String removed = id();
@@ -151,35 +154,23 @@ class MachineFieldGuardIT {
             field(id(), TENANT, VISIBLE_ID, emptied, null, "summary", "emptied"),
             document(kept, TENANT, VISIBLE_ID), section(removed, TENANT, VISIBLE_ID, kept, "field-removed", 1),
             field(id(), TENANT, VISIBLE_ID, null, removed, "summary", "removed"));
+        String empty = "DELETE FROM documents.document WHERE id = '" + emptied + "'";
+        String remove = "DELETE FROM documents.section WHERE id = '" + removed + "'";
+        String left = "SELECT count(*) FROM documents.machine_field WHERE document_id = '" + emptied
+            + "' OR section_id = '" + removed + "'";
 
-        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, "DELETE FROM document WHERE id = '" + emptied + "'"))
-            .as("the emptying of the trash deletes the document").isEqualTo(1);
-        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, "DELETE FROM section WHERE id = '" + removed + "'"))
-            .as("a remove deletes the section").isEqualTo(1);
-        assertThat(orphans()).as("the fields went with their owners").isZero();
+        assertThat(inRuntime(left)).as("a field on the document and one on the section").isEqualTo("2");
+        assertThat(inRuntime(empty, remove, left))
+            .as("the emptying deletes the document and a remove the section, and their fields go with them")
+            .isEqualTo("0");
 
-        String orphan = id();
-        String orphanSection = id();
-        DatabaseResource.execute(document(orphan, TENANT, VISIBLE_ID),
-            field(id(), TENANT, VISIBLE_ID, orphan, null, "summary", "orphan"),
-            section(orphanSection, TENANT, VISIBLE_ID, kept, "field-orphan", 2),
-            field(id(), TENANT, VISIBLE_ID, null, orphanSection, "summary", "orphan"));
-        DatabaseResource.asMigrator("ALTER TABLE " + TABLE + " DROP CONSTRAINT fk_machine_field_document_scope",
-            "ALTER TABLE " + TABLE + " DROP CONSTRAINT fk_machine_field_section_scope");
-        try {
-            DatabaseResource.asRuntime(TENANT, WRITER, "DELETE FROM document WHERE id = '" + orphan + "'");
-            DatabaseResource.asRuntime(TENANT, WRITER, "DELETE FROM section WHERE id = '" + orphanSection + "'");
-            assertThat(orphans())
-                .as("RED STATE: without the cascading keys, a field outlives the document and the section it hung on")
-                .isEqualTo(2);
-        } finally {
-            DatabaseResource.execute("DELETE FROM " + TABLE + " WHERE written_by = '" + SchemaRows.MARK + "orphan'");
-            DatabaseResource.asMigrator("ALTER TABLE " + TABLE + " ADD CONSTRAINT fk_machine_field_document_scope "
-                + "FOREIGN KEY (document_id, scope_id) REFERENCES documents.document (id, scope_id) ON DELETE CASCADE",
-                "ALTER TABLE " + TABLE + " ADD CONSTRAINT fk_machine_field_section_scope FOREIGN KEY (section_id, "
-                    + "scope_id) REFERENCES documents.section (id, scope_id) ON DELETE CASCADE");
-        }
-        assertThat(orphans()).as("the keys are back").isZero();
+        assertCascadeRefused(() -> inRuntime(empty, left), "fk_machine_field_document_scope",
+            "FOREIGN KEY (document_id, scope_id) REFERENCES documents.document (id, scope_id)",
+            "the deletion of a document a field hangs on");
+        assertCascadeRefused(() -> inRuntime(remove, left), "fk_machine_field_section_scope",
+            "FOREIGN KEY (section_id, scope_id) REFERENCES documents.section (id, scope_id)",
+            "the removal of a section a field hangs on");
+        assertThat(inRuntime(empty, remove, left)).as("the cascades are back in force").isEqualTo("0");
     }
 
     @Test
@@ -237,12 +228,37 @@ class MachineFieldGuardIT {
             + "FOR UPDATE USING " + VISIBLE_SCOPES + " WITH CHECK " + VISIBLE_SCOPES);
     }
 
-    /** The marked fields whose owner is gone, as the runtime role reads them. */
-    private static long orphans() {
-        return DatabaseResource.asRuntime(TENANT, WRITER, "SELECT count(*) FROM machine_field f WHERE f.written_by "
-            + "LIKE '" + SchemaRows.MARK + "%' AND ((f.document_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "
-            + "document d WHERE d.id = f.document_id)) OR (f.section_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "
-            + "section s WHERE s.id = f.section_id)))");
+    /** Statements that answer what is left. */
+    private interface Deletion {
+        String run() throws SQLException;
+    }
+
+    /**
+     * Replaces {@code key} by {@code withoutCascade}, observes {@code deletion}
+     * refused by it, and puts the key back with ON DELETE CASCADE.
+     */
+    private static void assertCascadeRefused(Deletion deletion, String key, String withoutCascade, String what) {
+        DatabaseResource.asMigrator("ALTER TABLE " + TABLE + " DROP CONSTRAINT " + key,
+            "ALTER TABLE " + TABLE + " ADD CONSTRAINT " + key + " " + withoutCascade);
+        try {
+            assertThatThrownBy(deletion::run)
+                .as("RED STATE: with " + key + " without ON DELETE CASCADE, " + what + " is refused")
+                .hasMessageContaining(key);
+        } finally {
+            DatabaseResource.asMigrator("ALTER TABLE " + TABLE + " DROP CONSTRAINT " + key,
+                "ALTER TABLE " + TABLE + " ADD CONSTRAINT " + key + " " + withoutCascade + " ON DELETE CASCADE");
+        }
+    }
+
+    /** Runs {@code statements} as the runtime role in one transaction, answers the last answer, and rolls back. */
+    private static String inRuntime(String... statements) throws SQLException {
+        try (Connection connection = DatabaseResource.openAsRuntime(TENANT, WRITER)) {
+            try {
+                return SchemaRows.query(connection, statements);
+            } finally {
+                connection.rollback();
+            }
+        }
     }
 
     /** Refused by {@code key}; red without it; refused again once it is put back as {@code definition}. */

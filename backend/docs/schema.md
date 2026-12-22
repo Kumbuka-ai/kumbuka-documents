@@ -659,11 +659,11 @@ state refused keeps to that form. The tests below depart from it as stated:
   and `RelationTenancyGuardIT.a_machine_field_in_a_scope_the_subject_does_not_see_is_refused`
   follow the common form of the two tests above them for `machine_field`.
 - `MachineFieldGuardIT.the_fields_go_with_the_document_and_with_the_section_they_hang_on`
-  begins with no refusal: it observes the deletion of a document and of a
-  section under the runtime role take their fields with them. Its red state
-  drops both foreign keys, under which a field outlives the document and the
-  section it hung on; the orphans are removed as the superuser before the keys
-  are put back.
+  begins with no refusal: it observes, in a transaction it rolls back, the
+  deletion of a document and of a section under the runtime role take their
+  fields with them. Its red state replaces each of the two foreign keys, one
+  after the other, by one without `ON DELETE CASCADE`, under which the
+  deletion is refused, as `DeletionGuardIT` does.
 - `MachineFieldGuardIT.an_update_reaches_no_field_of_a_scope_the_subject_does_not_see`
   observes the `UPDATE` of a field in the private scope of another member
   change no row, not a refusal: `USING` hides the row. Its red state drops
