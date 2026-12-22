@@ -1,0 +1,141 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.domain;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.Collections;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The model the filter of {@code query} is read against (REA-0001 S8): the
+ * fields of this step, each named as the member of the answer, the one field
+ * that names a person, Olingo's parser reading the grammar, the refusals it
+ * keeps for the resolution of the fields, the bounds of a filter, and the
+ * fingerprint of the form the parser delivered.
+ */
+class QueryModelTest {
+
+    @Test
+    void the_fields_are_the_system_fields_named_as_the_members_of_an_answer() {
+        assertThat(List.of(QueryModel.Field.values())).extracting(QueryModel.Field::member).containsExactly("slug",
+            "title", "purpose", "language", "summary", "existence", "trashed_by", "trashed_at", "created_at",
+            "updated_at", "version", "folder", "tags");
+        assertThat(List.of(QueryModel.Field.values())).filteredOn(QueryModel.Field::actor)
+            .containsExactly(QueryModel.Field.TRASHED_BY);
+        assertThat(List.of(QueryModel.Field.values())).filteredOn(QueryModel.Field::absent)
+            .containsExactly(QueryModel.Field.SUMMARY, QueryModel.Field.TRASHED_BY, QueryModel.Field.TRASHED_AT);
+        assertThat(QueryModel.Field.named("creator")).as("not stored in this step").isEmpty();
+        assertThat(QueryModel.Field.named("contributor")).isEmpty();
+    }
+
+    @Test
+    void the_parser_reads_every_operator_and_function_of_this_step() {
+        for (String text : new String[] {"slug eq 'a'", "title ne 'a'", "version gt 1", "version ge 1",
+            "created_at lt 2026-12-22T10:00:00Z", "updated_at le 2026-12-22T10:00:00+01:00",
+            "summary eq null", "trashed_by ne null", "trashed_at eq null", "language in ('en', 'de')",
+            "contains(title, 'a')", "startswith(purpose, 'a')", "endswith(folder, 'a')",
+            "slug eq 'a' and (title eq 'b' or not (version gt 2))", "tags/any(t: t eq 'component:router')",
+            "tags/all(t: t in ('a', 'b'))", "tags/any(t:t eq 'a')", "existence eq 'trashed'"}) {
+            assertThat(QueryModel.parse(text)).as(text).isInstanceOfSatisfying(Filter.class, filter -> {
+                assertThat(filter.expression()).isPresent();
+                assertThat(filter.refusal()).isEmpty();
+            });
+        }
+    }
+
+    @Test
+    void a_text_out_of_the_grammar_is_unreadable_with_the_character_the_parser_stopped_at() {
+        assertThat(QueryModel.parse("slug eq 'a';drop")).isEqualTo(new QueryModel.Unreadable(12));
+        assertThat(QueryModel.parse("slug eq 'a' and (")).isEqualTo(new QueryModel.Unreadable(18));
+        assertThat(QueryModel.parse("title eq")).isEqualTo(new QueryModel.Unreadable(7));
+        assertThat(QueryModel.parse("tags/any(t: t eq 'a');x")).as("a position in the text sent, blanks counted")
+            .isEqualTo(new QueryModel.Unreadable(22));
+        assertThat(QueryModel.parse("")).isInstanceOf(QueryModel.Unreadable.class);
+    }
+
+    @Test
+    void a_field_the_model_does_not_know_is_kept_as_predicate_unknown_naming_it() {
+        for (String name : new String[] {"creator", "contributor", "body", "Slug"}) {
+            assertThat(QueryModel.parse(name + " eq 'x'")).as(name).isInstanceOfSatisfying(Filter.class, filter -> {
+                assertThat(filter.expression()).isEmpty();
+                assertThat(filter.refusal()).contains(new Filter.Refusal(DocumentsException.Reason.PREDICATE_UNKNOWN,
+                    List.of("filter." + name)));
+            });
+        }
+        assertThat(QueryModel.parse("slug eq 'a' and creator eq 'x'")).as("in a later branch")
+            .isInstanceOfSatisfying(Filter.class, filter -> assertThat(filter.refusal().map(Filter.Refusal::offenders))
+                .contains(List.of("filter.creator")));
+    }
+
+    @Test
+    void a_literal_of_the_wrong_type_is_kept_as_argument_invalid_on_the_filter() {
+        for (String text : new String[] {"title eq 5", "created_at gt '2026'", "tags eq 'a'"}) {
+            assertThat(QueryModel.parse(text)).as(text).isInstanceOfSatisfying(Filter.class, filter ->
+                assertThat(filter.refusal()).contains(new Filter.Refusal(DocumentsException.Reason.ARGUMENT_INVALID,
+                    List.of("filter"))));
+        }
+    }
+
+    @Test
+    void the_bounds_of_a_filter_hold_at_their_limit_and_refuse_beyond_it() {
+        assertThat(QueryModel.parse(comparisons(32))).isInstanceOf(Filter.class);
+        assertThat(QueryModel.parse(comparisons(33))).isEqualTo(new QueryModel.Unreadable(0));
+        assertThat(QueryModel.parse(negations(7))).as("seven negations and a comparison: nesting 8")
+            .isInstanceOf(Filter.class);
+        assertThat(QueryModel.parse(negations(8))).isEqualTo(new QueryModel.Unreadable(0));
+        assertThat(QueryModel.parse(list(50))).isInstanceOf(Filter.class);
+        assertThat(QueryModel.parse(list(51))).isEqualTo(new QueryModel.Unreadable(0));
+        String padded = "slug eq '" + "a".repeat(QueryModel.TEXT_MAXIMUM - 10) + "'";
+        assertThat(padded).hasSize(QueryModel.TEXT_MAXIMUM);
+        assertThat(QueryModel.parse(padded)).isInstanceOf(Filter.class);
+        assertThat(QueryModel.parse(padded + " ")).isEqualTo(new QueryModel.Unreadable(0));
+    }
+
+    @Test
+    void a_long_conjunction_is_one_level_and_a_change_of_operator_another() {
+        Filter flat = (Filter) QueryModel.parse(comparisons(20));
+        assertThat(QueryModel.nesting(flat.expression().orElseThrow())).isEqualTo(2);
+        Filter mixed = (Filter) QueryModel.parse("slug eq 'a' and (slug eq 'b' or (slug eq 'c' and slug eq 'd'))");
+        assertThat(QueryModel.nesting(mixed.expression().orElseThrow())).isEqualTo(4);
+        Filter lambda = (Filter) QueryModel.parse("tags/any(t: t eq 'a' or t eq 'b')");
+        assertThat(QueryModel.comparisons(lambda.expression().orElseThrow())).isEqualTo(2);
+    }
+
+    @Test
+    void the_fingerprint_reads_the_form_and_not_the_whitespace() {
+        String one = ((Filter) QueryModel.parse("tags/any(t: t eq 'a') and slug eq 'b'")).fingerprint();
+        String spaced = ((Filter) QueryModel.parse("tags/any(t:t eq 'a')   and  slug eq 'b'")).fingerprint();
+        String other = ((Filter) QueryModel.parse("tags/any(t: t eq 'a') or slug eq 'b'")).fingerprint();
+        assertThat(spaced).isEqualTo(one);
+        assertThat(other).isNotEqualTo(one);
+        assertThat(((Filter) QueryModel.parse("slug eq 'a b'")).fingerprint())
+            .isNotEqualTo(((Filter) QueryModel.parse("slug eq 'a  b'")).fingerprint())
+            .as("blanks inside a literal are part of its value");
+    }
+
+    @Test
+    void a_lambda_head_inside_a_literal_keeps_its_blanks() {
+        Filter filter = (Filter) QueryModel.parse("title eq 'tags/any( t : x'");
+        assertThat(QueryModel.canonical(filter.expression().orElseThrow())).contains("'tags/any( t : x'");
+    }
+
+    private static String comparisons(int count) {
+        return String.join(" and ", Collections.nCopies(count, "version gt 1"));
+    }
+
+    private static String negations(int count) {
+        return "not (".repeat(count) + "slug eq 'a'" + ")".repeat(count);
+    }
+
+    private static String list(int count) {
+        return "slug in (" + String.join(", ", Collections.nCopies(count, "'a'")) + ")";
+    }
+}

@@ -98,12 +98,17 @@ exceptions:
   - guard: MessagePlaceholderTypeProbe
     target: RefusalMessages.referenceMalformed
     reason: REA-0001 A3 asks the message of REFERENCE_MALFORMED to name the position of the reference, and C12.3 admits no placeholder type that carries a position. The placeholder surface.ReferencePosition carries no text a caller sent (DEC-0043 R18) - its constructor is private, and its one factory takes the kind, held against the service's constant list of the known schemes and attachments and stored as that constant, and two counts from 1. Falls when C12.3 names a placeholder type for a position in a body, which this type then becomes, or when the kit's probe admits a type built from counts and constants alone.
+  # The message of ARGUMENT_INVALID on a filter of query the parser does not
+  # take states the character at which the parser stopped (REA-0001 A3: the
+  # position in the message), as REFERENCE_MALFORMED states the position of a
+  # reference. A position is a count the service makes over the text it read;
+  # C12.3 names no placeholder type for it.
+  - guard: MessagePlaceholderTypeProbe
+    target: RefusalMessages.argumentInvalidFilter
+    reason: REA-0001 A3 asks the refusal of a filter the parser does not take to name the position, and C12.3 admits no placeholder type that carries a position. The placeholder surface.FilterPosition carries no text a caller sent (DEC-0043 R18) - its constructor is private, and its one factory takes a count from 1, which the parser's tokenizer makes over the filter it read. Falls when C12.3 names a placeholder type for a position in a text, which this type then becomes, or when the kit's probe admits a type built from counts alone.
   # The rows of the shared code table whose condition this service does not have
   # (C8.7, the rows bound "conditional"). A service that gains the condition
   # carries the code and removes the line.
-  - guard: SharedCodeTableProbe
-    target: PREDICATE_UNKNOWN not carried
-    reason: No call takes a filter on declared fields; query lists a folder without filter in this step (REA-0001 S8), and the filter comes with a later step of query, together with the fields a folder declares (REA-0002), which falls this line.
   - guard: SharedCodeTableProbe
     target: SELECTOR_WITHDRAWN not carried
     reason: No scope declares a folder in this step (default is a constant of the service, REA-0001 D8), so none is withdrawn; the code comes with the folder declarations.
@@ -135,7 +140,7 @@ settings:
   # schema guards under schema (named *GuardIT, so the gate word finds them),
   # each with its red state observed on every build (C22.4).
   RedStateAnnotationProbe:
-    minimumGates: 25
+    minimumGates: 26
   RefusalCoverageProbe:
     marked: contract/RefusalMarkIT.java
     marker: MARK

@@ -33,6 +33,9 @@ public interface RefusalMessages {
     String argumentInvalid();
 
     @Message
+    String argumentInvalidFilter(FilterPosition position);
+
+    @Message
     String bodyOversize(Bound maximum);
 
     @Message
@@ -88,6 +91,9 @@ public interface RefusalMessages {
 
     @Message
     String valueWithdrawn();
+
+    @Message
+    String predicateUnknown();
 
     @Message
     String pageSizeRejected();

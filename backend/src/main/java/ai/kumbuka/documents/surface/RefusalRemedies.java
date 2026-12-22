@@ -84,6 +84,9 @@ public interface RefusalRemedies {
     String valueWithdrawn();
 
     @Message
+    String predicateUnknown();
+
+    @Message
     String pageSizeRejected();
 
     @Message

@@ -169,7 +169,7 @@ one or the document lies in the trash.
 | read a section | `GET /api/{scope}/{folder}/{document}/{section}?include=meta` or `include=body` | `documents_read` | `documents.content.read` |
 | read a former address | any read above on the former path, answered `308` with `Location` | `documents_read`, answered with `current_address` | `documents.content.read` |
 | edit | `PATCH /api/{scope}/{folder}/{document}` | `documents_edit` | `documents.document.edit` |
-| query | `GET /api/{scope}/{folder}?target=document` | `documents_query` | `documents.content.read` |
+| query | `GET /api/{scope}/{folder}?target=document`, every folder with `GET /api/{scope}/*?target=document`, the arguments in the body with `POST /api/{scope}/{folder}/$query` | `documents_query` | `documents.content.read` |
 | write | `PUT /api/{scope}/{folder}/{document}/{section}` | `documents_write` | `documents.section.write` |
 | remove | `POST /api/{scope}/{folder}/{document}/{section}:remove` | `documents_remove` | `documents.document.edit` |
 | curate | `POST /api/{scope}/{folder}/{document}/{section}:curate` | `documents_curate` | `documents.section.curate` |
@@ -186,8 +186,9 @@ of its own: `BODY_OVERSIZE`, `BODY_MALFORMED` and `REFERENCE_MALFORMED` (400)
 on a write, `ADDRESS_MOVED` (409) on an edit, a write, a remove, a curate, a
 protect, a trash, a tag_attach, a tag_detach and a derive on a former address, and
 `VALUE_WITHDRAWN` (422) on a tag_attach of a tag the platform has withdrawn.
-`VALUE_UNDECLARED` (422), a token the scope does not declare, is a shared
-code.
+`VALUE_UNDECLARED` (422), a token the scope does not declare, and
+`PREDICATE_UNKNOWN` (422), a filter of query on a field it does not take,
+are shared codes.
 
 | Call | Refusals besides the shared form and lookup codes |
 |---|---|
@@ -196,6 +197,7 @@ code.
 | trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | tag_attach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `VALUE_WITHDRAWN`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 | tag_detach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
+| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and query does not take), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED`; `ARGUMENT_INVALID` names `filter`, `filter.<field>` or `count` (see query) |
 | digest | `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED` |
 | derive | `ADDRESS_TRUNCATED` (a scope or folder address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 
@@ -437,7 +439,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   address, which a create cannot take (`ADDRESS_OCCUPIED`); no redirect is
   written, and its sections, edges and attachment references stay as they
   are. A document already in the trash is refused with `TRANSITION_REFUSED`.
-  It stays readable; query leaves it out, and its edges leave the incoming
+  It stays readable; query leaves it out unless its filter names `existence`
+  (the trash view, see query), and its edges leave the incoming
   edges of their targets. Restoring it is `restore`, and deleting it for good
   is `empty`, both on the administration surface.
 - **tag_attach and tag_detach** take two arguments, both required and
@@ -490,21 +493,102 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 - **write, remove, tag_attach, tag_detach and derive** are refused with
   `TRANSITION_REFUSED` where the document lies in the trash or the section
   is archived or protected; curate, protect and trash set these states.
-- **query** lists the live documents of the folder: a document in the
-  trash is left out, and the pages, their cursors and their order run over
-  the live documents alone. It takes `page_size` (1 to 200, default 50), `sort` (`slug`, the
+- **query** lists the documents of a folder, or of every folder of the
+  scope with the folder `*` (`GET /api/{scope}/*`, `folder` `*` on MCP; every
+  other call takes no `*`). It takes `target` (`document`, required),
+  `filter`, `count`, `page_size` (1 to 200, default 50), `sort` (`slug`, the
   default, or `created_at`), `direction` (`asc`, the default, or `desc`) and
-  `after`. It answers one page `{objects, next_cursor}`; `next_cursor` is
-  absent on the last page. The cursor is opaque but neither signed nor
-  encrypted: whoever decodes it can read it, and a text of its form is a
-  cursor whoever wrote it. What binds it to the listing that handed it out
-  are its bindings -- the tenant, the scope, the folder, the target, the sort
-  and the direction --, checked on every page: a cursor bound to another
-  listing is refused with `CURSOR_FOREIGN`, and a text that is not of its form,
-  the cursor of a read or of a digest among them, with `CURSOR_MALFORMED`. Each
-  object carries its `tags`, and no `derived`, which a read shows; a filter by
-  tags, or by the state of a derived field, is no argument of query yet and
-  comes with the query surface.
+  `after`. It answers one page `{objects, next_cursor}`, with `count` beside
+  them where the call asks for it; `next_cursor` is absent on the last page.
+  Each object carries its `tags`, and no `derived`, which a read shows.
+  - **`filter`** is an OData 4.01 `$filter` expression, the option without
+    its `$`, as every argument of the service is spelled. It is read by the
+    URI and expression parser of [Apache Olingo](https://olingo.apache.org/)
+    OData 4 (`odata-server-core`, Apache License 2.0) against a fixed model of
+    the system fields of a document, and only the parser is used: there is
+    no OData endpoint, no OData answer and no `$metadata`. The tree the parser
+    delivers is translated into the condition of the statement that reads the
+    page; every value is a bound parameter and every field name comes from
+    the fixed table of the model, so no text of the caller becomes part of a
+    statement. The filter is part of the statement, never a filtering after
+    the read.
+  - **Fields**, each named as the member a caller reads it under: `slug`,
+    `title`, `purpose`, `language`, `summary` (the summary an edit writes),
+    `existence`, `trashed_by` and `folder`, texts; `trashed_at`, `created_at`
+    and `updated_at`, times with their zone (`2026-12-22T10:00:00Z`);
+    `version`, a whole number; `tags`, the collection of the tokens attached
+    to the document.
+  - **Operators**: `eq`, `ne`, `gt`, `ge`, `lt` and `le` on texts, numbers and
+    times; `eq null` and `ne null` on the fields a document may lack
+    (`summary`, `trashed_by`, `trashed_at`); `and`, `or`, `not` and
+    parentheses; `in` with a list of literals (`language in ('en', 'de')`);
+    `contains`, `startswith` and `endswith` on a text, upper and lower case
+    apart, with `%`, `_` and the escape character of the pattern escaped, so
+    that a value is matched literally; and on `tags` the lambdas `any` and
+    `all` with `eq` and `in` (`tags/any(t: t eq 'component:router')`). A
+    comparison on a field a document lacks is false, and `ne` true, as OData
+    reads it. A token the scope does not declare gives an empty result, never
+    a refusal, and the vocabulary is not read.
+  - **Bounds**, provisional until a measurement confirms them: at most 2000
+    characters, 32 comparisons (each comparison, `in` and text function,
+    inside a lambda too), a nesting of 8 (a chain of one logical operator is
+    one level), and 50 values after `in`.
+  - **Refusals of the filter**: a text the parser does not take is
+    `ARGUMENT_INVALID` naming `filter`, its message naming the character at
+    which the parser stopped; a filter over a bound is `ARGUMENT_INVALID`
+    naming `filter`; a field the model does not know -- `creator`,
+    `contributor` and every field of a section among them -- is
+    `PREDICATE_UNKNOWN` (422) naming `filter.<name>`; an operator or a
+    function the service does not carry (`tolower`, `year`, `has`,
+    arithmetic) and a literal of the wrong type are `ARGUMENT_INVALID`
+    naming `filter.<field>`, or `filter` where the parser finds the type
+    before the field. No refusal repeats a value the call sent. The fields
+    are resolved after the scope's visibility and the cursor, so a scope the
+    caller does not see answers `NOT_FOUND` first.
+  - **`count`**, a truth value, `false` by default: with `true` every page
+    carries `count`, the number of documents the target, the folder and the
+    filter select over all pages, counted by a statement of its own. Where
+    the filter touches a field that names a person -- in this step
+    `trashed_by`, in any branch of `or` and under `not` too -- `count` `true`
+    is refused with `ARGUMENT_INVALID` naming `count`: no figure per person.
+  - **The trash view**: without a predicate on `existence` a query lists the
+    live documents alone, as before; where the filter names `existence`
+    anywhere, the filter alone decides. `existence eq 'trashed'` with the
+    folder `*` is the trash of the scope. The values are `live` and
+    `trashed`; another value gives an empty result.
+  - **`POST /api/{scope}/{folder}/$query`** takes the same arguments as one
+    JSON object in the body -- `target`, `filter`, `count`, `page_size`,
+    `sort`, `direction`, `after` -- with the same checks and the same answer
+    as `GET`. A member it does not take and any query parameter beside the
+    body are refused with `ARGUMENT_UNKNOWN`, an empty body lacks `target`
+    (`ARGUMENT_MISSING`), and every other method on the path answers
+    `VERB_NOT_CARRIED` with `Allow: POST`. It is REST alone; the tool takes
+    its arguments in the call anyway.
+  - **Order and cursor**: the order is the sort key and then the slug, and
+    with `*` the sort key, then the folder, then the slug. The cursor is
+    opaque but neither signed nor encrypted: whoever decodes it can read it,
+    and a text of its form is a cursor whoever wrote it. What binds it to the
+    listing that handed it out are its bindings -- the tenant, the scope, the
+    folder or `*`, the target, the sort, the direction and a SHA-256
+    fingerprint of the filter as the parser read it, so that whitespace does
+    not count --, checked on every page before the scope is looked at: a
+    cursor bound to another listing is refused with `CURSOR_FOREIGN`, and a
+    text that is not of its form, the cursor of a read or of a digest among
+    them, with `CURSOR_MALFORMED`. It binds neither the page size nor
+    `count`. A cursor of the form before the filter is read as the cursor of
+    a listing of its folder without a filter, so a walk begun before goes on.
+  - **Statements**: a page is read with a fixed number of statements,
+    whatever its size and the number of tag predicates in the filter: the
+    page, the tags of its documents, and with `count` the count. `tags/any`
+    and `tags/all` are an `EXISTS` and a `NOT EXISTS` on the tag attachments
+    in the same statement, bound to the scope; the tenant is bound by the ORM
+    and the tenant policy.
+  - **What this step leaves out**: the target `section` and every field of a
+    section, `select`, the filter on the state of a machine-maintained field
+    (the next step of the query surface), `expand` (the step after it), the
+    date functions and the further text functions of the standard, which
+    are refused, and `creator` and `contributor`, which the service does not
+    store yet.
 - **digest** is the catalogue of a scope: what there is in it, read before a
   text is loaded, and no search with an empty query. On REST it is
   `POST /api/{scope}:digest` with `{"page_size": <n>, "after": "<cursor>"}` in
@@ -615,8 +699,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   come with the folder declarations; embeddings and a vector search; any
   generation by the service itself, which derives nothing on its own (the
   witnessed write is the generation adapter of the enterprise edition); a
-  filter of query by the state of a derived field, which comes with the
-  query surface; and the move of a suggestion into an attachment, which is
+  filter of query by the state of a derived field, which comes with the next
+  step of the query surface; and the move of a suggestion into an attachment, which is
   `tag_attach`.
 
 </details>

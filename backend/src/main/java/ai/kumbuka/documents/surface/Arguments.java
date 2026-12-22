@@ -12,6 +12,8 @@ import ai.kumbuka.documents.domain.DigestCursor;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.EdgeCursor;
+import ai.kumbuka.documents.domain.Filter;
+import ai.kumbuka.documents.domain.Folders;
 import ai.kumbuka.documents.domain.OutlineCursor;
 import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.Projection;
@@ -106,10 +108,17 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
     /**
      * What a query lists.
      *
-     * @param folder the folder listed
+     * @param folder the folder listed, or {@code *} for every folder of the scope
      * @param page   the page asked for
+     * @param filter the filter, as its form read it; empty where the call sends none
+     * @param count  whether the answer counts the documents of every page
      */
-    public record Query(String folder, PageRequest page) {
+    public record Query(String folder, PageRequest page, Optional<Filter> filter, boolean count) {
+
+        /** Whether the query lists every folder of the scope. */
+        public boolean everyFolder() {
+            return Folders.EVERY.equals(folder);
+        }
     }
 
     /**
@@ -217,9 +226,9 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
     }
 
     /** The arguments of a query. */
-    public static Arguments query(String scope, String folder, PageRequest page) {
+    public static Arguments query(String scope, Query query) {
         return new Arguments(scope, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), false,
-            Optional.empty(), Optional.empty(), Optional.of(new Query(folder, page)), Optional.empty(),
+            Optional.empty(), Optional.empty(), Optional.of(query), Optional.empty(),
             Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 

@@ -16,6 +16,7 @@ import ai.kumbuka.documents.domain.EdgePage;
 import ai.kumbuka.documents.domain.MachineField;
 import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.Projection;
+import ai.kumbuka.documents.domain.QueryModel;
 import ai.kumbuka.documents.domain.SectionWrite;
 import ai.kumbuka.documents.domain.SortKey;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -171,6 +172,10 @@ public class SurfaceDeclaration {
                 argument(ArgumentNames.SCOPE, true, arguments.scope()),
                 argument("folder", true, arguments.listedFolder()),
                 target(),
+                argument(QueryModel.ARGUMENT, false, arguments.filter(Bound.of(QueryModel.TEXT_MAXIMUM),
+                    Bound.of(QueryModel.COMPARISONS_MAXIMUM), Bound.of(QueryModel.NESTING_MAXIMUM),
+                    Bound.of(QueryModel.LIST_MAXIMUM))),
+                count(),
                 pageSize(),
                 argument(ArgumentNames.AFTER, false, arguments.after()),
                 fixed(argument("sort", false, arguments.sort()), SortKey.SLUG.value(), SortKey.spellings(),
@@ -178,8 +183,9 @@ public class SurfaceDeclaration {
                 fixed(argument("direction", false, arguments.direction()), PageRequest.DIRECTION_ASCENDING,
                     List.of(PageRequest.DIRECTION_ASCENDING, PageRequest.DIRECTION_DESCENDING),
                     List.of(values.directionAscending(), values.directionDescending()))),
-                codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.PAGE_SIZE_REJECTED,
-                    RefusalCode.CURSOR_FOREIGN, RefusalCode.CURSOR_MALFORMED, RefusalCode.SORT_UNDECLARED)),
+                codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.PREDICATE_UNKNOWN,
+                    RefusalCode.PAGE_SIZE_REJECTED, RefusalCode.CURSOR_FOREIGN, RefusalCode.CURSOR_MALFORMED,
+                    RefusalCode.SORT_UNDECLARED)),
             call(Verb.WRITE, tools.write(), ANSWER_OBJECT, List.of(
                 argument(ArgumentNames.ADDRESS, true, arguments.sectionAddress()),
                 argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.sectionConflictToken()),
@@ -401,6 +407,13 @@ public class SurfaceDeclaration {
     private Map<String, Object> target() {
         return fixed(argument("target", true, arguments.target()), Optional.empty(),
             List.of(DocumentService.TARGET_DOCUMENT), List.of(values.targetDocument()));
+    }
+
+    /** {@code count}, a truth value, {@code false} where the call leaves it out (REA-0001 S8). */
+    private Map<String, Object> count() {
+        Map<String, Object> argument = argument("count", "boolean", false, arguments.count());
+        argument.put("default", false);
+        return argument;
     }
 
     /** {@code page_size}, a whole number from 1 to 200, 50 where the call leaves it out (ADR-0049 C3). */

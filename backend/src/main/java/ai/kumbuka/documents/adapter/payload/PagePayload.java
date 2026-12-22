@@ -15,16 +15,21 @@ import java.util.Optional;
 
 /**
  * A page: exactly {@code {objects, next_cursor}} (C9.2, ADR-0049 C7 to C9),
- * each object in the form of an answer about one document (C6.1).
+ * each object in the form of an answer about one document (C6.1), and
+ * {@code count} beside them on every page of a query that asks for it
+ * (REA-0001 S8).
  *
  * @param objects    the answers about the documents of the page
  * @param nextCursor the cursor of the next page; absent on the last page, which is how a caller learns it is the last
+ * @param count      how many documents the query selects over all pages; absent where the call does not ask
  */
 public record PagePayload(@JsonProperty("objects") List<DocumentPayload> objects,
-                          @JsonProperty("next_cursor") Optional<String> nextCursor) {
+                          @JsonProperty("next_cursor") Optional<String> nextCursor,
+                          @JsonProperty("count") Optional<Long> count) {
 
     /** The payload of a listing. */
     public static PagePayload of(Listing listing) {
-        return new PagePayload(listing.objects().stream().map(DocumentPayload::of).toList(), listing.nextCursor());
+        return new PagePayload(listing.objects().stream().map(DocumentPayload::of).toList(), listing.nextCursor(),
+            listing.count());
     }
 }

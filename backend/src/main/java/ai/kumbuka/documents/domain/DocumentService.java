@@ -9,6 +9,7 @@ package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.EdgeRepository;
+import ai.kumbuka.documents.repository.FilterClause;
 import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.KeysetClause;
@@ -143,6 +144,7 @@ public class DocumentService {
     private static final String AFTER = "after";
     private static final List<String> WINDOW = List.of("fields.valid_from", "fields.valid_until");
     private static final String INPUT_VERSION = "input_version";
+    private static final String COUNT = "count";
 
     private final DocumentRepository documents;
     private final SectionRepository sections;
@@ -1126,22 +1128,48 @@ public class DocumentService {
     }
 
     /**
-     * One page of the live documents of {@code folder} of {@code scope}, by
-     * keyset on the sort asked for (ADR-0049): at most {@code request.size()}
-     * heads, and the cursor of the next page where one more stands, bound to
-     * this listing (C9.1). A document in the trash leaves the listing (the
-     * sections concept, section 13); the pages run over the live documents.
-     * The tags of the heads of the page are read by one statement for the
-     * page.
+     * One page of the documents of {@code folder} of {@code scope} -- of every
+     * folder of the scope where {@code folder} is empty, the folder
+     * {@code *} -- that {@code filter} takes, by keyset on the sort asked for
+     * (ADR-0049): at most {@code request.size()} heads, and the cursor of the
+     * next page where one more stands, bound to this listing and to the
+     * fingerprint of its filter (C9.1). Without a predicate on
+     * {@code existence} a document in the trash leaves the listing (the
+     * sections concept, section 13), and the pages run over the live
+     * documents; with one, the filter alone decides (the concept of the
+     * documents, section 6). The tags of the heads of the page are read by
+     * one statement for the page.
+     *
+     * <p>The fields of the filter are resolved here, before anything is read
+     * ({@link FilterClause#of}, C1.3): a field the model does not know is
+     * {@code PREDICATE_UNKNOWN}, an operator, a function or a literal the
+     * service does not carry is {@code ARGUMENT_INVALID}. Where the call asks
+     * for {@code count}, a filter that touches a field naming a person is
+     * refused with {@code ARGUMENT_INVALID} naming {@code count} -- no figure
+     * per person (the concept of the documents, section 6) --; otherwise the
+     * documents the folder and the filter select over all pages are counted
+     * with one statement more for the page. The statements of a page are
+     * fixed in number, whatever its size and the number of tags the filter
+     * names: the page, the tags of its heads, and the count where asked.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
-     * @param folder  the folder listed
+     * @param folder  the folder listed; empty for every folder of the scope
      * @param request the page asked for
+     * @param filter  the filter of the query, as its form read it; empty where the call sends none
+     * @param count   whether the answer counts the documents of every page
      */
     @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
-    public Page<DocumentView> query(String scope, UUID scopeId, String folder, PageRequest request) {
-        List<Document> found = documents.page(scopeId, folder, request);
+    public Selection query(String scope, UUID scopeId, Optional<String> folder, PageRequest request,
+                           Optional<Filter> filter, boolean count) {
+        FilterClause clause = filter.map(FilterClause::of).orElse(FilterClause.none());
+        if (clause.refusal().isPresent()) {
+            throw clause.refusal().get().raised();
+        }
+        if (count && clause.touchesActor()) {
+            throw DocumentsException.offenders(DocumentsException.Reason.ARGUMENT_INVALID, List.of(COUNT));
+        }
+        List<Document> found = documents.page(scopeId, folder, request, clause);
         List<Document> shown = found.stream().limit(request.size()).toList();
         Map<UUID, List<String>> attached = tags.ofDocuments(shown.stream().map(Document::id).toList());
         List<DocumentView> page = shown.stream().map(document -> DocumentView.of(scope, document,
@@ -1149,10 +1177,13 @@ public class DocumentService {
         Optional<String> next = Optional.empty();
         if (found.size() > request.size()) {
             DocumentView last = page.get(page.size() - 1);
-            next = Optional.of(new PageCursor(tenants.current(), scope, folder, TARGET_DOCUMENT, request.sort(),
-                request.descending(), last.createdAt(), last.slug()).write());
+            next = Optional.of(new PageCursor(tenants.current(), scope, folder.orElse(Folders.EVERY),
+                TARGET_DOCUMENT, request.sort(), request.descending(),
+                filter.map(Filter::fingerprint).orElse(PageCursor.UNFILTERED), last.createdAt(), last.folder(),
+                last.slug()).write());
         }
-        return new Page<>(page, next);
+        Optional<Long> counted = count ? Optional.of(documents.count(scopeId, folder, clause)) : Optional.empty();
+        return new Selection(new Page<>(page, next), counted);
     }
 
     /**

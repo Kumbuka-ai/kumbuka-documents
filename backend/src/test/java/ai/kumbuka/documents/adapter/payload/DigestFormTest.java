@@ -80,7 +80,8 @@ class DigestFormTest {
         Instant token = Instant.parse("2026-12-22T06:00:00Z");
         UUID document = UUID.randomUUID();
         for (String other : List.of(
-                new PageCursor(TENANT, "probe-documents", "default", "document", SortKey.SLUG, false, token, "guide")
+                new PageCursor(TENANT, "probe-documents", "default", "document", SortKey.SLUG, false,
+                    PageCursor.UNFILTERED, token, "default", "guide")
                     .write(),
                 new OutlineCursor(TENANT, "probe-documents", "default", "guide", document, Projection.OUTLINE, token,
                     1, "intro").write(),

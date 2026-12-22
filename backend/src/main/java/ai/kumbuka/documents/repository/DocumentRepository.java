@@ -42,7 +42,9 @@ import java.util.UUID;
  * nowhere in this step. An address is laid down under a lock of its own
  * ({@link #lockAddress}); a document is changed under the lock of its row
  * ({@link #lock}), read again under it (C11.1); the outline and the full
- * document read it under a shared lock ({@link #share}). The catalogue of a
+ * document read it under a shared lock ({@link #share}). A query reads a page
+ * of the documents its folder and its filter select ({@link #page}) and, where
+ * it asks, counts them ({@link #count}). The catalogue of a
  * scope reads a page of its live documents ({@link #catalogue}) and counts
  * those that follow it ({@link #following}).
  */
@@ -135,23 +137,62 @@ public class DocumentRepository {
     }
 
     /**
-     * At most {@code request.size() + 1} live documents of {@code folder} of
-     * the scope {@code scopeId} after the cursor, in the order asked for, cut
-     * by keyset in the store (ADR-0049 C11, C9.3). A document in the trash is
-     * left out by the statement itself, so that the pages, their cursors and
-     * their order run over the live documents alone (the sections concept,
-     * section 13, "The trash").
+     * At most {@code request.size() + 1} documents of {@code folder} of the
+     * scope {@code scopeId} -- of every folder of the scope where
+     * {@code folder} is empty, the folder {@code *} -- that {@code filter}
+     * takes, after the cursor, in the order asked for, cut by keyset in the
+     * store (ADR-0049 C11, C9.3). Where the filter does not name
+     * {@code existence}, a document in the trash is left out by the statement
+     * itself, so that the pages, their cursors and their order run over the
+     * live documents alone (the sections concept, section 13, "The trash");
+     * where it names it, the filter alone decides (the concept of the
+     * documents, section 6). The filter is part of the statement, never a
+     * filtering after the read; the statement binds the scope, and the tenant
+     * is bound by the ORM and the tenant policy, the relation of the tags in
+     * a lambda of the filter included.
      */
     @Transactional
-    public List<Document> page(UUID scopeId, String folder, PageRequest request) {
-        KeysetClause keyset = KeysetClause.of(request);
-        TypedQuery<Document> query = entities.createQuery("SELECT d FROM Document d WHERE d.scopeId = :scope"
-                + " AND d.folder = :folder AND d.existence = :live" + keyset.where("d") + keyset.order("d"),
-                Document.class)
-            .setParameter(SCOPE, scopeId).setParameter(FOLDER, folder).setParameter("live", Document.LIVE)
+    public List<Document> page(UUID scopeId, Optional<String> folder, PageRequest request, FilterClause filter) {
+        KeysetClause keyset = KeysetClause.of(request, folder.isEmpty());
+        TypedQuery<Document> query = entities.createQuery("SELECT d FROM Document d WHERE " + selected(folder, filter)
+                + keyset.where(FilterClause.DOCUMENT) + keyset.order(FilterClause.DOCUMENT), Document.class)
             .setMaxResults(keyset.fetch());
+        bindSelected(query, scopeId, folder, filter);
         keyset.bind(query);
         return query.getResultList();
+    }
+
+    /**
+     * How many documents {@link #page} selects over all its pages: those of
+     * the folder, or of every folder, of the scope {@code scopeId} that
+     * {@code filter} takes, counted in the store under the same condition
+     * without the cursor, one statement.
+     */
+    @Transactional
+    public long count(UUID scopeId, Optional<String> folder, FilterClause filter) {
+        TypedQuery<Long> query = entities.createQuery("SELECT COUNT(d) FROM Document d WHERE "
+            + selected(folder, filter), Long.class);
+        bindSelected(query, scopeId, folder, filter);
+        return query.getSingleResult();
+    }
+
+    /**
+     * The condition of a listing: the scope, the folder where one is named,
+     * the live documents unless the filter names {@code existence}, and the
+     * filter.
+     */
+    private static String selected(Optional<String> folder, FilterClause filter) {
+        return "d.scopeId = :scope" + (folder.isPresent() ? " AND d.folder = :folder" : "")
+            + (filter.namesExistence() ? "" : " AND d.existence = :live") + filter.where();
+    }
+
+    private static void bindSelected(TypedQuery<?> query, UUID scopeId, Optional<String> folder, FilterClause filter) {
+        query.setParameter(SCOPE, scopeId);
+        folder.ifPresent(named -> query.setParameter(FOLDER, named));
+        if (!filter.namesExistence()) {
+            query.setParameter("live", Document.LIVE);
+        }
+        filter.bind(query);
     }
 
     /**

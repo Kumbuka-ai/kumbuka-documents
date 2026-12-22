@@ -14,6 +14,7 @@ import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Caller;
+import ai.kumbuka.documents.surface.FilterPosition;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.Verb;
@@ -268,8 +269,8 @@ class ArgumentFormTest {
     @Test
     void a_query_takes_its_declared_paging_arguments() {
         PageCursor cursor = new PageCursor(UUID.fromString("00000000-0000-4000-8000-000000000001"),
-            "probe-documents", "default", "document", SortKey.CREATED_AT, true,
-            Instant.parse("2026-12-14T06:00:00.123456Z"), "guide");
+            "probe-documents", "default", "document", SortKey.CREATED_AT, true, PageCursor.UNFILTERED,
+            Instant.parse("2026-12-14T06:00:00.123456Z"), "default", "guide");
         Map<String, Object> sent = query();
         sent.put("page_size", 200);
         sent.put("sort", "created_at");
@@ -329,6 +330,108 @@ class ArgumentFormTest {
             refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.CURSOR_MALFORMED,
                 List.of("after"));
         }
+    }
+
+    @Test
+    void a_query_without_filter_and_count_lists_without_a_filter_and_counts_nothing() {
+        Arguments.Query listed = ArgumentForm.close(Verb.QUERY, query(), ASSISTANT).listed();
+
+        assertThat(listed.filter()).isEmpty();
+        assertThat(listed.count()).isFalse();
+        assertThat(listed.everyFolder()).isFalse();
+    }
+
+    @Test
+    void a_query_takes_a_filter_the_parser_reads_count_as_a_truth_value_and_the_folder_star() {
+        Map<String, Object> sent = query();
+        sent.put("folder", "*");
+        sent.put("filter", "tags/any(t: t eq 'component:router') and existence eq 'trashed'");
+        sent.put("count", true);
+
+        Arguments.Query listed = ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed();
+
+        assertThat(listed.everyFolder()).isTrue();
+        assertThat(listed.count()).isTrue();
+        assertThat(listed.filter()).get().satisfies(filter -> {
+            assertThat(filter.expression()).isPresent();
+            assertThat(filter.refusal()).isEmpty();
+        });
+    }
+
+    @Test
+    void a_filter_the_parser_does_not_take_is_invalid_and_its_message_names_where_the_parser_stopped() {
+        for (String text : new String[] {"slug eq 'a' and (", "slug eq 'a';drop table", "title eq", "slug eq"}) {
+            Map<String, Object> sent = query();
+            sent.put("filter", text);
+            assertThatThrownBy(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT)).as(text)
+                .isInstanceOfSatisfying(SurfaceException.class, refused -> {
+                    assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_INVALID);
+                    assertThat(refused.offenders()).containsExactly("filter");
+                    assertThat(refused.stop()).as("the position of the stop").isPresent();
+                });
+        }
+        Map<String, Object> sent = query();
+        sent.put("filter", "slug eq 'a';drop table");
+        assertThatThrownBy(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT))
+            .isInstanceOfSatisfying(SurfaceException.class, refused ->
+                assertThat(refused.stop().map(FilterPosition::character)).contains("12"));
+    }
+
+    @Test
+    void a_filter_over_a_bound_is_invalid_without_a_position() {
+        String twentyComparisons = String.join(" and ", java.util.Collections.nCopies(17, "version gt 1"));
+        String deep = "not (".repeat(8) + "slug eq 'a'" + ")".repeat(8);
+        String list = "slug in (" + String.join(",", java.util.Collections.nCopies(51, "'a'")) + ")";
+        String longText = "slug eq '" + "a".repeat(2000) + "'";
+        for (String text : new String[] {twentyComparisons + " and " + twentyComparisons, deep, list, longText}) {
+            Map<String, Object> sent = query();
+            sent.put("filter", text);
+            assertThatThrownBy(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT)).as(text.substring(0, 20))
+                .isInstanceOfSatisfying(SurfaceException.class, refused -> {
+                    assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_INVALID);
+                    assertThat(refused.offenders()).containsExactly("filter");
+                    assertThat(refused.stop()).isEmpty();
+                });
+        }
+        Map<String, Object> sent = query();
+        sent.put("filter", String.join(" and ", java.util.Collections.nCopies(32, "version gt 1")));
+        assertThat(ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed().filter()).as("32 comparisons")
+            .get().extracting(filter -> filter.expression().isPresent()).isEqualTo(true);
+    }
+
+    @Test
+    void a_count_that_is_no_truth_value_and_a_filter_that_is_no_text_are_invalid() {
+        for (Object count : new Object[] {"true", 1, "yes"}) {
+            Map<String, Object> sent = query();
+            sent.put("count", count);
+            refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.ARGUMENT_INVALID,
+                List.of("count"));
+        }
+        Map<String, Object> sent = query();
+        sent.put("filter", Map.of("slug", "a"));
+        refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.ARGUMENT_INVALID,
+            List.of("filter"));
+    }
+
+    @Test
+    void a_field_the_model_does_not_know_is_kept_for_the_resolution_and_not_refused_by_the_form() {
+        Map<String, Object> sent = query();
+        sent.put("filter", "creator eq 'x'");
+
+        Arguments.Query listed = ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed();
+
+        assertThat(listed.filter()).get().satisfies(filter -> assertThat(filter.refusal()).isPresent());
+    }
+
+    @Test
+    void the_folder_star_is_taken_by_query_alone() {
+        Map<String, Object> sent = new HashMap<>();
+        sent.put("scope", "probe-documents");
+        sent.put("folder", "*");
+        sent.put("slug", "guide");
+        sent.put("fields", Map.of("title", "t", "purpose", "p", "language", "en"));
+        refused(() -> ArgumentForm.close(Verb.CREATE, sent, ASSISTANT), RefusalCode.ADDRESS_MALFORMED,
+            List.of("folder"));
     }
 
     private static Map<String, Object> edit(Map<String, Object> fields) {

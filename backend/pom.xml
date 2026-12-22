@@ -107,6 +107,9 @@
         <!-- The parser of the Markdown a section body is held against: the
              current release of commonmark-java on Maven Central, pinned. -->
         <commonmark.version>0.33.0</commonmark.version>
+        <!-- The parser of the filter of query, OData 4.01 $filter: the current
+             release of Apache Olingo OData 4 on Maven Central, pinned. -->
+        <olingo.version>5.0.0</olingo.version>
         <!-- null inside the service: NullAway on every main source (C7.5). -->
         <compiler-plugin.version>3.14.1</compiler-plugin.version>
         <errorprone.version>2.50.0</errorprone.version>
@@ -184,6 +187,25 @@
             <groupId>org.commonmark</groupId>
             <artifactId>commonmark-ext-gfm-tables</artifactId>
             <version>${commonmark.version}</version>
+        </dependency>
+        <!-- Apache Olingo OData 4 (Apache-2.0): its URI and expression parser
+             reads the filter of query against the fixed entity model of the
+             system fields (domain.QueryModel). The parser alone is used: no
+             OData endpoint, no OData answer, no $metadata. -->
+        <dependency>
+            <groupId>org.apache.olingo</groupId>
+            <artifactId>odata-server-core</artifactId>
+            <version>${olingo.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.olingo</groupId>
+            <artifactId>odata-server-api</artifactId>
+            <version>${olingo.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.olingo</groupId>
+            <artifactId>odata-commons-core</artifactId>
+            <version>${olingo.version}</version>
         </dependency>
 
         <!-- The conformance kit: one profile artefact, test scope (ADR-0027 C9). -->

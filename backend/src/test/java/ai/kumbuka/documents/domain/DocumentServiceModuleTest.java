@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.DocumentRepository;
+import ai.kumbuka.documents.repository.FilterClause;
 import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
@@ -31,6 +32,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -309,24 +311,76 @@ class DocumentServiceModuleTest {
     void a_page_with_one_more_row_hands_out_the_cursor_of_its_last_document() {
         PageRequest request = new PageRequest(2, SortKey.CREATED_AT, false, Optional.empty());
         List<Document> rows = List.of(laid("a"), laid("b"), laid("c"));
-        when(documents.page(SCOPE_ID, "default", request)).thenReturn(rows);
+        when(documents.page(SCOPE_ID, Optional.of("default"), request, FilterClause.none())).thenReturn(rows);
 
-        Page<DocumentView> page = service.query("probe-documents", SCOPE_ID, "default", request);
+        Selection selection = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
+            Optional.empty(), false);
 
+        Page<DocumentView> page = selection.page();
         assertThat(page.objects()).extracting(DocumentView::slug).containsExactly("a", "b");
         assertThat(page.nextCursor()).map(PageCursor::read).contains(new PageCursor(TENANT, "probe-documents",
-            "default", "document", SortKey.CREATED_AT, false, LAID, "b"));
+            "default", "document", SortKey.CREATED_AT, false, PageCursor.UNFILTERED, LAID, "default", "b"));
+        assertThat(selection.count()).as("no count where the call asks none").isEmpty();
+        verify(documents, never()).count(any(), any(), any());
     }
 
     @Test
     void the_last_page_hands_out_no_cursor() {
         PageRequest request = new PageRequest(2, SortKey.SLUG, false, Optional.empty());
-        when(documents.page(SCOPE_ID, "default", request)).thenReturn(List.of(laid("a"), laid("b")));
+        when(documents.page(SCOPE_ID, Optional.of("default"), request, FilterClause.none()))
+            .thenReturn(List.of(laid("a"), laid("b")));
 
-        Page<DocumentView> page = service.query("probe-documents", SCOPE_ID, "default", request);
+        Page<DocumentView> page = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
+            Optional.empty(), false).page();
 
         assertThat(page.objects()).hasSize(2);
         assertThat(page.nextCursor()).isEmpty();
+    }
+
+    @Test
+    void a_page_of_every_folder_with_a_filter_binds_its_cursor_to_the_star_and_the_fingerprint() {
+        PageRequest request = new PageRequest(1, SortKey.SLUG, false, Optional.empty());
+        Filter filter = (Filter) QueryModel.parse("title eq 'Guide'");
+        when(documents.page(eq(SCOPE_ID), eq(Optional.empty()), eq(request), any(FilterClause.class)))
+            .thenReturn(List.of(laid("a"), laid("b")));
+        when(documents.count(eq(SCOPE_ID), eq(Optional.empty()), any(FilterClause.class))).thenReturn(7L);
+
+        Selection selection = service.query("probe-documents", SCOPE_ID, Optional.empty(), request,
+            Optional.of(filter), true);
+
+        assertThat(selection.page().nextCursor()).map(PageCursor::read).contains(new PageCursor(TENANT,
+            "probe-documents", "*", "document", SortKey.SLUG, false, filter.fingerprint(), LAID, "default", "a"));
+        assertThat(selection.count()).contains(7L);
+    }
+
+    @Test
+    void a_count_over_a_filter_on_a_field_that_names_a_person_is_refused_before_anything_is_read() {
+        PageRequest request = new PageRequest(2, SortKey.SLUG, false, Optional.empty());
+        for (String text : new String[] {"trashed_by eq 'x'", "title eq 't' or trashed_by eq 'x'",
+            "not (trashed_by ne 'x')", "trashed_by eq null"}) {
+            assertThatThrownBy(() -> service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
+                    Optional.of((Filter) QueryModel.parse(text)), true))
+                .as(text)
+                .isInstanceOfSatisfying(DocumentsException.class, refused -> {
+                    assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_INVALID);
+                    assertThat(refused.offenders()).containsExactly("count");
+                });
+        }
+        verify(documents, never()).page(any(), any(), any(), any());
+        verify(documents, never()).count(any(), any(), any());
+    }
+
+    @Test
+    void a_field_the_model_does_not_know_is_refused_before_anything_is_read() {
+        PageRequest request = new PageRequest(2, SortKey.SLUG, false, Optional.empty());
+
+        assertThatThrownBy(() -> service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
+                Optional.of((Filter) QueryModel.parse("creator eq 'x'")), false))
+            .isInstanceOfSatisfying(DocumentsException.class, refused -> {
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.PREDICATE_UNKNOWN);
+                assertThat(refused.offenders()).containsExactly("filter.creator");
+            });
+        verify(documents, never()).page(any(), any(), any(), any());
     }
 
     @Test

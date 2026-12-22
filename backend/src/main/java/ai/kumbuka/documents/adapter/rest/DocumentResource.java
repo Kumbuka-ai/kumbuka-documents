@@ -55,7 +55,14 @@ import java.util.Optional;
  * <p>Routes (REA-0001 D9): {@code POST /api/{scope}/{folder}} lays down a
  * document, its slug and its fields in the body and its idempotency key in
  * {@code Idempotency-Key} (C10.4); {@code GET /api/{scope}/{folder}} lists the
- * documents of the folder, its arguments in the query; {@code GET
+ * documents of the folder -- of every folder of the scope where the folder
+ * segment is {@code *} --, its arguments in the query, and {@code POST
+ * /api/{scope}/{folder}/$query} lists them with the same arguments as one JSON
+ * object in the body (REA-0001 A1), where a query parameter beside the body,
+ * and a member the query does not take, is refused with
+ * {@code ARGUMENT_UNKNOWN} (C7.8), an empty body lacks {@code target}, and
+ * every other method answers {@code VERB_NOT_CARRIED} with
+ * {@code Allow: POST}; {@code GET
  * /api/{scope}/{folder}/{document}} reads a document, {@code include} a query
  * parameter, and answers a former address 308 with {@code Location}; {@code PATCH /api/{scope}/{folder}/{document}} edits it, its
  * fields in the body, its conflict token in {@code If-Match} (C10.3) and its
@@ -127,6 +134,13 @@ public class DocumentResource {
     private static final String TAG = "tag";
     private static final String PAGE_SIZE = "page_size";
     private static final String AFTER = "after";
+    private static final String COUNT = "count";
+    /** The last segment of the query with its options in the body (REA-0001 A1). */
+    private static final String QUERY_SEGMENT = "$query";
+    private static final String QUERY_METHOD = "POST";
+    /** The arguments of a query a call sends in the query or, on {@code $query}, in the body. */
+    private static final List<String> QUERY_ARGUMENTS = List.of("target", "filter", COUNT, PAGE_SIZE, AFTER, "sort",
+        "direction");
 
     private final VerbSurface surface;
     private final SecurityIdentity identity;
@@ -178,7 +192,11 @@ public class DocumentResource {
      * One route: the verb it carries for the method, the verbs carried at its
      * address, and its segments after the scope.
      */
-    private record Route(Optional<Verb> verb, List<Verb> carried, String scope, List<String> rest) {
+    private record Route(Optional<Verb> verb, List<Verb> carried, String scope, List<String> rest, boolean inBody) {
+
+        Route(Optional<Verb> verb, List<Verb> carried, String scope, List<String> rest) {
+            this(verb, carried, scope, rest, false);
+        }
     }
 
     private Response handle(String method, String path, HttpHeaders headers, UriInfo uri, @Nullable String body) {
@@ -195,7 +213,7 @@ public class DocumentResource {
         Route route = route(method, segments)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
         if (route.verb().isEmpty()) {
-            call.allow(allow(route.carried()));
+            call.allow(route.inBody() ? QUERY_METHOD : allow(route.carried()));
             throw SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED, caller.names(route.carried()))
                 .beforeTheRoute();
         }
@@ -278,6 +296,10 @@ public class DocumentResource {
             return Optional.of(scopeRoute(method, segments[0]));
         }
         List<String> rest = List.of(segments).subList(1, segments.length);
+        if (segments.length == 3 && segments[2].equals(QUERY_SEGMENT)) {
+            return Optional.of(new Route(method.equals(QUERY_METHOD) ? Optional.of(Verb.QUERY) : Optional.empty(),
+                List.of(Verb.QUERY), segments[0], List.of(segments[1]), true));
+        }
         List<Verb> carried = switch (segments.length) {
             case 2 -> List.of(Verb.CREATE, Verb.QUERY);
             case 3 -> List.of(Verb.READ, Verb.EDIT, Verb.TRASH, Verb.TAG_ATTACH, Verb.TAG_DETACH, Verb.DERIVE);
@@ -356,7 +378,7 @@ public class DocumentResource {
                                                  @Nullable String body) {
         List<String> queryNames = switch (verb) {
             case READ -> List.of("include", AFTER);
-            case QUERY -> List.of("target", PAGE_SIZE, AFTER, "sort", "direction");
+            case QUERY -> route.inBody() ? List.of() : QUERY_ARGUMENTS;
             case CREATE, EDIT, WRITE, REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST, DERIVE ->
                 List.of();
         };
@@ -366,7 +388,11 @@ public class DocumentResource {
                 throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, verb.top());
             }
             String value = parameter.getValue().get(0);
-            arguments.put(parameter.getKey(), parameter.getKey().equals(PAGE_SIZE) ? number(value) : value);
+            arguments.put(parameter.getKey(), switch (parameter.getKey()) {
+                case PAGE_SIZE -> number(value);
+                case COUNT -> truth(value);
+                default -> value;
+            });
         }
         switch (verb) {
             case CREATE -> {
@@ -389,6 +415,9 @@ public class DocumentResource {
                 arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));
             }
             case QUERY -> {
+                if (route.inBody()) {
+                    bodyMembers(verb, body, QUERY_ARGUMENTS, arguments);
+                }
                 arguments.put(SCOPE, route.scope());
                 arguments.put(FOLDER, route.rest().get(0));
             }
@@ -424,6 +453,18 @@ public class DocumentResource {
 
     private static String address(Route route) {
         return SurfaceDeclaration.SERVICE + "://" + route.scope() + "/" + String.join("/", route.rest());
+    }
+
+    /**
+     * A truth value in the query, {@code true} or {@code false}, as a truth
+     * value; any other text as it is, for the form check to refuse.
+     */
+    private static Object truth(String value) {
+        return switch (value) {
+            case "true" -> Boolean.TRUE;
+            case "false" -> Boolean.FALSE;
+            default -> value;
+        };
     }
 
     private static Object number(String value) {

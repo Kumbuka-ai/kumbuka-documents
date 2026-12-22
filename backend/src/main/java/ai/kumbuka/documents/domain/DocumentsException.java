@@ -50,7 +50,8 @@ public class DocumentsException extends RuntimeException {
         ADDRESS_MOVED,
         ACTOR_DELEGATED,
         VALUE_UNDECLARED,
-        VALUE_WITHDRAWN
+        VALUE_WITHDRAWN,
+        PREDICATE_UNKNOWN
     }
 
     private final Reason reason;

@@ -10,6 +10,8 @@ package ai.kumbuka.documents.contract;
 import ai.kumbuka.documents.DatabaseResource;
 import ai.kumbuka.documents.WithoutRealm;
 import ai.kumbuka.documents.domain.DigestCursor;
+import ai.kumbuka.documents.domain.PageCursor;
+import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.platform.CallerPermissions;
 import ai.kumbuka.documents.surface.RefusalCode;
 import io.quarkus.test.common.WithTestResource;
@@ -20,6 +22,7 @@ import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
@@ -45,7 +48,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * names no client, so a restore of the administration surface is refused with
  * {@code ACTOR_DELEGATED}, the call reserved for the console. The digest of a
  * scope raises the codes it declares with the marked value too, in its body,
- * its query, its path and its cursor.
+ * its query, its path and its cursor, and a filtered query raises
+ * {@code PREDICATE_UNKNOWN} and the refusals of its filter, its count, its
+ * body and its cursor with the marked value in the filter, in a member of the
+ * body and in the cursor.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -163,6 +169,35 @@ class RefusalMarkIT {
         } finally {
             DatabaseResource.execute("GRANT SELECT ON documents.folder TO " + DatabaseResource.RUNTIME);
         }
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    void no_refusal_of_a_filtered_query_gives_the_marked_value_back() {
+        String folder = "/api/" + DatabaseResource.VISIBLE + "/*";
+        String query = "/api/" + DatabaseResource.VISIBLE + "/default/$query";
+
+        refused(RefusalCode.PREDICATE_UNKNOWN, given().queryParam("target", "document")
+            .queryParam("filter", "creator eq '" + MARK + "'").get(folder));
+        refused(RefusalCode.PREDICATE_UNKNOWN, json().body("{\"target\":\"document\",\"filter\":\"contributor eq '"
+            + MARK + "'\"}").post(query));
+        refused(RefusalCode.PREDICATE_UNKNOWN, mcp("documents_query", "{\"scope\":\"" + DatabaseResource.VISIBLE
+            + "\",\"folder\":\"*\",\"target\":\"document\",\"filter\":\"creator eq '" + MARK + "'\"}"));
+        refused(RefusalCode.ARGUMENT_INVALID, given().queryParam("target", "document")
+            .queryParam("filter", "slug eq '" + MARK + "' and (").get(folder));
+        refused(RefusalCode.ARGUMENT_INVALID, given().queryParam("target", "document")
+            .queryParam("filter", "tolower(title) eq '" + MARK + "'").get(folder));
+        refused(RefusalCode.ARGUMENT_INVALID, given().queryParam("target", "document").queryParam("count", true)
+            .queryParam("filter", "trashed_by eq '" + MARK + "'").get(folder));
+        refused(RefusalCode.ARGUMENT_UNKNOWN, json().body("{\"target\":\"document\",\"" + MARK + "\":1}")
+            .post(query));
+        refused(RefusalCode.CURSOR_FOREIGN, given().queryParam("target", "document")
+            .queryParam("filter", "slug ne '" + MARK + "'").queryParam("after", new PageCursor(
+                UUID.fromString(DatabaseResource.TENANT), DatabaseResource.VISIBLE, "*", "document", SortKey.SLUG,
+                false, PageCursor.UNFILTERED, Instant.parse("2026-12-14T06:00:00Z"), "default", MARK).write())
+            .get(folder));
+        refused(RefusalCode.NOT_FOUND, given().queryParam("target", "document")
+            .queryParam("filter", "creator eq '" + MARK + "'").get("/api/" + MARK + "/*"));
     }
 
     /** Lays down a document as the caller, and answers its REST path. */
