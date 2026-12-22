@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.DeclaredTag;
+import ai.kumbuka.documents.domain.Derived;
 import ai.kumbuka.documents.domain.Digest;
 import ai.kumbuka.documents.domain.DigestCursor;
 import ai.kumbuka.documents.domain.DigestRequest;
@@ -51,7 +52,7 @@ import java.util.function.Supplier;
  * on its public methods (C1.4), with the tenant bound (C19.3).
  *
  * <p>An edit, a write and a trash resolve their document, a remove, a
- * curate and a protect their section, and a tag attach and a tag detach their
+ * curate and a protect their section, and a tag attach, a tag detach and a derive their
  * document or section, through the read before their own
  * permission is checked, so that an absent
  * document or section answers {@code NOT_FOUND} to every caller who sees the
@@ -67,8 +68,8 @@ import java.util.function.Supplier;
  * the scope holds it -- answers the redirect, whatever the read asks for,
  * where the read of the object would answer {@code NOT_FOUND}, after the
  * scope's visibility and the form of every argument (REA-0001 A1). An edit, a
- * write, a remove, a curate, a protect, a trash, a tag attach and a tag detach
- * on a former address pass
+ * write, a remove, a curate, a protect, a trash, a tag attach, a tag detach
+ * and a derive on a former address pass
  * the resolution through the read, and the domain service refuses them with
  * {@code ADDRESS_MOVED} where it would refuse an absent object, after the
  * permission and the lock of the scope.
@@ -80,6 +81,12 @@ import java.util.function.Supplier;
  * the permission of the call. Then the object is resolved through the read,
  * as for a protect or a trash, and the domain service decides the permission,
  * the lock of the scope, the object under its lock and its state.
+ *
+ * <p>A derive takes the check order of a tag attach without its vocabulary
+ * (C1.3): the scope's visibility; the object resolved through the read, a
+ * former address passing through; then the domain service, which decides the
+ * permission, the lock of the scope, the object under its lock and its state,
+ * and the input version against the version of the object.
  */
 @ApplicationScoped
 @Transactional
@@ -308,7 +315,8 @@ public class VerbSurface {
     /**
      * Attaches a tag of the scope's vocabulary to a document or a section
      * (ADR-0054) and answers the object as it then stands, as a read with
-     * {@code include=meta} shows it.
+     * {@code include=meta} shows it but for its machine-maintained fields,
+     * which the answer of a derive and a read alone carry.
      */
     public Answer tagAttach(Arguments arguments, Caller caller) {
         return tagged(Verb.TAG_ATTACH, DeclaredTag.Use.ATTACH, arguments, caller);
@@ -316,7 +324,8 @@ public class VerbSurface {
 
     /**
      * Detaches a tag from a document or a section (ADR-0054) and answers the
-     * object as it then stands, as a read with {@code include=meta} shows it.
+     * object as it then stands, as a read with {@code include=meta} shows it
+     * but for its machine-maintained fields.
      */
     public Answer tagDetach(Arguments arguments, Caller caller) {
         return tagged(Verb.TAG_DETACH, DeclaredTag.Use.DETACH, arguments, caller);
@@ -350,6 +359,35 @@ public class VerbSurface {
             }
             case SectionView section -> {
                 PlatformLog.written(verb.name(false), PlatformLog.TechnicalAddress.of(section),
+                    PlatformLog.ScopeId.of(scope));
+                yield shape.of(section, caller, false);
+            }
+        };
+    }
+
+    /**
+     * Writes the machine-maintained fields of a document or a section (REA-0001
+     * A2) and answers the object as it then stands, as a read with
+     * {@code include=meta} shows it, its machine fields among its fields.
+     */
+    public Answer derive(Arguments arguments, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        AddressParser.Address address = arguments.target();
+        if (address.section().isPresent()) {
+            resolvedSection(scope, address, address.section().get());
+        } else if (moved(scope, address).isEmpty()) {
+            permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+        }
+        Derived derived = permitted(() -> documents.derive(scope.slug(), caller.subject(), address.folder(),
+            address.slug(), address.section(), arguments.derived()));
+        return switch (derived) {
+            case DocumentView document -> {
+                PlatformLog.written(Verb.DERIVE.name(false), PlatformLog.TechnicalAddress.of(document),
+                    PlatformLog.ScopeId.of(scope));
+                yield shape.of(document, caller);
+            }
+            case SectionView section -> {
+                PlatformLog.written(Verb.DERIVE.name(false), PlatformLog.TechnicalAddress.of(section),
                     PlatformLog.ScopeId.of(scope));
                 yield shape.of(section, caller, false);
             }

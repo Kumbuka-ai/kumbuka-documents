@@ -11,6 +11,7 @@ import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
+import ai.kumbuka.documents.repository.MachineFieldRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.repository.TagAttachmentRepository;
@@ -72,7 +73,8 @@ class RedirectServiceModuleTest {
     private final TenantContext tenants = mock(TenantContext.class);
     private final Scope scope = mock(Scope.class);
     private final DocumentService service = new DocumentService(documents, sections, edges,
-        mock(IdempotencyRepository.class), scopes, mock(TagAttachmentRepository.class), mock(FolderRepository.class),
+        mock(IdempotencyRepository.class), scopes, mock(TagAttachmentRepository.class),
+            mock(MachineFieldRepository.class), mock(FolderRepository.class),
         tenants, Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document guide = new Document(UUID.randomUUID(), SCOPE_ID,
         new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), LAID);

@@ -28,10 +28,11 @@ import java.util.TreeSet;
  * among them.
  *
  * <p>{@code owner} holds every permission of the platform's registry, so it
- * holds the eleven this service declares (REA-0001 A2): reading, creating and
+ * holds the twelve this service declares (REA-0001 A2): reading, creating and
  * editing a document, writing, curating and protecting a section, moving a
  * document into the trash, attaching a tag to a document or a section and
- * detaching it, and the three of the administration surface,
+ * detaching it, writing the machine-maintained fields of a document or a
+ * section ({@code derive}), and the three of the administration surface,
  * restoring a document, lifting the protection of a section and emptying the
  * trash; these three admit a call only on the reserved path besides, which
  * no role grants (REA-0001 S9). {@code documents-reader} holds
@@ -41,7 +42,7 @@ import java.util.TreeSet;
  * (REA-0001 S9, C8.7), except where the target of the write is absent: the
  * target is resolved before the permission, so an edit, a write or a trash of
  * an absent document, a remove, a curate or a protect of an absent section and
- * a tag attach or a tag detach of either answer {@code NOT_FOUND}; the
+ * a tag attach, a tag detach or a derive of either answer {@code NOT_FOUND}; the
  * vocabulary of the scope is decided before that (a tag attach or a tag
  * detach of a token the scope does not declare answers
  * {@code VALUE_UNDECLARED} to a reader too). The rules of the object -- the
@@ -71,7 +72,7 @@ public final class SystemRoles {
             DocumentService.PERMISSION_SECTION_CURATE, DocumentService.PERMISSION_SECTION_PROTECT,
             DocumentService.PERMISSION_DOCUMENT_TRASH, DocumentService.PERMISSION_DOCUMENT_RESTORE,
             DocumentService.PERMISSION_SECTION_UNPROTECT, DocumentService.PERMISSION_TRASH_EMPTY,
-            DocumentService.PERMISSION_TAG));
+            DocumentService.PERMISSION_TAG, DocumentService.PERMISSION_DERIVE));
         roles.put(READER, Set.of(DocumentService.PERMISSION_READ));
         return Map.copyOf(roles);
     }

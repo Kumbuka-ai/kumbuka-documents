@@ -11,6 +11,7 @@ import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
+import ai.kumbuka.documents.repository.MachineFieldRepository;
 import ai.kumbuka.documents.repository.KeysetClause;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
@@ -60,7 +61,8 @@ class DocumentServiceModuleTest {
     private final FolderRepository folders = mock(FolderRepository.class);
     private final Scope scope = mock(Scope.class);
     private final DocumentService service = new DocumentService(documents, mock(SectionRepository.class),
-        mock(EdgeRepository.class), keys, scopes, mock(TagAttachmentRepository.class), folders,
+        mock(EdgeRepository.class), keys, scopes, mock(TagAttachmentRepository.class),
+        mock(MachineFieldRepository.class), folders,
         tenants, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach

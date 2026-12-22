@@ -38,6 +38,11 @@ import java.util.Optional;
  * services: each lays down or deletes a relation of the object at the
  * address, a document or a section, and changes none of its fields
  * (ADR-0054 C16); they take the address and the token alone (ADR-0054 C17).
+ * {@code derive} is {@code ITEM_UPDATE}: it writes the machine-maintained
+ * fields of the object at the address the caller names, a document or a
+ * section, with the provenance the caller states, and takes no conflict token
+ * and no idempotency key, since a machine field is no content of its object
+ * and carries no token of its own (the data model).
  */
 public enum Verb {
 
@@ -57,7 +62,9 @@ public enum Verb {
     TRASH("trash", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of()),
     TAG_ATTACH("tag_attach", Effect.ITEM_TRANSITION, List.of(ADDRESS, TAG), List.of()),
     TAG_DETACH("tag_detach", Effect.ITEM_TRANSITION, List.of(ADDRESS, TAG), List.of()),
-    DIGEST("digest", Effect.COLLECTION_READ, List.of(SCOPE, PAGE_SIZE, AFTER), List.of());
+    DIGEST("digest", Effect.COLLECTION_READ, List.of(SCOPE, PAGE_SIZE, AFTER), List.of()),
+    DERIVE("derive", Effect.ITEM_UPDATE, List.of(ADDRESS, FIELDS, "model", "node", "input_version"),
+        List.of("summary", "tag_suggestions"));
 
     /** The effect class several verbs share, named once. */
     private static final class Effect {
@@ -108,10 +115,24 @@ public enum Verb {
     /**
      * The members of {@code fields} that take {@code null} as a value, which
      * clears what stands, where every other member takes {@code null} as left
-     * out (C7.4): the limits of the validity window of a curate.
+     * out (C7.4): the limits of the validity window of a curate, and every
+     * field of a derive, which it deletes.
      */
     public List<String> clearable() {
-        return this == CURATE ? List.of("valid_from", "valid_until") : List.of();
+        return switch (this) {
+            case CURATE -> List.of("valid_from", "valid_until");
+            case DERIVE -> fields;
+            case CREATE, READ, EDIT, QUERY, WRITE, REMOVE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST -> List.of();
+        };
+    }
+
+    /**
+     * Whether the call requires {@code fields} itself, beside the members it
+     * requires in it: a derive names at least one field, and no single one
+     * of them is required.
+     */
+    public boolean requiresFields() {
+        return this == DERIVE;
     }
 
     /** The name of the verb on a surface: the tool name for an assistant, the REST name otherwise (C6.2). */

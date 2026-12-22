@@ -128,3 +128,15 @@ INSERT INTO documents.export_job (id, tenant_id, scope_id, state, selection, req
     ('d5f7b9c1-6e8a-4bad-9f2c-3a4e6d8f0b2c', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b', 'done', NULL,
      '{subject.writer}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z', '2026-01-01T00:00:02Z', NULL,
      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+
+-- A machine-maintained field per tenant (V6): a derived summary on the
+-- document of the other tenant and on the section of the bound tenant, each in
+-- the scope of its owner, written by a model the seed names.
+INSERT INTO documents.machine_field (id, tenant_id, scope_id, document_id, section_id, name, value, written_by,
+                                     model, node, witnessed, input_version, written_at) VALUES
+    ('6f662b09-d307-4999-b856-95baa38ec12d', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     'a0c2e4f6-1b3d-4f5a-8c7e-9d0b2a4c6e8f', NULL, 'summary', '"Seeded by the probe fixture."', 'seed',
+     'seed-model', NULL, false, 1, '2026-01-01T00:00:00Z'),
+    ('aadc5275-21dc-47b4-9a33-71b6d2dcb70f', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b', NULL,
+     'd3f5b7c9-4e6a-4b8d-8f2c-1a3e5d7f9b2c', 'summary', '"Seeded by the probe fixture."', 'seed',
+     'seed-model', NULL, false, 1, '2026-01-01T00:00:00Z');

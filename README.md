@@ -42,7 +42,7 @@ repository root for the full licence text.
 > [!NOTE]
 > This service is young (latest release `v0.0.1`). This README describes what
 > is on `main` today: documents and their sections, in one folder per scope,
-> with twelve calls, and an administration surface of three calls reserved for
+> with thirteen calls, and an administration surface of three calls reserved for
 > a person acting directly.
 
 ## What it is
@@ -65,7 +65,16 @@ the vocabulary its scope declares on the platform (`status:open`,
 attaches and detaches them and reads the vocabulary from the platform; it
 declares, withdraws and keeps no tag of its own.
 
-The same twelve calls are reachable on a REST surface under `/api` and on an
+A document and a section also carry machine-maintained fields, each for
+itself: a summary and tag suggestions that a model derived from the text and
+a caller -- a model, an agent -- stores with `derive`, together with their
+provenance: who wrote them, the model and the node, and the version of the
+text they were derived from. A read shows each with that provenance and says
+whether it is stale, that is whether the text has changed since. The service
+derives nothing itself; the authored `summary` of a document stays a field of
+its own beside the derived one.
+
+The same thirteen calls are reachable on a REST surface under `/api` and on an
 MCP surface at `/mcp`, so a person, a router or an assistant can use them.
 Three more calls -- restoring a document from the trash, lifting the
 protection of a section and emptying the trash -- stand on an administration
@@ -83,15 +92,16 @@ by it on every build.
 
 | | |
 |---|---|
-| **Twelve calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, `tag_attach`, `tag_detach`, `digest`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
+| **Thirteen calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, `tag_attach`, `tag_detach`, `digest`, `derive`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
 | **A catalogue of each scope** | `digest` answers what there is in a scope -- its folders, and its live documents with their title, purpose and tags, a page at a time, with the number that follows -- so that an assistant can look before it loads a text. |
 | **An administration surface for people** | `restore`, `unprotect` and `empty` under `/api/{scope}/admin`, on REST alone, no tool and no verb; only a call from the console without a delegated identity is admitted. |
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
 | **Scopes and tags from the platform** | Scopes are read from the platform's view `platform.scope_access`, the tag vocabulary of a scope from `platform.tag_access`; the service keeps no scope table and no copy of the vocabulary. |
+| **Machine-maintained fields with provenance** | `derive` stores a summary and tag suggestions a model derived from a document or a section, with who wrote them, the model, the node and the version of the text read; `read` with `include=meta` shows them under `derived` and marks each `stale` once its object has moved on. |
 | **Tags on documents and sections** | `tag_attach` and `tag_detach` attach a tag the scope declares to a document or a section and detach it, without moving its version or its conflict token; every answer that shows a document or a section carries its `tags`. |
-| **Optimistic concurrency** | `edit`, a `write` in place, `remove`, `curate`, `protect`, `trash`, `restore` and `unprotect` require the current conflict token of their object; a stale one is refused with the object as it stands. `tag_attach` and `tag_detach` take none: they move no token, and two of them on one object decide one after the other. |
+| **Optimistic concurrency** | `edit`, a `write` in place, `remove`, `curate`, `protect`, `trash`, `restore` and `unprotect` require the current conflict token of their object; a stale one is refused with the object as it stands. `tag_attach`, `tag_detach` and `derive` take none: they move no token, and two of them on one object decide one after the other. |
 | **Markdown, checked** | A section body is CommonMark with GFM tables; raw HTML and every control character (U+0000 to U+001F and U+007F) other than tab, line feed and carriage return are refused, never removed, and a body over 64 KiB is refused, never cut. |
-| **Idempotent writes** | `create`, `edit`, `write`, `remove`, `curate`, `protect`, `trash`, `restore` and `unprotect` accept an idempotency key; a reused key with a different request is refused. `tag_attach` and `tag_detach` take none: a repeat writes nothing. |
+| **Idempotent writes** | `create`, `edit`, `write`, `remove`, `curate`, `protect`, `trash`, `restore` and `unprotect` accept an idempotency key; a reused key with a different request is refused. `tag_attach`, `tag_detach` and `derive` take none: a repeat writes nothing. |
 | **One declaration** | Tools, schemas and refusal reasons are served from one declaration at `GET /api/declaration`. |
 | **Checked by the conformance kit** | Static, packaged-program, declaration and black-box probes run in every `mvn verify`. |
 
@@ -128,15 +138,16 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 
 | Role | Grants | Effect |
 |---|---|---|
-| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; on the administration surface, from the console alone, restores documents, lifts protections and empties the trash. |
-| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, restore, unprotect or empty in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach or tag_detach of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
+| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.derived.write`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; writes the machine-maintained fields of documents and sections (`derive`); on the administration surface, from the console alone, restores documents, lifts protections and empties the trash. |
+| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope, the machine-maintained fields of an object and their provenance among what it reads; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect or empty in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach, tag_detach or derive of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
 `SCOPE_LOCKED`. The target of a call is resolved before the permission: an
-absent document (on a read, an edit, a write, a trash, a tag_attach or a
-tag_detach) and an absent section (on a read, a remove, a curate, a protect,
-a tag_attach or a tag_detach) answer `NOT_FOUND` to every caller who sees the
+absent document (on a read, an edit, a write, a trash, a tag_attach, a
+tag_detach or a derive) and an absent section (on a read, a remove, a curate,
+a protect, a tag_attach, a tag_detach or a derive) answer `NOT_FOUND` to every
+caller who sees the
 scope, a reader included. The vocabulary of the scope is decided before
 that: a tag_attach or a tag_detach of a token the scope does not declare
 answers `VALUE_UNDECLARED`, and a tag_attach of a withdrawn one
@@ -167,12 +178,13 @@ one or the document lies in the trash.
 | tag_attach | `POST /api/{scope}/{folder}/{document}:tag_attach` or `POST /api/{scope}/{folder}/{document}/{section}:tag_attach` | `documents_tag_attach` | `documents.content.tag` |
 | tag_detach | `POST /api/{scope}/{folder}/{document}:tag_detach` or `POST /api/{scope}/{folder}/{document}/{section}:tag_detach` | `documents_tag_detach` | `documents.content.tag` |
 | digest | `POST /api/{scope}:digest`, the next page with `{"after": "{next_cursor}"}` in the body | `documents_digest` | `documents.content.read` |
+| derive | `POST /api/{scope}/{folder}/{document}:derive` or `POST /api/{scope}/{folder}/{document}/{section}:derive` | `documents_derive` | `documents.derived.write` |
 
 The refusals each call declares are listed in the declaration
 (`GET /api/declaration`). Beside the shared codes, the service declares five
 of its own: `BODY_OVERSIZE`, `BODY_MALFORMED` and `REFERENCE_MALFORMED` (400)
 on a write, `ADDRESS_MOVED` (409) on an edit, a write, a remove, a curate, a
-protect, a trash, a tag_attach and a tag_detach on a former address, and
+protect, a trash, a tag_attach, a tag_detach and a derive on a former address, and
 `VALUE_WITHDRAWN` (422) on a tag_attach of a tag the platform has withdrawn.
 `VALUE_UNDECLARED` (422), a token the scope does not declare, is a shared
 code.
@@ -185,6 +197,7 @@ code.
 | tag_attach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `VALUE_WITHDRAWN`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 | tag_detach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 | digest | `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED` |
+| derive | `ADDRESS_TRUNCATED` (a scope or folder address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 
 The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 `ARGUMENT_MISSING`, `ARGUMENT_INVALID`, `ADDRESS_MALFORMED`, `NOT_FOUND` and
@@ -212,10 +225,13 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   of a document in the trash reports the state of its document: its
   `existence` reads `trashed`; the document reports `trashed` itself, and
   its `fields` carry `trashed_by` and `trashed_at`, which a live document
-  lacks. A section that does not stand answers `NOT_FOUND`.
+  lacks. A section that does not stand answers `NOT_FOUND`. `meta` and
+  `body` add `derived` under `fields` where the object carries
+  machine-maintained fields (see derive), and leave it out where it carries
+  none.
 - **`tags` under `fields`** is in every answer that shows a document or a
   section: a read with `meta` or `body`, the answers of create, edit, write,
-  remove, curate, protect, trash, tag_attach and tag_detach, and of restore
+  remove, curate, protect, trash, tag_attach, tag_detach and derive, and of restore
   and unprotect on the administration surface, the objects of query, the
   documents of digest, the object `CONFLICT_TOKEN_STALE` carries, and the
   document and every row of `outline` and `fulldocument`. It is the list of the tokens attached to the
@@ -271,8 +287,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   so that no section drops out of a walk unseen and none comes twice; the walk
   starts again from the first page. A write in place of
   a section does not move the document's token: the cursor stays valid, and
-  the section's row shows its new version. Neither does a tag_attach or a
-  tag_detach, on the document or on a section.
+  the section's row shows its new version. Neither does a tag_attach, a
+  tag_detach or a derive, on the document or on a section.
 - **read with `refs`** answers the document or the section, its `address`
   and `conflict_token`, with `fields` holding one page of its edges: `edges`,
   each with `direction` (`outgoing` or `incoming`), `source` (the complete
@@ -450,7 +466,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   on one object decide one after the other. A document in the trash and
   every section of it, and an archived or a protected section, refuse both
   calls with `TRANSITION_REFUSED`; an inactive or an expired section takes
-  them. The answer is the object as `include=meta` reads it, with `ETag`.
+  them. The answer is the object as `include=meta` reads it, without its
+  `derived`, with `ETag`.
   The order of the checks: the form of the arguments; the scope's
   visibility (`NOT_FOUND`); the vocabulary (`VALUE_UNDECLARED`, and
   `VALUE_WITHDRAWN` on tag_attach); the object, resolved as a read resolves
@@ -458,7 +475,7 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   (`SCOPE_READ_ONLY`); the lock of the scope (`SCOPE_LOCKED`); the object
   under its lock (`NOT_FOUND`, `ADDRESS_MOVED`); its state
   (`TRANSITION_REFUSED`).
-- **edit, write, remove, curate, protect, trash, tag_attach and tag_detach on a former address**
+- **edit, write, remove, curate, protect, trash, tag_attach, tag_detach and derive on a former address**
   are refused with `ADDRESS_MOVED` (409), and nothing is changed: `data` carries `attempted`
   and, under `next`, the read of the current address, which the caller reads
   before it writes there; the message names no address. A write on a free
@@ -470,7 +487,7 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   protect or a trash without a conflict token is refused with
   `CONFLICT_TOKEN_MISSING` first, and a tag_attach or a tag_detach of an
   undeclared token with `VALUE_UNDECLARED`.
-- **write, remove, tag_attach and tag_detach** are refused with
+- **write, remove, tag_attach, tag_detach and derive** are refused with
   `TRANSITION_REFUSED` where the document lies in the trash or the section
   is archived or protected; curate, protect and trash set these states.
 - **query** lists the live documents of the folder: a document in the
@@ -485,7 +502,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   and the direction --, checked on every page: a cursor bound to another
   listing is refused with `CURSOR_FOREIGN`, and a text that is not of its form,
   the cursor of a read or of a digest among them, with `CURSOR_MALFORMED`. Each
-  object carries its `tags`; a filter by tags is no argument of query yet and
+  object carries its `tags`, and no `derived`, which a read shows; a filter by
+  tags, or by the state of a derived field, is no argument of query yet and
   comes with the query surface.
 - **digest** is the catalogue of a scope: what there is in it, read before a
   text is loaded, and no search with an empty query. On REST it is
@@ -529,6 +547,77 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   `VERB_NOT_CARRIED` with `Allow: POST`; `/api/declaration:digest` and
   `/api/whoami:digest` answer `ADDRESS_MALFORMED`, since both names are
   reserved.
+- **derive** stores machine-maintained fields of a document or a section:
+  metadata a model derived from the text of the object. On REST it is
+  `POST .../{document}:derive` or `POST .../{section}:derive` with
+  `{"fields": {...}, "model": "...", "node": "...", "input_version": <n>}`
+  in the body; on MCP the tool `documents_derive` takes `address` and the
+  same members. `fields`, `model` and `input_version` are required, `node`
+  is free; a conflict token and an idempotency key are no arguments of it
+  (`ARGUMENT_UNKNOWN` on MCP and as a member of the body), and `If-Match` and
+  `Idempotency-Key` are not read. The fields of this step are built in, on a
+  document and a section alike: `summary`, a text of 1 to 1500 characters,
+  the bound of the summary an edit writes; and `tag_suggestions`, a list of 1
+  to 20 tokens in the form of a tag, kept once each and sorted by their
+  bytes. A suggestion is a finding, not an attachment: the vocabulary of the
+  scope is not read, a suggestion may name a token the scope does not
+  declare (yet), and it takes effect only once a caller attaches it with
+  `tag_attach`. A call sets one field or both; `null` deletes a field, and
+  deleting one the object lacks writes nothing. An empty `fields`, any other
+  member (`embedding` among them), a value of another type, an empty list or
+  a token outside the form is refused with `ARGUMENT_MISSING`,
+  `ARGUMENT_UNKNOWN` or `ARGUMENT_INVALID` naming `fields` or
+  `fields.<name>`; `model` and `node` are texts of 1 to 200 characters, and
+  `input_version` a whole number from 1, each else `ARGUMENT_INVALID`. All
+  of this is decided before the scope is looked at.
+  **Provenance.** Each field written records `written_by`, the subject of the
+  caller, as `trashed_by` names it; `model` and `node` as sent; `witnessed`,
+  always `false` in this edition -- the platform sees no call of a model and
+  the caller states it --; `input_version` as sent; and `written_at`, the
+  service's clock. `input_version` is the version of the object whose text
+  the caller read: of the section for a section, of the document for a
+  document. One above the version the object has now is refused with
+  `ARGUMENT_INVALID` naming `input_version`; one below it is taken, and the
+  field is stale at once.
+  **Effect.** derive moves neither the version, nor `updated_at`, nor the
+  conflict token of the object, and spends no idempotency key. A call that
+  finds, for each field it names, the same value, model, node and
+  input version writes nothing, `written_at` included; a new value, model,
+  node or input version writes the field anew. The answer is `200` with the
+  object as `include=meta` reads it, `derived` among its fields, with `ETag`.
+  **Reading and staleness.** A read with `meta` or `body` shows `derived`, an
+  object with one member per field the object carries, `summary` and
+  `tag_suggestions`, each with `value`, `stale` and `provenance`
+  (`written_by`, `model`, `node` where one was sent, `witnessed`,
+  `written_at`, `input_version`); without a field there is no `derived`. A
+  field is stale exactly where the version of its object differs from its
+  `input_version`: a write of a section makes the fields of the section
+  stale, an edit of a document those of the document. A changed section
+  leaves the fields of its document as they are, since the input of a field
+  of a document is the version of the document. The fields are read with
+  `documents.content.read` and with a fixed number of statements, whatever
+  their number. The authored `summary` of a document and its derived summary
+  are two fields: neither writes the other. A read with `meta` or `body` and
+  the answer of derive alone carry `derived`; every other answer -- those of
+  the other writing calls, the outline, the full document, query, digest,
+  the edges and the administration surface -- carries none.
+  **Checks**, in the order of tag_attach: the form of the arguments; the
+  scope's visibility (`NOT_FOUND`); the object, resolved as a read resolves
+  it (`NOT_FOUND`; a former address passes); the permission
+  (`SCOPE_READ_ONLY`); the lock of the scope (`SCOPE_LOCKED`); the object
+  under its lock (`NOT_FOUND`, `ADDRESS_MOVED`); its state
+  (`TRANSITION_REFUSED`: a document in the trash and every section of it, an
+  archived or a protected section); then the input version
+  (`ARGUMENT_INVALID`). An inactive or an expired section takes it. The
+  emptying of the trash and the remove of a section take the fields with
+  their object.
+  **What this step leaves out:** the machine fields a folder declares, which
+  come with the folder declarations; embeddings and a vector search; any
+  generation by the service itself, which derives nothing on its own (the
+  witnessed write is the generation adapter of the enterprise edition); a
+  filter of query by the state of a derived field, which comes with the
+  query surface; and the move of a suggestion into an attachment, which is
+  `tag_attach`.
 
 </details>
 
@@ -617,7 +706,8 @@ parameter, and a member of the body a call does not take, is refused with
   where one does not stand (`NOT_FOUND`), is a former address
   (`ADDRESS_MOVED`) or is live (`TRANSITION_REFUSED`), none is deleted, and
   the refusal names no address. Each document is deleted with its sections,
-  tag attachments, edges and attachment references; the redirects stay, the
+  tag attachments, machine-maintained fields, edges and attachment
+  references; the redirects stay, the
   objects of the attachment store are not touched, and no tombstone and no
   record is kept. Its address is free for a create afterwards, and an edge
   that names it reads `unresolved`. A document moved into the trash after the
@@ -664,7 +754,8 @@ image this way beside a database and an issuer and drives a document through
 create, read, edit and query, finds it with its purpose in the catalogue of
 its scope, attaches a tag the scope declares and reads
 it, has an undeclared one refused with `VALUE_UNDECLARED`, detaches the tag
-and reads none, then drives the document through trash, a restore refused to
+and reads none, derives a summary on it and reads it back under `derived`,
+not stale, then drives the document through trash, a restore refused to
 another client and admitted to the console's, trash again, empty and read.
 
 ## Configuration

@@ -17,7 +17,8 @@
 # query of its folder and with its purpose in the catalogue of its scope, whose
 # folders name default, through the started container; a tag the scope declares
 # attached to it and read back, an undeclared one refused with
-# VALUE_UNDECLARED, the tag detached and the document read without it; then
+# VALUE_UNDECLARED, the tag detached and the document read without it; a
+# summary derived on it and read back under derived, not stale; then
 # moved into the trash under the token of the edit, which the tags left
 # standing, its restore refused with ACTOR_DELEGATED to the token of a client that
 # is not the console and admitted to the token of the console's client, moved
@@ -520,6 +521,30 @@ echo "POST /api/$scope/default/start-probe:tag_detach $tag -> $status $(jq -c '{
 [ "$(read_tags)" = "[]" ] \
   || { echo "::error::the read still shows the detached tag"; exit 1; }
 
+# A machine-maintained field (derive): a summary derived from the text of the
+# document at the version read, 2, answered 200 with it under derived, and read
+# back with include=meta under derived, not stale. Like a tag, derive moves
+# neither the version nor the conflict token of the document, so the trash
+# below goes through under the token of the edit.
+derive_request="$(jq -cn '{fields: {summary: "Proves the started image, derived."}, model: "start-probe-model",
+  input_version: 2}')"
+derived="$(ask "/api/$scope/default/start-probe:derive" --header "Authorization: Bearer $token" \
+  --header "Content-Type: application/json" --post-data "$derive_request")"
+status="$(printf '%s\n' "$derived" | sed -n 1p)"
+body="$(printf '%s\n' "$derived" | tail -n +2)"
+echo "POST /api/$scope/default/start-probe:derive -> $status $(jq -c '{derived: .fields.derived, version: .fields.version, conflict_token}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] && jq -e --arg token "$edited_token" '.fields.derived.summary.value == "Proves the started image, derived."
+  and .fields.derived.summary.stale == false and .fields.derived.summary.provenance.input_version == 2
+  and .fields.version == 2 and .conflict_token == $token' <<<"$body" >/dev/null \
+  || { echo "::error::derive answered $status, not 200 with the summary under derived and the document unmoved"; exit 1; }
+read_derived="$(ask "/api/$scope/default/start-probe?include=meta" --header "Authorization: Bearer $token")"
+status="$(printf '%s\n' "$read_derived" | sed -n 1p)"
+body="$(printf '%s\n' "$read_derived" | tail -n +2)"
+echo "GET /api/$scope/default/start-probe?include=meta -> $status $(jq -c '{derived: .fields.derived}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] && jq -e '.fields.derived.summary.value == "Proves the started image, derived."
+  and .fields.derived.summary.stale == false' <<<"$body" >/dev/null \
+  || { echo "::error::the read does not show the derived summary under derived, not stale"; exit 1; }
+
 # The administration surface (REA-0001 S9, S10, S12): the reserved path is
 # decided on the image with real tokens of two clients. The token above is the
 # client documents-ci's, the console's is the second client's; both carry the
@@ -593,4 +618,4 @@ status="$(printf '%s\n' "$gone" | sed -n 1p)"
 echo "GET /api/$scope/default/start-probe?include=meta after the emptying -> $status"
 [ "$status" = 404 ] \
   || { echo "::error::the emptied document is read with $status, not 404"; exit 1; }
-echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, lays down and reads back a document, edits it under the token read and finds it by a query of its folder and with its purpose in the catalogue of its scope, attaches a declared tag and reads it, refuses an undeclared one with VALUE_UNDECLARED, detaches the tag and reads none, refuses its restore to another client with ACTOR_DELEGATED, restores it for the console, empties it from the trash and reads it as absent"
+echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, lays down and reads back a document, edits it under the token read and finds it by a query of its folder and with its purpose in the catalogue of its scope, attaches a declared tag and reads it, refuses an undeclared one with VALUE_UNDECLARED, detaches the tag and reads none, derives a summary and reads it under derived, not stale, refuses its restore to another client with ACTOR_DELEGATED, restores it for the console, empties it from the trash and reads it as absent"

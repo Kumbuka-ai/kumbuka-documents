@@ -11,6 +11,7 @@ import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
+import ai.kumbuka.documents.repository.MachineFieldRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.repository.TagAttachmentRepository;
@@ -64,8 +65,8 @@ class TagServiceModuleTest {
     private final TagAttachmentRepository tags = mock(TagAttachmentRepository.class);
     private final Scope scope = mock(Scope.class);
     private final DocumentService service = new DocumentService(documents, sections, mock(EdgeRepository.class),
-        mock(IdempotencyRepository.class), scopes, tags, mock(FolderRepository.class), mock(TenantContext.class),
-        Clock.fixed(NOW, ZoneOffset.UTC));
+        mock(IdempotencyRepository.class), scopes, tags, mock(MachineFieldRepository.class), mock(FolderRepository.class),
+        mock(TenantContext.class), Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
         new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), LAID);
     private final Section section = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", LAID);

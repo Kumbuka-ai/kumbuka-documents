@@ -10,9 +10,11 @@ repository root for the full licence text.
 The physical schema of the documents service as the migrations under
 `backend/src/main/resources/db/migration/` lay it down: `V1__create_documents.sql`,
 `V2__edit_and_query_documents.sql`, `V3__sections_folders_and_tags.sql`,
-`V4__edges_references_redirects_and_exports.sql` and `V5__empty_the_trash.sql`,
+`V4__edges_references_redirects_and_exports.sql`, `V5__empty_the_trash.sql`,
 whose grant gives the runtime role `DELETE` on `document` and whose policy
-`document_scope_visible_delete` binds that `DELETE` to the scopes the subject sees. The migrations are the source; this file describes them and names, for each
+`document_scope_visible_delete` binds that `DELETE` to the scopes the subject
+sees, and `V6__machine_maintained_fields.sql`, which adds the relation of the
+machine-maintained fields. The migrations are the source; this file describes them and names, for each
 invariant the database holds, the test that proves it against PostgreSQL:
 under the runtime role, except where the section "Invariants and the tests that
 prove them" names another role for the test.
@@ -42,9 +44,9 @@ it; the restrictive policies below name `platform.scope_access`.
 
 ## Common shape
 
-The relations of the service are the nine below: `document`,
+The relations of the service are the ten below: `document`,
 `idempotency_key`, `section`, `folder`, `tag_attachment`, `edge`,
-`attachment_reference`, `redirect` and `export_job`. The schema `documents`
+`attachment_reference`, `redirect`, `export_job` and `machine_field`. The schema `documents`
 holds one relation more, Flyway's migration history `flyway_schema_history`.
 It is Flyway's table, which the service neither writes nor reads, so the
 statements of this file about the relations of the service do not cover it,
@@ -63,8 +65,8 @@ WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
 A session without `app.tenant_id` sees no row and writes none.
 
 Every relation but `idempotency_key` (`document`, `section`, `folder`,
-`tag_attachment`, `edge`, `attachment_reference`, `redirect`, `export_job`)
-also carries a restrictive policy for INSERT, named `<table>_scope_visible`:
+`tag_attachment`, `edge`, `attachment_reference`, `redirect`, `export_job`,
+`machine_field`) also carries a restrictive policy for INSERT, named `<table>_scope_visible`:
 
 ```sql
 AS RESTRICTIVE FOR INSERT
@@ -74,9 +76,10 @@ WITH CHECK (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visi
 It admits a new row only into a scope the bound tenant and subject see.
 Restrictive, it narrows the tenant policy and never widens it.
 
-`document` carries a second restrictive policy, for DELETE (V5), and is the
-one relation with a policy `FOR DELETE`; the tenant policies of every relation
-apply to every command:
+`document` carries a second restrictive policy, for DELETE (V5); `machine_field`
+carries one of the same form (V6, below), and these two are the relations with
+a policy `FOR DELETE`. The tenant policies of every relation apply to every
+command:
 
 ```sql
 CREATE POLICY document_scope_visible_delete ON document AS RESTRICTIVE FOR DELETE
@@ -88,6 +91,26 @@ tenant and subject see; outside them, or without both bound, it matches no row.
 The policy binds the owner too, as every forced policy does: the migrator holds
 no read of `platform.scope_access`, so a `DELETE` on `document` as the migrator
 is refused with `permission denied for view scope_access`.
+
+`machine_field` is the one relation with a scope policy for UPDATE, because
+derive writes its rows anew; and it carries a scope policy for DELETE, because
+derive deletes them (V6). Both are restrictive:
+
+```sql
+CREATE POLICY machine_field_scope_visible_update ON machine_field AS RESTRICTIVE FOR UPDATE
+USING (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible))
+WITH CHECK (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible))
+CREATE POLICY machine_field_scope_visible_delete ON machine_field AS RESTRICTIVE FOR DELETE
+USING (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible))
+```
+
+An `UPDATE` of the runtime role reaches a field only in a scope the bound
+tenant and subject see (`USING`), and moves none into a scope they do not see,
+of their tenant or of another (`WITH CHECK`); a `DELETE` of the runtime role
+reaches a field only in such a scope, as `document_scope_visible_delete` holds
+it for a document. Without both bound, neither changes anything. The cascades
+from a document and a section to their fields are referential actions of the
+owner of `machine_field`, which these policies do not narrow.
 
 Every time is an instant, `timestamptz`, written by the service from its
 clock. No time column of a relation of the service has a default, so no such
@@ -136,8 +159,8 @@ The head of a document.
 |---|---|
 | `SELECT` | read, query, digest |
 | `INSERT` | create |
-| `UPDATE` | edit, trash and restore (the row lock and the change); the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, that tag_attach and tag_detach take on the document, on a section address before its section, without changing the row, and that empty takes on every document of its list before it deletes them |
-| `DELETE` | empty, on the administration surface, the one call that deletes a document (V5), in a scope the subject sees (`document_scope_visible_delete`, V5); the cascades of V3 and V4 take its sections, tag attachments, edges and attachment references with it |
+| `UPDATE` | edit, trash and restore (the row lock and the change); the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, that tag_attach, tag_detach and derive take on the document, on a section address before its section, without changing the row, and that empty takes on every document of its list before it deletes them |
+| `DELETE` | empty, on the administration surface, the one call that deletes a document (V5), in a scope the subject sees (`document_scope_visible_delete`, V5); the cascades of V3, V4 and V6 take its sections, tag attachments, edges, attachment references and machine fields with it |
 
 ### `idempotency_key` (V1)
 
@@ -207,9 +230,9 @@ A section of a document, with its place in the order.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | read of a section; write, remove, curate, protect, unprotect, tag_attach and tag_detach on a section address, and the edit of the order, which read the section they lock |
+| `SELECT` | read of a section; write, remove, curate, protect, unprotect, tag_attach, tag_detach and derive on a section address, and the edit of the order, which read the section they lock |
 | `INSERT` | write on a free section address |
-| `UPDATE` | write, the edit of the order, curate, protect, unprotect; and the row lock (`FOR UPDATE`) that write, remove, curate, protect, unprotect and the edit of the order take on a section, and that tag_attach and tag_detach on a section address take on it without changing the row |
+| `UPDATE` | write, the edit of the order, curate, protect, unprotect; and the row lock (`FOR UPDATE`) that write, remove, curate, protect, unprotect and the edit of the order take on a section, and that tag_attach, tag_detach and derive on a section address take on it without changing the row |
 | `DELETE` | remove, which deletes a section at once in this edition |
 
 ### `folder` (V3)
@@ -460,6 +483,70 @@ filter in the form of the query filter, `NULL` for the whole scope.
 | `UPDATE` | the progress of the job |
 | `DELETE` | the deletion of the job with its archive |
 
+### `machine_field` (V6)
+
+A machine-maintained field (the data model, class MachineField; the concept of
+the documents, section 4): metadata whose value a model writes, on exactly one
+owner, a document or a section, with its provenance. It is no content of its
+owner and carries no conflict token of its own. The names are the service's:
+the built-in `summary` and `tag_suggestions` of this step, and the machine
+fields a folder declares later, which arrive without a check having to fall;
+so no check lists them, and the form of a value per name -- a text of 1 to
+1500 characters, a list of 1 to 20 tag tokens -- is held by the form check of
+derive, not by the database.
+
+derive inserts one row per owner and name, under the lock of the owner (the
+document, and the section after it), writes it anew where the value, the
+model, the node or the input version differ, writes nothing where all four are
+the same, and deletes it where the call sends `null`. It changes no row of
+`document` or `section`, so it moves no version, `updated_at` or conflict
+token. A read with `include=meta` or `body` reads the fields of its object with
+one statement, whatever their number, by `document_id` or `section_id`, served
+by the leading column of `uq_machine_field_document_name` and
+`uq_machine_field_section_name`. A field is shown as stale where the version of
+its owner differs from `input_version`; nothing stored says so. The cascades
+take the rows with their owner on a remove and on the emptying of the trash.
+
+| Column | Type | Null |
+|---|---|---|
+| `id` | `uuid` | not null |
+| `tenant_id` | `uuid` | not null |
+| `scope_id` | `uuid` | not null |
+| `document_id` | `uuid` | null |
+| `section_id` | `uuid` | null |
+| `name` | `text` | not null |
+| `value` | `jsonb` | not null |
+| `written_by` | `text` | not null |
+| `model` | `text` | not null |
+| `node` | `text` | null |
+| `witnessed` | `boolean` | not null |
+| `input_version` | `bigint` | not null |
+| `written_at` | `timestamptz` | not null |
+
+- Form: one table with an exclusive check rather than one table per owner, as `tag_attachment`, for the
+  same reason. The value is JSON: a string for a summary, an array of strings for the tag suggestions.
+- Provenance: `written_by` is the subject of the caller, as `trashed_by` names it; `model` and `node` are
+  what the caller states; `witnessed` is always `false` in this edition, since the platform sees no call
+  of a model; `input_version` is the version of the owner whose text the caller read; `written_at` is
+  the service's clock.
+- Keys: `machine_field_pkey` (`id`); `uq_machine_field_document_name` (`document_id, name`) and
+  `uq_machine_field_section_name` (`section_id, name`), one value per owner and name (a null owner column
+  never collides).
+- Foreign keys: `fk_machine_field_document_scope` (`document_id, scope_id`) references
+  `document (id, scope_id)` and `fk_machine_field_section_scope` (`section_id, scope_id`) references
+  `section (id, scope_id)`, both `ON DELETE CASCADE`. A null owner column is not checked by its key, so
+  only the owner that is set is checked.
+- Checks: `ck_machine_field_one_owner`, `num_nonnulls(document_id, section_id) = 1`.
+- Policies: `machine_field_tenant_isolation`, `machine_field_scope_visible` (INSERT),
+  `machine_field_scope_visible_update` (UPDATE), `machine_field_scope_visible_delete` (DELETE).
+
+| Privilege | Verb that needs it |
+|---|---|
+| `SELECT` | read with `include=meta` or `body`, for `derived`; derive, for the fields of the owner under its lock |
+| `INSERT` | derive, a name the owner does not carry yet |
+| `UPDATE` | derive, a name the owner carries, written anew |
+| `DELETE` | derive, a name sent as `null`, in a scope the subject sees (`machine_field_scope_visible_delete`) |
+
 ## Indexes
 
 Besides `idx_document_folder_created_at`, V3 adds no index beyond its keys. Each
@@ -487,15 +574,18 @@ side or a known read path needs one and no unique index covers it:
 `uq_attachment_reference_section_object`, which leads with `section_id`. The
 read of a former address is served by `uq_redirect_former_address`, and the one
 waiting or running job of a scope by `uq_export_job_one_running`. `redirect` and
-`export_job` have no foreign key. A later read path brings its own index with
-the verb that reads it.
+`export_job` have no foreign key. V6 adds no index beyond its keys: its two
+foreign keys and the read of the fields of one owner are served by
+`uq_machine_field_document_name` and `uq_machine_field_section_name`, which
+lead with the owner. A later read path brings its own index with the verb that
+reads it.
 
 ## Deletion
 
 | Deleted | Takes with it |
 |---|---|
-| `document` | its `section` rows, the `tag_attachment` rows it owns and the `edge` rows whose source it is; through its sections, theirs |
-| `section` | the `tag_attachment` rows it owns, the `edge` rows whose source it is and its `attachment_reference` rows |
+| `document` | its `section` rows, the `tag_attachment` and `machine_field` rows it owns and the `edge` rows whose source it is; through its sections, theirs |
+| `section` | the `tag_attachment` and `machine_field` rows it owns, the `edge` rows whose source it is and its `attachment_reference` rows |
 
 The cascades run as part of the referential actions of the foreign keys. A
 removed section and an emptied document leave none of these rows behind in this
@@ -571,6 +661,39 @@ state refused keeps to that form. The tests below depart from it as stated:
   `pg_catalog` with `has_table_privilege`, in a session of the runtime role.
   Its red state is a change of the grants by the migrator, once extra
   privileges and once withdrawn ones, each put back in a `finally`.
+- `RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_machine_field_of_another`
+  and `RelationTenancyGuardIT.a_machine_field_in_a_scope_the_subject_does_not_see_is_refused`
+  follow the common form of the two tests above them for `machine_field`.
+- `MachineFieldGuardIT.the_fields_go_with_the_document_and_with_the_section_they_hang_on`
+  begins with no refusal: it observes, in a transaction it rolls back, the
+  deletion of a document and of a section under the runtime role take their
+  fields with them. Its red state replaces each of the two foreign keys, one
+  after the other, by one without `ON DELETE CASCADE`, under which the
+  deletion is refused, as `DeletionGuardIT` does.
+- `MachineFieldGuardIT.an_update_reaches_no_field_of_a_scope_the_subject_does_not_see`
+  observes the `UPDATE` of a field in the private scope of another member
+  change no row, not a refusal: `USING` hides the row. Its red state drops
+  `machine_field_scope_visible_update`, under which the same `UPDATE` changes
+  the row.
+- `MachineFieldGuardIT.an_update_moves_no_field_into_an_unseen_scope_or_a_scope_of_another_tenant`
+  observes both `UPDATE`s refused by `WITH CHECK`; its red state drops the
+  same policy, under which the move into the private scope succeeds in the
+  transaction of the runtime role, which is rolled back; the statement of the
+  superuser in the `finally` that moves the row back is a safeguard and finds
+  it in place.
+- `MachineFieldGuardIT.a_delete_reaches_no_field_of_a_scope_the_subject_does_not_see`
+  observes the `DELETE` of a field in the private scope of another member
+  delete no row, not a refusal: `USING` hides the row; the same `DELETE` on a
+  field of the visible scope deletes one. Its red state drops
+  `machine_field_scope_visible_delete`, under which the `DELETE` in the private
+  scope deletes the row. Each `DELETE` runs in a transaction of the runtime
+  role that is rolled back, as every statement of `asRuntime` does.
+- `MachineFieldGuardIT.a_field_has_exactly_one_owner`,
+  `..._on_a_document_or_a_section_of_another_scope_is_refused` and
+  `a_name_holds_one_value_per_owner` lay their red-state rows down in
+  transactions of the runtime role that are rolled back; the deletion as the
+  superuser in their `finally` is a safeguard before the guard is put back.
+  The second takes the two composite keys away one after the other.
 - `ExportJobGuardIT.two_starts_at_the_same_time_leave_one_waiting_job` commits
   both starts under the runtime role, each in a transaction of its own, the
   second while the first is still open, and observes the second wait and be
@@ -633,7 +756,7 @@ state refused keeps to that form. The tests below depart from it as stated:
 | Existence holds the states of both editions | `ck_section_existence`, `ck_document_existence` | `schema/SectionGuardIT.an_unknown_existence_state_is_refused_on_section_and_document` |
 | One lifecycle state, on the object | `existence` only on `document` and `section` | `schema/SchemaCatalogueGuardIT.the_existence_state_is_held_on_the_document_and_the_section_alone` |
 | A tenant reads no row of another | the tenant policies, forced | `architecture/TenancyGuardIT.a_session_of_one_tenant_reads_no_row_of_another` (V1), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another` (V3), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_edge_reference_redirect_or_export_job_of_another` (V4) |
-| No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_refused_by_the_database` (V1), `schema/RelationTenancyGuardIT.a_section_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_attachment_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_edge_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_reference_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_redirect_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_export_job_in_a_scope_the_subject_does_not_see_is_refused` |
+| No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_refused_by_the_database` (V1), `schema/RelationTenancyGuardIT.a_section_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_attachment_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_edge_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_reference_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_redirect_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_export_job_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_machine_field_in_a_scope_the_subject_does_not_see_is_refused` |
 | No document deleted in a scope the subject does not see | `document_scope_visible_delete` | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_not_deleted_by_the_database` (V5) |
 | A removed section takes its attachments | `fk_tag_attachment_section_scope ... ON DELETE CASCADE` | `schema/SectionGuardIT.a_removed_section_takes_its_tag_attachments_with_it` |
 | An emptied document takes its sections and attachments | `fk_section_document_scope ... ON DELETE CASCADE` | `schema/SectionGuardIT.an_emptied_document_takes_its_sections_and_attachments_with_it` |
@@ -660,13 +783,20 @@ state refused keeps to that form. The tests below depart from it as stated:
 | A removed section takes its edges and attachment references | `fk_edge_section_scope`, `fk_attachment_reference_section_scope ... ON DELETE CASCADE` | `schema/DeletionGuardIT.a_removed_section_takes_its_edges_and_references_with_it` |
 | An emptied document takes its edges | `fk_edge_document_scope ... ON DELETE CASCADE` | `schema/DeletionGuardIT.an_emptied_document_takes_its_edges_with_it` |
 | A redirect stays when its document is emptied | no foreign key on `redirect` | `schema/DeletionGuardIT.a_redirect_stays_when_its_document_is_emptied` |
-| The runtime role holds what the calls need, no more and no less | the `GRANT`s of V1 to V5 | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_calls_need` |
+| Exactly one owner of a machine field | `ck_machine_field_one_owner` | `schema/MachineFieldGuardIT.a_field_has_exactly_one_owner` |
+| No machine field on an owner of another scope | `fk_machine_field_document_scope`, `fk_machine_field_section_scope` | `schema/MachineFieldGuardIT.a_field_on_a_document_or_a_section_of_another_scope_is_refused`; through derive and read, `architecture/DeriveIsolationGuardIT.derive_neither_writes_nor_shows_a_field_of_an_object_of_another_scope` |
+| One value per owner and name | `uq_machine_field_document_name`, `uq_machine_field_section_name` | `schema/MachineFieldGuardIT.a_name_holds_one_value_per_owner` |
+| A removed section and an emptied document take their machine fields | `fk_machine_field_section_scope`, `fk_machine_field_document_scope ... ON DELETE CASCADE` | `schema/MachineFieldGuardIT.the_fields_go_with_the_document_and_with_the_section_they_hang_on` |
+| An UPDATE reaches no machine field of an unseen scope and moves none into an unseen scope or a scope of another tenant | `machine_field_scope_visible_update` | `schema/MachineFieldGuardIT.an_update_reaches_no_field_of_a_scope_the_subject_does_not_see`, `schema/MachineFieldGuardIT.an_update_moves_no_field_into_an_unseen_scope_or_a_scope_of_another_tenant` |
+| A DELETE reaches no machine field of an unseen scope | `machine_field_scope_visible_delete` | `schema/MachineFieldGuardIT.a_delete_reaches_no_field_of_a_scope_the_subject_does_not_see` |
+| A tenant reads no machine field of another, through derive and read too | `machine_field_tenant_isolation` (and the tenant filter of the ORM) | `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_machine_field_of_another`, `architecture/DeriveIsolationGuardIT.derive_neither_writes_nor_shows_a_field_of_another_tenant` |
+| The runtime role holds what the calls need, no more and no less | the `GRANT`s of V1 to V6 | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_calls_need` |
 
 The conformance kit checks the relations of the service from outside on every
 build: forced row level security and policies on each of them, failing closed
 without a binding, and the runtime role's grants in both directions against
 `database.grants` of `backend/src/test/resources/kumbuka-guards-probe.yaml`.
-The seed `probe/directory.sql` puts rows of both tenants into each of the nine
+The seed `probe/directory.sql` puts rows of both tenants into each of the ten
 relations of the service.
 
 ## What the database deliberately does not hold
@@ -681,7 +811,7 @@ relations of the service.
 No trigger and no function holds any of them; the redirect table and the edge
 table carry no rule for them.
 
-## What later steps add, and why V4 is not in their way
+## What later steps add, and why V4 and V6 are not in their way
 
 - **Folder declarations, fields, schema versions, number circles.** New relations keyed on the folder
   row, plus a document number added as a new nullable column or a new relation. `document.folder` stays
@@ -693,6 +823,10 @@ table carry no rule for them.
   grants V3 and V4 already give. Emptying the trash has its `DELETE` on `document` from V5, bound to the scopes the subject sees by
   `document_scope_visible_delete`; the cascades of V3 and V4 take sections,
   tag attachments, edges and attachment references with the document.
+- **Declared machine fields and embeddings.** The machine fields a folder declares are rows of
+  `machine_field` under names the service admits then; no check of V6 names a field, so none has to
+  fall. Embeddings and a vector search need an extension of the database and come with a later stage;
+  they are no row here.
 - **The attachment store.** The store itself lies outside this schema; `attachment_reference` names its
   objects by kind and digest and references nothing there.
 - **The enterprise line.** Revisions, pointers, journal, legal holds and the outbox are tables of their
