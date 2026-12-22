@@ -384,7 +384,7 @@ class SectionWriteIT {
         assertThat(patch.statusCode()).as(patch.asString()).isEqualTo(405);
         assertThat(patch.header("Allow")).isEqualTo("GET, PUT, POST");
         assertThat(patch.jsonPath().getList("data.accepts")).containsExactly("read", "write", "remove", "curate",
-            "protect");
+            "protect", "tag_attach", "tag_detach");
         assertThat(SectionCalls.write("write-absent", "intro", null, Map.of("title", "t", "body", "b")).statusCode())
             .as("a section of an absent document").isEqualTo(404);
     }
