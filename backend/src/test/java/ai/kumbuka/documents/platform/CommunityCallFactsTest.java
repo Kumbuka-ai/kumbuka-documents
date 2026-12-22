@@ -25,9 +25,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * The community edition's facts of a call, read from the claims of a token as
  * the bearer path of the platform hands them on -- the principal of the
  * verified token, built here from real claims -- and from nothing else
- * (ADR-0050 C14, C21; ADR-0053 C5): the actor is the presence of {@code act},
- * whatever it holds; the console is {@code azp} equal to the configured
- * client. A missing, empty or non-text {@code azp} is no console, and an
+ * (ADR-0050 C14, C21; ADR-0053 C5): the actor is the presence of the name
+ * {@code act} among the claims, whatever it holds, {@code null} included; the
+ * console is {@code azp} equal to the configured client. A missing, empty or non-text {@code azp} is no console, and an
  * identity without a token has no facts.
  */
 class CommunityCallFactsTest {
@@ -45,6 +45,13 @@ class CommunityCallFactsTest {
             .contains(new CallFacts(true, true));
         assertThat(facts("{\"sub\":\"s\",\"azp\":\"" + CONSOLE + "\",\"act\":{}}")).contains(new CallFacts(true, true));
         assertThat(facts("{\"sub\":\"s\",\"azp\":\"" + CONSOLE + "\",\"act\":\"\"}"))
+            .contains(new CallFacts(true, true));
+    }
+
+    @Test
+    void an_act_that_holds_null_is_an_actor() {
+        assertThat(facts("{\"sub\":\"s\",\"azp\":\"" + CONSOLE + "\",\"act\":null}"))
+            .as("the name act stands among the claims of the token, so the token carries an actor")
             .contains(new CallFacts(true, true));
     }
 

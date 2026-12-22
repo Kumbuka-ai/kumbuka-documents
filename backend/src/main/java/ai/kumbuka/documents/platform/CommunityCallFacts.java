@@ -17,6 +17,7 @@ import org.eclipse.microprofile.jwt.JsonWebToken;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The facts of a call as the community edition establishes them: from the
@@ -24,8 +25,9 @@ import java.util.Optional;
  * ADR-0053 C5).
  *
  * <ul>
- *   <li><b>Actor</b>: whether the token carries the claim {@code act}. Its
- *       presence alone is read; its content is never read, used as an
+ *   <li><b>Actor</b>: whether the name {@code act} stands among the claim
+ *       names of the token, whatever the claim holds, {@code null} included.
+ *       Its presence alone is read; its value is never fetched, used as an
  *       identity, stored or logged (ADR-0050 C21). The community edition
  *       issues no delegated identity, and a token that carries one all the
  *       same closes the reserved path.</li>
@@ -49,7 +51,7 @@ public class CommunityCallFacts implements CallFactsSource {
     /** The claim that names the client a token was issued to. */
     static final String CLIENT_CLAIM = "azp";
 
-    /** The claim of a delegated identity, whose presence alone is read. */
+    /** The claim of a delegated identity, whose name alone is read. */
     static final String ACTOR_CLAIM = "act";
 
     private final SecurityIdentity identity;
@@ -73,7 +75,9 @@ public class CommunityCallFacts implements CallFactsSource {
     static CallFacts of(JsonWebToken token, String consoleClient) {
         boolean console = !consoleClient.isBlank() && text(token.getClaim(CLIENT_CLAIM))
             .filter(client -> !client.isEmpty()).filter(consoleClient::equals).isPresent();
-        return new CallFacts(token.containsClaim(ACTOR_CLAIM), console);
+        // A token that names no claims cannot show that act is absent, so it counts as carrying one.
+        Set<String> names = token.getClaimNames();
+        return new CallFacts(names == null || names.contains(ACTOR_CLAIM), console);
     }
 
     private static Optional<String> text(@Nullable Object claim) {
