@@ -128,13 +128,13 @@ public record KeysetClause(SortKey sort, Optional<PageCursor> after, boolean des
             if (after.isEmpty()) {
                 return "";
             }
-            return " AND (" + alias + ".folder > :afterFolder OR (" + alias + ".folder = :afterFolder AND " + alias
-                + ".slug > :afterSlug))";
+            return AND_OPEN + alias + FOLDER_ATTRIBUTE + " > :afterFolder OR (" + alias + FOLDER_ATTRIBUTE
+                + " = :afterFolder AND " + alias + SLUG_ATTRIBUTE + " > :afterSlug))";
         }
 
         /** The order of the page, for the entity named {@code alias}. */
         public String order(String alias) {
-            return ORDER_BY + alias + ".folder ASC, " + alias + ".slug ASC";
+            return ORDER_BY + alias + FOLDER_ATTRIBUTE + " ASC, " + alias + SLUG_ATTRIBUTE + " ASC";
         }
 
         /** Binds the parameters of {@link #where} to {@code query}. */
