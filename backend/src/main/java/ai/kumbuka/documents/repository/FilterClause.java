@@ -183,15 +183,15 @@ public final class FilterClause {
                 throw invalid(binary);
             }
             if (left instanceof Literal && right instanceof Member) {
-                return compared(field(right, binary), operator.get().mirrored(), (Literal) left, binary);
+                return compared(field(right, binary), operator.get().mirrored(), (Literal) left);
             }
             if (left instanceof Member && right instanceof Literal literal) {
-                return compared(field(left, binary), operator.get(), literal, binary);
+                return compared(field(left, binary), operator.get(), literal);
             }
             throw invalid(binary);
         }
 
-        private String compared(QueryModel.Field field, Operator operator, Literal literal, Expression whole) {
+        private String compared(QueryModel.Field field, Operator operator, Literal literal) {
             String path = path(field);
             if (absent(literal)) {
                 if (!field.absent() || (operator != Operator.EQ && operator != Operator.NE)) {
@@ -207,8 +207,7 @@ public final class FilterClause {
             if (!field.absent()) {
                 return compared;
             }
-            return operator == Operator.NE ? "(" + path + " IS NULL OR " + compared + ")"
-                : "(" + path + " IS NOT NULL AND " + compared + ")";
+            return operator == Operator.NE ? "(" + path + " IS NULL OR " + compared + ")" : present(field, compared);
         }
 
         /** {@code field in (literal, ...)}. */
@@ -225,19 +224,24 @@ public final class FilterClause {
                 values.add(value(field, literal));
             }
             String compared = path(field) + " IN " + bound(values);
-            return field.absent() ? "(" + path(field) + " IS NOT NULL AND " + compared + ")" : compared;
+            return field.absent() ? present(field, compared) : compared;
+        }
+
+        /** {@code compared}, and false where the document lacks {@code field}. */
+        private static String present(QueryModel.Field field, String compared) {
+            return "(" + path(field) + " IS NOT NULL AND " + compared + ")";
         }
 
         /** {@code contains}, {@code startswith} or {@code endswith} on a text field and a text literal. */
         private String function(Method method) {
-            List<Expression> parameters = method.getParameters();
+            List<Expression> operands = method.getParameters();
             boolean carried = method.getMethod() == MethodKind.CONTAINS || method.getMethod() == MethodKind.STARTSWITH
                 || method.getMethod() == MethodKind.ENDSWITH;
-            if (!carried || parameters.size() != 2 || !(parameters.get(0) instanceof Member)
-                    || !(parameters.get(1) instanceof Literal literal)) {
+            if (!carried || operands.size() != 2 || !(operands.get(0) instanceof Member)
+                    || !(operands.get(1) instanceof Literal literal)) {
                 throw invalid(method);
             }
-            QueryModel.Field field = field(parameters.get(0), method);
+            QueryModel.Field field = field(operands.get(0), method);
             if (field.kind() != QueryModel.Kind.TEXT || absent(literal)) {
                 throw invalid(field);
             }
@@ -248,7 +252,7 @@ public final class FilterClause {
                 default -> "%" + escaped + "%";
             };
             String compared = path(field) + " LIKE " + bound(pattern) + " ESCAPE '" + ESCAPE + "'";
-            return field.absent() ? "(" + path(field) + " IS NOT NULL AND " + compared + ")" : compared;
+            return field.absent() ? present(field, compared) : compared;
         }
 
         /** {@code tags/any(t: ...)} or {@code tags/all(t: ...)}, in the relation of the tags. */
@@ -288,8 +292,12 @@ public final class FilterClause {
                 case Binary binary when binary.getOperator() == BinaryOperatorKind.EQ -> {
                     Expression left = binary.getLeftOperand();
                     Expression right = binary.getRightOperand();
-                    Literal literal = variable(left, variable) && right instanceof Literal named ? named
-                        : variable(right, variable) && left instanceof Literal named ? named : null;
+                    Literal literal = null;
+                    if (variable(left, variable) && right instanceof Literal named) {
+                        literal = named;
+                    } else if (variable(right, variable) && left instanceof Literal named) {
+                        literal = named;
+                    }
                     if (literal == null || !text(literal)) {
                         throw invalid(field);
                     }

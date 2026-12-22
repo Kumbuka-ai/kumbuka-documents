@@ -66,6 +66,9 @@ import java.util.stream.Collectors;
  * the {@link Filter} as its refusal and raised only where the fields are
  * resolved, after the scope's visibility and the cursor (C1.3), because the
  * fields will depend on the folder once a folder declares its own (REA-0002).
+ * A type the parser refuses before it has read the whole text -- {@code
+ * title eq} with nothing after it, which the parser reads as a member of the
+ * wrong type -- is a grammar defect at the character it stopped at.
  * The bounds of a filter ({@link #TEXT_MAXIMUM}, {@link #COMPARISONS_MAXIMUM},
  * {@link #NESTING_MAXIMUM}, {@link #LIST_MAXIMUM}) are provisional, as the
  * values of the annex table A4 are, until a measurement confirms them.
@@ -91,7 +94,7 @@ public final class QueryModel {
     private static final FullQualifiedName DOCUMENT = new FullQualifiedName(NAMESPACE, "Document");
     private static final String CONTAINER = "Container";
     private static final String DOCUMENTS = "Documents";
-    private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,127}");
+    private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_]\\w{0,127}");
     private static final String UNRESOLVED = "unresolved";
 
     /** The kind of the value of a field. */
@@ -394,7 +397,7 @@ public final class QueryModel {
     private static final class Tracking extends UriTokenizer {
 
         private static final Pattern LAMBDA_HEAD =
-            Pattern.compile("(?:any|all)\\(([\\x20\\t]*)[A-Za-z_][A-Za-z0-9_]*([\\x20\\t]*):([\\x20\\t]*)");
+            Pattern.compile("(?:any|all)\\(([\\x20\\t]*)[A-Za-z_]\\w*([\\x20\\t]*):([\\x20\\t]*)");
 
         private final String text;
         private final int[] origin;
@@ -468,37 +471,71 @@ public final class QueryModel {
          * The text the parser reads, and for each of its characters, and the
          * end, the index of that character in the text sent.
          */
-        private record Normalised(String text, int[] origin) {
+        private static final class Normalised {
+
+            private final StringBuilder text;
+            private final int[] origin;
+            private final String sent;
+
+            private Normalised(String sent) {
+                this.sent = sent;
+                this.text = new StringBuilder(sent.length());
+                this.origin = new int[sent.length() + 1];
+            }
 
             static Normalised of(String sent) {
-                StringBuilder text = new StringBuilder(sent.length());
-                int[] origin = new int[sent.length() + 1];
+                Normalised normalised = new Normalised(sent);
                 boolean quoted = false;
                 int at = 0;
                 while (at < sent.length()) {
                     char character = sent.charAt(at);
-                    if (!quoted && character == 'a' && at > 0 && sent.charAt(at - 1) == '/') {
-                        java.util.regex.Matcher head = LAMBDA_HEAD.matcher(sent).region(at, sent.length());
-                        if (head.lookingAt()) {
-                            for (int index = at; index < head.end(); index++) {
-                                if (!blank(sent.charAt(index))) {
-                                    origin[text.length()] = index;
-                                    text.append(sent.charAt(index));
-                                }
-                            }
-                            at = head.end();
-                            continue;
-                        }
+                    int head = quoted ? at : normalised.lambdaHead(at);
+                    if (head > at) {
+                        at = head;
+                        continue;
                     }
                     if (character == '\'') {
                         quoted = !quoted;
                     }
-                    origin[text.length()] = at;
-                    text.append(character);
+                    normalised.keep(at);
                     at++;
                 }
-                origin[text.length()] = sent.length();
-                return new Normalised(text.toString(), java.util.Arrays.copyOf(origin, text.length() + 1));
+                normalised.origin[normalised.text.length()] = sent.length();
+                return normalised;
+            }
+
+            /**
+             * Where a lambda head begins at {@code at} -- {@code any(} or
+             * {@code all(} after a slash --, keeps it without its blanks and
+             * answers the index after it; else answers {@code at}.
+             */
+            private int lambdaHead(int at) {
+                if (sent.charAt(at) != 'a' || at == 0 || sent.charAt(at - 1) != '/') {
+                    return at;
+                }
+                java.util.regex.Matcher head = LAMBDA_HEAD.matcher(sent).region(at, sent.length());
+                if (!head.lookingAt()) {
+                    return at;
+                }
+                for (int index = at; index < head.end(); index++) {
+                    if (!blank(sent.charAt(index))) {
+                        keep(index);
+                    }
+                }
+                return head.end();
+            }
+
+            private void keep(int index) {
+                origin[text.length()] = index;
+                text.append(sent.charAt(index));
+            }
+
+            String text() {
+                return text.toString();
+            }
+
+            int[] origin() {
+                return Arrays.copyOf(origin, text.length() + 1);
             }
         }
     }

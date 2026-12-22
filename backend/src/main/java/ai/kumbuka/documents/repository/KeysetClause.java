@@ -44,6 +44,9 @@ public record KeysetClause(SortKey sort, Optional<PageCursor> after, boolean des
                            int fetch) {
 
     private static final String ORDER_BY = " ORDER BY ";
+    private static final String SLUG_ATTRIBUTE = ".slug";
+    private static final String FOLDER_ATTRIBUTE = ".folder";
+    private static final String AND_OPEN = " AND (";
 
     /** The clause of {@code request}, over one folder or, where {@code everyFolder}, over every folder of the scope. */
     public static KeysetClause of(PageRequest request, boolean everyFolder) {
@@ -57,13 +60,15 @@ public record KeysetClause(SortKey sort, Optional<PageCursor> after, boolean des
             return "";
         }
         String beyond = descending ? " < " : " > ";
-        String slug = alias + ".slug" + beyond + ":afterSlug";
-        String tail = everyFolder ? "(" + alias + ".folder" + beyond + ":afterFolder OR (" + alias
-            + ".folder = :afterFolder AND " + slug + "))" : slug;
+        String slug = alias + SLUG_ATTRIBUTE + beyond + ":afterSlug";
+        String folder = alias + FOLDER_ATTRIBUTE + beyond + ":afterFolder";
+        String tail = everyFolder
+            ? "(" + folder + " OR (" + alias + FOLDER_ATTRIBUTE + " = :afterFolder AND " + slug + "))" : slug;
         return switch (sort) {
-            case SLUG -> everyFolder ? " AND (" + slug + " OR (" + alias + ".slug = :afterSlug AND " + alias
-                + ".folder" + beyond + ":afterFolder))" : " AND " + slug;
-            case CREATED_AT -> " AND (" + alias + ".createdAt" + beyond + ":afterCreated OR (" + alias
+            case SLUG -> everyFolder
+                ? AND_OPEN + slug + " OR (" + alias + SLUG_ATTRIBUTE + " = :afterSlug AND " + folder + "))"
+                : " AND " + slug;
+            case CREATED_AT -> AND_OPEN + alias + ".createdAt" + beyond + ":afterCreated OR (" + alias
                 + ".createdAt = :afterCreated AND " + tail + "))";
         };
     }
@@ -71,10 +76,10 @@ public record KeysetClause(SortKey sort, Optional<PageCursor> after, boolean des
     /** The order of the page, for the entity named {@code alias}. */
     public String order(String alias) {
         String direction = descending ? " DESC" : " ASC";
-        String folder = everyFolder ? ", " + alias + ".folder" + direction : "";
+        String folder = everyFolder ? ", " + alias + FOLDER_ATTRIBUTE + direction : "";
         return switch (sort) {
-            case SLUG -> ORDER_BY + alias + ".slug" + direction + folder;
-            case CREATED_AT -> ORDER_BY + alias + ".createdAt" + direction + folder + ", " + alias + ".slug"
+            case SLUG -> ORDER_BY + alias + SLUG_ATTRIBUTE + direction + folder;
+            case CREATED_AT -> ORDER_BY + alias + ".createdAt" + direction + folder + ", " + alias + SLUG_ATTRIBUTE
                 + direction;
         };
     }

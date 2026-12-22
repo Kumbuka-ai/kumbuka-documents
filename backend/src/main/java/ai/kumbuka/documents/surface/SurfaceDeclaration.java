@@ -66,6 +66,8 @@ public class SurfaceDeclaration {
     public static final int DESCRIPTION_BUDGET = 500;
 
     private static final String DESCRIPTION = "description";
+    /** The member of an argument that names the value it takes where the call leaves it out. */
+    private static final String DEFAULT = "default";
     private static final String VERSION = "version";
     private static final String ANSWER_OBJECT = "object";
     private static final String ANSWER_PAGE = "page";
@@ -321,7 +323,7 @@ public class SurfaceDeclaration {
      */
     private static Map<String, Object> fixed(Map<String, Object> argument, Optional<String> fallback,
                                              List<String> values, List<String> descriptions) {
-        fallback.ifPresent(value -> argument.put("default", value));
+        fallback.ifPresent(value -> argument.put(DEFAULT, value));
         argument.put("values", values);
         List<Map<String, Object>> described = new ArrayList<>();
         for (int i = 0; i < values.size(); i++) {
@@ -412,7 +414,7 @@ public class SurfaceDeclaration {
     /** {@code count}, a truth value, {@code false} where the call leaves it out (REA-0001 S8). */
     private Map<String, Object> count() {
         Map<String, Object> argument = argument("count", "boolean", false, arguments.count());
-        argument.put("default", false);
+        argument.put(DEFAULT, false);
         return argument;
     }
 
@@ -420,7 +422,7 @@ public class SurfaceDeclaration {
     private Map<String, Object> pageSize() {
         Map<String, Object> argument = argument(ArgumentNames.PAGE_SIZE, "integer", false, arguments.pageSize(Bound.of(1),
             Bound.of(PageRequest.MAXIMUM_SIZE), Bound.of(PageRequest.DEFAULT_SIZE)));
-        argument.put("default", PageRequest.DEFAULT_SIZE);
+        argument.put(DEFAULT, PageRequest.DEFAULT_SIZE);
         argument.put("minimum", 1);
         argument.put("maximum", PageRequest.MAXIMUM_SIZE);
         return argument;
