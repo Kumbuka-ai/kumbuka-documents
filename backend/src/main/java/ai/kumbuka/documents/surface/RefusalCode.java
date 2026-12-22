@@ -16,7 +16,9 @@ import ai.kumbuka.documents.domain.DocumentsException;
  * service (C8.7): {@code BODY_OVERSIZE}, {@code BODY_MALFORMED} and
  * {@code REFERENCE_MALFORMED}, the refusals of a section body, and
  * {@code ADDRESS_MOVED}, the refusal of a change on a former address
- * (REA-0001 A1, A3). A domain reason maps to its code by one exhaustive switch.
+ * (REA-0001 A1, A3). {@code ACTOR_DELEGATED} is the row of the shared table
+ * the reserved path of the administration surface answers (REA-0001 S9,
+ * C8.7). A domain reason maps to its code by one exhaustive switch.
  */
 public enum RefusalCode {
     PAYLOAD_MALFORMED,
@@ -38,6 +40,7 @@ public enum RefusalCode {
     IDEMPOTENCY_KEY_REUSED,
     TRANSITION_REFUSED,
     SCOPE_READ_ONLY,
+    ACTOR_DELEGATED,
     SCOPE_LOCKED,
     PAGE_SIZE_REJECTED,
     CURSOR_FOREIGN,
@@ -55,7 +58,7 @@ public enum RefusalCode {
             case PAYLOAD_MALFORMED, ADDRESS_MALFORMED, ARGUMENT_UNKNOWN, ARGUMENT_MISSING, ARGUMENT_INVALID,
                 BODY_OVERSIZE, BODY_MALFORMED, REFERENCE_MALFORMED, HEADER_INVALID, PAGE_SIZE_REJECTED, CURSOR_FOREIGN, CURSOR_MALFORMED,
                 SORT_UNDECLARED -> 400;
-            case SCOPE_READ_ONLY -> 403;
+            case SCOPE_READ_ONLY, ACTOR_DELEGATED -> 403;
             case NOT_FOUND -> 404;
             case SELECTOR_UNDECLARED -> 422;
             case ADDRESS_TRUNCATED, VERB_NOT_CARRIED -> 405;
@@ -82,6 +85,7 @@ public enum RefusalCode {
             case ARGUMENT_INVALID -> ARGUMENT_INVALID;
             case CURSOR_FOREIGN -> CURSOR_FOREIGN;
             case ADDRESS_MOVED -> ADDRESS_MOVED;
+            case ACTOR_DELEGATED -> ACTOR_DELEGATED;
         };
     }
 }

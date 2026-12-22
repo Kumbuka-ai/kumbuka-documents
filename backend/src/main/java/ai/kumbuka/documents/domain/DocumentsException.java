@@ -46,7 +46,8 @@ public class DocumentsException extends RuntimeException {
         ARGUMENT_MISSING,
         ARGUMENT_INVALID,
         CURSOR_FOREIGN,
-        ADDRESS_MOVED
+        ADDRESS_MOVED,
+        ACTOR_DELEGATED
     }
 
     private final Reason reason;

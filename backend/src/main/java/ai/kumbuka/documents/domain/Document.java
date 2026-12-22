@@ -33,8 +33,9 @@ import java.util.UUID;
  * language stay as laid down. A section appended or removed changes the
  * outline, which is data of the document, through {@link #touch}. A trash
  * moves it from live to the trash through {@link #trash}, which writes the
- * columns of the trash ({@code trashed_by}, {@code trashed_at}); folder, slug
- * and address stay (REA-0001 S10, A5).
+ * columns of the trash ({@code trashed_by}, {@code trashed_at}), and a restore
+ * of the administration surface moves it back through {@link #restore}, which
+ * empties them; folder, slug and address stay (REA-0001 S10, A5).
  */
 @Entity
 @Table(name = "document")
@@ -189,6 +190,26 @@ public class Document {
         this.existence = TRASHED;
         this.trashedBy = by;
         this.trashedAt = at;
+        this.conflictToken = at;
+        this.updatedAt = at;
+    }
+
+    /**
+     * Brings it back from the trash: its existence becomes {@code live},
+     * {@code trashed_by} and {@code trashed_at} become empty, the time and the
+     * token become {@code at}; the version stays, since no field of its content
+     * changed (REA-0001 S10, A5). Only a document in the trash is restored; the
+     * caller refuses a live one before.
+     *
+     * @param at the time of the change, never earlier than the token it replaces
+     */
+    void restore(Instant at) {
+        if (!trashed()) {
+            throw new IllegalStateException("a live document is not restored");
+        }
+        this.existence = LIVE;
+        this.trashedBy = null;
+        this.trashedAt = null;
         this.conflictToken = at;
         this.updatedAt = at;
     }

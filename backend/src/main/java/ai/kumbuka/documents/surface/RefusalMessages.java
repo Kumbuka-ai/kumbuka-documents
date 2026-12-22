@@ -78,6 +78,9 @@ public interface RefusalMessages {
     String scopeReadOnly();
 
     @Message
+    String actorDelegated();
+
+    @Message
     String scopeLocked();
 
     @Message

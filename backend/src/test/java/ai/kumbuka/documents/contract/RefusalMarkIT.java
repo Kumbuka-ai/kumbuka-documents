@@ -34,7 +34,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * service does not carry are declared in the guard profile. The document in
  * the trash that {@code TRANSITION_REFUSED} needs is set there by the migrator,
  * and the redirect that {@code ADDRESS_MOVED} needs laid down by the
- * superuser, since no call of this step moves a document.
+ * superuser, since no call of this step moves a document. The caller's token
+ * names no client, so a restore of the administration surface is refused with
+ * {@code ACTOR_DELEGATED}, the call reserved for the console.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -85,6 +87,9 @@ class RefusalMarkIT {
             + DatabaseResource.WRITER + "', trashed_at = updated_at WHERE slug = 'mark-trashed'");
         refused(RefusalCode.TRANSITION_REFUSED, json().body("{\"fields\":{\"title\":\"" + MARK
             + "\",\"body\":\"b\"}}").put(trashed + "/mark-section"));
+        refused(RefusalCode.ACTOR_DELEGATED, json().header("If-Match", "\"" + MARK + "\"")
+            .header("Idempotency-Key", MARK).post("/api/" + DatabaseResource.VISIBLE + "/admin/default/mark-trashed"
+                + ":restore"));
         DatabaseResource.execute("INSERT INTO documents.redirect (id, tenant_id, scope_id, former_address, "
             + "current_address, created_at, updated_at) VALUES (gen_random_uuid(), '" + DatabaseResource.TENANT
             + "', '" + DatabaseResource.VISIBLE_ID + "', 'default/mark-moved', 'default/mark-first', now(), now())");

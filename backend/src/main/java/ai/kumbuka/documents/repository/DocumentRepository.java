@@ -32,9 +32,11 @@ import java.util.UUID;
  * The documents in the store, and what stands at their addresses. The access
  * API lives here and nowhere else (C17.1), bound to the tenant and in a
  * transaction on every public method (C19.3). The runtime role holds SELECT,
- * INSERT and UPDATE on the table and nothing else, so a document is laid
- * down, read, listed, changed and moved into the trash, and never removed,
- * in this step. The
+ * INSERT, UPDATE and DELETE on the table (V1, V2, V5): a document is laid
+ * down, read, listed, changed, moved into the trash and back, and deleted by
+ * the emptying of the trash alone ({@link #delete}), which takes its
+ * sections, tag attachments, edges and attachment references with it by the
+ * cascades of V3 and V4. The
  * redirects a move leaves are read here ({@link #redirects}) and written
  * nowhere in this step. An address is laid down under a lock of its own
  * ({@link #lockAddress}); a document is changed under the lock of its row
@@ -109,6 +111,22 @@ public class DocumentRepository {
         if (!entities.contains(document)) {
             throw new IllegalStateException("a document is saved only while the transaction that changed it holds it");
         }
+        entities.flush();
+    }
+
+    /**
+     * Deletes a document this transaction has locked: the emptying of the
+     * trash, the one call that deletes a document (REA-0001 S12). The database
+     * takes its sections, its tag attachments, its edges and its attachment
+     * references with it by the cascades of V3 and V4; a redirect references
+     * no document and stays.
+     */
+    @Transactional
+    public void delete(Document document) {
+        if (!entities.contains(document)) {
+            throw new IllegalStateException("a document is deleted only while the transaction that locked it holds it");
+        }
+        entities.remove(document);
         entities.flush();
     }
 

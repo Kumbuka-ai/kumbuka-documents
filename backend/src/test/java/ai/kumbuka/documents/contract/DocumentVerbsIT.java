@@ -137,12 +137,17 @@ class DocumentVerbsIT {
 
     @Test
     void a_reserved_or_undeclared_folder_takes_no_document() {
-        for (String folder : new String[] {"trash", "admin", "reports"}) {
+        for (String folder : new String[] {"trash", "reports"}) {
             Response refused = given().contentType("application/json").body(body("verbs-" + folder, "t"))
                 .post("/api/" + DatabaseResource.VISIBLE + "/" + folder);
             assertThat(refused.statusCode()).as(folder + ": " + refused.asString()).isEqualTo(422);
             assertThat(refused.jsonPath().getString("reason")).isEqualTo("SELECTOR_UNDECLARED");
         }
+        // The path of the folder admin is the administration surface's (C3.5): no create reaches it.
+        Response admin = given().contentType("application/json").body(body("verbs-admin", "t"))
+            .post("/api/" + DatabaseResource.VISIBLE + "/admin");
+        assertThat(admin.statusCode()).as(admin.asString()).isEqualTo(404);
+        assertThat(admin.jsonPath().getString("reason")).isEqualTo("NOT_FOUND");
     }
 
     @Test

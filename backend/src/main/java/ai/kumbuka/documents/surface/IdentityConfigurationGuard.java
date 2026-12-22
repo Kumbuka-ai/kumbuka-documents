@@ -17,14 +17,23 @@ import java.util.NoSuchElementException;
 import java.util.Optional;
 
 /**
- * Refuses the start without the audience and with a principal claim other
- * than the token's subject (C15.1, C15.2), a blank value counting as none. It
- * stands down only where the bearer tenant is switched off explicitly
+ * Refuses the start without the client of the console, without the audience
+ * and with a principal claim other than the token's subject (C15.1, C15.2), a
+ * blank value counting as none. The client of the console has no default and
+ * is required in every profile, since the reserved path of the administration
+ * surface reads it on every call (REA-0001 S9, ADR-0053 C6). The checks of the
+ * bearer tenant stand down only where it is switched off explicitly
  * ({@code quarkus.oidc.tenant-enabled=false}), which is what a test profile
  * without a realm says; a deployment never switches it off (C21.1).
  */
 @Singleton
 public class IdentityConfigurationGuard {
+
+    /**
+     * The client the console's tokens are issued to, which the reserved path
+     * of the administration surface admits alone ({@code platform.CommunityCallFacts}).
+     */
+    static final String CONSOLE_CLIENT = "documents.console-client-id";
 
     void refuseToStartWithoutTheIdentity(@Observes StartupEvent event) {
         check(ConfigProvider.getConfig());
@@ -36,6 +45,12 @@ public class IdentityConfigurationGuard {
      * @throws IllegalStateException naming the key to set
      */
     public static void check(Config config) {
+        if (read(config, CONSOLE_CLIENT).filter(client -> !client.isBlank()).isEmpty()) {
+            PlatformLog.startRefused(PlatformLog.StartProblem.CONSOLE_CLIENT_NOT_SET);
+            throw new IllegalStateException(CONSOLE_CLIENT + " is not set; set the environment variable "
+                + SurfaceDeclaration.SERVICE.toUpperCase(java.util.Locale.ROOT) + "_CONSOLE_CLIENT_ID to the client "
+                + "the console's tokens are issued to");
+        }
         if (read(config, "quarkus.oidc.tenant-enabled").filter("false"::equals).isPresent()) {
             return;
         }

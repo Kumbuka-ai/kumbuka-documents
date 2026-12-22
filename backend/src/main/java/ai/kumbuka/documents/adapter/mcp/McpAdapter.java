@@ -43,8 +43,9 @@ import java.util.Optional;
  * {@code tools/list} and {@code tools/call}, a notification answered 202. A
  * refusal of a call is a tool result with {@code isError} carrying the
  * envelope (C4.4); this class is the edge of the adapter and its catch-all
- * (C8.2, C8.3). It never reaches the administration of a scope's vocabulary
- * (C4.8).
+ * (C8.2, C8.3). It never reaches the administration surface -- neither the
+ * administration of a scope's vocabulary nor restore, unprotect and empty
+ * (C4.8, REA-0001 D10): a tool name of one of them is an unknown tool.
  */
 @Path("/mcp")
 public class McpAdapter {

@@ -20,6 +20,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +54,15 @@ import java.util.stream.Collectors;
  * document and none of its content: their time and their token move, their
  * version does not (REA-0001 S10). A read computes the availability of a
  * section at the time of the clock ({@link Availability}) and writes nothing.
+ *
+ * <p>A restore, an unprotect and an emptying of the trash are the calls of the
+ * administration surface (REA-0001 S10, S12, D10), reserved for a person
+ * acting directly (REA-0001 S9): right after the permission, before every
+ * rule of the object and before anything is written, each holds the facts of
+ * the call against the one rule of the reserved path ({@link #requireDirect}),
+ * and refuses every other caller with {@code ACTOR_DELEGATED}, whatever
+ * permissions it holds. A restore and an unprotect move the time and the
+ * token and not the version, as their counterparts do; the emptying deletes.
  */
 @ApplicationScoped
 public class DocumentService {
@@ -82,6 +93,18 @@ public class DocumentService {
 
     /** The permission to move a document into the trash (REA-0001 A2). */
     public static final String PERMISSION_DOCUMENT_TRASH = "documents.document.trash";
+
+    /** The permission to restore a document from the trash, on the administration surface (REA-0001 A2). */
+    public static final String PERMISSION_DOCUMENT_RESTORE = "documents.document.restore";
+
+    /** The permission to lift the protection of a section, on the administration surface (REA-0001 A2). */
+    public static final String PERMISSION_SECTION_UNPROTECT = "documents.section.unprotect";
+
+    /** The permission to delete documents in the trash for good, on the administration surface (REA-0001 A2). */
+    public static final String PERMISSION_TRASH_EMPTY = "documents.trash.empty";
+
+    /** The most addresses an emptying of the trash takes (REA-0001 S12, as the page size bounds a listing). */
+    public static final int EMPTY_MAXIMUM = 200;
 
     /** The one kind of object a listing of this step lists; sections come with the sections (REA-0001 S8). */
     public static final String TARGET_DOCUMENT = "document";
@@ -615,7 +638,7 @@ public class DocumentService {
      * Protects the section {@code section} of the document at
      * {@code folder}/{@code slug} of {@code scope} (REA-0001 S10), a narrowing
      * act open on every surface; lifting the protection is the administration
-     * surface's. The checks run as for a curate, but that a protected section
+     * surface's ({@link #unprotect}). The checks run as for a curate, but that a protected section
      * is no refusal and an archived one is admitted too: a section already
      * protected moves nothing, and the answer is the section as it stands; else
      * the time and the token of the section move, its version does not. A
@@ -658,7 +681,8 @@ public class DocumentService {
     /**
      * Moves the document at {@code folder}/{@code slug} of {@code scope} into
      * the trash (REA-0001 S10, A5), a narrowing act open on every surface;
-     * restoring and emptying are the administration surface's. The lock and
+     * restoring and emptying are the administration surface's ({@link #restore},
+     * {@link #empty}). The lock and
      * the retirement of the scope are read now; the conflict token of the
      * document is required; a repeated idempotency key with the same arguments
      * answers the document as it now stands (C10.4). The document is locked,
@@ -705,6 +729,195 @@ public class DocumentService {
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
         return DocumentView.of(scope, document);
+    }
+
+    /**
+     * Restores the document at {@code folder}/{@code slug} of {@code scope}
+     * from the trash (REA-0001 S10, A5), a call of the administration surface
+     * reserved for a person acting directly. The checks run in this order: the
+     * permission, by the security layer before the body; the reserved path
+     * ({@code ACTOR_DELEGATED}); the lock and the retirement of the scope
+     * ({@code SCOPE_LOCKED}); the conflict token of the document required
+     * ({@code CONFLICT_TOKEN_MISSING}); a repeated idempotency key with the
+     * same arguments answers the document as it now stands (C10.4); the
+     * document locked, a former address refused with {@code ADDRESS_MOVED},
+     * an absent one with {@code NOT_FOUND}; a live document refused with
+     * {@code TRANSITION_REFUSED} (only trashed to live); a stale token refused
+     * with the document as it stands.
+     *
+     * <p>Its existence becomes {@code live}, {@code trashed_by} and
+     * {@code trashed_at} become empty; the time and the token of the document
+     * move, its version does not. It keeps its folder, its slug and its
+     * address, and no row of its sections, edges, attachment references or of
+     * the redirects is changed. Whether its folder is still declared is not
+     * asked: a document may be restored into a folder the scope has withdrawn
+     * (REA-0001 S10).
+     *
+     * @param scope          the slug of the scope, as the call addresses it
+     * @param caller         the acting subject, to whom an idempotency key belongs
+     * @param folder         the folder of the document
+     * @param slug           the slug of the document
+     * @param conflictToken  the conflict token of the document the caller read, where the call sends one
+     * @param idempotencyKey the idempotency key, where the call sends one
+     * @param facts          the facts of the call, where they could be established
+     * @return the document as it stands after the restore
+     */
+    @PermissionsAllowed(value = PERMISSION_DOCUMENT_RESTORE, permission = ScopePermission.class, params = "scope")
+    public DocumentView restore(String scope, String caller, String folder, String slug,
+                                Optional<String> conflictToken, Optional<String> idempotencyKey,
+                                Optional<CallFacts> facts) {
+        requireDirect(facts);
+        Scope target = writable(scope, caller);
+        Instant now = now();
+        String token = conflictToken
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
+        String fingerprint = fingerprint("restore", scope, folder, slug, token);
+        if (idempotencyKey.isPresent()) {
+            Optional<DocumentView> repeated = repeated(scope, caller, idempotencyKey.get(), fingerprint, now);
+            if (repeated.isPresent()) {
+                return repeated.get();
+            }
+        }
+        DocumentPath path = new DocumentPath(folder, slug, Optional.empty());
+        Document document = documents.lock(target.id(), folder, slug)
+            .orElseThrow(() -> absent(scope, target.id(), path, Optional.empty()));
+        if (!document.trashed()) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        DocumentView standing = DocumentView.of(scope, document);
+        if (!standing.token().equals(token)) {
+            throw DocumentsException.stale(standing);
+        }
+        document.restore(after(standing.conflictToken(), now));
+        documents.save(document);
+        idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
+            document.id(), now)));
+        return DocumentView.of(scope, document);
+    }
+
+    /**
+     * Lifts the protection of the section {@code section} of the document at
+     * {@code folder}/{@code slug} of {@code scope} (REA-0001 S10), a call of
+     * the administration surface reserved for a person acting directly. The
+     * checks run as for a protect, the reserved path right after the
+     * permission: the lock and the retirement of the scope; the conflict token
+     * of the section required; a repeated idempotency key; the document
+     * locked, a former address refused with {@code ADDRESS_MOVED}, a document
+     * in the trash with {@code TRANSITION_REFUSED}; the section locked after
+     * it; the token compared under the lock, a stale one refused with the
+     * section as it stands. An archived section is admitted: a protected
+     * section takes no curate, so an archived and protected one could never be
+     * opened again otherwise. A section not protected moves nothing, and the
+     * answer is the section as it stands; else its time and its token move,
+     * its version does not.
+     *
+     * @param scope          the slug of the scope, as the call addresses it
+     * @param caller         the acting subject, to whom an idempotency key belongs
+     * @param folder         the folder of the document
+     * @param slug           the slug of the document
+     * @param section        the slug of the section
+     * @param conflictToken  the conflict token of the section the caller read, where the call sends one
+     * @param idempotencyKey the idempotency key, where the call sends one
+     * @param facts          the facts of the call, where they could be established
+     * @return the section as it stands after the unprotect
+     */
+    @PermissionsAllowed(value = PERMISSION_SECTION_UNPROTECT, permission = ScopePermission.class, params = "scope")
+    public SectionView unprotect(String scope, String caller, String folder, String slug, String section,
+                                 Optional<String> conflictToken, Optional<String> idempotencyKey,
+                                 Optional<CallFacts> facts) {
+        requireDirect(facts);
+        Scope target = writable(scope, caller);
+        Instant now = now();
+        String token = conflictToken
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
+        String fingerprint = fingerprint("unprotect", scope, folder, slug, section, token);
+        if (idempotencyKey.isPresent()) {
+            Optional<IdempotencyKey> spent = spent(caller, idempotencyKey.get(), fingerprint, now);
+            if (spent.isPresent()) {
+                return repeatedSection(scope, spent.get(), now);
+            }
+        }
+        Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.of(section)));
+        Section standing = lockedSection(scope, target.id(), document, section);
+        SectionView current = current(scope, document, standing, token, now);
+        if (standing.unprotect(after(current.conflictToken(), now))) {
+            sections.save(standing);
+        }
+        idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
+            standing.id(), now)));
+        return SectionView.of(scope, document, standing, now);
+    }
+
+    /**
+     * Empties the trash of {@code scope} of the documents at {@code paths}
+     * (REA-0001 S12, A5), a call of the administration surface reserved for a
+     * person acting directly, atomic for the whole list. The checks: the
+     * permission, by the security layer before the body; the reserved path
+     * ({@code ACTOR_DELEGATED}); the lock and the retirement of the scope
+     * ({@code SCOPE_LOCKED}). No conflict token and no idempotency key: a
+     * repeated emptying finds its documents gone and is answered
+     * {@code NOT_FOUND}.
+     *
+     * <p>Then every document of the list is locked, in one fixed order --
+     * by folder, then by slug, whatever the order of the call -- so that two
+     * emptyings of overlapping lists take their locks in one order and never
+     * wait for each other in a circle. Each is resolved under its lock: where
+     * none stands, a former address is refused with {@code ADDRESS_MOVED} and
+     * any other with {@code NOT_FOUND}; once all are resolved, a live one is
+     * refused with {@code TRANSITION_REFUSED}. A refusal names no address and
+     * deletes nothing. A document moved into the trash after the caller drew
+     * up the list is deleted only where the list names it.
+     *
+     * <p>Only then is every document deleted. The database takes its sections,
+     * its tag attachments, its edges and its attachment references with it by
+     * the cascades of V3 and V4; the redirects stay, the objects of the
+     * attachment store are not touched, and no tombstone and no record is
+     * written. The address is free afterwards, and an edge that names it reads
+     * as {@code unresolved}.
+     *
+     * @param scope  the slug of the scope, as the call addresses it
+     * @param caller the acting subject
+     * @param paths  the addresses of the documents, each once, in the order of the call
+     * @param facts  the facts of the call, where they could be established
+     * @return the deleted documents as they stood before, in the order of the call
+     */
+    @PermissionsAllowed(value = PERMISSION_TRASH_EMPTY, permission = ScopePermission.class, params = "scope")
+    public List<DocumentView> empty(String scope, String caller, List<DocumentPath> paths,
+                                    Optional<CallFacts> facts) {
+        requireDirect(facts);
+        Scope target = writable(scope, caller);
+        List<DocumentPath> ordered = paths.stream()
+            .sorted(Comparator.comparing(DocumentPath::folder).thenComparing(DocumentPath::slug)).toList();
+        Map<DocumentPath, Document> locked = new HashMap<>();
+        for (DocumentPath path : ordered) {
+            locked.put(path, documents.lock(target.id(), path.folder(), path.slug())
+                .orElseThrow(() -> absent(scope, target.id(), path, Optional.empty())));
+        }
+        if (locked.values().stream().anyMatch(document -> !document.trashed())) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        List<DocumentView> deleted = new ArrayList<>();
+        for (DocumentPath path : paths) {
+            Document document = Objects.requireNonNull(locked.get(path), "a document of the list, locked");
+            deleted.add(DocumentView.of(scope, document));
+            documents.delete(document);
+        }
+        return deleted;
+    }
+
+    /**
+     * The one rule of the reserved path (REA-0001 S9, DEC-0053 C1 to C3,
+     * ADR-0053 C5, C6, C10), the same in every edition: a call is admitted only
+     * where its facts were established, it carries no actor, and its token was
+     * issued to the console. Every other call -- an actor present, another
+     * client, no client named, facts that could not be established -- is
+     * refused with {@code ACTOR_DELEGATED}. Nothing here has a default that
+     * admits.
+     */
+    private static void requireDirect(Optional<CallFacts> facts) {
+        if (facts.filter(fact -> !fact.actor() && fact.console()).isEmpty()) {
+            throw new DocumentsException(DocumentsException.Reason.ACTOR_DELEGATED);
+        }
     }
 
     /**
