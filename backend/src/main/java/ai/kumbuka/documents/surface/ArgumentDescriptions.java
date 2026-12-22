@@ -106,4 +106,10 @@ public interface ArgumentDescriptions {
 
     @Message
     String validUntil();
+
+    @Message
+    String taggedAddress();
+
+    @Message
+    String tag(Bound maximum);
 }

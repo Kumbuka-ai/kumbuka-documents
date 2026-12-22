@@ -11,6 +11,7 @@ import static ai.kumbuka.documents.surface.ArgumentNames.ADDRESS;
 import static ai.kumbuka.documents.surface.ArgumentNames.CONFLICT_TOKEN;
 import static ai.kumbuka.documents.surface.ArgumentNames.FIELDS;
 import static ai.kumbuka.documents.surface.ArgumentNames.IDEMPOTENCY_KEY;
+import static ai.kumbuka.documents.surface.ArgumentNames.TAG;
 import static ai.kumbuka.documents.surface.ArgumentNames.TITLE;
 
 import java.util.Arrays;
@@ -29,7 +30,11 @@ import java.util.Optional;
  * (REA-0001 D7). {@code remove} is {@code ITEM_DELETE}: the section is gone.
  * {@code curate}, {@code protect} and {@code trash} are {@code ITEM_UPDATE}:
  * each changes the lifecycle of an object that stands at the address the
- * caller names, and none removes it (REA-0001 S10, A2).
+ * caller names, and none removes it (REA-0001 S10, A2). {@code tag_attach}
+ * and {@code tag_detach} are {@code ITEM_TRANSITION}, as in the sister
+ * services: each lays down or deletes a relation of the object at the
+ * address, a document or a section, and changes none of its fields
+ * (ADR-0054 C16); they take the address and the token alone (ADR-0054 C17).
  */
 public enum Verb {
 
@@ -46,11 +51,14 @@ public enum Verb {
     CURATE("curate", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
         List.of("availability", "valid_from", "valid_until")),
     PROTECT("protect", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of()),
-    TRASH("trash", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of());
+    TRASH("trash", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of()),
+    TAG_ATTACH("tag_attach", Effect.ITEM_TRANSITION, List.of(ADDRESS, TAG), List.of()),
+    TAG_DETACH("tag_detach", Effect.ITEM_TRANSITION, List.of(ADDRESS, TAG), List.of());
 
     /** The effect class several verbs share, named once. */
     private static final class Effect {
         static final String ITEM_UPDATE = "ITEM_UPDATE";
+        static final String ITEM_TRANSITION = "ITEM_TRANSITION";
 
         private Effect() {
         }

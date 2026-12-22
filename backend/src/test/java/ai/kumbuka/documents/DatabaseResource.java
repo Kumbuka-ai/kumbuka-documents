@@ -41,6 +41,16 @@ import java.util.Map;
  * is a stand-in for the platform, never created by a migration of the service:
  * a consumer that created the contract it consumes could widen it.
  *
+ * <p><strong>The vocabulary.</strong> The platform's second read contract,
+ * {@code platform.tag_access}, as the migration
+ * {@code V26__platform_tag_vocabulary.sql} of kumbuka-server lays it down: the
+ * table {@code platform.tag} under forced row level security with its tenant
+ * policy, its check of the form of a token and its uniqueness per scope and
+ * token, and the view over it joined with {@code platform.scope_access}, both
+ * owned by {@code kumbuka}. The runtime role holds SELECT on the view and
+ * nothing on the table. The tests declare and withdraw tags with
+ * {@link #declare}, as the platform does, past every policy.
+ *
  * <p><strong>The population.</strong> In the tenant the service is bound to:
  * the visible scope, a locked one, an archived one, and a private scope of
  * another member, which the writer does not see; the writer, a second member
@@ -167,8 +177,42 @@ public class DatabaseResource implements QuarkusTestResourceLifecycleManager {
             "ALTER TABLE platform.scope OWNER TO kumbuka",
             "ALTER TABLE platform.user_account OWNER TO kumbuka",
             "ALTER VIEW platform.scope_access OWNER TO kumbuka",
+            // The vocabulary as V26 of kumbuka-server lays it down, statement for statement.
+            """
+            CREATE TABLE platform.tag (
+                id           uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+                tenant_id    uuid        NOT NULL,
+                scope_id     uuid        NOT NULL REFERENCES platform.scope(id) ON DELETE CASCADE,
+                token        text        NOT NULL
+                             CONSTRAINT tag_token_format CHECK (token ~ '^[a-z0-9][a-z0-9:-]{0,62}$'),
+                description  text        NULL
+                             CONSTRAINT tag_description_length CHECK (char_length(description) <= 500),
+                status       text        NOT NULL DEFAULT 'declared'
+                             CONSTRAINT tag_status_values CHECK (status IN ('declared', 'withdrawn')),
+                created_by   text        NOT NULL,
+                created_at   timestamptz NOT NULL DEFAULT now(),
+                withdrawn_at timestamptz NULL,
+                CONSTRAINT uq_tag_scope_token UNIQUE (scope_id, token)
+            )
+            """,
+            "ALTER TABLE platform.tag ENABLE ROW LEVEL SECURITY",
+            "ALTER TABLE platform.tag FORCE ROW LEVEL SECURITY",
+            "CREATE POLICY tag_tenant_isolation ON platform.tag" + policy,
+            """
+            CREATE VIEW platform.tag_access AS
+                SELECT t.id          AS tag_id,
+                       t.scope_id    AS scope_id,
+                       t.token       AS token,
+                       t.description AS description,
+                       t.status      AS status
+                FROM platform.tag t
+                JOIN platform.scope_access sa ON sa.scope_id = t.scope_id
+            """,
+            "ALTER TABLE platform.tag OWNER TO kumbuka",
+            "ALTER VIEW platform.tag_access OWNER TO kumbuka",
             "GRANT USAGE ON SCHEMA platform TO " + RUNTIME,
             "GRANT SELECT ON platform.scope_access TO " + RUNTIME,
+            "GRANT SELECT ON platform.tag_access TO " + RUNTIME,
             "GRANT USAGE ON SCHEMA platform TO " + MIGRATOR);
         execute(
             "INSERT INTO platform.scope (id, tenant_id, slug, kind, archived, locked, created_by) VALUES "
@@ -180,6 +224,30 @@ public class DatabaseResource implements QuarkusTestResourceLifecycleManager {
             "INSERT INTO platform.user_account (tenant_id, subject, muted) VALUES "
                 + "('" + TENANT + "', '" + WRITER + "', false), ('" + TENANT + "', '" + SECOND + "', false), "
                 + "('" + TENANT + "', '" + MUTED + "', true), ('" + OTHER_TENANT + "', '" + OTHER_MEMBER + "', false)");
+    }
+
+    /**
+     * Declares the tag {@code token} in the scope {@code scopeId} of the
+     * tenant {@code tenant} with {@code status}, {@code declared} or
+     * {@code withdrawn}, as the platform does; where the scope declares the
+     * token already, the tag takes the status. Run as the superuser, past
+     * every policy.
+     */
+    public static void declare(String tenant, String scopeId, String token, String status) {
+        execute("INSERT INTO platform.tag (tenant_id, scope_id, token, status, created_by, withdrawn_at) VALUES ('"
+            + tenant + "', '" + scopeId + "', '" + token + "', '" + status + "', 'platform-steward', "
+            + ("withdrawn".equals(status) ? "now()" : "NULL") + ") ON CONFLICT (scope_id, token) DO UPDATE SET "
+            + "status = EXCLUDED.status, withdrawn_at = EXCLUDED.withdrawn_at");
+    }
+
+    /** Declares the tag {@code token} in the scope {@code scopeId} of the bound tenant with {@code status}. */
+    public static void declare(String scopeId, String token, String status) {
+        declare(TENANT, scopeId, token, status);
+    }
+
+    /** Removes the tag {@code token} from the vocabulary of the scope {@code scopeId}, past every policy. */
+    public static void undeclare(String scopeId, String token) {
+        execute("DELETE FROM platform.tag WHERE scope_id = '" + scopeId + "' AND token = '" + token + "'");
     }
 
     @Override

@@ -174,7 +174,8 @@ class DocumentTrashIT {
             MoveCalls.address(document + "/intro"), "conflict_token", token));
         MoveCalls.refused(Surface.MCP, onSection, "VERB_NOT_CARRIED", 405);
         assertThat(onSection.body().getList("data.accepts")).containsExactly("documents_read", "documents_write",
-            "documents_remove", "documents_curate", "documents_protect");
+            "documents_remove", "documents_curate", "documents_protect", "documents_tag_attach",
+            "documents_tag_detach");
         MoveCalls.Answer onSectionPath = MoveCalls.rest(SectionCalls.json().header("If-Match", "\"" + token + "\"")
             .post(SectionCalls.FOLDER + "/" + document + "/intro:trash"));
         MoveCalls.refused(Surface.REST, onSectionPath, "VERB_NOT_CARRIED", 405);

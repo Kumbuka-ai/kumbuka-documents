@@ -58,7 +58,7 @@ class SectionFormTest {
     void the_address_of_a_write_and_a_remove_names_a_section_measured_by_its_segments() {
         for (Verb verb : List.of(Verb.WRITE, Verb.REMOVE)) {
             truncated(verb, "documents://probe-documents/default/guide", List.of("documents_read", "documents_edit",
-                "documents_trash"));
+                "documents_trash", "documents_tag_attach", "documents_tag_detach"));
             truncated(verb, "documents://probe-documents/default", List.of("documents_create", "documents_query"));
             truncated(verb, "documents://probe-documents", List.of());
             Map<String, Object> sent = verb == Verb.WRITE ? write(Map.of("title", "t")) : remove();
@@ -190,7 +190,7 @@ class SectionFormTest {
             .isInstanceOfSatisfying(SurfaceException.class, refused -> {
                 assertThat(refused.code()).isEqualTo(RefusalCode.VERB_NOT_CARRIED);
                 assertThat(refused.accepts()).containsExactly("documents_read", "documents_write", "documents_remove",
-                    "documents_curate", "documents_protect");
+                    "documents_curate", "documents_protect", "documents_tag_attach", "documents_tag_detach");
             });
     }
 

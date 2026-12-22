@@ -67,6 +67,8 @@ public class RefusalTexts {
             case SCOPE_READ_ONLY -> messages.scopeReadOnly();
             case ACTOR_DELEGATED -> messages.actorDelegated();
             case SCOPE_LOCKED -> messages.scopeLocked();
+            case VALUE_UNDECLARED -> messages.valueUndeclared();
+            case VALUE_WITHDRAWN -> messages.valueWithdrawn();
             case PAGE_SIZE_REJECTED -> messages.pageSizeRejected();
             case CURSOR_FOREIGN -> messages.cursorForeign();
             case CURSOR_MALFORMED -> messages.cursorMalformed();
@@ -142,6 +144,8 @@ public class RefusalTexts {
             case SCOPE_READ_ONLY -> remedies.scopeReadOnly();
             case ACTOR_DELEGATED -> remedies.actorDelegated();
             case SCOPE_LOCKED -> remedies.scopeLocked();
+            case VALUE_UNDECLARED -> remedies.valueUndeclared();
+            case VALUE_WITHDRAWN -> remedies.valueWithdrawn();
             case PAGE_SIZE_REJECTED -> remedies.pageSizeRejected();
             case CURSOR_FOREIGN -> remedies.cursorForeign();
             case CURSOR_MALFORMED -> remedies.cursorMalformed();

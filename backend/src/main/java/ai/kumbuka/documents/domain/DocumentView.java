@@ -10,6 +10,7 @@ package ai.kumbuka.documents.domain;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,8 +18,8 @@ import java.util.UUID;
 /**
  * A document as a caller reads it with {@code include=meta}, outside the
  * transaction (C1.5): the one mapping of the document to the content of
- * {@code fields} (C7.1), and its conflict token, the moment of its last change
- * at the microsecond, as ISO-8601 text (C10.1).
+ * {@code fields} (C7.1), its tags among them, and its conflict token, the
+ * moment of its last change at the microsecond, as ISO-8601 text (C10.1).
  *
  * @param scope         the slug of the scope the document lies in
  * @param folder        the folder it lies in
@@ -35,17 +36,29 @@ import java.util.UUID;
  * @param createdAt     when it was laid down
  * @param updatedAt     when it last changed
  * @param conflictToken the moment its conflict token names
+ * @param tags          the tokens attached to the document itself, by {@link TagAttachment#BYTE_ORDER}
  */
 public record DocumentView(String scope, String folder, String slug, UUID id, String title, String purpose,
                            String language, Optional<String> summary, String existence,
                            Optional<String> trashedBy, Optional<Instant> trashedAt, long version,
-                           Instant createdAt, Instant updatedAt, Instant conflictToken) {
+                           Instant createdAt, Instant updatedAt, Instant conflictToken, List<String> tags)
+    implements Tagged {
 
-    static DocumentView of(String scope, Document document) {
+    public DocumentView {
+        tags = List.copyOf(tags);
+    }
+
+    /** The document as a caller reads it, with the tokens attached to it, {@code tags}, in any order. */
+    static DocumentView of(String scope, Document document, List<String> tags) {
         return new DocumentView(scope, document.folder(), document.slug(), document.id(), document.title(),
             document.purpose(), document.language(), document.summary(), document.existence(), document.trashedBy(),
             document.trashedAt().map(DocumentView::micros), document.version(), micros(document.createdAt()),
-            micros(document.updatedAt()), micros(document.conflictToken()));
+            micros(document.updatedAt()), conflictTokenOf(document), TagAttachment.inByteOrder(tags));
+    }
+
+    /** The moment the conflict token of {@code document} names, as a view of it carries it. */
+    static Instant conflictTokenOf(Document document) {
+        return micros(document.conflictToken());
     }
 
     /** The conflict token, as the answer carries it. */
@@ -66,6 +79,7 @@ public record DocumentView(String scope, String folder, String slug, UUID id, St
         fields.put("version", version);
         fields.put("created_at", createdAt);
         fields.put("updated_at", updatedAt);
+        fields.put("tags", tags);
         return fields;
     }
 

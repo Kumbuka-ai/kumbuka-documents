@@ -12,11 +12,15 @@ import ai.kumbuka.documents.domain.DocumentsException;
 /**
  * The catalogue of the codes the service answers with, each with its HTTP
  * status (C8.5): the rows of the shared table of C8.7 whose condition the
- * service has, and the four codes of its own beside the table, declared by the
+ * service has, and the five codes of its own beside the table, declared by the
  * service (C8.7): {@code BODY_OVERSIZE}, {@code BODY_MALFORMED} and
- * {@code REFERENCE_MALFORMED}, the refusals of a section body, and
+ * {@code REFERENCE_MALFORMED}, the refusals of a section body,
  * {@code ADDRESS_MOVED}, the refusal of a change on a former address
- * (REA-0001 A1, A3). {@code ACTOR_DELEGATED} is the row of the shared table
+ * (REA-0001 A1, A3), and {@code VALUE_WITHDRAWN}, the refusal of a
+ * {@code tag_attach} of a tag the platform has withdrawn (ADR-0054 C11 to
+ * C13), 422 as the decisions against the vocabulary of a visible scope are
+ * (C8.7). {@code VALUE_UNDECLARED} is the row of the shared table a token
+ * the scope does not declare answers. {@code ACTOR_DELEGATED} is the row of the shared table
  * the reserved path of the administration surface answers (REA-0001 S9,
  * C8.7). A domain reason maps to its code by one exhaustive switch.
  */
@@ -42,6 +46,8 @@ public enum RefusalCode {
     SCOPE_READ_ONLY,
     ACTOR_DELEGATED,
     SCOPE_LOCKED,
+    VALUE_UNDECLARED,
+    VALUE_WITHDRAWN,
     PAGE_SIZE_REJECTED,
     CURSOR_FOREIGN,
     CURSOR_MALFORMED,
@@ -60,7 +66,7 @@ public enum RefusalCode {
                 SORT_UNDECLARED -> 400;
             case SCOPE_READ_ONLY, ACTOR_DELEGATED -> 403;
             case NOT_FOUND -> 404;
-            case SELECTOR_UNDECLARED -> 422;
+            case SELECTOR_UNDECLARED, VALUE_UNDECLARED, VALUE_WITHDRAWN -> 422;
             case ADDRESS_TRUNCATED, VERB_NOT_CARRIED -> 405;
             case ADDRESS_OCCUPIED, ADDRESS_MOVED, IDEMPOTENCY_KEY_REUSED, TRANSITION_REFUSED, SCOPE_LOCKED -> 409;
             case CONFLICT_TOKEN_STALE -> 412;
@@ -86,6 +92,8 @@ public enum RefusalCode {
             case CURSOR_FOREIGN -> CURSOR_FOREIGN;
             case ADDRESS_MOVED -> ADDRESS_MOVED;
             case ACTOR_DELEGATED -> ACTOR_DELEGATED;
+            case VALUE_UNDECLARED -> VALUE_UNDECLARED;
+            case VALUE_WITHDRAWN -> VALUE_WITHDRAWN;
         };
     }
 }

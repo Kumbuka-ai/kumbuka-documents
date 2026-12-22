@@ -12,6 +12,7 @@ import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
+import ai.kumbuka.documents.repository.TagAttachmentRepository;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -66,7 +67,8 @@ class EdgeServiceModuleTest {
     private final TenantContext tenants = mock(TenantContext.class);
     private final Scope scope = mock(Scope.class);
     private final DocumentService service = new DocumentService(documents, sections, edges,
-        mock(IdempotencyRepository.class), scopes, tenants, Clock.fixed(NOW, ZoneOffset.UTC));
+        mock(IdempotencyRepository.class), scopes, mock(TagAttachmentRepository.class),
+        tenants, Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
         new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), LAID);
 

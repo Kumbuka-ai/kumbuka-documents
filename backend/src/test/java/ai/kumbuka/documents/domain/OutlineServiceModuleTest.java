@@ -12,6 +12,7 @@ import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
+import ai.kumbuka.documents.repository.TagAttachmentRepository;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,7 +56,9 @@ class OutlineServiceModuleTest {
     private final SectionRepository sections = mock(SectionRepository.class);
     private final TenantContext tenants = mock(TenantContext.class);
     private final DocumentService service = new DocumentService(documents, sections,
-        mock(EdgeRepository.class), mock(IdempotencyRepository.class), mock(ScopeAccessRepository.class), tenants,
+        mock(EdgeRepository.class), mock(IdempotencyRepository.class), mock(ScopeAccessRepository.class),
+        mock(TagAttachmentRepository.class),
+        tenants,
         Clock.fixed(LAID, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
         new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), LAID);
@@ -82,7 +85,9 @@ class OutlineServiceModuleTest {
             "tokens_estimated", 4L));
         assertThat(outline.sections()).extracting(row -> row.get("slug")).containsExactly("part-1", "part-2",
             "part-3");
-        assertThat(outline.sections().get(0)).containsOnlyKeys("slug", "title", "size", "availability", "version");
+        assertThat(outline.sections().get(0)).containsOnlyKeys("slug", "title", "size", "availability", "version",
+            "tags");
+        assertThat(outline.sections().get(0)).containsEntry("tags", List.of());
         verify(sections, never()).bodies(document.id(), 1, 3);
     }
 
@@ -170,7 +175,8 @@ class OutlineServiceModuleTest {
     private static List<SectionLine> lines(int first, int last) {
         List<SectionLine> lines = new ArrayList<>();
         for (int i = first; i <= last; i++) {
-            lines.add(new SectionLine("part-" + i, "Part " + i, i, 4 + (i == 1 ? 1 : 0), "active", Optional.empty(), 1));
+            lines.add(new SectionLine(UUID.randomUUID(), "part-" + i, "Part " + i, i, 4 + (i == 1 ? 1 : 0), "active",
+                Optional.empty(), 1));
         }
         return lines;
     }

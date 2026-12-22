@@ -81,7 +81,12 @@ import java.util.Optional;
  * /api/{scope}/{folder}/{document}:trash} moves a document into the trash,
  * colon verbs of the lifecycle, which change no content (REA-0001 A1). Each
  * takes its conflict token in {@code If-Match} and its idempotency key in
- * {@code Idempotency-Key}, as a remove does. A path of one segment
+ * {@code Idempotency-Key}, as a remove does. {@code POST
+ * /api/{scope}/{folder}/{document}:tag_attach} and {@code :tag_detach}, and
+ * the same two on the section path, attach a tag to the object and detach it,
+ * the token in the body as {@code {"tag": "<token>"}} (ADR-0054 C17): they
+ * take no conflict token and no idempotency key, and a sent {@code If-Match}
+ * or {@code Idempotency-Key} is not read. A path of one segment
  * after {@code /api}, or of more than four, is no route and answers
  * {@code NOT_FOUND}, before its arguments are read (C8.3, C8.4). Every path
  * under {@code /api/{scope}/admin} is the administration surface's
@@ -98,6 +103,7 @@ public class DocumentResource {
     private static final String IDEMPOTENCY_KEY = "idempotency_key";
     private static final String CONFLICT_TOKEN = "conflict_token";
     private static final String FIELDS = "fields";
+    private static final String TAG = "tag";
 
     private final VerbSurface surface;
     private final SecurityIdentity identity;
@@ -183,6 +189,8 @@ public class DocumentResource {
             case CURATE -> object(200, surface.curate(arguments, caller));
             case PROTECT -> object(200, surface.protect(arguments, caller));
             case TRASH -> object(200, surface.trash(arguments, caller));
+            case TAG_ATTACH -> object(200, surface.tagAttach(arguments, caller));
+            case TAG_DETACH -> object(200, surface.tagDetach(arguments, caller));
         };
     }
 
@@ -228,9 +236,10 @@ public class DocumentResource {
     /**
      * The route a method and a path stand for; empty where no route of the
      * service is at the path: a folder (two segments), a document (three) and
-     * a section (four). The colon verbs are {@code :trash} on a document and
-     * {@code :remove}, {@code :curate} and {@code :protect} on a section, each
-     * with {@code POST} on the last segment alone; every other colon segment
+     * a section (four). The colon verbs are {@code :trash} on a document,
+     * {@code :remove}, {@code :curate} and {@code :protect} on a section, and
+     * {@code :tag_attach} and {@code :tag_detach} on both, each with
+     * {@code POST} on the last segment alone; every other colon segment
      * carries no verb.
      */
     private static Optional<Route> route(String method, String[] segments) {
@@ -240,8 +249,9 @@ public class DocumentResource {
         List<String> rest = List.of(segments).subList(1, segments.length);
         List<Verb> carried = switch (segments.length) {
             case 2 -> List.of(Verb.CREATE, Verb.QUERY);
-            case 3 -> List.of(Verb.READ, Verb.EDIT, Verb.TRASH);
-            default -> List.of(Verb.READ, Verb.WRITE, Verb.REMOVE, Verb.CURATE, Verb.PROTECT);
+            case 3 -> List.of(Verb.READ, Verb.EDIT, Verb.TRASH, Verb.TAG_ATTACH, Verb.TAG_DETACH);
+            default -> List.of(Verb.READ, Verb.WRITE, Verb.REMOVE, Verb.CURATE, Verb.PROTECT, Verb.TAG_ATTACH,
+                Verb.TAG_DETACH);
         };
         String last = rest.get(rest.size() - 1);
         int colon = last.indexOf(':');
@@ -265,7 +275,7 @@ public class DocumentResource {
     /** Whether {@code verb} is carried by a colon segment on its object's path, never by the bare path. */
     private static boolean colonVerb(Verb verb) {
         return switch (verb) {
-            case REMOVE, CURATE, PROTECT, TRASH -> true;
+            case REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH -> true;
             case CREATE, READ, EDIT, QUERY, WRITE -> false;
         };
     }
@@ -279,7 +289,7 @@ public class DocumentResource {
     private static String method(Verb verb) {
         return switch (verb) {
             case READ, QUERY -> "GET";
-            case CREATE, REMOVE, CURATE, PROTECT, TRASH -> "POST";
+            case CREATE, REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH -> "POST";
             case EDIT -> "PATCH";
             case WRITE -> "PUT";
         };
@@ -297,7 +307,7 @@ public class DocumentResource {
         List<String> queryNames = switch (verb) {
             case READ -> List.of("include", "after");
             case QUERY -> List.of("target", "page_size", "after", "sort", "direction");
-            case CREATE, EDIT, WRITE, REMOVE, CURATE, PROTECT, TRASH -> List.of();
+            case CREATE, EDIT, WRITE, REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH -> List.of();
         };
         Map<String, Object> arguments = new LinkedHashMap<>();
         for (Map.Entry<String, List<String>> parameter : uri.getQueryParameters().entrySet()) {
@@ -330,6 +340,10 @@ public class DocumentResource {
             case QUERY -> {
                 arguments.put(SCOPE, route.scope());
                 arguments.put(FOLDER, route.rest().get(0));
+            }
+            case TAG_ATTACH, TAG_DETACH -> {
+                bodyMembers(verb, body, List.of(TAG), arguments);
+                arguments.put(ADDRESS, address(route));
             }
         }
         return arguments;

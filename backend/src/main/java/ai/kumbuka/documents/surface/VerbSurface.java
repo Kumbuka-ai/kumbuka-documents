@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.DeclaredTag;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.DocumentService;
@@ -24,6 +25,7 @@ import ai.kumbuka.documents.domain.Page;
 import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.SectionView;
 import ai.kumbuka.documents.domain.SectionWritten;
+import ai.kumbuka.documents.domain.Tagged;
 import ai.kumbuka.documents.platform.ScopeDirectory;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import ai.kumbuka.documents.tenancy.TenantContext;
@@ -45,8 +47,9 @@ import java.util.function.Supplier;
  * body -- and the object rules the domain service holds. The transaction opens
  * on its public methods (C1.4), with the tenant bound (C19.3).
  *
- * <p>An edit, a write and a trash resolve their document, and a remove, a
- * curate and a protect their section, through the read before their own
+ * <p>An edit, a write and a trash resolve their document, a remove, a
+ * curate and a protect their section, and a tag attach and a tag detach their
+ * document or section, through the read before their own
  * permission is checked, so that an absent
  * document or section answers {@code NOT_FOUND} to every caller who sees the
  * scope, and a reader is refused {@code SCOPE_READ_ONLY} only for an object
@@ -60,10 +63,19 @@ import java.util.function.Supplier;
  * the scope holds it -- answers the redirect, whatever the read asks for,
  * where the read of the object would answer {@code NOT_FOUND}, after the
  * scope's visibility and the form of every argument (REA-0001 A1). An edit, a
- * write, a remove, a curate, a protect and a trash on a former address pass
+ * write, a remove, a curate, a protect, a trash, a tag attach and a tag detach
+ * on a former address pass
  * the resolution through the read, and the domain service refuses them with
  * {@code ADDRESS_MOVED} where it would refuse an absent object, after the
  * permission and the lock of the scope.
+ *
+ * <p>A tag attach and a tag detach decide the vocabulary of the scope between
+ * the scope's visibility and the resolution of the object (C1.3): a token the
+ * scope does not declare is {@code VALUE_UNDECLARED}, and a withdrawn one on an
+ * attach {@code VALUE_WITHDRAWN}, whether the object stands or not, and before
+ * the permission of the call. Then the object is resolved through the read,
+ * as for a protect or a trash, and the domain service decides the permission,
+ * the lock of the scope, the object under its lock and its state.
  */
 @ApplicationScoped
 @Transactional
@@ -287,6 +299,57 @@ public class VerbSurface {
         PlatformLog.written(Verb.TRASH.name(false), PlatformLog.TechnicalAddress.of(document),
             PlatformLog.ScopeId.of(scope));
         return shape.of(document, caller);
+    }
+
+    /**
+     * Attaches a tag of the scope's vocabulary to a document or a section
+     * (ADR-0054) and answers the object as it then stands, as a read with
+     * {@code include=meta} shows it.
+     */
+    public Answer tagAttach(Arguments arguments, Caller caller) {
+        return tagged(Verb.TAG_ATTACH, DeclaredTag.Use.ATTACH, arguments, caller);
+    }
+
+    /**
+     * Detaches a tag from a document or a section (ADR-0054) and answers the
+     * object as it then stands, as a read with {@code include=meta} shows it.
+     */
+    public Answer tagDetach(Arguments arguments, Caller caller) {
+        return tagged(Verb.TAG_DETACH, DeclaredTag.Use.DETACH, arguments, caller);
+    }
+
+    /**
+     * A tag attach or a tag detach, in the check order of the two (C1.3): the
+     * scope's visibility; the vocabulary of the scope; the object resolved
+     * through the read, a former address passing through; then the domain
+     * service, which checks the permission before anything else.
+     */
+    private Answer tagged(Verb verb, DeclaredTag.Use use, Arguments arguments, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        DeclaredTag tag = permitted(() -> documents.vocabulary(scope.slug(), scope.id(), arguments.token(), use));
+        AddressParser.Address address = arguments.target();
+        if (address.section().isPresent()) {
+            resolvedSection(scope, address, address.section().get());
+        } else if (moved(scope, address).isEmpty()) {
+            permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+        }
+        Tagged tagged = permitted(() -> use == DeclaredTag.Use.ATTACH
+            ? documents.tagAttach(scope.slug(), caller.subject(), address.folder(), address.slug(),
+                address.section(), tag)
+            : documents.tagDetach(scope.slug(), caller.subject(), address.folder(), address.slug(),
+                address.section(), tag));
+        return switch (tagged) {
+            case DocumentView document -> {
+                PlatformLog.written(verb.name(false), PlatformLog.TechnicalAddress.of(document),
+                    PlatformLog.ScopeId.of(scope));
+                yield shape.of(document, caller);
+            }
+            case SectionView section -> {
+                PlatformLog.written(verb.name(false), PlatformLog.TechnicalAddress.of(section),
+                    PlatformLog.ScopeId.of(scope));
+                yield shape.of(section, caller, false);
+            }
+        };
     }
 
     /**

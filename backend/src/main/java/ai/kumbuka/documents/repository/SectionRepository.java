@@ -114,18 +114,18 @@ public class SectionRepository {
      * At most {@code limit} rows of the outline of the document
      * {@code documentId} after the ordinal {@code after}, in the order of the
      * outline, each with the size of its body as the store counts it in bytes
-     * of UTF-8, its stored availability and the end of its validity window;
-     * no body is loaded.
+     * of UTF-8, its stored availability and the end of its validity window,
+     * and its identity, which its tags are read by; no body is loaded.
      */
     @Transactional
     public List<SectionLine> lines(UUID documentId, long after, int limit) {
-        return entities.createQuery("SELECT s.slug, s.title, s.ordinal, octet_length(s.body), s.availability,"
+        return entities.createQuery("SELECT s.id, s.slug, s.title, s.ordinal, octet_length(s.body), s.availability,"
                 + " s.validUntil, s.version FROM Section s WHERE s.documentId = :document AND s.ordinal > :after"
                 + " ORDER BY s.ordinal", Object[].class)
             .setParameter(DOCUMENT, documentId).setParameter(AFTER, after).setMaxResults(limit).getResultList()
-            .stream().map(row -> new SectionLine((String) row[0], (String) row[1], ((Number) row[2]).longValue(),
-                ((Number) row[3]).longValue(), (String) row[4], Optional.ofNullable((Instant) row[5]),
-                ((Number) row[6]).longValue())).toList();
+            .stream().map(row -> new SectionLine((UUID) row[0], (String) row[1], (String) row[2],
+                ((Number) row[3]).longValue(), ((Number) row[4]).longValue(), (String) row[5],
+                Optional.ofNullable((Instant) row[6]), ((Number) row[7]).longValue())).toList();
     }
 
     /**

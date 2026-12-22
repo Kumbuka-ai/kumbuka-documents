@@ -329,7 +329,7 @@ class DocumentOutlineCursorIT {
         assertThat(meta.refused()).as(meta.raw()).isFalse();
         assertThat(meta.body().getMap("fields").keySet()).as("meta reads the document as it did")
             .containsExactlyInAnyOrder("title", "purpose", "language", "existence", "version", "created_at",
-                "updated_at");
+                "updated_at", "tags");
         OutlineCalls.Answer body = OutlineCalls.readSection(surface, document, "big-0", "body",
             Optional.empty());
         assertThat(body.body().getString("fields.body")).hasSize(HARD_BOUND);

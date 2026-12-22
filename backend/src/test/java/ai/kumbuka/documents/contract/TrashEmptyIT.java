@@ -39,7 +39,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * The emptying of the trash over an explicit list on the administration
  * surface, against the running service and PostgreSQL under the real roles
  * (C22.3; REA-0001 S12, A5), by the owner from the console without a delegated
- * identity: each document goes with its sections, its tag attachments, its
+ * identity: each document goes with its sections, its tag attachments --
+ * attached through {@code tag_attach} --, its
  * edges and its attachment references, counted before and after, by the
  * cascades of V3 and V4; the redirects stay; every other document stays as it
  * was; the address is free for a create; an edge that names the document
@@ -70,7 +71,11 @@ class TrashEmptyIT {
         SectionCalls.laid(document, "intro", "Intro", "See " + MoveCalls.address(target) + " and ![x](/attachments/"
             + SectionCalls.SCOPE + "/image/" + "e5".repeat(32) + ").");
         SectionCalls.laid(document, "usage", "Usage", "See " + MoveCalls.address(target + "/intro") + ".");
-        AdministrationCalls.tagged(document, "empty-tag");
+        TagCalls.declared("empty-tag");
+        for (String path : List.of(document, document + "/intro", document + "/usage")) {
+            TagCalls.tagged(OutlineCalls.Surface.REST, TagCalls.attach(OutlineCalls.Surface.REST, path, "empty-tag"),
+                List.of("empty-tag"));
+        }
         SectionCalls.document(source);
         SectionCalls.laid(source, "intro", "Intro", "Names " + MoveCalls.address(document) + ".");
         MoveCalls.redirect(document + "-former", document);

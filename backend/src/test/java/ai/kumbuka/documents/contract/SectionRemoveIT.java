@@ -18,6 +18,7 @@ import io.restassured.path.json.JsonPath;
 import io.restassured.response.Response;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static ai.kumbuka.documents.contract.SectionCalls.address;
@@ -36,9 +37,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * The remove of a section on REST and on MCP, against the running service and
  * PostgreSQL under the real roles, with the platform's read contract staged
  * (C22.3; REA-0001 S12, the sections concept, section 13): the section is
- * deleted at once with the rows that hang on it -- its tag attachments, its
- * edges and its attachment references, which the test lays down as the
- * superuser, since no call of this step writes them -- its address is free
+ * deleted at once with the rows that hang on it -- its tag attachments,
+ * which the test attaches through {@code tag_attach}, and its edges and its
+ * attachment references, which it lays down as the superuser, since no call
+ * of this step writes them on their own -- its address is free
  * for a new section, and the document moves its time and its token and not
  * its version; the conflict token of the section; and the locks of the trash,
  * the archive and the protection, which the tests set as the migrator bound
@@ -175,13 +177,18 @@ class SectionRemoveIT {
         assertThat(refused.jsonPath().getString("data.attempted")).isEqualTo("remove");
     }
 
-    /** Lays down, as the superuser, a tag attachment, an edge and an attachment reference on a section. */
+    /**
+     * Hangs a tag attachment, an edge and an attachment reference on a
+     * section: the tag through the verb {@code tag_attach}, the edge and the
+     * reference as the superuser.
+     */
     private static void hang(String document, String section) {
         String owner = " FROM documents.section s JOIN documents.document d ON d.id = s.document_id WHERE d.slug = '"
             + document + "' AND d.folder = 'default' AND s.slug = '" + section + "'";
+        TagCalls.declared(document + "-tag");
+        TagCalls.tagged(OutlineCalls.Surface.REST, TagCalls.attach(OutlineCalls.Surface.REST,
+            document + "/" + section, document + "-tag"), List.of(document + "-tag"));
         DatabaseResource.execute(
-            "INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, section_id, token, created_at) SELECT "
-                + "gen_random_uuid(), s.tenant_id, s.scope_id, s.id, '" + document + "-tag', s.created_at" + owner,
             "INSERT INTO documents.edge (id, tenant_id, scope_id, section_id, origin, target_address, target_scope, "
                 + "state, created_at) SELECT gen_random_uuid(), s.tenant_id, s.scope_id, s.id, 'prose', "
                 + "'documents://" + document + "-edge', 'probe-documents', 'unresolved', s.created_at" + owner,

@@ -132,6 +132,8 @@ public class McpAdapter {
                 case CURATE -> DocumentPayload.of(surface.curate(arguments, caller));
                 case PROTECT -> DocumentPayload.of(surface.protect(arguments, caller));
                 case TRASH -> DocumentPayload.of(surface.trash(arguments, caller));
+                case TAG_ATTACH -> DocumentPayload.of(surface.tagAttach(arguments, caller));
+                case TAG_DETACH -> DocumentPayload.of(surface.tagDetach(arguments, caller));
             };
             return result(id, tool(answer, false));
         } catch (SurfaceException refused) {

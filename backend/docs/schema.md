@@ -29,9 +29,16 @@ edited, and a change is a new migration.
 
 The scopes are the platform's. The service reads them from the view
 `platform.scope_access`, which answers the scopes the tenant and subject bound
-for the transaction (`app.tenant_id`, `app.subject`) see. The migrations
-create nothing in the schema `platform`; the restrictive policies below name
-the view.
+for the transaction (`app.tenant_id`, `app.subject`) see. The vocabulary of
+tags is the platform's too: the service reads it from the view
+`platform.tag_access` (`tag_id`, `scope_id`, `token`, `description`, `status`,
+the status `declared` or `withdrawn`), which joins the platform's table
+`platform.tag` with `platform.scope_access` and so answers the tags of exactly
+the scopes that view answers. It reads it by the scope and the token together,
+in the transaction that bound the tenant and the subject, and never writes it.
+The runtime role holds `SELECT` on both views and nothing on their base tables.
+The migrations create nothing in the schema `platform` and grant nothing on
+it; the restrictive policies below name `platform.scope_access`.
 
 ## Common shape
 
@@ -241,7 +248,21 @@ brings its grant with it.
 
 A token of the scope's tag vocabulary attached to exactly one owner, a document
 or a section. The platform declares the vocabulary; this service attaches. So
-`token` is text and references no foreign schema.
+`token` is text and references no foreign schema: a token is declared once in a
+scope and never renamed, so within the scope it is the identity of the tag, and
+`tag_attach` holds it against `platform.tag_access` before it lays a row down.
+Who attached a token is not stored.
+
+`tag_attach` inserts one row per owner and token, under the lock of the owner
+(the document, and the section after it), and writes nothing where the row
+stands; `tag_detach` deletes it, and writes nothing where none stands. Neither
+changes a row of `document` or `section`, so neither moves a version, an
+`updated_at` or a conflict token. Every answer that shows a document or a
+section reads the tokens its owners carry with one statement for the answer, by
+`document_id IN (...)` or `section_id IN (...)`, served by the leading column of
+`uq_tag_attachment_document_token` and `uq_tag_attachment_section_token`. The
+cascades take the rows with their owner on a remove and on the emptying of the
+trash.
 
 | Column | Type | Null |
 |---|---|---|
@@ -268,7 +289,7 @@ or a section. The platform declares the vocabulary; this service attaches. So
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | read |
+| `SELECT` | every answer that shows a document or a section, for its `tags`; tag_attach and tag_detach, for the row of the owner and token |
 | `INSERT` | tag_attach |
 | `DELETE` | tag_detach |
 
@@ -471,7 +492,8 @@ none, and one whose current address names an emptied document stays. An
 ## Invariants and the tests that prove them
 
 Every test below runs against PostgreSQL 16, with the platform's read
-contract staged beside the schema (`DatabaseResource`). The tests are in
+contracts, the scopes and the vocabulary of tags, staged beside the schema
+(`DatabaseResource`). The tests are in
 `backend/src/test/java/ai/kumbuka/documents/`.
 
 The common form: the test lays down the rows it needs as the superuser, past
@@ -653,8 +675,8 @@ table carry no rule for them.
   `UPDATE` grants on `folder`. The relation of field definitions brings the composite foreign key of
   `edge.field_definition_id` with it; `ck_edge_one_origin` already admits an edge with origin `field`.
 - **The verbs on sections, tags, edges, redirects and exports.** Write with the derivation of edges and
-  attachment references, move, the start of an export and the upload use the grants V3 and V4 already
-  give. Emptying the trash has its `DELETE` on `document` from V5, bound to the scopes the subject sees by
+  attachment references, tag_attach and tag_detach, move, the start of an export and the upload use the
+  grants V3 and V4 already give. Emptying the trash has its `DELETE` on `document` from V5, bound to the scopes the subject sees by
   `document_scope_visible_delete`; the cascades of V3 and V4 take sections,
   tag attachments, edges and attachment references with the document.
 - **The attachment store.** The store itself lies outside this schema; `attachment_reference` names its

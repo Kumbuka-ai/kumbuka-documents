@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.Availability;
+import ai.kumbuka.documents.domain.DeclaredTag;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.DocumentService;
@@ -36,8 +37,13 @@ import java.util.Optional;
  *
  * <p>The calls are those of this step: {@code create}, {@code read},
  * {@code edit}, {@code query} and {@code trash} on documents, {@code write},
- * {@code remove}, {@code curate} and {@code protect} on sections, and
- * {@code read} on a section address. A folder
+ * {@code remove}, {@code curate} and {@code protect} on sections,
+ * {@code read} on a section address, and {@code tag_attach} and
+ * {@code tag_detach} on a document and on a section address. A tag is a
+ * value of a scope's vocabulary, which the platform keeps, so the declaration
+ * names no fixed value for it either: the description of {@code tag} states
+ * the form of a token, and the calls declare the refusals of the vocabulary.
+ * A folder
  * is a selector a scope declares (ADR-0012), so the
  * declaration names no fixed value for it (C5.4); the service decides it in its
  * check order. The catalogue of the refusals is declared in full.
@@ -213,7 +219,15 @@ public class SurfaceDeclaration {
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.VERB_NOT_CARRIED, RefusalCode.SCOPE_READ_ONLY,
                     RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED,
                     RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
-                    RefusalCode.IDEMPOTENCY_KEY_REUSED))));
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+            call(Verb.TAG_ATTACH, tools.tagAttach(), ANSWER_OBJECT, tagged(),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.VALUE_UNDECLARED,
+                    RefusalCode.VALUE_WITHDRAWN, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
+                    RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED)),
+            call(Verb.TAG_DETACH, tools.tagDetach(), ANSWER_OBJECT, tagged(),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.VALUE_UNDECLARED,
+                    RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED,
+                    RefusalCode.ADDRESS_MOVED))));
         List<Map<String, Object>> reasons = new ArrayList<>();
         for (RefusalCode code : RefusalCode.values()) {
             Map<String, Object> reason = new LinkedHashMap<>();
@@ -321,6 +335,16 @@ public class SurfaceDeclaration {
                 values.includeFulldocument(Bound.of(Projection.MAXIMUM_SECTIONS),
                     Bound.of(Projection.MAXIMUM_BODY_BYTES)),
                 values.includeRefs(Bound.of(EdgePage.MAXIMUM_EDGES))));
+    }
+
+    /**
+     * The two arguments of {@code tag_attach} and {@code tag_detach}, both at
+     * the top level and both required, and no other (ADR-0054 C17): the
+     * address of a document or a section, and the token.
+     */
+    private List<Map<String, Object>> tagged() {
+        return List.of(argument(ArgumentNames.ADDRESS, true, arguments.taggedAddress()),
+            argument(ArgumentNames.TAG, true, arguments.tag(Bound.of(DeclaredTag.TOKEN_MAXIMUM))));
     }
 
     /** {@code order}, an array of slugs under {@code fields} (C5.4: {@code item_pattern}). */

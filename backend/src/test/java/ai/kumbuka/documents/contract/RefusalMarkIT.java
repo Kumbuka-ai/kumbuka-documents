@@ -34,7 +34,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * service does not carry are declared in the guard profile. The document in
  * the trash that {@code TRANSITION_REFUSED} needs is set there by the migrator,
  * and the redirect that {@code ADDRESS_MOVED} needs laid down by the
- * superuser, since no call of this step moves a document. The caller's token
+ * superuser, since no call of this step moves a document. The withdrawn tag
+ * that {@code VALUE_WITHDRAWN} needs is declared in the vocabulary of the
+ * scope by the superuser, as the platform declares and withdraws it; the
+ * undeclared token of {@code VALUE_UNDECLARED} is the marked value itself.
+ * The caller's token
  * names no client, so a restore of the administration surface is refused with
  * {@code ACTOR_DELEGATED}, the call reserved for the console.
  */
@@ -72,6 +76,11 @@ class RefusalMarkIT {
             .body(body("mark-second", MARK)).post(FOLDER));
         refused(RefusalCode.SCOPE_LOCKED, json().body(body("mark-locked", MARK))
             .post("/api/" + DatabaseResource.LOCKED + "/default"));
+        DatabaseResource.declare(DatabaseResource.VISIBLE_ID, MARK + "-withdrawn", "withdrawn");
+        refused(RefusalCode.VALUE_UNDECLARED, json().body("{\"tag\":\"" + MARK + "\"}")
+            .post(document + ":tag_attach"));
+        refused(RefusalCode.VALUE_WITHDRAWN, json().body("{\"tag\":\"" + MARK + "-withdrawn\"}")
+            .post(document + ":tag_attach"));
         refused(RefusalCode.CONFLICT_TOKEN_MISSING, json().body(edit(MARK)).patch(document));
         refused(RefusalCode.CONFLICT_TOKEN_STALE, json().header("If-Match", "\"2026-01-01T00:00:00Z\"")
             .body(edit(MARK)).patch(document));

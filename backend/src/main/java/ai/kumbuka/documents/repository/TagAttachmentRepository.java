@@ -1,0 +1,102 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.repository;
+
+import ai.kumbuka.documents.domain.TagAttachment;
+import ai.kumbuka.documents.tenancy.TenantBound;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.persistence.EntityManager;
+import jakarta.transaction.Transactional;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * The tag attachments in the store (ADR-0054; V3). The access API lives here
+ * and nowhere else (C17.1), bound to the tenant and in a transaction on every
+ * public method (C19.3). The runtime role holds SELECT, INSERT and DELETE on
+ * the table and no UPDATE (V3): {@code tag_attach} inserts a row,
+ * {@code tag_detach} deletes it, and a read reads the tokens of the objects it
+ * answers. The tokens of the objects of one answer are read by one statement,
+ * whatever the number of objects, never by one statement per row of a page.
+ * The order of the tokens is the domain's ({@link TagAttachment#BYTE_ORDER}),
+ * not the collation's, so no statement here sorts.
+ */
+@ApplicationScoped
+@TenantBound
+public class TagAttachmentRepository {
+
+    private static final String TOKEN = "token";
+
+    private final EntityManager entities;
+
+    public TagAttachmentRepository(EntityManager entities) {
+        this.entities = entities;
+    }
+
+    /** The tokens attached to each of the documents {@code documentIds}, by document; one without any is absent. */
+    @Transactional
+    public Map<UUID, List<String>> ofDocuments(Collection<UUID> documentIds) {
+        return byOwner("SELECT t.documentId, t.token FROM TagAttachment t WHERE t.documentId IN :owners", documentIds);
+    }
+
+    /** The tokens attached to each of the sections {@code sectionIds}, by section; one without any is absent. */
+    @Transactional
+    public Map<UUID, List<String>> ofSections(Collection<UUID> sectionIds) {
+        return byOwner("SELECT t.sectionId, t.token FROM TagAttachment t WHERE t.sectionId IN :owners", sectionIds);
+    }
+
+    /** The attachment of {@code token} to the document {@code documentId}, where it stands. */
+    @Transactional
+    public Optional<TagAttachment> onDocument(UUID documentId, String token) {
+        return entities.createQuery("SELECT t FROM TagAttachment t WHERE t.documentId = :owner AND t.token = :token",
+                TagAttachment.class)
+            .setParameter("owner", documentId).setParameter(TOKEN, token).getResultStream().findFirst();
+    }
+
+    /** The attachment of {@code token} to the section {@code sectionId}, where it stands. */
+    @Transactional
+    public Optional<TagAttachment> onSection(UUID sectionId, String token) {
+        return entities.createQuery("SELECT t FROM TagAttachment t WHERE t.sectionId = :owner AND t.token = :token",
+                TagAttachment.class)
+            .setParameter("owner", sectionId).setParameter(TOKEN, token).getResultStream().findFirst();
+    }
+
+    /** Stores a new attachment. */
+    @Transactional
+    public void insert(TagAttachment attachment) {
+        entities.persist(attachment);
+        entities.flush();
+    }
+
+    /** Deletes an attachment this transaction read. */
+    @Transactional
+    public void delete(TagAttachment attachment) {
+        if (!entities.contains(attachment)) {
+            throw new IllegalStateException("an attachment is deleted only while the transaction that read it "
+                + "holds it");
+        }
+        entities.remove(attachment);
+        entities.flush();
+    }
+
+    private Map<UUID, List<String>> byOwner(String statement, Collection<UUID> owners) {
+        Map<UUID, List<String>> tokens = new HashMap<>();
+        if (owners.isEmpty()) {
+            return tokens;
+        }
+        entities.createQuery(statement, Object[].class).setParameter("owners", owners).getResultList()
+            .forEach(row -> tokens.computeIfAbsent((UUID) row[0], owner -> new ArrayList<>()).add((String) row[1]));
+        return tokens;
+    }
+}

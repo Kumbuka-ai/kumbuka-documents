@@ -12,6 +12,7 @@ import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
+import ai.kumbuka.documents.repository.TagAttachmentRepository;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
@@ -103,7 +104,7 @@ class AdministrationServiceModuleTest {
     @Test
     void a_restore_brings_the_document_back_live_and_moves_the_time_and_the_token_and_not_the_version() {
         document.trash(WRITER, LAID.plusSeconds(1));
-        String token = DocumentView.of(SCOPE, document).token();
+        String token = DocumentView.of(SCOPE, document, List.of()).token();
 
         DocumentView restored = at(NOW).restore(SCOPE, WRITER, "default", "guide", Optional.of(token),
             Optional.empty(), DIRECT);
@@ -216,7 +217,7 @@ class AdministrationServiceModuleTest {
     /** The service with the clock standing at {@code now}. */
     private DocumentService at(Instant now) {
         return new DocumentService(documents, sections, mock(EdgeRepository.class), mock(IdempotencyRepository.class),
-            scopes, mock(TenantContext.class), Clock.fixed(now, ZoneOffset.UTC));
+            scopes, mock(TagAttachmentRepository.class), mock(TenantContext.class), Clock.fixed(now, ZoneOffset.UTC));
     }
 
     /** The token of the section as it stands. */

@@ -40,4 +40,10 @@ public interface ToolDescriptions {
 
     @Message
     String trash();
+
+    @Message
+    String tagAttach();
+
+    @Message
+    String tagDetach();
 }

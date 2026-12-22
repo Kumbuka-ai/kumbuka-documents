@@ -84,6 +84,12 @@ public interface RefusalMessages {
     String scopeLocked();
 
     @Message
+    String valueUndeclared();
+
+    @Message
+    String valueWithdrawn();
+
+    @Message
     String pageSizeRejected();
 
     @Message

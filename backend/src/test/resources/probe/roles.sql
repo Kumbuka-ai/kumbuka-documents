@@ -18,9 +18,12 @@
 --
 -- THE SUBSTRATE. The schema platform, owned by the platform's role kumbuka
 -- (neither a superuser nor BYPASSRLS), its base tables of scopes and members
--- under forced row level security, and the view platform.scope_access with its
--- own tenant and subject predicate. The runtime role holds USAGE on the schema
--- and SELECT on the view and nothing on the base tables; the migrator holds
+-- under forced row level security, the view platform.scope_access with its
+-- own tenant and subject predicate, and the vocabulary of tags as the migration
+-- V26__platform_tag_vocabulary.sql of kumbuka-server lays it down: the table
+-- platform.tag under forced row level security and the view platform.tag_access
+-- joined with platform.scope_access. The runtime role holds USAGE on the schema
+-- and SELECT on the two views and nothing on the base tables; the migrator holds
 -- USAGE on the schema, to name the view in the policy of V1. The service's
 -- migrations create none of it. The schema is the database's, so it is laid down
 -- for every database the kit creates.
@@ -70,6 +73,34 @@ CREATE VIEW platform.scope_access AS
 ALTER TABLE platform.scope OWNER TO kumbuka;
 ALTER TABLE platform.user_account OWNER TO kumbuka;
 ALTER VIEW platform.scope_access OWNER TO kumbuka;
+CREATE TABLE platform.tag (
+    id           uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id    uuid        NOT NULL,
+    scope_id     uuid        NOT NULL REFERENCES platform.scope(id) ON DELETE CASCADE,
+    token        text        NOT NULL
+                 CONSTRAINT tag_token_format CHECK (token ~ '^[a-z0-9][a-z0-9:-]{0,62}$'),
+    description  text        NULL
+                 CONSTRAINT tag_description_length CHECK (char_length(description) <= 500),
+    status       text        NOT NULL DEFAULT 'declared'
+                 CONSTRAINT tag_status_values CHECK (status IN ('declared', 'withdrawn')),
+    created_by   text        NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    withdrawn_at timestamptz NULL,
+    CONSTRAINT uq_tag_scope_token UNIQUE (scope_id, token)
+);
+ALTER TABLE platform.tag ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.tag FORCE ROW LEVEL SECURITY;
+CREATE POLICY tag_tenant_isolation ON platform.tag
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+CREATE VIEW platform.tag_access AS
+    SELECT t.id AS tag_id, t.scope_id AS scope_id, t.token AS token, t.description AS description,
+           t.status AS status
+    FROM platform.tag t
+    JOIN platform.scope_access sa ON sa.scope_id = t.scope_id;
+ALTER TABLE platform.tag OWNER TO kumbuka;
+ALTER VIEW platform.tag_access OWNER TO kumbuka;
 GRANT USAGE ON SCHEMA platform TO kumbuka_documents;
 GRANT SELECT ON platform.scope_access TO kumbuka_documents;
+GRANT SELECT ON platform.tag_access TO kumbuka_documents;
 GRANT USAGE ON SCHEMA platform TO documents_migrator;
