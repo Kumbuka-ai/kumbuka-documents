@@ -56,9 +56,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  * of the other tenant is kept out by the binding of the tenant: moved into
  * the tenant of the call, it comes into the sums. The section of the other
  * scope hangs on a document of that scope -- the foreign key of V3 on
- * document and scope admits no other --, and the aggregate binds section and
- * document to the scope read and joins them by identity and scope; moved
- * onto the document read, it comes into the sums. Both are moved back.
+ * document and scope admits no other --, so it is kept out by the document
+ * it hangs on: moved onto the document read, and with it into the scope
+ * read, it comes into the sums. The aggregate binds section and document to
+ * the scope read and joins them by identity and scope besides; that binding
+ * has no red state of its own here, since the foreign key admits no row it
+ * would keep out. Both sections are moved back.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

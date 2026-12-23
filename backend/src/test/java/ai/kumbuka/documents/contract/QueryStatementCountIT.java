@@ -195,6 +195,11 @@ class QueryStatementCountIT {
                     select));
                 List<String> tags = statements.stream().filter(sql -> sql.contains("tag_attachment")).toList();
                 List<String> machine = statements.stream().filter(sql -> sql.contains("machine_field")).toList();
+                if (target.equals("document")) {
+                    assertThat(statements.stream().filter(sql -> sql.contains("octet_length")).count())
+                        .as("select '" + select + "': the sums of the sections are read only where the selection "
+                            + "names totals: " + statements).isEqualTo(select.isEmpty() ? 1L : 0L);
+                }
                 assertThat(tags).as(target + ", select '" + select + "': the page statement alone names the tags, "
                     + "for its filter: " + statements).hasSize(1);
                 assertThat(Pattern.compile("\\bfrom (?:documents\\.)?" + target + "\\b").matcher(tags.get(0)).find())
@@ -213,6 +218,9 @@ class QueryStatementCountIT {
                 .isEqualTo(2L);
             assertThat(whole.stream().filter(sql -> sql.contains("machine_field")).count())
                 .as(target + ", select '*': and the read of the states").isEqualTo(2L);
+            assertThat(whole.stream().filter(sql -> sql.contains("octet_length")).count())
+                .as(target + ", select '*': and, for documents, the sums, besides the size the page of sections "
+                    + "counts").isEqualTo(1L);
         }
     }
 

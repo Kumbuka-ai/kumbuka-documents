@@ -41,7 +41,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * in alike; a walk over pages with a selection that changes from page to page;
  * and every page, empty ones among them, exactly {@code {objects,
  * next_cursor}} whatever the selection (C9.2). Every expectation is a literal
- * of the order or the answer of read, never a constant of the service.
+ * of the order or of the test, or the answer of read or of the outline,
+ * never a constant of the service.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
