@@ -646,7 +646,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     last level it carries `expanded` itself, with exactly the one relation it
     was reached by: `levels` repeats a relation, it does not mix them. On the
     last level it carries none. `remaining` is how many edges of the object
-    in the relation the call does not show, 0 where it shows all. Without
+    in the relation the budget of the call no longer admitted, 0 where it
+    admitted all; an incoming edge
+    left out for a vanished source
+    is not counted in it (see the next point). Without
     `expand` every answer is the one it was before, and the page stays
     `{objects, next_cursor}`, with `count` where asked.
   - **Each object once per relation**: within a relation the expansion goes

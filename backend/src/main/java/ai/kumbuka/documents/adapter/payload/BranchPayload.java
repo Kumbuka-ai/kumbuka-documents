@@ -19,11 +19,13 @@ import java.util.Map;
  * relation (REA-0001 S8; C7.1): {@code edges}, each with the members of an
  * edge of {@code include=refs} and, where it shows one, {@code object}, the
  * object at its other end in the form of an object of a page of query; and
- * {@code remaining}, how many edges of the object in the relation it does not
- * show, 0 where it shows all. Both members are always there.
+ * {@code remaining}, how many edges of the object in the relation the budget
+ * of the call no longer admitted, 0 where it admitted all; an incoming edge
+ * left out because its source vanished between two statements of the call is
+ * not counted in it. Both members are always there.
  *
  * @param edges     the edges shown, in their order
- * @param remaining how many edges of the object in the relation are not shown
+ * @param remaining how many edges of the object in the relation the budget no longer admitted
  */
 public record BranchPayload(@JsonProperty("edges") List<Map<String, Object>> edges,
                             @JsonProperty("remaining") long remaining) {

@@ -28,12 +28,13 @@ public record Expanded(List<Branch> branches) {
 
     /**
      * The edges of one object in one relation the call shows, in
-     * {@link EdgeLine#ORDER}, and how many of its edges in that relation it
-     * does not show because the budget of the call was spent.
+     * {@link EdgeLine#ORDER}, and how many of its edges in that relation the
+     * budget of the call no longer admitted.
      *
      * @param relation  the relation
      * @param edges     the edges shown
-     * @param remaining how many edges of the object in the relation are not shown; 0 where all are
+     * @param remaining how many edges of the object in the relation the budget no longer admitted; 0 where it
+     *                  admitted all; an incoming edge left out for a vanished source is not counted
      */
     public record Branch(Relation relation, List<Link> edges, long remaining) {
 

@@ -42,11 +42,12 @@ public record Answer(String address, Map<String, Object> fields, Optional<String
 
     /**
      * One branch of {@code expanded}: the edges of the object in one relation
-     * the call shows, and how many it does not show.
+     * the call shows, and how many the budget of the call no longer admitted.
      *
      * @param relation  the name of the relation
      * @param edges     the edges shown, in their order
-     * @param remaining how many edges of the object in the relation are not shown
+     * @param remaining how many edges of the object in the relation the budget no longer admitted; an incoming
+     *                  edge left out for a vanished source is not counted
      */
     public record Branch(String relation, List<Linked> edges, long remaining) {
 
