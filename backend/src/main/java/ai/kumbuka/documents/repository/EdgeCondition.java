@@ -75,7 +75,6 @@ public final class EdgeCondition {
     private static final String NOT_EXISTS = "NOT " + EXISTS;
     private static final String IN_SCOPE = ".scopeId = :scope";
     private static final String WHERE = " WHERE ";
-    private static final String AND_CONCAT = " AND concat(";
 
     /** The path of the target of an edge within its scope, {@code <folder>/<document>[/<section>]}. */
     private static final String PATH = "substring(e.targetAddress, :" + START + ")";
@@ -168,10 +167,10 @@ public final class EdgeCondition {
         parameters.put(LENGTH, scopeAddress.length());
         parameters.put(START, scopeAddress.length() + 1);
         String documentOnly = "(" + SECTION_TARGET + AND + EXISTS + "Document hy WHERE hy" + IN_SCOPE
-            + " AND hy.existence IN :" + STANDING + " AND concat(hy.folder, '/', hy.slug) = " + DOCUMENT_PATH + ")"
+            + AND + standing("hy") + AND + documentAt("hy") + " = " + DOCUMENT_PATH + ")"
             + AND + NOT_EXISTS + "Section hs JOIN Document hsd ON hsd.id = hs.documentId AND hsd.scopeId = hs.scopeId"
-            + " WHERE hs" + IN_SCOPE + " AND hs.existence = :" + LIVE + " AND hsd.existence IN :" + STANDING
-            + " AND concat(hsd.folder, '/', hsd.slug, '/', hs.slug) = " + PATH + "))";
+            + WHERE + "hs" + IN_SCOPE + AND + live("hs") + AND + standing("hsd") + AND + sectionAt("hsd", "hs") + " = "
+            + PATH + "))";
         String former = "((" + absent("h1") + OR + documentOnly + ")" + AND + EXISTS + "Redirect r1 WHERE r1"
             + IN_SCOPE + " AND r1.formerAddress = " + PATH + AND + object("r1.currentAddress", "o2", parameters)
             + "))";
@@ -201,9 +200,9 @@ public final class EdgeCondition {
             QueryModel.Target.DOCUMENT, "d", "s", "id", parameters)).append("))"));
         sections.ifPresent(filter -> {
             parameters.put(LIVE, Document.LIVE);
-            where.append(where.isEmpty() ? "" : OR).append("(s.id IS NOT NULL AND s.existence = :").append(LIVE)
-                .append(AND).append("(").append(condition(filter, QueryModel.Target.SECTION, "d", "s", "is",
-                    parameters)).append("))");
+            where.append(where.isEmpty() ? "" : OR).append("(s.id IS NOT NULL AND ").append(live("s")).append(AND)
+                .append("(").append(condition(filter, QueryModel.Target.SECTION, "d", "s", "is", parameters))
+                .append("))");
         });
         return new Part(AND + "(" + where + ")", parameters);
     }
@@ -214,8 +213,28 @@ public final class EdgeCondition {
      * redirect.
      */
     private static String absent(String alias) {
-        return NOT_EXISTS + "Document " + alias + WHERE + alias + IN_SCOPE + AND + alias + ".existence IN :"
-            + STANDING + AND_CONCAT + alias + ".folder, '/', " + alias + ".slug) = " + DOCUMENT_PATH + ")";
+        return NOT_EXISTS + "Document " + alias + WHERE + alias + IN_SCOPE + AND + standing(alias) + AND
+            + documentAt(alias) + " = " + DOCUMENT_PATH + ")";
+    }
+
+    /** That the object {@code alias} is live. */
+    private static String live(String alias) {
+        return alias + ".existence = :" + LIVE;
+    }
+
+    /** That the document {@code alias} stands, live or in the trash. */
+    private static String standing(String alias) {
+        return alias + ".existence IN :" + STANDING;
+    }
+
+    /** The path of the document {@code alias} in its scope, {@code <folder>/<slug>}. */
+    private static String documentAt(String alias) {
+        return "concat(" + alias + ".folder, '/', " + alias + ".slug)";
+    }
+
+    /** The path of the section {@code section} of the document {@code document}, {@code <folder>/<slug>/<section>}. */
+    private static String sectionAt(String document, String section) {
+        return "concat(" + document + ".folder, '/', " + document + ".slug, '/', " + section + ".slug)";
     }
 
     /**
@@ -229,13 +248,12 @@ public final class EdgeCondition {
         String section = names + "s";
         String held = names + "sd";
         documents.ifPresent(filter -> found.add(EXISTS + "Document " + document + WHERE + document + IN_SCOPE + AND
-            + document + ".existence = :" + LIVE + AND_CONCAT + document + ".folder, '/', " + document + ".slug) = "
-            + path + AND + "(" + condition(filter, QueryModel.Target.DOCUMENT, document, section, document,
-                parameters) + "))"));
+            + live(document) + AND + documentAt(document) + " = " + path + AND + "(" + condition(filter,
+                QueryModel.Target.DOCUMENT, document, section, document, parameters) + "))"));
         sections.ifPresent(filter -> found.add(EXISTS + "Section " + section + " JOIN Document " + held + " ON "
             + held + ".id = " + section + ".documentId AND " + held + ".scopeId = " + section + ".scopeId" + WHERE
-            + section + IN_SCOPE + AND + section + ".existence = :" + LIVE + AND + held + ".existence = :" + LIVE
-            + AND_CONCAT + held + ".folder, '/', " + held + ".slug, '/', " + section + ".slug) = " + path + AND + "("
+            + section + IN_SCOPE + AND + live(section) + AND + live(held) + AND + sectionAt(held, section) + " = "
+            + path + AND + "("
             + condition(filter, QueryModel.Target.SECTION, held, section, section, parameters) + "))"));
         return "(" + String.join(OR, found) + ")";
     }
