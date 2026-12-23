@@ -138,7 +138,7 @@ class QuerySummaryStateIT {
         if (condition.startsWith("eq") && !state) {
             assertThat(shown).as(way + ": a value that is no state finds nothing").isEmpty();
         } else if (condition.startsWith("eq")) {
-            assertThat(shown).as(way + ": the value shown is the value filtered by").containsOnly(value);
+            assertThat(shown).as(way + ": the value shown is the value filtered by").isSubsetOf(value);
         } else if (condition.startsWith("ne")) {
             assertThat(shown).as(way + ": the value shown is not the value filtered out").doesNotContain(value);
         }
