@@ -59,6 +59,7 @@ public class Envelopes {
             Optional.empty(), Optional.empty());
         return envelope(refused.code(), refused.violation().map(texts::message)
             .or(() -> refused.position().map(texts::message))
+            .or(() -> refused.stop().map(texts::message))
             .orElseGet(() -> texts.message(refused.code())), data);
     }
 

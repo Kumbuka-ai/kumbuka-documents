@@ -19,17 +19,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The cursor of a listing (ADR-0049 C12, C13, C16): opaque and versioned, read
- * back as written, bound to the tenant, the scope, the folder, the target, the
- * sort and the direction, and refused as unreadable for every text it did not
- * write.
+ * back as written, bound to the tenant, the scope, the folder or {@code *},
+ * the target, the sort, the direction and the fingerprint of the filter, and
+ * refused as unreadable for every text it did not write; a cursor of the
+ * former form {@code d1} reads as a listing of its folder without a filter.
  */
 class PageCursorTest {
 
     private static final UUID TENANT = UUID.fromString("00000000-0000-4000-8000-000000000001");
     private static final UUID OTHER_TENANT = UUID.fromString("00000000-0000-4000-8000-000000000002");
     private static final Instant LAST = Instant.parse("2026-12-14T06:00:00.123456Z");
+    private static final String FILTER = fingerprint("title eq 'Guide'");
     private static final PageCursor CURSOR = new PageCursor(TENANT, "probe-documents", "default", "document",
-        SortKey.CREATED_AT, true, LAST, "guide_2-b");
+        SortKey.CREATED_AT, true, FILTER, LAST, "default", "guide_2-b");
 
     @Test
     void a_written_cursor_reads_back_as_itself_and_shows_no_part_in_clear() {
@@ -37,24 +39,58 @@ class PageCursorTest {
 
         assertThat(PageCursor.read(text)).isEqualTo(CURSOR);
         assertThat(text).doesNotContain("probe-documents").doesNotContain("guide").matches("[A-Za-z0-9_-]+");
+        PageCursor every = new PageCursor(TENANT, "probe-documents", "*", "document", SortKey.SLUG, false,
+            PageCursor.UNFILTERED, LAST, "reports", "guide");
+        assertThat(PageCursor.read(every.write())).as("a cursor of every folder carries the last folder")
+            .isEqualTo(every);
     }
 
     @Test
     void a_cursor_belongs_only_to_the_listing_that_handed_it_out() {
-        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "default", "document", SortKey.CREATED_AT, true))
-            .isTrue();
+        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "default", "document", SortKey.CREATED_AT, true,
+            FILTER)).isTrue();
         assertThat(CURSOR.belongsTo(OTHER_TENANT, "probe-documents", "default", "document", SortKey.CREATED_AT,
-            true)).as("another tenant").isFalse();
-        assertThat(CURSOR.belongsTo(TENANT, "locked-documents", "default", "document", SortKey.CREATED_AT, true))
-            .as("another scope").isFalse();
-        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "reports", "document", SortKey.CREATED_AT, true))
-            .as("another folder").isFalse();
-        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "default", "section", SortKey.CREATED_AT, true))
-            .as("another target").isFalse();
-        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "default", "document", SortKey.SLUG, true))
-            .as("another sort").isFalse();
-        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "default", "document", SortKey.CREATED_AT, false))
-            .as("another direction").isFalse();
+            true, FILTER)).as("another tenant").isFalse();
+        assertThat(CURSOR.belongsTo(TENANT, "locked-documents", "default", "document", SortKey.CREATED_AT, true,
+            FILTER)).as("another scope").isFalse();
+        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "reports", "document", SortKey.CREATED_AT, true,
+            FILTER)).as("another folder").isFalse();
+        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "*", "document", SortKey.CREATED_AT, true,
+            FILTER)).as("every folder").isFalse();
+        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "default", "section", SortKey.CREATED_AT, true,
+            FILTER)).as("another target").isFalse();
+        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "default", "document", SortKey.SLUG, true,
+            FILTER)).as("another sort").isFalse();
+        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "default", "document", SortKey.CREATED_AT, false,
+            FILTER)).as("another direction").isFalse();
+        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "default", "document", SortKey.CREATED_AT, true,
+            fingerprint("title eq 'Other'"))).as("another filter").isFalse();
+        assertThat(CURSOR.belongsTo(TENANT, "probe-documents", "default", "document", SortKey.CREATED_AT, true,
+            PageCursor.UNFILTERED)).as("no filter").isFalse();
+    }
+
+    @Test
+    void the_fingerprint_is_of_the_form_the_parser_delivered_and_not_of_the_text() {
+        assertThat(fingerprint("title   eq\t'Guide'")).as("other whitespace").isEqualTo(FILTER);
+        assertThat(fingerprint("(title eq 'Guide')")).as("brackets the parser drops").isEqualTo(FILTER);
+        assertThat(fingerprint("title eq 'guide'")).as("another value").isNotEqualTo(FILTER);
+        assertThat(fingerprint("title ne 'Guide'")).as("another operator").isNotEqualTo(FILTER);
+        assertThat(FILTER).matches("[0-9a-f]{64}");
+    }
+
+    @Test
+    void a_cursor_of_the_former_form_reads_as_a_listing_of_its_folder_without_a_filter() {
+        String former = encode(String.join("|", "d1", TENANT.toString(), "probe-documents", "default", "document",
+            "created_at", "desc", LAST.toString(), "guide_2-b"));
+
+        PageCursor read = PageCursor.read(former);
+
+        assertThat(read).isEqualTo(new PageCursor(TENANT, "probe-documents", "default", "document",
+            SortKey.CREATED_AT, true, PageCursor.UNFILTERED, LAST, "default", "guide_2-b"));
+        assertThat(read.belongsTo(TENANT, "probe-documents", "default", "document", SortKey.CREATED_AT, true,
+            PageCursor.UNFILTERED)).isTrue();
+        assertThat(read.belongsTo(TENANT, "probe-documents", "default", "document", SortKey.CREATED_AT, true,
+            FILTER)).as("a former cursor belongs to no filtered listing").isFalse();
     }
 
     @Test
@@ -63,12 +99,15 @@ class PageCursorTest {
         for (String text : new String[] {
             "not base64 at all!",
             "",
-            encode(written.replace("d1|", "c1|")),
+            encode(written.replace("d2|", "c1|")),
+            encode(written.replace("d2|", "d1|")),
             encode(written + "|more"),
             encode(written.replace(TENANT.toString(), "no-uuid")),
             encode(written.replace("created_at", "title")),
             encode(written.replace("|desc|", "|down|")),
             encode(written.replace(LAST.toString(), "yesterday")),
+            encode(written.replace("|" + FILTER + "|", "||")),
+            encode(written.replace("|default|guide_2-b", "||guide_2-b")),
             encode(written.replace("|guide_2-b", "|"))}) {
             assertThatThrownBy(() -> PageCursor.read(text)).as(text).isInstanceOf(IllegalArgumentException.class);
         }
@@ -79,6 +118,10 @@ class PageCursorTest {
         assertThat(SortKey.spellings()).containsExactly("slug", "created_at");
         assertThat(SortKey.spelled("created_at")).contains(SortKey.CREATED_AT);
         assertThat(SortKey.spelled("createdAt")).isEmpty();
+    }
+
+    private static String fingerprint(String filter) {
+        return ((Filter) QueryModel.parse(filter)).fingerprint();
     }
 
     private static String encode(String text) {

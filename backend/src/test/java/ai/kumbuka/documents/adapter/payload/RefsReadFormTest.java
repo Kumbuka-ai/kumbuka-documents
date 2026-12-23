@@ -67,8 +67,8 @@ class RefsReadFormTest {
     void a_cursor_of_a_view_or_of_a_query_is_handed_on_as_another_and_any_other_text_is_malformed() {
         String outline = new OutlineCursor(TENANT, "probe-documents", "default", "guide", GUIDE, Projection.OUTLINE,
             TOKEN, 1, "intro").write();
-        String listing = new PageCursor(TENANT, "probe-documents", "default", "document", SortKey.SLUG, false, TOKEN,
-            "guide").write();
+        String listing = new PageCursor(TENANT, "probe-documents", "default", "document", SortKey.SLUG, false,
+            PageCursor.UNFILTERED, TOKEN, "default", "guide").write();
         for (String other : new String[] {outline, listing}) {
             assertThat(ArgumentForm.close(Verb.READ, Map.of("address", DOCUMENT, "include", "refs", "after", other),
                 ASSISTANT).refs().flatMap(Arguments.Refs::after)).contains(new Arguments.OtherCursor());

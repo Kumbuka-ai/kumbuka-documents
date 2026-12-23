@@ -22,7 +22,8 @@ import ai.kumbuka.documents.domain.DocumentsException;
  * (C8.7). {@code VALUE_UNDECLARED} is the row of the shared table a token
  * the scope does not declare answers. {@code ACTOR_DELEGATED} is the row of the shared table
  * the reserved path of the administration surface answers (REA-0001 S9,
- * C8.7). A domain reason maps to its code by one exhaustive switch.
+ * C8.7). {@code PREDICATE_UNKNOWN} is the row of the shared table a filter of
+ * {@code query} on a field the model does not know answers (REA-0001 A3). A domain reason maps to its code by one exhaustive switch.
  */
 public enum RefusalCode {
     PAYLOAD_MALFORMED,
@@ -48,6 +49,7 @@ public enum RefusalCode {
     SCOPE_LOCKED,
     VALUE_UNDECLARED,
     VALUE_WITHDRAWN,
+    PREDICATE_UNKNOWN,
     PAGE_SIZE_REJECTED,
     CURSOR_FOREIGN,
     CURSOR_MALFORMED,
@@ -66,7 +68,7 @@ public enum RefusalCode {
                 SORT_UNDECLARED -> 400;
             case SCOPE_READ_ONLY, ACTOR_DELEGATED -> 403;
             case NOT_FOUND -> 404;
-            case SELECTOR_UNDECLARED, VALUE_UNDECLARED, VALUE_WITHDRAWN -> 422;
+            case SELECTOR_UNDECLARED, VALUE_UNDECLARED, VALUE_WITHDRAWN, PREDICATE_UNKNOWN -> 422;
             case ADDRESS_TRUNCATED, VERB_NOT_CARRIED -> 405;
             case ADDRESS_OCCUPIED, ADDRESS_MOVED, IDEMPOTENCY_KEY_REUSED, TRANSITION_REFUSED, SCOPE_LOCKED -> 409;
             case CONFLICT_TOKEN_STALE -> 412;
@@ -94,6 +96,7 @@ public enum RefusalCode {
             case ACTOR_DELEGATED -> ACTOR_DELEGATED;
             case VALUE_UNDECLARED -> VALUE_UNDECLARED;
             case VALUE_WITHDRAWN -> VALUE_WITHDRAWN;
+            case PREDICATE_UNKNOWN -> PREDICATE_UNKNOWN;
         };
     }
 }

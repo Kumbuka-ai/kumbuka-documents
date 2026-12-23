@@ -57,8 +57,8 @@ class PagedReadFormTest {
 
     @Test
     void a_cursor_of_a_query_is_handed_on_as_one_and_any_other_text_is_malformed() {
-        String listing = new PageCursor(TENANT, "probe-documents", "default", "document", SortKey.SLUG, false, TOKEN,
-            "guide").write();
+        String listing = new PageCursor(TENANT, "probe-documents", "default", "document", SortKey.SLUG, false,
+            PageCursor.UNFILTERED, TOKEN, "default", "guide").write();
         assertThat(ArgumentForm.close(Verb.READ, Map.of("address", DOCUMENT, "include", "fulldocument", "after",
             listing), ASSISTANT).paged().flatMap(Arguments.Paged::after)).contains(new Arguments.QueryCursor());
 

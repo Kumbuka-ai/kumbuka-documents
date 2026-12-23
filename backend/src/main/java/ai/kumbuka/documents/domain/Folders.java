@@ -28,6 +28,12 @@ public final class Folders {
     /** The folder every scope has. */
     public static final String DEFAULT = "default";
 
+    /**
+     * Every folder of a scope, as a query names it in place of a folder
+     * (ADR-0012 C14); no other call takes it, and no folder is named so.
+     */
+    public static final String EVERY = "*";
+
     private Folders() {
     }
 

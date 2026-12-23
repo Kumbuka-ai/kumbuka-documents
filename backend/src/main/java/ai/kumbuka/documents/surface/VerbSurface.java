@@ -20,14 +20,16 @@ import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.domain.EdgeCursor;
 import ai.kumbuka.documents.domain.EdgePage;
 import ai.kumbuka.documents.domain.EdgeRequest;
+import ai.kumbuka.documents.domain.Filter;
 import ai.kumbuka.documents.domain.Folders;
 import ai.kumbuka.documents.domain.Moved;
 import ai.kumbuka.documents.domain.Outline;
 import ai.kumbuka.documents.domain.OutlineCursor;
 import ai.kumbuka.documents.domain.OutlineRequest;
-import ai.kumbuka.documents.domain.Page;
+import ai.kumbuka.documents.domain.PageCursor;
 import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.SectionView;
+import ai.kumbuka.documents.domain.Selection;
 import ai.kumbuka.documents.domain.SectionWritten;
 import ai.kumbuka.documents.domain.Tagged;
 import ai.kumbuka.documents.platform.ScopeDirectory;
@@ -407,25 +409,39 @@ public class VerbSurface {
     }
 
     /**
-     * One page of the document heads of a folder. A cursor handed out by
-     * another listing -- another tenant, scope, folder, target, sort or
-     * direction -- is refused before the scope is looked at; a scope the caller
-     * does not see answers {@code NOT_FOUND}, never an empty page; a folder the
-     * scope has not declared is refused as on a create.
+     * One page of the document heads of a folder, or of every folder of the
+     * scope ({@code *}), that the filter takes, in the check order of C1.3:
+     * the form of the arguments -- the grammar and the bounds of the filter,
+     * the type of {@code count}, the form of the cursor -- is closed by the
+     * adapter; a cursor handed out by another listing -- another tenant,
+     * scope, folder or {@code *}, target, sort, direction or filter -- is
+     * refused before the scope is looked at, as every refusal of a paging
+     * argument is decided without knowing the scope; a scope the caller does
+     * not see answers {@code NOT_FOUND}, never an empty page; a folder the
+     * scope has not declared is refused as on a create; then the domain
+     * service resolves the fields of the filter against the model
+     * ({@code PREDICATE_UNKNOWN}, the operators, the literal types), holds
+     * {@code count} against the fields that name a person, and reads. The
+     * fields are resolved after the scope's visibility because, once a folder
+     * declares its own (REA-0002), they will depend on the folder.
      */
     public Listing query(Arguments arguments, Caller caller) {
         Arguments.Query listed = arguments.listed();
         PageRequest page = listed.page();
+        String fingerprint = listed.filter().map(Filter::fingerprint).orElse(PageCursor.UNFILTERED);
         boolean foreign = page.after().map(cursor -> !cursor.belongsTo(tenants.current(), arguments.scope(),
-            listed.folder(), DocumentService.TARGET_DOCUMENT, page.sort(), page.descending())).orElse(false);
+            listed.folder(), DocumentService.TARGET_DOCUMENT, page.sort(), page.descending(), fingerprint))
+            .orElse(false);
         if (foreign) {
             throw foreignCursor();
         }
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
-        Folders.requireDeclared(listed.folder());
-        Page<DocumentView> found = permitted(() -> documents.query(scope.slug(), scope.id(), listed.folder(), page));
-        return new Listing(found.objects().stream().map(document -> shape.of(document, caller)).toList(),
-            found.nextCursor());
+        Optional<String> folder = listed.everyFolder() ? Optional.empty()
+            : Optional.of(Folders.requireDeclared(listed.folder()));
+        Selection found = permitted(() -> documents.query(scope.slug(), scope.id(), folder, page, listed.filter(),
+            listed.count()));
+        return new Listing(found.page().objects().stream().map(document -> shape.of(document, caller)).toList(),
+            found.page().nextCursor(), found.count());
     }
 
     /**

@@ -75,8 +75,8 @@ class EdgeCursorTest {
     void the_cursors_of_the_outline_and_of_a_listing_and_the_cursor_of_the_edges_do_not_read_as_each_other() {
         String outline = new OutlineCursor(TENANT, "probe-documents", "default", "guide", DOCUMENT,
             Projection.OUTLINE, TOKEN, 1, "intro").write();
-        String listing = new PageCursor(TENANT, "probe-documents", "default", "document", SortKey.SLUG, false, TOKEN,
-            "guide").write();
+        String listing = new PageCursor(TENANT, "probe-documents", "default", "document", SortKey.SLUG, false,
+            PageCursor.UNFILTERED, TOKEN, "default", "guide").write();
 
         assertThatThrownBy(() -> EdgeCursor.read(outline)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> EdgeCursor.read(listing)).isInstanceOf(IllegalArgumentException.class);

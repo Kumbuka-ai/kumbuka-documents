@@ -15,12 +15,15 @@ import ai.kumbuka.documents.domain.Derivation;
 import ai.kumbuka.documents.domain.DigestCursor;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.EdgeCursor;
+import ai.kumbuka.documents.domain.Filter;
+import ai.kumbuka.documents.domain.Folders;
 import ai.kumbuka.documents.domain.MachineField;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.OutlineCursor;
 import ai.kumbuka.documents.domain.PageCursor;
 import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.Projection;
+import ai.kumbuka.documents.domain.QueryModel;
 import ai.kumbuka.documents.domain.SectionCuration;
 import ai.kumbuka.documents.domain.SectionWrite;
 import ai.kumbuka.documents.domain.SortKey;
@@ -28,6 +31,7 @@ import ai.kumbuka.documents.domain.TagAttachment;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Caller;
+import ai.kumbuka.documents.surface.FilterPosition;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceDeclaration;
 import ai.kumbuka.documents.surface.SurfaceException;
@@ -81,6 +85,8 @@ public final class ArgumentForm {
     private static final String AFTER = "after";
     private static final String SORT = "sort";
     private static final String DIRECTION = "direction";
+    private static final String FILTER = QueryModel.ARGUMENT;
+    private static final String COUNT = "count";
     private static final String AVAILABILITY = "availability";
     private static final String VALID_FROM = "valid_from";
     private static final String VALID_UNTIL = "valid_until";
@@ -571,18 +577,29 @@ public final class ArgumentForm {
 
     /**
      * The arguments of a query: the scope, the folder and the target required,
-     * the target of its one value; the page size a whole number from 1 to 200,
-     * 50 where the call leaves it out, refused with {@code PAGE_SIZE_REJECTED}
-     * and never capped (ADR-0049 C4); the sort one of the declared keys,
-     * {@code slug} where the call leaves it out, else {@code SORT_UNDECLARED};
-     * the direction {@code asc} or {@code desc}, {@code asc} where left out;
-     * and the cursor readable, else {@code CURSOR_MALFORMED}.
+     * the folder in the grammar of a selector or {@code *} for every folder of
+     * the scope, the target of its one value; the page size a whole number
+     * from 1 to 200, 50 where the call leaves it out, refused with
+     * {@code PAGE_SIZE_REJECTED} and never capped (ADR-0049 C4); the sort one
+     * of the declared keys, {@code slug} where the call leaves it out, else
+     * {@code SORT_UNDECLARED}; the direction {@code asc} or {@code desc},
+     * {@code asc} where left out; {@code count} a truth value, {@code false}
+     * where left out, else {@code ARGUMENT_INVALID} naming {@code count}; the
+     * filter a text read by the parser against the model of the system fields
+     * ({@link QueryModel#parse}), refused with {@code ARGUMENT_INVALID} naming
+     * {@code filter} where it exceeds a bound or the parser does not take its
+     * grammar, the message naming the character at which the parser stopped;
+     * and the cursor readable, else {@code CURSOR_MALFORMED}. A field the
+     * model does not know and a literal of the wrong type are kept in the
+     * filter and refused where its fields are resolved, after the scope's
+     * visibility (C1.3).
      */
     private static Arguments query(Map<String, Object> arguments) {
         required(arguments, SCOPE, FOLDER, TARGET);
-        text(arguments, SCOPE, FOLDER, TARGET, AFTER, SORT, DIRECTION);
+        text(arguments, SCOPE, FOLDER, TARGET, AFTER, SORT, DIRECTION, FILTER);
         String scope = AddressParser.scope(given(arguments, SCOPE));
-        String folder = AddressParser.folder(given(arguments, FOLDER));
+        String folder = Folders.EVERY.equals(arguments.get(FOLDER)) ? Folders.EVERY
+            : AddressParser.folder(given(arguments, FOLDER));
         if (!DocumentService.TARGET_DOCUMENT.equals(arguments.get(TARGET))) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(TARGET));
         }
@@ -593,9 +610,28 @@ public final class ArgumentForm {
         if (!direction.equals(PageRequest.DIRECTION_ASCENDING) && !direction.equals(PageRequest.DIRECTION_DESCENDING)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(DIRECTION));
         }
+        if (!(arguments.getOrDefault(COUNT, false) instanceof Boolean count)) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(COUNT));
+        }
+        Optional<Filter> filter = Optional.ofNullable((String) arguments.get(FILTER)).map(ArgumentForm::filter);
         Optional<PageCursor> after = Optional.ofNullable((String) arguments.get(AFTER)).map(ArgumentForm::cursor);
-        return Arguments.query(scope, folder, new PageRequest(size, sort,
-            direction.equals(PageRequest.DIRECTION_DESCENDING), after));
+        return Arguments.query(scope, new Arguments.Query(folder, new PageRequest(size, sort,
+            direction.equals(PageRequest.DIRECTION_DESCENDING), after), filter, count));
+    }
+
+    /**
+     * The filter {@code text} spells, or {@code ARGUMENT_INVALID} naming
+     * {@code filter}, never the filter: where the parser stopped, the message
+     * names the character.
+     */
+    private static Filter filter(String text) {
+        return switch (QueryModel.parse(text)) {
+            case Filter read -> read;
+            case QueryModel.Unreadable(int position) when position > 0 ->
+                throw SurfaceException.unreadableFilter(FILTER, FilterPosition.at(position));
+            case QueryModel.Unreadable unreadable ->
+                throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FILTER));
+        };
     }
 
     /**

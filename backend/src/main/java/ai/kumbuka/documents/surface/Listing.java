@@ -11,13 +11,15 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * One page of a listing (C9.2): the answers about its documents, and the
- * cursor of the next page, empty on the last.
+ * One page of a listing (C9.2): the answers about its documents, the cursor of
+ * the next page, empty on the last, and the count of every page where the call
+ * asks for it.
  *
  * @param objects    the answers, in the order asked for
  * @param nextCursor the cursor of the next page; empty on the last page, which is how a caller learns it is the last
+ * @param count      how many documents the listing selects over all pages; empty where the call does not ask
  */
-public record Listing(List<Answer> objects, Optional<String> nextCursor) {
+public record Listing(List<Answer> objects, Optional<String> nextCursor, Optional<Long> count) {
 
     public Listing {
         objects = List.copyOf(objects);

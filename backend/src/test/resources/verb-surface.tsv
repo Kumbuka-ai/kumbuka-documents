@@ -14,7 +14,9 @@
 # administration surface's (C3.5). The verbs of the content surface are the
 # thirteen of the declaration and of tools/list; restore, unprotect and empty are
 # none of them. The path of one segment, the scope, carries the digest alone
-# (REA-0001 S8).
+# (REA-0001 S8). query is one verb on three routes: GET on a folder, GET on
+# the folder * for every folder of the scope, and POST on $query below a folder
+# with its arguments in the body (REA-0001 A1).
 #
 # Columns, tab-separated:
 #   class   carried: a verb and the route it is called on (read by people, not
@@ -30,6 +32,8 @@ class	verb	method	path
 carried	digest	POST	/api/{scope}:digest
 carried	create	POST	/api/{scope}/{folder}
 carried	query	GET	/api/{scope}/{folder}
+carried	query	GET	/api/{scope}/*
+carried	query	POST	/api/{scope}/{folder}/$query
 carried	read	GET	/api/{scope}/{folder}/{document}
 carried	edit	PATCH	/api/{scope}/{folder}/{document}
 carried	trash	POST	/api/{scope}/{folder}/{document}:trash

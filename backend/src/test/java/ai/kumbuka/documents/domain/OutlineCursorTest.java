@@ -62,8 +62,8 @@ class OutlineCursorTest {
 
     @Test
     void the_cursor_of_a_listing_and_the_cursor_of_a_view_do_not_read_as_each_other() {
-        String listing = new PageCursor(TENANT, "probe-documents", "default", "document", SortKey.SLUG, false, TOKEN,
-            "guide").write();
+        String listing = new PageCursor(TENANT, "probe-documents", "default", "document", SortKey.SLUG, false,
+            PageCursor.UNFILTERED, TOKEN, "default", "guide").write();
 
         assertThatThrownBy(() -> OutlineCursor.read(listing)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> PageCursor.read(CURSOR.write())).isInstanceOf(IllegalArgumentException.class);

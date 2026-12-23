@@ -69,6 +69,7 @@ public class RefusalTexts {
             case SCOPE_LOCKED -> messages.scopeLocked();
             case VALUE_UNDECLARED -> messages.valueUndeclared();
             case VALUE_WITHDRAWN -> messages.valueWithdrawn();
+            case PREDICATE_UNKNOWN -> messages.predicateUnknown();
             case PAGE_SIZE_REJECTED -> messages.pageSizeRejected();
             case CURSOR_FOREIGN -> messages.cursorForeign();
             case CURSOR_MALFORMED -> messages.cursorMalformed();
@@ -95,10 +96,17 @@ public class RefusalTexts {
         return messages.referenceMalformed(position);
     }
 
+    /** The message of {@code ARGUMENT_INVALID} on a filter the parser does not take, stating where it stopped. */
+    public String message(FilterPosition position) {
+        return messages.argumentInvalidFilter(position);
+    }
+
     /**
      * Every message of a code, its key in the bundle and its text, the first
      * message first, as the declaration lists them (C5.3): one for every code
-     * but {@code BODY_MALFORMED}, which has one per violation.
+     * but {@code BODY_MALFORMED}, which has one per violation, and
+     * {@code ARGUMENT_INVALID}, which has a second for a filter the parser
+     * does not take.
      */
     public Map<String, String> messages(RefusalCode code) {
         Map<String, String> texts = new LinkedHashMap<>();
@@ -107,6 +115,9 @@ public class RefusalTexts {
             for (BodyViolation violation : List.of(BodyViolation.HTML_INLINE, BodyViolation.CONTROL_CHARACTER)) {
                 texts.put(key(code) + key(violation), message(violation));
             }
+        }
+        if (code == RefusalCode.ARGUMENT_INVALID) {
+            texts.put(key(code) + "Filter", message(FilterPosition.DECLARED));
         }
         return texts;
     }
@@ -146,6 +157,7 @@ public class RefusalTexts {
             case SCOPE_LOCKED -> remedies.scopeLocked();
             case VALUE_UNDECLARED -> remedies.valueUndeclared();
             case VALUE_WITHDRAWN -> remedies.valueWithdrawn();
+            case PREDICATE_UNKNOWN -> remedies.predicateUnknown();
             case PAGE_SIZE_REJECTED -> remedies.pageSizeRejected();
             case CURSOR_FOREIGN -> remedies.cursorForeign();
             case CURSOR_MALFORMED -> remedies.cursorMalformed();

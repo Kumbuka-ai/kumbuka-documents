@@ -81,6 +81,12 @@ public interface ArgumentDescriptions {
     String target();
 
     @Message
+    String filter(Bound maximum, Bound brackets, Bound comparisons, Bound nesting, Bound list);
+
+    @Message
+    String count();
+
+    @Message
     String pageSize(Bound minimum, Bound maximum, Bound standard);
 
     @Message
