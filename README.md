@@ -98,7 +98,7 @@ by it on every build.
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
 | **Scopes and tags from the platform** | Scopes are read from the platform's view `platform.scope_access`, the tag vocabulary of a scope from `platform.tag_access`; the service keeps no scope table and no copy of the vocabulary. |
 | **Machine-maintained fields with provenance** | `derive` stores a summary and tag suggestions a model derived from a document or a section, with who wrote them, the model, the node and the version of the text read; `read` with `include=meta` shows them under `derived` and marks each `stale` once its object has moved on. |
-| **Tags on documents and sections** | `tag_attach` and `tag_detach` attach a tag the scope declares to a document or a section and detach it, without moving its version or its conflict token; every answer that shows a document or a section carries its `tags`. |
+| **Tags on documents and sections** | `tag_attach` and `tag_detach` attach a tag the scope declares to a document or a section and detach it, without moving its version or its conflict token; `read` and the answers of the writing calls always carry the `tags` of the document or section they show, and an object of `query` carries them where its selection names `tags` (else `tags` stands in the `omitted` of the object). |
 | **Optimistic concurrency** | `edit`, a `write` in place, `remove`, `curate`, `protect`, `trash`, `restore` and `unprotect` require the current conflict token of their object; a stale one is refused with the object as it stands. `tag_attach`, `tag_detach` and `derive` take none: they move no token, and two of them on one object decide one after the other. |
 | **Markdown, checked** | A section body is CommonMark with GFM tables; raw HTML and every control character (U+0000 to U+001F and U+007F) other than tab, line feed and carriage return are refused, never removed, and a body over 64 KiB is refused, never cut. |
 | **Idempotent writes** | `create`, `edit`, `write`, `remove`, `curate`, `protect`, `trash`, `restore` and `unprotect` accept an idempotency key; a reused key with a different request is refused. `tag_attach`, `tag_detach` and `derive` take none: a repeat writes nothing. |
@@ -232,7 +232,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   machine-maintained fields (see derive), and leave it out where it carries
   none.
 - **`tags` under `fields`** is in every answer that shows a document or a
-  section: a read with `meta` or `body`, the answers of create, edit, write,
+  section, but for an object of query whose selection leaves it out: a read
+  with `meta` or `body`, the answers of create, edit, write,
   remove, curate, protect, trash, tag_attach, tag_detach and derive, and of restore
   and unprotect on the administration surface, the objects of query whose
   selection names `tags` (see query), the documents of digest, the object `CONFLICT_TOKEN_STALE` carries, and the
@@ -241,7 +242,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   the platform has withdrawn is read like any other. A section's `tags` are
   its own and a document's are its own. The read of the edges, the answer of
   a former address and the answer of `empty` carry no `tags`, and neither
-  does an object of query whose selection leaves them out. The tags of a
+  does an object of query whose selection leaves them out, which names
+  `tags` under its `omitted` instead. The tags of a
   page are read with a fixed number of statements, whatever the number of
   its rows.
 - **read on a former address** -- an address a redirect holds, left by a move
@@ -802,8 +804,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   document --, each as `folder` with `title` and `purpose` where the scope
   carries a settings row for it, and without both where it carries none;
   `documents`, the live documents of the page, each in the form of an entry
-  of query -- `address`, `fields`, `conflict_token` and `next` (the read) --
-  with `fields` holding exactly `title`, `purpose` and `tags`; `remaining`,
+  of query -- `address`, `fields`, `conflict_token` and `next` (the read),
+  without `omitted` -- with `fields` holding exactly `title`, `purpose` and `tags`; `remaining`,
   the number of live documents after this page, 0 on the last; and
   `next_cursor`, present exactly where `remaining` is above 0. What it leaves
   out: documents in the trash, which neither come into a page nor count in

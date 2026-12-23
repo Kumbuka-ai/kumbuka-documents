@@ -35,7 +35,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * sorted by their bytes, {@code []} where it carries none, never absent -- on
  * read with {@code include=meta} and {@code include=body}, on the answers of
  * create, edit, write, remove, curate, protect, trash, restore and unprotect,
- * on the objects of query, on the object of {@code CONFLICT_TOKEN_STALE}, and
+ * on the objects of query whose selection names {@code tags} ({@code select=*}
+ * or a list with {@code tags}; another selection names {@code tags} under
+ * {@code omitted} of the object), on the object of {@code CONFLICT_TOKEN_STALE}, and
  * on the document and every row of {@code include=outline} and
  * {@code include=fulldocument}. The read of the edges keeps its fields. The
  * tokens are attached in the reverse of their order, so that the order of the

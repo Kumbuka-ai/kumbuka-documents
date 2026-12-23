@@ -35,8 +35,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code document/}, the same on {@code GET}, on {@code POST .../$query} and on
  * the tool; the tags of a section and of its document kept apart; the trash
  * view of sections; and the object of a section member by member as a read
- * with {@code include=meta} shows it, but for {@code derived}, the state of its
- * machine summary and its document. The documents and their sections are laid
+ * with {@code include=meta} shows it, but for {@code derived},
+ * {@code tokens_estimated} after {@code size}, the state of its machine
+ * summary and its document. The documents and their sections are laid
  * down past every policy in a scope of their own, so that the test chooses
  * every value a filter compares; the sections each filter selects are
  * written out here, and the object of a section is compared with the answer

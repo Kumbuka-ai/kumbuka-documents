@@ -40,9 +40,11 @@ import static org.mockito.Mockito.when;
 
 /**
  * The query of both targets in the domain service (REA-0001 S8): a page of
- * sections with the object of a section -- its fields as a read shows them,
- * without {@code derived}, with the state of its machine summary and the title
- * and the purpose of its document --, the availability computed at the one
+ * sections with the object of a section -- selected whole, its fields as a
+ * read shows them, without {@code derived}, with {@code tokens_estimated}
+ * after {@code size}, the state of its machine summary and the title and the
+ * purpose of its document --, the reads a page makes only where its selection
+ * chooses tags, states or totals, the availability computed at the one
  * time of the call that the statement compares at too, the cursor of the form
  * of sections, the refusals before anything is read, and the state of the
  * machine summary on a document; against mocked repositories.
