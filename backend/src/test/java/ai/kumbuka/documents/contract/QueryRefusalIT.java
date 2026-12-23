@@ -279,6 +279,48 @@ class QueryRefusalIT {
             .containsExactlyInAnyOrderElementsOf(declared);
     }
 
+    @Test
+    void a_text_the_database_cannot_hold_is_refused_and_is_no_unexpected_failure() {
+        String nul = SENT + "\u0000";
+        List<String> forms = List.of("slug eq '" + nul + "'", "contains(title,'" + nul + "')",
+            "title in ('a','" + nul + "')", "tags/any(t: t eq '" + nul + "')");
+        for (Way way : Way.values()) {
+            for (String target : new String[] {"document", "section"}) {
+                List<String> filters = new ArrayList<>(forms);
+                if (target.equals("section")) {
+                    filters.add("document/slug eq '" + nul + "'");
+                }
+                for (String filter : filters) {
+                    MoveCalls.Answer answer = call(way, SCOPE, "default", Map.of("target", target, "filter", filter));
+                    assertThat(answer.status()).as(way + " " + target + ": no failure of the service")
+                        .isLessThan(500);
+                    refusedNaming(way, answer, "ARGUMENT_INVALID", 400, "filter");
+                }
+            }
+        }
+        UUID tenant = UUID.fromString(DatabaseResource.TENANT);
+        Instant far = Instant.parse("+294277-01-01T00:00:00Z");
+        Instant laid = Instant.parse("2026-12-14T06:00:00Z");
+        Map<String, Map<String, Object>> cursors = new LinkedHashMap<>();
+        cursors.put("d2, U+0000", Map.of("target", "document", "after", new PageCursor(tenant, SCOPE, "default",
+            "document", SortKey.SLUG, false, PageCursor.UNFILTERED, laid, "default", nul).write()));
+        cursors.put("d2, year 294277", Map.of("target", "document", "sort", "created_at", "after", new PageCursor(
+            tenant, SCOPE, "default", "document", SortKey.CREATED_AT, false, PageCursor.UNFILTERED, far, "default",
+            SENT).write()));
+        cursors.put("d3, U+0000", Map.of("target", "section", "after", new PageCursor(tenant, SCOPE, "default",
+            "section", SortKey.SLUG, false, PageCursor.UNFILTERED, laid, "default", "refusal-0", nul).write()));
+        cursors.put("d3, year 294277", Map.of("target", "section", "sort", "created_at", "after", new PageCursor(
+            tenant, SCOPE, "default", "section", SortKey.CREATED_AT, false, PageCursor.UNFILTERED, far, "default",
+            "refusal-0", SENT).write()));
+        for (Way way : Way.values()) {
+            cursors.forEach((name, arguments) -> {
+                MoveCalls.Answer answer = call(way, SCOPE, "default", arguments);
+                assertThat(answer.status()).as(way + " " + name + ": no failure of the service").isLessThan(500);
+                refusedNaming(way, answer, "CURSOR_MALFORMED", 400, "after");
+            });
+        }
+    }
+
     /** A query on {@code way} with exactly {@code arguments}, the target among them where the test sends it. */
     private static MoveCalls.Answer call(Way way, String scope, String folder, Map<String, Object> arguments) {
         return switch (way) {

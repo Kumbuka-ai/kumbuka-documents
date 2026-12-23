@@ -609,7 +609,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   - **Refusals of the filter**, the same on both targets: a text the parser
     does not take is `ARGUMENT_INVALID` naming `filter`, its message naming
     the character at which the parser stopped; a filter over a bound is
-    `ARGUMENT_INVALID` naming `filter`; a field the model of the target does
+    `ARGUMENT_INVALID` naming `filter`; a filter that holds the character
+    U+0000 anywhere, which the database cannot hold, is `ARGUMENT_INVALID`
+    naming `filter` before the parser runs and before the scope is looked
+    at, its message naming no position; a field the model of the target does
     not know is `PREDICATE_UNKNOWN` (422) naming `filter.<name>`, and
     `filter.document.<name>` where it follows `document/` -- `creator`,
     `contributor` and `body` among them, with the target `section` the
@@ -665,8 +668,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     not count --, checked on every page before the scope is looked at: a
     cursor bound to another listing, of the other target among them, is
     refused with `CURSOR_FOREIGN`, and a text that is not of its form, the
-    cursor of a read or of a digest among them, with `CURSOR_MALFORMED`;
-    so is a text of the form `d1` or `d2` that names the target `section`,
+    cursor of a read or of a digest among them, with `CURSOR_MALFORMED`; so
+    is a text one of whose parts holds U+0000, or whose last time lies after
+    the year 9999, since the store holds neither;
+    and so is a text of the form `d1` or `d2` that names the target `section`,
     and one of the form `d3` that names the target `document`. It binds
     neither the page size nor `count`. A cursor of the form `d1`, from before
     the filter, is read as the cursor of a listing of documents of its folder

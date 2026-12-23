@@ -589,7 +589,11 @@ public final class ArgumentForm {
      * of the target ({@link QueryModel#parse(String, QueryModel.Target)}), refused with {@code ARGUMENT_INVALID} naming
      * {@code filter} where it exceeds a bound or the parser does not take its
      * grammar, the message naming the character at which the parser stopped;
-     * and the cursor readable, else {@code CURSOR_MALFORMED}. A field the
+     * a filter that holds U+0000 anywhere is refused with
+     * {@code ARGUMENT_INVALID} naming {@code filter} before the parser runs,
+     * its message naming no position; and the cursor readable, else
+     * {@code CURSOR_MALFORMED}, also where a part of it holds U+0000 or its
+     * last time lies after the year 9999. A field the
      * model does not know and a literal of the wrong type are kept in the
      * filter and refused where its fields are resolved, after the scope's
      * visibility (C1.3).

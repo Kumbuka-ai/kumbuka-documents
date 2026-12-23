@@ -128,6 +128,22 @@ class QueryModelTest {
     }
 
     @Test
+    void a_text_that_holds_u0000_anywhere_is_unreadable_without_a_position_on_both_targets() {
+        String nul = "\u0000";
+        for (String text : new String[] {"slug eq '" + nul + "'", "contains(title,'" + nul + "')",
+            "title in ('a','" + nul + "')", "tags/any(t: t eq '" + nul + "')", nul + "slug eq 'a'"}) {
+            for (QueryModel.Target target : QueryModel.Target.values()) {
+                assertThat(QueryModel.parse(text, target)).as(target + ": " + text.replace(nul, "<NUL>"))
+                    .isEqualTo(new QueryModel.Unreadable(0));
+            }
+        }
+        assertThat(QueryModel.parse("document/slug eq '" + nul + "'", QueryModel.Target.SECTION))
+            .isEqualTo(new QueryModel.Unreadable(0));
+        assertThat(QueryModel.parse("slug eq 'a\u0001'")).as("another control character is a value like any")
+            .isInstanceOf(Filter.class);
+    }
+
+    @Test
     void a_text_out_of_the_grammar_is_unreadable_with_the_character_the_parser_stopped_at() {
         assertThat(QueryModel.parse("slug eq 'a';drop")).isEqualTo(new QueryModel.Unreadable(12));
         assertThat(QueryModel.parse("slug eq 'a' and (")).isEqualTo(new QueryModel.Unreadable(18));

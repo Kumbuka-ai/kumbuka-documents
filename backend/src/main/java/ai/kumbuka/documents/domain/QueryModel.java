@@ -159,6 +159,8 @@ public final class QueryModel {
     private static final String SECTIONS = "Sections";
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_]\\w{0,127}");
     private static final String UNRESOLVED = "unresolved";
+    /** The character U+0000, which no text column of PostgreSQL holds and so no filter compares. */
+    private static final char NUL = '\u0000';
 
     /** The kind of the value of a field. */
     public enum Kind {
@@ -420,7 +422,9 @@ public final class QueryModel {
      * its document under {@code document} --; {@link Unreadable} where the
      * text is longer than {@value #TEXT_MAXIMUM} characters or holds more than
      * {@value #BRACKETS_MAXIMUM} brackets open at once -- both decided before
-     * the parser runs --, holds more than {@value #COMPARISONS_MAXIMUM}
+     * the parser runs --, holds the character U+0000, which the database
+     * cannot hold, wherever it stands -- decided before the parser runs as
+     * well, without a position --, holds more than {@value #COMPARISONS_MAXIMUM}
      * comparison operators or {@value #OPERATORS_MAXIMUM} other operators --
      * both counted by the tokenizer while the parser reads, which stops it --,
      * is not in the
@@ -428,7 +432,7 @@ public final class QueryModel {
      * throws on, or exceeds a bound of the filter.
      */
     public static Reading parse(String text, Target target) {
-        if (text.length() > TEXT_MAXIMUM || depth(text) > BRACKETS_MAXIMUM) {
+        if (text.length() > TEXT_MAXIMUM || text.indexOf(NUL) >= 0 || depth(text) > BRACKETS_MAXIMUM) {
             return new Unreadable(0);
         }
         Edm edm = new EdmProviderImpl(new Provider());

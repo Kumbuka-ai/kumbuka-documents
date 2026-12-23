@@ -149,6 +149,31 @@ class PageCursorTest {
     }
 
     @Test
+    void a_part_with_u0000_or_a_time_after_the_year_9999_is_unreadable_in_every_form() {
+        String nul = "\u0000";
+        String d1 = String.join("|", "d1", TENANT.toString(), "probe-documents", "default", "document", "slug",
+            "asc", LAST.toString(), "guide");
+        String d2 = new String(Base64.getUrlDecoder().decode(CURSOR.write()), StandardCharsets.UTF_8);
+        String d3 = String.join("|", "d3", TENANT.toString(), "probe-documents", "default", "section", "slug",
+            "asc", FILTER, LAST.toString(), "default", "handbuch", "intro");
+        for (String form : new String[] {d1, d2, d3}) {
+            assertThat(PageCursor.read(encode(form))).as("the form itself is readable").isNotNull();
+            for (String text : new String[] {
+                form.replace("probe-documents", "probe" + nul + "documents"),
+                form.replace("|default|", "|default" + nul + "|"),
+                form + nul,
+                form.replace(LAST.toString(), "+294277-01-01T00:00:00Z"),
+                form.replace(LAST.toString(), "+10000-01-01T00:00:00Z")}) {
+                assertThatThrownBy(() -> PageCursor.read(encode(text))).as(text.replace(nul, "<NUL>"))
+                    .isInstanceOf(IllegalArgumentException.class);
+            }
+            assertThat(PageCursor.read(encode(form.replace(LAST.toString(), "9999-12-31T23:59:59.999999Z")))
+                .lastCreated()).as("the last time the store holds").isEqualTo(Instant.parse(
+                    "9999-12-31T23:59:59.999999Z"));
+        }
+    }
+
+    @Test
     void the_sort_keys_are_spelled_as_the_members_they_name() {
         assertThat(SortKey.spellings()).containsExactly("slug", "created_at");
         assertThat(SortKey.spelled("created_at")).contains(SortKey.CREATED_AT);
