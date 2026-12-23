@@ -70,7 +70,11 @@ public record PageCursor(UUID tenant, String scope, String folder, String target
     private static final String SECTION = QueryModel.Target.SECTION.value();
     /** The character U+0000, which no text column of PostgreSQL holds. */
     private static final char NUL = '\u0000';
-    /** The last time a column of PostgreSQL holds, at the microsecond: the end of the year 9999 is taken here. */
+    /**
+     * The last time a cursor names, at the microsecond: the end of the year
+     * 9999, the bound the service sets, since the time is bound to the
+     * statement and a time past the range of the store fails there.
+     */
     private static final Instant LATEST = Instant.parse("9999-12-31T23:59:59.999999Z");
 
     /** The cursor of a listing of documents, which carries no slug of a last document. */
@@ -83,8 +87,9 @@ public record PageCursor(UUID tenant, String scope, String folder, String target
      * The cursor a text spells: of the form {@code d2} or {@code d3}, or of
      * the former form {@code d1}, read as a listing of its folder without a
      * filter. A text whose part holds U+0000, or whose last time lies after the
-     * year 9999, is no cursor: the store holds neither, and the parts of a
-     * cursor are bound to its statement.
+     * year 9999, the bound the service sets ({@link #LATEST}), is no cursor:
+     * the parts of a cursor are bound to its statement, and the store holds no
+     * U+0000 in a text.
      *
      * @throws IllegalArgumentException where the text is no cursor of this service
      */
@@ -174,7 +179,7 @@ public record PageCursor(UUID tenant, String scope, String folder, String target
         return new IllegalArgumentException("the form " + version + " carries no listing of sections");
     }
 
-    /** The time {@code spelled} names; refused after the year 9999, which no column of the store holds. */
+    /** The time {@code spelled} names; refused after the year 9999 ({@link #LATEST}). */
     private static Instant time(String spelled) {
         Instant time = Instant.parse(spelled);
         if (time.isAfter(LATEST)) {

@@ -670,7 +670,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     refused with `CURSOR_FOREIGN`, and a text that is not of its form, the
     cursor of a read or of a digest among them, with `CURSOR_MALFORMED`; so
     is a text one of whose parts holds U+0000, or whose last time lies after
-    the year 9999, since the store holds neither;
+    the year 9999, the bound the service sets for the time of a cursor, since
+    the parts of a cursor are bound to the statement and the store holds no
+    U+0000 in a text;
     and so is a text of the form `d1` or `d2` that names the target `section`,
     and one of the form `d3` that names the target `document`. It binds
     neither the page size nor `count`. A cursor of the form `d1`, from before

@@ -31,8 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * The target {@code section} of query (REA-0001 S8; the concept of the
  * documents, section 6), against the running service and PostgreSQL under the
  * real roles, with the platform's read contract staged (C22.3): every field of
- * a section with at least one operator, every operator a kind takes on one
- * field of that kind, and the fields of the document under
+ * a section with at least one operator, and the fields of the document under
  * {@code document/}, the same on {@code GET}, on {@code POST .../$query} and on
  * the tool; the tags of a section and of its document kept apart; the trash
  * view of sections; and the object of a section member by member as a read

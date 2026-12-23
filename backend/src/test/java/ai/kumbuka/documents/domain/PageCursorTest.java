@@ -168,7 +168,7 @@ class PageCursorTest {
                     .isInstanceOf(IllegalArgumentException.class);
             }
             assertThat(PageCursor.read(encode(form.replace(LAST.toString(), "9999-12-31T23:59:59.999999Z")))
-                .lastCreated()).as("the last time the store holds").isEqualTo(Instant.parse(
+                .lastCreated()).as("the last time a cursor names").isEqualTo(Instant.parse(
                     "9999-12-31T23:59:59.999999Z"));
         }
     }
