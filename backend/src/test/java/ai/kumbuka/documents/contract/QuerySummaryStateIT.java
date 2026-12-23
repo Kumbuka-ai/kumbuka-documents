@@ -128,13 +128,16 @@ class QuerySummaryStateIT {
 
     /**
      * That every object of {@code page} shows the state the filter
-     * {@code condition} took it by: the value after {@code eq}, and none of
-     * the values after {@code ne}.
+     * {@code condition} took it by: the value after {@code eq}, none where
+     * that value is no state, and not the value after {@code ne}.
      */
     private static void shows(Way way, JsonPath page, String condition) {
         List<String> shown = page.getList("objects.fields.derived_summary_state");
         String value = condition.substring(condition.indexOf('\'') + 1, condition.lastIndexOf('\''));
-        if (condition.startsWith("eq")) {
+        boolean state = List.of("absent", "present", "stale").contains(value);
+        if (condition.startsWith("eq") && !state) {
+            assertThat(shown).as(way + ": a value that is no state finds nothing").isEmpty();
+        } else if (condition.startsWith("eq")) {
             assertThat(shown).as(way + ": the value shown is the value filtered by").containsOnly(value);
         } else if (condition.startsWith("ne")) {
             assertThat(shown).as(way + ": the value shown is not the value filtered out").doesNotContain(value);
