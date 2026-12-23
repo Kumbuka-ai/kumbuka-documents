@@ -99,7 +99,7 @@ public record PageCursor(UUID tenant, String scope, String folder, String target
             boolean descending = descending(parts[6]);
             requirePresent(parts, 2, 3, 4, 7, 9, 10);
             if (parts[4].equals(SECTION)) {
-                throw new IllegalArgumentException("the form " + VERSION + " carries no listing of sections");
+                throw formOf(VERSION);
             }
             return new PageCursor(UUID.fromString(parts[1]), parts[2], parts[3], parts[4], sort, descending,
                 parts[7], Instant.parse(parts[8]), parts[9], parts[10]);
@@ -152,10 +152,15 @@ public record PageCursor(UUID tenant, String scope, String folder, String target
         boolean descending = descending(parts[6]);
         requirePresent(parts, 2, 3, 4, 8);
         if (parts[4].equals(SECTION)) {
-            throw new IllegalArgumentException("the form " + FORMER_VERSION + " carries no listing of sections");
+            throw formOf(FORMER_VERSION);
         }
         return new PageCursor(UUID.fromString(parts[1]), parts[2], parts[3], parts[4], sort, descending, UNFILTERED,
             Instant.parse(parts[7]), parts[3], parts[8]);
+    }
+
+    /** The refusal of a text of the form {@code version}, a form of listings of documents, that names sections. */
+    private static IllegalArgumentException formOf(String version) {
+        return new IllegalArgumentException("the form " + version + " carries no listing of sections");
     }
 
     private static void requirePresent(String[] parts, int... indices) {

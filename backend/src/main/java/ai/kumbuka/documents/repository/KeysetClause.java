@@ -62,7 +62,8 @@ public record KeysetClause(QueryModel.Target target, SortKey sort, Optional<Page
     private static final String SLUG_ATTRIBUTE = ".slug";
     private static final String FOLDER_ATTRIBUTE = ".folder";
     private static final String CREATED_ATTRIBUTE = ".createdAt";
-    private static final String AND_OPEN = " AND (";
+    private static final String AND = " AND ";
+    private static final String AND_OPEN = AND + "(";
     private static final String AFTER_SLUG = "afterSlug";
     private static final String AFTER_FOLDER = "afterFolder";
     private static final String AFTER_CREATED = "afterCreated";
@@ -106,9 +107,9 @@ public record KeysetClause(QueryModel.Target target, SortKey sort, Optional<Page
             Key key = keys.get(at);
             String next = at == keys.size() - 2 ? condition : "(" + condition + ")";
             condition = key.path() + beyond + ":" + key.parameter() + " OR (" + key.path() + " = :" + key.parameter()
-                + " AND " + next + ")";
+                + AND + next + ")";
         }
-        return keys.size() == 1 ? " AND " + condition : AND_OPEN + condition + ")";
+        return keys.size() == 1 ? AND + condition : AND_OPEN + condition + ")";
     }
 
     /**
@@ -192,7 +193,7 @@ public record KeysetClause(QueryModel.Target target, SortKey sort, Optional<Page
                 return "";
             }
             return AND_OPEN + alias + FOLDER_ATTRIBUTE + " > :" + AFTER_FOLDER + " OR (" + alias + FOLDER_ATTRIBUTE
-                + " = :" + AFTER_FOLDER + " AND " + alias + SLUG_ATTRIBUTE + " > :" + AFTER_SLUG + "))";
+                + " = :" + AFTER_FOLDER + AND + alias + SLUG_ATTRIBUTE + " > :" + AFTER_SLUG + "))";
         }
 
         /** The order of the page, for the entity named {@code alias}. */
