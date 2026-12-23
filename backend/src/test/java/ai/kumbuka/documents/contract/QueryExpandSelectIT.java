@@ -44,7 +44,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * incoming edge comes from the prose of a section, so the objects of
  * {@code incoming} are sections; the documents at the other end of an edge are
  * those of {@code outgoing}. Every expectation is a literal of the order or of
- * the test, or the answer of a query without {@code expand}.
+ * the test, the answer of a query without {@code expand}, or, for the edges,
+ * their states and {@code remaining}, the answer of the same expansion without
+ * the option {@code select}.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

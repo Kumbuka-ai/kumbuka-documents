@@ -276,14 +276,18 @@ public class EdgeRepository {
      * nothing is read.
      */
     @Transactional
-    public Map<String, Long> countOut(UUID scopeId, boolean documents, Collection<UUID> ids) {
+    public Map<String, Long> countOut(UUID scopeId, boolean documents, Collection<UUID> ids,
+                                      EdgeCondition condition) {
         if (ids.isEmpty()) {
             return Map.of();
         }
         String owner = documents ? "d.id" : "s.id";
-        return counted(entities.createQuery(SELECT + owner + ", count(DISTINCT " + LINE + ")" + HELD + owner
-            + " IN :owners GROUP BY " + owner, Object[].class).setParameter(SCOPE, scopeId)
-            .setParameter(OWNERS, ids));
+        EdgeCondition.Part part = condition.outgoing();
+        TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + ", count(DISTINCT " + LINE + ")" + HELD
+            + owner + " IN :owners" + part.where() + " GROUP BY " + owner, Object[].class).setParameter(SCOPE, scopeId)
+            .setParameter(OWNERS, ids);
+        part.bind(query);
+        return counted(query);
     }
 
     /**
@@ -297,13 +301,15 @@ public class EdgeRepository {
      */
     @Transactional
     public List<OwnedEdge> readOut(UUID scopeId, boolean documents, Collection<UUID> ids, Optional<UUID> cut,
-                                   int limit) {
+                                   int limit, EdgeCondition condition) {
         String owner = documents ? "d.id" : "s.id";
+        EdgeCondition.Part part = condition.outgoing();
         TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + COLUMNS + HELD + owner
-                + " IN :owners" + GROUPED + ", " + owner + " ORDER BY " + cut.map(any -> CASE + owner
+                + " IN :owners" + part.where() + GROUPED + ", " + owner + " ORDER BY " + cut.map(any -> CASE + owner
                 + " = :cut THEN 1 ELSE 0 END, ").orElse("") + IN_BYTES, Object[].class)
             .setParameter(SCOPE, scopeId).setParameter(OWNERS, ids).setMaxResults(limit);
         cut.ifPresent(one -> query.setParameter(CUT, one));
+        part.bind(query);
         return owned(EdgeLine.OUTGOING, query);
     }
 
@@ -317,14 +323,19 @@ public class EdgeRepository {
      * without an edge is absent. Without an object, nothing is read.
      */
     @Transactional
-    public Map<String, Long> countIn(UUID scopeId, boolean documents, Collection<String> addresses) {
+    public Map<String, Long> countIn(UUID scopeId, boolean documents, Collection<String> addresses,
+                                     EdgeCondition condition) {
         if (addresses.isEmpty()) {
             return Map.of();
         }
         String owner = documents ? NAMED : "e.targetAddress";
-        return counted(entities.createQuery(SELECT + owner + ", count(DISTINCT " + LINE + ")" + HELD
-                + "d.existence = :live AND " + owner + " IN :owners GROUP BY " + owner, Object[].class)
-            .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses));
+        EdgeCondition.Part part = condition.incoming();
+        TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + ", count(DISTINCT " + LINE + ")" + HELD
+                + "d.existence = :live AND " + owner + " IN :owners" + part.where() + " GROUP BY " + owner,
+                Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses);
+        part.bind(query);
+        return counted(query);
     }
 
     /**
@@ -336,14 +347,16 @@ public class EdgeRepository {
      */
     @Transactional
     public List<OwnedEdge> readIn(UUID scopeId, boolean documents, Collection<String> addresses,
-                                  Optional<String> cut, int limit) {
+                                  Optional<String> cut, int limit, EdgeCondition condition) {
         String owner = documents ? NAMED : "e.targetAddress";
+        EdgeCondition.Part part = condition.incoming();
         TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + COLUMNS + HELD
-                + "d.existence = :live AND " + owner + " IN :owners" + GROUPED + " ORDER BY " + cut.map(any
+                + "d.existence = :live AND " + owner + " IN :owners" + part.where() + GROUPED + " ORDER BY " + cut.map(any
                 -> CASE + owner + " = :cut THEN 1 ELSE 0 END, ").orElse("") + IN_BYTES, Object[].class)
             .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses)
             .setMaxResults(limit);
         cut.ifPresent(one -> query.setParameter(CUT, one));
+        part.bind(query);
         return owned(EdgeLine.INCOMING, query);
     }
 

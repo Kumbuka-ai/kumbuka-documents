@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.DocumentRepository;
+import ai.kumbuka.documents.repository.EdgeCondition;
 import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.MachineFieldRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
@@ -189,9 +190,11 @@ final class EdgeExpansion {
                 return List.of();
             }
             Relation relation = reach.relation();
+            EdgeCondition condition = reach.filter().map(filter -> EdgeCondition.of(prefix, filter.documents(),
+                filter.sections(), now)).orElse(EdgeCondition.none());
             Map<String, Long> counted = new HashMap<>();
-            counted.putAll(count(relation, holders, true));
-            counted.putAll(count(relation, holders, false));
+            counted.putAll(count(relation, holders, true, condition));
+            counted.putAll(count(relation, holders, false, condition));
             Optional<Holder> cut = Optional.empty();
             for (Holder holder : holders) {
                 holder.counted = counted.getOrDefault(key(relation, holder), 0L);
@@ -202,8 +205,8 @@ final class EdgeExpansion {
                 }
             }
             Map<String, List<EdgeLine>> read = new HashMap<>();
-            read(relation, holders, true, cut, read);
-            read(relation, holders, false, cut, read);
+            read(relation, holders, true, cut, condition, read);
+            read(relation, holders, false, cut, condition, read);
             List<EdgeLine> lines = new ArrayList<>();
             for (Holder holder : holders) {
                 List<EdgeLine> own = new ArrayList<>(read.getOrDefault(key(relation, holder), List.of()));
@@ -234,23 +237,26 @@ final class EdgeExpansion {
 
         /**
          * The counts of the lines of the documents of {@code holders} where
-         * {@code documents}, else of the sections.
+         * {@code documents}, else of the sections, that {@code condition}, the
+         * filter of the relation, passes.
          */
-        private Map<String, Long> count(Relation relation, List<Holder> holders, boolean documents) {
+        private Map<String, Long> count(Relation relation, List<Holder> holders, boolean documents,
+                                        EdgeCondition condition) {
             List<Holder> kind = holders.stream().filter(holder -> holder.document() == documents).toList();
             if (relation == Relation.OUTGOING) {
-                return edges.countOut(scopeId, documents, kind.stream().map(Holder::id).toList());
+                return edges.countOut(scopeId, documents, kind.stream().map(Holder::id).toList(), condition);
             }
-            return edges.countIn(scopeId, documents, kind.stream().map(this::address).toList());
+            return edges.countIn(scopeId, documents, kind.stream().map(this::address).toList(), condition);
         }
 
         /**
          * Reads the lines the budget admits for the documents of
-         * {@code holders} where {@code documents}, else for the sections, into
+         * {@code holders} where {@code documents}, else for the sections, of
+         * those {@code condition}, the filter of the relation, passes, into
          * {@code read} by the key of their object; nothing where it admits none.
          */
         private void read(Relation relation, List<Holder> holders, boolean documents, Optional<Holder> cut,
-                          Map<String, List<EdgeLine>> read) {
+                          EdgeCondition condition, Map<String, List<EdgeLine>> read) {
             List<Holder> kind = holders.stream().filter(holder -> holder.document() == documents && holder.planned > 0)
                 .toList();
             int limit = kind.stream().mapToInt(holder -> holder.planned).sum();
@@ -260,9 +266,9 @@ final class EdgeExpansion {
             Optional<Holder> cutHere = cut.filter(kind::contains);
             List<OwnedEdge> owned = relation == Relation.OUTGOING
                 ? edges.readOut(scopeId, documents, kind.stream().map(Holder::id).toList(), cutHere.map(Holder::id),
-                    limit)
+                    limit, condition)
                 : edges.readIn(scopeId, documents, kind.stream().map(this::address).toList(),
-                    cutHere.map(this::address), limit);
+                    cutHere.map(this::address), limit, condition);
             owned.forEach(edge -> read.computeIfAbsent(edge.owner(), any -> new ArrayList<>()).add(edge.line()));
         }
 

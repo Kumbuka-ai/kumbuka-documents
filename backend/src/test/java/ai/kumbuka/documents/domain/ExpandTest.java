@@ -13,7 +13,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -25,20 +27,29 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * The expansion of a query, read and held against the table of the relations
  * (REA-0001 S8, A4; the concept of the documents, section 6): the form of
  * {@code expand} -- a list of relation names, each with at most one bracket of
- * the options {@code levels=n}, n from 1 to 4, 2 where left out, and
- * {@code select=<selection>}, separated by {@code ;}, each at most once, in
- * either order, blanks around commas, {@code ;}, brackets and {@code =}, the
- * commas inside a bracket separating names of the selection --, every text
- * outside it, the two relations in their fixed order whatever the order sent,
- * every name that is no relation refused under {@code expand.<name>}, every
- * name of the selection of a relation that is a member of neither a document
- * nor a section under {@code expand.<relation>.select.<name>}, all in the order
- * sent, and the members the selection of a relation chooses of each kind.
- * Every expectation is a literal of the order, but one: the description of
- * {@code expand} is held against every
- * relation of the table, read from the table on purpose, so that a relation
- * added to it without a description turns the test red; the two relations of
- * today are held as literals beside it.
+ * the options {@code levels=n}, n from 1 to 4, 2 where left out,
+ * {@code select=<selection>} and {@code filter=<expression>}, separated by
+ * {@code ;}, each at most once, in any order, blanks around commas, {@code ;},
+ * brackets and {@code =}, the commas inside a bracket separating names of the
+ * selection, the literals and the brackets of an expression read over --,
+ * every text outside it, the two relations in their fixed order whatever the
+ * order sent, every name that is no relation refused under
+ * {@code expand.<name>}, every name of the selection of a relation that is a
+ * member of neither a document nor a section under
+ * {@code expand.<relation>.select.<name>}, every expression of a filter that
+ * resolves against neither type or touches a field naming a person under
+ * {@code expand.<relation>.filter...}, all in the order sent, and the members
+ * the selection of a relation chooses of each kind.
+ * Every expectation is a literal of the order, with two exceptions. The
+ * description of {@code expand} is held against every relation of the table,
+ * read from the table on purpose, so that a relation added to it without a
+ * description turns the test red; the two relations of today are held as
+ * literals beside it. And the reach of {@code outgoing} with the standard
+ * selection is compared with {@code new Expand.Reach(Relation.OUTGOING, 2)}, a
+ * value built by the class under test: that comparison shows only that a
+ * relation without the option {@code select} and one with the standard
+ * selection are the same reach; the members of the standard selection are
+ * held as literals in the assertions before it.
  */
 class ExpandTest {
 
@@ -108,7 +119,7 @@ class ExpandTest {
         List<String> texts = List.of("", " ", "\t", "outgoing\u0000", "outgoing" + " ".repeat(1993),
             "outgoing,,incoming", "outgoing,", ",outgoing", "*", "outgoing/incoming", "ns.outgoing", "ns.*",
             "outgoing,outgoing", "outgoing(levels=1),outgoing", "outgoing()", "outgoing( )", "outgoing($select=title)",
-            "outgoing(filter=state eq 'resolved')", "outgoing($levels=2)", "outgoing(levels=2;levels=3)",
+            "outgoing($filter=state eq 'resolved')", "outgoing($levels=2)", "outgoing(levels=2;levels=3)",
             "outgoing(levels=2,levels=3)", "outgoing(levels=0)", "outgoing(levels=5)", "outgoing(levels=max)",
             "outgoing(levels=+2)", "outgoing(levels=02)", "outgoing(levels=-1)", "outgoing(levels=2",
             "outgoing(", "outgoing)", "outgoing(levels=2))", "outgoing((levels=2))", "outgoing(levels=2)x",
@@ -120,12 +131,128 @@ class ExpandTest {
             "outgoing(select=title;select=tags)", "outgoing(levels=2;)", "outgoing(;levels=2)",
             "outgoing(SELECT=title)", "outgoing(select=title", "outgoing(select=title))", "outgoing(select=title)x",
             "outgoing(select=" + IntStream.range(0, 65).mapToObj(n -> "n" + n).collect(Collectors.joining(",")) + ")",
-            "outgoing(filter=title eq 'x')", "outgoing(select)", "outgoing(select=Title)", "outgoing(select==title)",
+            "outgoing(FILTER=title eq 'x')", "outgoing(select)", "outgoing(select=Title)", "outgoing(select==title)",
             "outgoing(levels=2;select=title;levels=3)", "outgoing(orderby=title)", "outgoing(expand=incoming)",
-            "outgoing(select=title)(levels=2)", "outgoing(select=title),", "outgoing(select=title),outgoing");
+            "outgoing(select=title)(levels=2)", "outgoing(select=title),", "outgoing(select=title),outgoing",
+            "outgoing(filter=)", "outgoing(filter= )", "outgoing(filter=title eq 'x';filter=title eq 'y')",
+            "outgoing($filter=title eq 'x')", "outgoing(FILTER=title eq 'x')", "outgoing(filter=title eq 'x)",
+            "outgoing(filter=contains(title,'x')", "outgoing(filter=title eq 'x'))", "outgoing(filter=title eq 'x')y",
+            "outgoing(filter=title eq 'x';)", "outgoing(Filter=title eq 'x')", "outgoing(filters=title eq 'x')",
+            "outgoing(filter=title eq 'x'", "outgoing(filter=(title eq 'x')", "outgoing(filter=title eq 'x')))",
+            "outgoing(filter=title eq 'x'),outgoing", "outgoing(select=title(x);filter=title eq 'x')",
+            "outgoing(levels=(2);filter=title eq 'x')", "outgoing(filter=title eq 'x')(levels=2)",
+            "outgoing(filter=title eq 'x',incoming");
         for (String text : texts) {
             assertThat(Expand.read(text)).as(text.length() > 40 ? text.substring(0, 40) : text).isEmpty();
         }
+    }
+
+    @Test
+    void an_entry_takes_filter_beside_levels_and_select_in_any_order_its_literals_and_brackets_read_over() {
+        assertThat(Expand.read("outgoing(filter=title eq 'a;b')")).contains(new Expand(List.of(
+            new Expand.Entry("outgoing", 2, new Choice.Standard(), Optional.of("title eq 'a;b'")))));
+        assertThat(Expand.read("outgoing(filter=contains(title,'x'))")).contains(new Expand(List.of(
+            new Expand.Entry("outgoing", 2, new Choice.Standard(), Optional.of("contains(title,'x')")))));
+        assertThat(Expand.read("outgoing(levels=3;filter=tags/any(t: t eq 'component:router');select=title)"))
+            .contains(new Expand(List.of(new Expand.Entry("outgoing", 3, new Choice.Named(List.of("title")),
+                Optional.of("tags/any(t: t eq 'component:router')")))));
+        assertThat(Expand.read("incoming( filter = existence eq 'live' ),outgoing")).contains(new Expand(List.of(
+            new Expand.Entry("incoming", 2, new Choice.Standard(), Optional.of("existence eq 'live'")),
+            new Expand.Entry("outgoing", 2))));
+        assertThat(Expand.read("outgoing(filter=title eq 'it''s (a), b; c')")).as("a doubled quote keeps the literal")
+            .contains(new Expand(List.of(new Expand.Entry("outgoing", 2, new Choice.Standard(),
+                Optional.of("title eq 'it''s (a), b; c'")))));
+        assertThat(Expand.read("outgoing(select=title,tags;filter=(title eq 'a' or (slug eq 'b'));levels=1),incoming"))
+            .contains(new Expand(List.of(new Expand.Entry("outgoing", 1, new Choice.Named(List.of("title", "tags")),
+                Optional.of("(title eq 'a' or (slug eq 'b'))")), new Expand.Entry("incoming", 2))));
+        assertThat(Expand.read("outgoing(filter=foo eq )")).as("the form does not judge the expression")
+            .contains(new Expand(List.of(new Expand.Entry("outgoing", 2, new Choice.Standard(),
+                Optional.of("foo eq")))));
+        assertThat(Expand.read("outgoing(levels=2)")).as("without the option, no filter")
+            .contains(new Expand(List.of(new Expand.Entry("outgoing", 2, new Choice.Standard(), Optional.empty()))));
+    }
+
+    @Test
+    void a_filter_is_resolved_against_both_kinds_and_lets_through_no_object_of_a_kind_it_does_not_resolve_against() {
+        Expand.Reach both = only("outgoing(filter=title eq 'a')");
+        assertThat(both.filter()).get().satisfies(filter -> {
+            assertThat(filter.documents()).as("title, a field of both kinds").isPresent();
+            assertThat(filter.sections()).isPresent();
+        });
+        Expand.Reach documents = only("incoming(filter=purpose eq 'a')");
+        assertThat(documents.filter()).get().satisfies(filter -> {
+            assertThat(filter.documents()).as("purpose, a field of a document alone").isPresent();
+            assertThat(filter.sections()).as("no section passes").isEmpty();
+        });
+        Expand.Reach sections = only("outgoing(filter=ordinal gt 1)");
+        assertThat(sections.filter()).get().satisfies(filter -> {
+            assertThat(filter.documents()).as("ordinal, a field of a section alone: no document passes").isEmpty();
+            assertThat(filter.sections()).isPresent();
+        });
+        assertThat(only("outgoing(filter=document/slug eq 'a')").filter()).get()
+            .satisfies(filter -> assertThat(filter.sections()).as("document/ on a section").isPresent());
+        assertThat(only("outgoing(filter=tags/any(t: t eq 'x') and derived_summary_state eq 'stale')").filter())
+            .get().satisfies(filter -> {
+                assertThat(filter.documents()).isPresent();
+                assertThat(filter.sections()).isPresent();
+            });
+        assertThat(only("outgoing(levels=3;select=title)").filter()).as("no option, no filter").isEmpty();
+    }
+
+    @Test
+    void an_expression_that_resolves_against_neither_kind_is_refused_by_the_rule_of_the_order() {
+        refused("outgoing(filter=foo eq 'a')", DocumentsException.Reason.PREDICATE_UNKNOWN,
+            "expand.outgoing.filter.foo");
+        refused("outgoing(filter=title eq 1)", DocumentsException.Reason.ARGUMENT_INVALID, "expand.outgoing.filter");
+        refused("outgoing(filter=title gt null)", DocumentsException.Reason.ARGUMENT_INVALID,
+            "expand.outgoing.filter.title");
+        refused("outgoing(filter=purpose gt null)", DocumentsException.Reason.ARGUMENT_INVALID,
+            "expand.outgoing.filter.purpose");
+        refused("outgoing(filter=ordinal gt null)", DocumentsException.Reason.ARGUMENT_INVALID,
+            "expand.outgoing.filter.ordinal");
+        refused("incoming(filter=document/title gt null)", DocumentsException.Reason.ARGUMENT_INVALID,
+            "expand.incoming.filter.document.title");
+        refused("incoming(filter=document/foo eq 'a')", DocumentsException.Reason.PREDICATE_UNKNOWN,
+            "expand.incoming.filter.document");
+        refused("outgoing(filter=title eq)", DocumentsException.Reason.ARGUMENT_INVALID, "expand.outgoing.filter");
+        refused("outgoing(filter=length(title) eq 1)", DocumentsException.Reason.ARGUMENT_INVALID,
+            "expand.outgoing.filter.title");
+        refused("outgoing(filter=" + String.join(" or ", Collections.nCopies(33, "title eq 'a'")) + ")",
+            DocumentsException.Reason.ARGUMENT_INVALID, "expand.outgoing.filter");
+        refused("outgoing(filter=" + "not (".repeat(8) + "title eq 'a'" + ")".repeat(8) + ")",
+            DocumentsException.Reason.ARGUMENT_INVALID, "expand.outgoing.filter");
+        assertThat(only("outgoing(filter=" + String.join(" or ", Collections.nCopies(32, "title eq 'a'")) + ")")
+            .filter()).as("32 comparisons, the bound").isPresent();
+        assertThat(only("outgoing(filter=" + "not (".repeat(7) + "title eq 'a'" + ")".repeat(7) + ")").filter())
+            .as("nesting 8, the bound").isPresent();
+    }
+
+    @Test
+    void a_filter_that_touches_a_field_naming_a_person_in_any_branch_is_invalid() {
+        for (String expression : List.of("trashed_by eq 'x'", "title eq 'a' or trashed_by eq 'x'",
+                "not (trashed_by eq 'x')", "document/trashed_by eq 'x'", "slug eq 'a' or not (document/trashed_by eq 'x')",
+                "trashed_by eq null")) {
+            refused("incoming(filter=" + expression + ")", DocumentsException.Reason.ARGUMENT_INVALID,
+                "expand.incoming.filter");
+        }
+    }
+
+    @Test
+    void every_defect_in_the_order_sent_the_selection_before_the_filter_and_invalid_before_unknown() {
+        assertThatThrownBy(() -> Expand.read("incoming(filter=foo eq 'a';select=zeta),tags(filter=title eq 1),"
+            + "outgoing(filter=title gt null;select=alpha)").orElseThrow().reaches())
+            .isInstanceOfSatisfying(DocumentsException.class, refused -> {
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_INVALID);
+                assertThat(refused.offenders()).as("the unknown field gives way, tags is not looked into")
+                    .containsExactly("expand.incoming.select.zeta", "expand.tags", "expand.outgoing.select.alpha",
+                        "expand.outgoing.filter.title");
+            });
+        assertThatThrownBy(() -> Expand.read("outgoing(filter=foo eq 'a'),incoming(filter=bar eq 'b')")
+            .orElseThrow().reaches()).isInstanceOfSatisfying(DocumentsException.class, refused -> {
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.PREDICATE_UNKNOWN);
+                assertThat(refused.offenders()).containsExactly("expand.outgoing.filter.foo",
+                    "expand.incoming.filter.bar");
+            });
     }
 
     @Test
@@ -218,5 +345,19 @@ class ExpandTest {
                 SectionMember.DOCUMENT);
         assertThat(standard).as("the same as the reach without a selection").isEqualTo(new Expand.Reach(
             Relation.OUTGOING, 2));
+    }
+
+    private static Expand.Reach only(String text) {
+        List<Expand.Reach> reaches = Expand.read(text).orElseThrow().reaches();
+        assertThat(reaches).as(text).hasSize(1);
+        return reaches.get(0);
+    }
+
+    private static void refused(String text, DocumentsException.Reason reason, String offender) {
+        assertThatThrownBy(() -> Expand.read(text).orElseThrow().reaches()).as(text)
+            .isInstanceOfSatisfying(DocumentsException.class, refused -> {
+                assertThat(refused.reason()).as(text).isEqualTo(reason);
+                assertThat(refused.offenders()).as(text).containsExactly(offender);
+            });
     }
 }

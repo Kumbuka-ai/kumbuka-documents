@@ -52,20 +52,33 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code expand}, counted text by text, so that a read of the expansion whose
  * text the page reads too stays in, the reads of the objects at the other ends
  * of the edges, of the states of their summaries of both kinds and of the
- * sums of their sections among them -- compares with {@code LIKE}; that the
- * check would see such a statement in those reads, and that the former
- * formation of the list, every text of the plain call taken out whole, missed
- * the states and the sums, is shown on statements built from the recorded
- * ones. The
+ * sums of their sections among them -- compares an address with {@code LIKE};
+ * that the check would see such a statement in those reads, and that the
+ * former formation of the list, every text of the plain call taken out whole,
+ * missed the states and the sums, is shown on statements built from the
+ * recorded ones. The check finds {@code LIKE} and {@code ILIKE} in any case
+ * and without blanks around them, which the former check, {@code like}
+ * between two blanks, missed, shown red on planted statements; it admits the
+ * one comparison with {@code LIKE} a filter forms for {@code contains},
+ * {@code startswith} and {@code endswith} on a text field, shown on the
+ * statements of an expansion whose relations carry such filters, and finds an
+ * address compared with {@code LIKE} planted beside it. The
  * selection of a relation: as many statements for page_size 1 as for 50 for
  * each selection; the tags, the states and the sums read only where it
  * chooses them, one statement each per relation, level and kind, with the
  * figures beyond {@code select=title} held as literals of the test for one
  * relation of one level and of two, and for two relations of one level each,
  * so that a level of a relation shows as its own figure --
- * {@code select=title} recorded reading none of them for either kind, fewer
- * than the standard selection, {@code select=*} at most as many as {@code *}
- * on a page of each kind for each level of each relation.
+ * {@code select=title} measured reading none of them for either kind and
+ * fewer statements than the standard selection, {@code select=*} measured at
+ * most as many beyond {@code select=title} as {@code *} on a page of each kind
+ * for each level of each relation. The filter of a relation: for each relation
+ * and level, with the standard selection, {@code select=title} and
+ * {@code select=*}, as many statements with a filter of one predicate and with
+ * one of seven -- on the title, the existence, the slug, the version, the
+ * tags and the state of the summary -- as without a filter, for page_size 1
+ * and 50, the figure beyond the same expansion without the filter, 0, held as
+ * a literal of the test for each.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -80,6 +93,16 @@ class QueryExpandStatementCountIT {
     private static final Pattern DOCUMENT_AT = Pattern.compile("\\bfrom (?:documents\\.)?document \\w+ where\\b");
     private static final Pattern SIZE = Pattern.compile("octet_length\\(\\w+\\.body\\)");
     private static final Pattern BODY = Pattern.compile("\\bbody\\b");
+
+    /** {@code LIKE} or {@code ILIKE} as a word, in any case, whatever stands around it. */
+    private static final Pattern LIKE = Pattern.compile("(?i)(?<![a-z0-9_])i?like(?![a-z0-9_])");
+
+    /**
+     * The comparison of a text field of a filter, as {@code FilterClause}
+     * forms it for {@code contains}, {@code startswith} and {@code endswith}.
+     */
+    private static final Pattern FIELD_LIKE = Pattern.compile("\\b\\w+\\.(?:title|purpose|summary|language|"
+        + "language_effective|slug|folder) like \\? escape '!'");
 
     /** Whether the documents of the class are laid down; through the service, so once it runs. */
     private static boolean laid;
@@ -289,7 +312,7 @@ class QueryExpandStatementCountIT {
         extra.forEach((call, figures) -> {
             String scope = call.substring(0, call.indexOf(' '));
             String relations = call.substring(call.indexOf(' ') + 1);
-            Long title = null;
+            Map<String, Long> counted = new LinkedHashMap<>();
             for (String select : List.of("title", "", "*", "purpose", "tags")) {
                 String expand = selected(relations, select);
                 List<Long> measured = new ArrayList<>();
@@ -297,18 +320,73 @@ class QueryExpandStatementCountIT {
                     measured.add(prepared(scope, "slug ge 's05'", size, expand));
                 }
                 assertThat(measured).as(scope + " " + expand + ": page_size 1 and 50").containsOnly(measured.get(0));
-                if (title == null) {
-                    title = measured.get(0);
-                }
-                assertThat(measured.get(0) - title).as(scope + " " + expand + ": the tags, the states and the sums "
-                    + "the selection chooses, one statement each per relation, level and kind, beyond select=title")
-                    .isEqualTo(figures.get(select));
+                counted.put(select, measured.get(0));
+                assertThat(measured.get(0) - counted.get("title")).as(scope + " " + expand + ": the tags, the states "
+                    + "and the sums the selection chooses, one statement each per relation, level and kind, beyond "
+                    + "select=title").isEqualTo(figures.get(select));
             }
-            assertThat(figures.get("title")).as(call + ": select=title fewer than the standard selection")
-                .isLessThan(figures.get(""));
-            assertThat(figures.get("*")).as(call + ": select=* at most as many as * on a page of each kind, for "
-                + "each level of each relation the call reads").isLessThanOrEqualTo(levels(relations) * pageEvery);
+            assertThat(counted.get("title")).as(call + ": select=title measured fewer than the standard selection")
+                .isLessThan(counted.get(""));
+            assertThat(counted.get("*") - counted.get("title")).as(call + ": select=* measured at most as many "
+                + "beyond select=title as * on a page of each kind, for each level of each relation the call reads")
+                .isLessThanOrEqualTo(levels(relations) * pageEvery);
         });
+    }
+
+    @Test
+    void a_filter_of_a_relation_takes_as_many_statements_as_none_for_page_size_1_and_50_and_any_number_of_predicates() {
+        String one = "startswith(title,'Title of ')";
+        String many = "startswith(title,'Title of ') and title ne 'x' and existence eq 'live' and not (slug eq 'zz') "
+            + "and version ge 1 and not tags/any(t: t eq 'none') and derived_summary_state ne 'stale'";
+        Map<String, Long> beyond = new LinkedHashMap<>();
+        for (String scope : List.of(FEW, BOTH)) {
+            for (String relations : List.of("outgoing(levels=1)", "outgoing", "incoming(levels=1)",
+                    "outgoing(levels=1),incoming(levels=1)")) {
+                for (String select : List.of("", "title", "*")) {
+                    beyond.put(scope + " " + relations + " select=" + select, 0L);
+                }
+            }
+        }
+        beyond.forEach((call, figure) -> {
+            String[] parts = call.split(" ");
+            String select = parts[2].substring("select=".length());
+            String plain = optioned(parts[1], select.isEmpty() ? "" : "select=" + select);
+            for (int size : new int[] {1, 50}) {
+                long without = prepared(parts[0], "slug ge 's05'", size, plain);
+                for (String filter : List.of(one, many)) {
+                    String expand = optioned(plain, "filter=" + filter);
+                    assertThat(prepared(parts[0], "slug ge 's05'", size, expand) - without).as(call + ", page_size "
+                        + size + ", " + expand + ": the statements beyond the same expansion without the filter, a "
+                        + "figure of the test").isEqualTo(figure);
+                }
+            }
+        });
+    }
+
+    @Test
+    void the_check_for_like_finds_ilike_and_like_without_blanks_and_admits_the_like_of_a_text_field_of_a_filter() {
+        List<String> filtered = expansionStatements("outgoing(filter=contains(title,'Title')),incoming(filter="
+            + "startswith(title,'Title') or endswith(slug,'a'))");
+        assertThat(filtered.stream().filter(sql -> LIKE.matcher(sql).find()).toList()).as("the filter of a relation "
+            + "compares its text fields with like: " + filtered).isNotEmpty();
+        assertThat(formerLikeComparisons(filtered)).as("the former check reads that like as a defect").isNotEmpty();
+        assertThat(likeComparisons(filtered)).as("the check admits the like of a text field of a filter, and no "
+            + "statement of the filtered expansion compares an address with like").isEmpty();
+        String filteredEdges = filtered.stream().filter(sql -> sql.contains("count(distinct")).findFirst()
+            .orElseThrow();
+        String plainEdges = expansionStatements("outgoing,incoming").stream().filter(sql -> sql.contains(
+            "count(distinct")).findFirst().orElseThrow();
+        for (String base : List.of(filteredEdges, plainEdges)) {
+            for (String planted : List.of(base + " and e1_0.target_address ilike ?",
+                    base + " and (e1_0.target_address)like(?)", base + " and (d1_0.folder||'/'||d1_0.slug) LIKE ?",
+                    base + " and e1_0.target_address like ? escape '!'")) {
+                assertThat(likeComparisons(List.of(planted))).as("RED STATE: the check finds the like planted on an "
+                    + "address: " + planted).containsExactly(planted);
+            }
+        }
+        assertThat(formerLikeComparisons(List.of(plainEdges + " and e1_0.target_address ilike ?",
+            plainEdges + " and (e1_0.target_address)like(?)"))).as("RED STATE: the former check misses ilike and a "
+            + "like without blanks around it").isEmpty();
     }
 
     /** The levels of every relation of {@code relations} together, 2 where an entry names none. */
@@ -413,19 +491,41 @@ class QueryExpandStatementCountIT {
         return sql.contains("||") || sql.toLowerCase().contains("concat(");
     }
 
-    /** The statements among {@code statements} that compare with {@code LIKE}. */
+    /**
+     * The statements among {@code statements} that compare with {@code LIKE}
+     * or {@code ILIKE} anything but a text field of a filter: every
+     * occurrence of either word, in any case and whatever stands around it,
+     * that is not the comparison {@code FilterClause} forms for
+     * {@code contains}, {@code startswith} and {@code endswith} -- a column of
+     * a text field of an object, {@code like}, a bound parameter and the
+     * escape character of the service. An address, a part of one or a
+     * concatenation of parts compared with {@code LIKE} is such a statement.
+     */
     private static List<String> likeComparisons(List<String> statements) {
+        return statements.stream().filter(sql -> LIKE.matcher(FIELD_LIKE.matcher(sql).replaceAll(" ")).find())
+            .toList();
+    }
+
+    /** The check this test held before: {@code like} between two blanks, in any case. */
+    private static List<String> formerLikeComparisons(List<String> statements) {
         return statements.stream().filter(sql -> sql.toLowerCase().contains(" like ")).toList();
     }
 
     /** {@code relations} with {@code select=<select>} added to each entry; unchanged where it is empty. */
     private static String selected(String relations, String select) {
-        if (select.isEmpty()) {
+        return optioned(relations, select.isEmpty() ? "" : "select=" + select);
+    }
+
+    /**
+     * {@code relations}, entries without a bracket inside, with {@code option}
+     * added to each entry; unchanged where it is empty.
+     */
+    private static String optioned(String relations, String option) {
+        if (option.isEmpty()) {
             return relations;
         }
         return String.join(",", Arrays.stream(relations.split(",")).map(entry -> entry.endsWith(")")
-            ? entry.substring(0, entry.length() - 1) + ";select=" + select + ")" : entry + "(select=" + select + ")")
-            .toList());
+            ? entry.substring(0, entry.length() - 1) + ";" + option + ")" : entry + "(" + option + ")").toList());
     }
 
     /**

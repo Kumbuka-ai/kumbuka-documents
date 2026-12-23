@@ -39,7 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 5, {@code max}, {@code +2} or {@code 02}, a selection of a relation outside
  * the form of {@code select} (empty, blanks, a comma at either end, {@code *}
  * beside a name, a path, a namespace, a bracket, 65 names), {@code $select},
- * {@code SELECT}, {@code filter} per relation, an open bracket, a bracket
+ * {@code SELECT}, {@code $filter}, {@code FILTER}, an open bracket, a bracket
  * closed twice, text after the bracket, a name outside the grammar, over 64
  * entries -- is {@code ARGUMENT_INVALID} naming
  * {@code expand}, before the scope's visibility, on every way in and for both
@@ -78,7 +78,7 @@ class QueryExpandRefusalIT {
         List<String> texts = List.of("", "   ", "\t", SENT + "\u0000", SENT + " ".repeat(2000), SENT + ",," + SENT,
             SENT + ",", "," + SENT, "*", "outgoing/" + SENT, "ns." + SENT, "outgoing,outgoing",
             "outgoing(levels=1),outgoing", SENT + "()", "outgoing()", "outgoing($select=" + SENT + ")",
-            "outgoing(filter=" + SENT + ")", "outgoing($levels=2)", "outgoing(levels=2;levels=3)",
+            "outgoing($filter=" + SENT + ")", "outgoing($levels=2)", "outgoing(levels=2;levels=3)",
             "outgoing(levels=0)", "outgoing(levels=5)", "outgoing(levels=max)", "outgoing(levels=+2)",
             "outgoing(levels=02)", "outgoing(levels=2", "outgoing(", "Outgoing" + SENT, "1" + SENT, SENT + "-x",
             SENT + "x".repeat(60), SENT + " outgoing", entries, "outgoing(select=)", "outgoing(select= )",
@@ -88,7 +88,7 @@ class QueryExpandRefusalIT {
             "outgoing(;levels=2)", "outgoing(SELECT=" + SENT + ")", "outgoing(select=" + SENT,
             "outgoing(select=" + SENT + "))", "outgoing(select=" + SENT + ")x",
             "outgoing(select=" + IntStream.range(0, 65).mapToObj(n -> SENT + n).collect(Collectors.joining(","))
-                + ")", "outgoing(filter=title eq '" + SENT + "')", "outgoing(orderby=" + SENT + ")");
+                + ")", "outgoing(FILTER=title eq '" + SENT + "')", "outgoing(orderby=" + SENT + ")");
         for (Way way : Way.values()) {
             for (String target : new String[] {"document", "section"}) {
                 for (String text : texts) {
