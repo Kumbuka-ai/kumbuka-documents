@@ -15,6 +15,7 @@ import ai.kumbuka.documents.repository.TagAttachmentRepository;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -153,7 +154,7 @@ final class EdgeExpansion {
         private final UUID scopeId;
         private final String prefix;
         private final Instant now;
-        private final Map<Relation, Set<DocumentPath>> shown = new HashMap<>();
+        private final Map<Relation, Set<DocumentPath>> shown = new EnumMap<>(Relation.class);
         private int budget = Expand.BUDGET;
 
         private Walk(String scope, UUID scopeId, String prefix, Instant now) {

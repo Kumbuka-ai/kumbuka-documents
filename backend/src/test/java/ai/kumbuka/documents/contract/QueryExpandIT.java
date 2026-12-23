@@ -377,7 +377,7 @@ class QueryExpandIT {
             String relation = branch.getKey();
             if (((Number) branch.getValue().get("remaining")).longValue() == 0) {
                 List<Object> read = ExpandCalls.refs(scope, address.substring(ExpandCalls.own(scope).length()))
-                    .stream().filter(edge -> relation.equals(edge.get("direction"))).map(edge -> (Object) edge)
+                    .stream().filter(edge -> relation.equals(edge.get("direction"))).map(Object.class::cast)
                     .toList();
                 assertThat(edges.stream().map(edge -> ExpandCalls.without(edge, "object")).toList())
                     .as(address + ", " + relation + ": the edges of read with include=refs").isEqualTo(read);

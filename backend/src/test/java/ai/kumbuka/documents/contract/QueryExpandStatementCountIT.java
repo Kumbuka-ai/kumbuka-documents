@@ -86,10 +86,10 @@ class QueryExpandStatementCountIT {
         for (String slug : List.of("wide", "hot", "feed", "bare")) {
             ExpandCalls.document(WIDE, slug);
         }
-        ExpandCalls.section(WIDE, "wide", "a", IntStream.range(0, 450).mapToObj(n -> String.format(
-            ExpandCalls.own(WIDE) + "gone-%03d", n)).collect(Collectors.joining(" ")));
-        ExpandCalls.section(WIDE, "feed", "a", IntStream.range(0, 450).mapToObj(n -> String.format(
-            ExpandCalls.own(WIDE) + "hot/x%03d", n)).collect(Collectors.joining(" ")));
+        ExpandCalls.section(WIDE, "wide", "a", IntStream.range(0, 450).mapToObj(n -> String.format("%sgone-%03d",
+            ExpandCalls.own(WIDE), n)).collect(Collectors.joining(" ")));
+        ExpandCalls.section(WIDE, "feed", "a", IntStream.range(0, 450).mapToObj(n -> String.format("%shot/x%03d",
+            ExpandCalls.own(WIDE), n)).collect(Collectors.joining(" ")));
     }
 
     @Test

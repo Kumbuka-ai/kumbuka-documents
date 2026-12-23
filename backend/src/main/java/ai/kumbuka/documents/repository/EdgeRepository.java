@@ -110,6 +110,9 @@ public class EdgeRepository {
     private static final String IN_BYTES = "collate(" + SOURCE + " as ucs_basic), collate(e.targetAddress as"
         + " ucs_basic), collate(e.origin as ucs_basic)";
 
+    private static final String SELECT = "SELECT ";
+    private static final String CASE = "CASE WHEN ";
+
     /** Where the scope of a target address ends: the first slash after its scheme. */
     private static final String SCOPE_END = "locate('/', e.targetAddress, locate('://', e.targetAddress) + 3)";
 
@@ -128,7 +131,7 @@ public class EdgeRepository {
      * slug holds a slash. A text of the statement alone, with no parameter,
      * so that it reads the same where the statement groups by it.
      */
-    private static final String NAMED = "CASE WHEN " + SCOPE_END + " = 0 OR " + FOLDER_END + " = 0 OR " + SLUG_END
+    private static final String NAMED = CASE + SCOPE_END + " = 0 OR " + FOLDER_END + " = 0 OR " + SLUG_END
         + " = 0 THEN e.targetAddress ELSE substring(e.targetAddress, 1, " + SLUG_END + " - 1) END";
 
     private static final String OWNERS = "owners";
@@ -278,7 +281,7 @@ public class EdgeRepository {
             return Map.of();
         }
         String owner = documents ? "d.id" : "s.id";
-        return counted(entities.createQuery("SELECT " + owner + ", count(DISTINCT " + LINE + ")" + HELD + owner
+        return counted(entities.createQuery(SELECT + owner + ", count(DISTINCT " + LINE + ")" + HELD + owner
             + " IN :owners GROUP BY " + owner, Object[].class).setParameter(SCOPE, scopeId)
             .setParameter(OWNERS, ids));
     }
@@ -296,8 +299,8 @@ public class EdgeRepository {
     public List<OwnedEdge> readOut(UUID scopeId, boolean documents, Collection<UUID> ids, Optional<UUID> cut,
                                    int limit) {
         String owner = documents ? "d.id" : "s.id";
-        TypedQuery<Object[]> query = entities.createQuery("SELECT " + owner + COLUMNS + HELD + owner
-                + " IN :owners" + GROUPED + ", " + owner + " ORDER BY " + cut.map(any -> "CASE WHEN " + owner
+        TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + COLUMNS + HELD + owner
+                + " IN :owners" + GROUPED + ", " + owner + " ORDER BY " + cut.map(any -> CASE + owner
                 + " = :cut THEN 1 ELSE 0 END, ").orElse("") + IN_BYTES, Object[].class)
             .setParameter(SCOPE, scopeId).setParameter(OWNERS, ids).setMaxResults(limit);
         cut.ifPresent(one -> query.setParameter(CUT, one));
@@ -319,7 +322,7 @@ public class EdgeRepository {
             return Map.of();
         }
         String owner = documents ? NAMED : "e.targetAddress";
-        return counted(entities.createQuery("SELECT " + owner + ", count(DISTINCT " + LINE + ")" + HELD
+        return counted(entities.createQuery(SELECT + owner + ", count(DISTINCT " + LINE + ")" + HELD
                 + "d.existence = :live AND " + owner + " IN :owners GROUP BY " + owner, Object[].class)
             .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses));
     }
@@ -335,9 +338,9 @@ public class EdgeRepository {
     public List<OwnedEdge> readIn(UUID scopeId, boolean documents, Collection<String> addresses,
                                   Optional<String> cut, int limit) {
         String owner = documents ? NAMED : "e.targetAddress";
-        TypedQuery<Object[]> query = entities.createQuery("SELECT " + owner + COLUMNS + HELD
+        TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + COLUMNS + HELD
                 + "d.existence = :live AND " + owner + " IN :owners" + GROUPED + " ORDER BY " + cut.map(any
-                -> "CASE WHEN " + owner + " = :cut THEN 1 ELSE 0 END, ").orElse("") + IN_BYTES, Object[].class)
+                -> CASE + owner + " = :cut THEN 1 ELSE 0 END, ").orElse("") + IN_BYTES, Object[].class)
             .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses)
             .setMaxResults(limit);
         cut.ifPresent(one -> query.setParameter(CUT, one));

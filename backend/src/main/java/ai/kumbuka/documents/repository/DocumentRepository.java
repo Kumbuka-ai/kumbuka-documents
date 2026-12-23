@@ -57,6 +57,7 @@ public class DocumentRepository {
     private static final String SCOPE = "scope";
     private static final String FOLDER = "folder";
     private static final String FOLDERS = "folders";
+    private static final String SLUGS = "slugs";
 
     private final EntityManager entities;
 
@@ -248,7 +249,7 @@ public class DocumentRepository {
         }
         return entities.createQuery("SELECT d FROM Document d WHERE d.scopeId = :scope AND d.slug IN :slugs"
                 + " AND concat(d.folder, '/', d.slug) IN :paths", Document.class)
-            .setParameter(SCOPE, scopeId).setParameter("slugs", paths.stream().map(DocumentPath::slug)
+            .setParameter(SCOPE, scopeId).setParameter(SLUGS, paths.stream().map(DocumentPath::slug)
                 .collect(Collectors.toSet()))
             .setParameter("paths", paths.stream().map(DocumentPath::text).collect(Collectors.toSet()))
             .getResultList();
@@ -289,7 +290,7 @@ public class DocumentRepository {
         Map<UUID, Occupancy> states = new HashMap<>();
         entities.createQuery("SELECT d.id, d.folder, d.slug, d.existence FROM Document d WHERE d.scopeId = :scope"
                 + " AND d.slug IN :slugs AND d.existence IN :states", Object[].class)
-            .setParameter(SCOPE, scopeId).setParameter("slugs", slugs)
+            .setParameter(SCOPE, scopeId).setParameter(SLUGS, slugs)
             .setParameter("states", List.of(Document.LIVE, Document.TRASHED)).getResultList()
             .forEach(row -> {
                 ids.put(new DocumentPath((String) row[1], (String) row[2], Optional.empty()), (UUID) row[0]);
@@ -308,7 +309,7 @@ public class DocumentRepository {
         if (!holders.isEmpty()) {
             entities.createQuery("SELECT s.documentId, s.slug FROM Section s WHERE s.documentId IN :documents"
                     + " AND s.slug IN :slugs AND s.existence = :live", Object[].class)
-                .setParameter("documents", holders).setParameter("slugs", sectionSlugs)
+                .setParameter("documents", holders).setParameter(SLUGS, sectionSlugs)
                 .setParameter("live", Document.LIVE).getResultList()
                 .forEach(row -> live.add(row[0] + "/" + row[1]));
         }

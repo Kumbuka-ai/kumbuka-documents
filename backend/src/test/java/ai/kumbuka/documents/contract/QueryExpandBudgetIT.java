@@ -99,7 +99,7 @@ class QueryExpandBudgetIT {
         assertThat(page.getList("objects.expanded.outgoing.remaining")).containsExactly(0, 50, 10);
         List<Object> cut = page.getList("objects[1].expanded.outgoing.edges.target");
         assertThat(cut).as("the first 50 of m2 in their order").containsExactlyElementsOf(
-            IntStream.range(0, 50).mapToObj(n -> String.format(OWN + "m2-%03d", n)).toList());
+            IntStream.range(0, 50).mapToObj(n -> String.format("%sm2-%03d", OWN, n)).toList());
     }
 
     @Test
@@ -111,7 +111,7 @@ class QueryExpandBudgetIT {
         assertThat(page.getList("objects.expanded.outgoing.edges.collect { it.size() }")).containsExactly(10, 100, 90);
         assertThat(page.getList("objects.expanded.outgoing.remaining")).containsExactly(0, 0, 60);
         assertThat(page.getList("objects[2].expanded.outgoing.edges.target")).as("the first 90 of m1 in their order")
-            .containsExactlyElementsOf(IntStream.range(0, 90).mapToObj(n -> String.format(OWN + "m1-%03d", n))
+            .containsExactlyElementsOf(IntStream.range(0, 90).mapToObj(n -> String.format("%sm1-%03d", OWN, n))
                 .toList());
     }
 
@@ -162,7 +162,7 @@ class QueryExpandBudgetIT {
 
     /** {@code count} addresses of the scope at which nothing stands, {@code <prefix>000} and on, by blanks. */
     private static String targets(String prefix, int count) {
-        return IntStream.range(0, count).mapToObj(n -> String.format(OWN + prefix + "%03d", n))
+        return IntStream.range(0, count).mapToObj(n -> String.format("%s%s%03d", OWN, prefix, n))
             .collect(Collectors.joining(" "));
     }
 }
