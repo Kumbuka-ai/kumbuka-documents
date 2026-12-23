@@ -17,8 +17,9 @@
 # query of its folder -- also filtered by its slug and counted, in the query
 # and in the body of $query, selected to its title alone, naming what it
 # left out under omitted, and expanded one level along its outgoing edges,
-# with edges and remaining under expanded, also with the title alone chosen
-# for the objects of the relation --, a section written on it and
+# with edges and remaining under expanded, also with the option select=title
+# of the relation accepted and answered in the same shape --, a section
+# written on it and
 # found by a query of
 # the target section filtered on document/slug, and with its purpose in the
 # catalogue of its scope, whose
@@ -500,7 +501,8 @@ jq -e --arg address "$address" '[.objects[] | .address] == [$address]
 # The query with a selection per relation (REA-0001 S8):
 # expand=outgoing(levels=1;select=title) on the document laid down answers 200
 # and carries expanded with the member outgoing alone, and in it edges, a list,
-# and remaining, a number, on a page of exactly objects and next_cursor (C9.2).
+# and remaining, a number, on a page of exactly objects and next_cursor (C9.2):
+# the image takes the option; what it chooses is the integration tests' to show.
 selected="$(ask "/api/$scope/default?target=document&filter=slug%20eq%20%27start-probe%27&expand=outgoing%28levels%3D1%3Bselect%3Dtitle%29" \
   --header "Authorization: Bearer $token")"
 status="$(printf '%s\n' "$selected" | sed -n 1p)"

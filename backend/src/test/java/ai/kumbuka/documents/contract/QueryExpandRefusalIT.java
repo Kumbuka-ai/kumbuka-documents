@@ -169,7 +169,7 @@ class QueryExpandRefusalIT {
                     assertThat(unknown.body().getString("data.attempted")).as(unknown.raw())
                         .isEqualTo(way == Way.MCP ? "documents_query" : "query");
                     assertThat(unknown.body().getString("message")).as(way + ": the message repeats nothing of the "
-                        + "names sent").isNotBlank().doesNotContain(SENT);
+                        + "marker sent, which no fixed text holds").isNotBlank().doesNotContain(SENT);
                 }
                 MoveCalls.Answer both = expand(way, SCOPE, "*", target, "incoming(levels=1;select=" + SENT
                     + "a,purpose," + SENT + "b)," + SENT + "(select=" + SENT + "c),outgoing(select=slug," + SENT
@@ -185,13 +185,22 @@ class QueryExpandRefusalIT {
     }
 
     @Test
-    void an_invisible_scope_and_an_unknown_name_of_select_answer_before_an_unknown_name_of_a_selection() {
+    void an_invisible_scope_an_undeclared_folder_a_foreign_cursor_and_select_answer_before_a_name_of_a_selection() {
+        String foreign = new PageCursor(UUID.fromString(DatabaseResource.TENANT), SCOPE + "-other", "default",
+            "document", SortKey.SLUG, false, PageCursor.UNFILTERED, Instant.parse("2026-12-14T06:00:00Z"), "default",
+            "refusal").write();
         for (Way way : Way.values()) {
+            Map<String, Object> cursor = new LinkedHashMap<>();
+            cursor.put("expand", "outgoing(select=" + SENT + ")");
+            cursor.put("after", foreign);
+            refusedNaming(way, QueryCalls.query(way, SCOPE, "default", cursor), "CURSOR_FOREIGN", 400, "after");
             for (String target : new String[] {"document", "section"}) {
                 MoveCalls.refused(surface(way), expand(way, "no-such-scope", "default", target,
                     "outgoing(select=" + SENT + ")"), "NOT_FOUND", 404);
                 MoveCalls.refused(surface(way), expand(way, DatabaseResource.PRIVATE, "default", target,
                     "outgoing(select=" + SENT + ")"), "NOT_FOUND", 404);
+                MoveCalls.refused(surface(way), expand(way, SCOPE, "undeclared", target,
+                    "outgoing(select=" + SENT + ")"), "SELECTOR_UNDECLARED", 422);
                 Map<String, Object> both = new LinkedHashMap<>();
                 both.put("target", target);
                 both.put("select", "title," + SENT);

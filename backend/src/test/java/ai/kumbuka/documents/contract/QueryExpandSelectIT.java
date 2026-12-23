@@ -162,7 +162,9 @@ class QueryExpandSelectIT {
             .orElseThrow());
         assertThat(incoming).as("incoming with select=*").isEqualTo(queried(OWN + "alpha/intro", "*").orElseThrow());
         assertThat(incoming).as("* leaves out nothing").doesNotContainKey("omitted");
-        assertThat(fields(incoming).keySet()).containsExactlyElementsOf(SECTION);
+        assertThat(fields(incoming).keySet()).as("every member of a section, but the two times of validity it holds "
+            + "no value for (C7.2)").containsExactlyElementsOf(SECTION.stream().filter(member ->
+                !member.equals("valid_from") && !member.equals("valid_until")).toList());
     }
 
     @Test

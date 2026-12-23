@@ -54,9 +54,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  * selection of a relation: as many statements for page_size 1 as for 50 for
  * each selection; the tags, the states and the sums read only where it
  * chooses them, one statement each per relation, level and kind, with the
- * figures per relation, level and selection held as literals of the test --
- * {@code select=title} none of them, fewer than the standard selection,
- * {@code select=*} at most as many as {@code *} on a page of each kind.
+ * figures beyond {@code select=title} held as literals of the test for one
+ * relation of one level and of two, and for two relations of one level each,
+ * so that a level of a relation shows as its own figure --
+ * {@code select=title} recorded reading none of them for either kind, fewer
+ * than the standard selection, {@code select=*} at most as many as {@code *}
+ * on a page of each kind for each level of each relation.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -204,6 +207,13 @@ class QueryExpandStatementCountIT {
         assertThat(chosen.stream().filter(sql -> sql.contains("tag_attachment")).toList())
             .as("with select=* the tags of the objects are read too: " + chosen).isNotEmpty();
         assertThat(likeComparisons(chosen)).as("and no statement of that expansion compares with like").isEmpty();
+        List<String> title = expansionStatements("outgoing(select=title),incoming(select=title)");
+        assertThat(documentsAt(title)).as("select=title still reads the documents at the other ends: " + title)
+            .isNotEmpty();
+        assertThat(sectionsAt(title)).as("and the sections: " + title).isNotEmpty();
+        assertThat(title).as("but neither the tags, nor the states of the summaries, nor the sums of either kind")
+            .noneMatch(sql -> sql.contains("tag_attachment") || sql.contains("machine_field")
+                || sql.toLowerCase().contains("sum("));
     }
 
     @Test
@@ -226,9 +236,12 @@ class QueryExpandStatementCountIT {
     @Test
     void a_selection_of_a_relation_takes_as_many_statements_for_page_size_1_as_for_50_and_reads_what_it_chooses() {
         Map<String, Map<String, Long>> extra = new LinkedHashMap<>();
+        extra.put(FEW + " outgoing(levels=1)", Map.of("", 1L, "title", 0L, "*", 2L, "purpose", 0L, "tags", 1L));
         extra.put(FEW + " outgoing", Map.of("", 2L, "title", 0L, "*", 4L, "purpose", 0L, "tags", 2L));
         extra.put(FEW + " outgoing(levels=1),incoming(levels=1)", Map.of("", 2L, "title", 0L, "*", 4L,
             "purpose", 0L, "tags", 2L));
+        extra.put(BOTH + " outgoing(levels=1)", Map.of("", 3L, "title", 0L, "*", 5L, "purpose", 0L, "tags", 2L));
+        extra.put(BOTH + " incoming(levels=1)", Map.of("", 1L, "title", 0L, "*", 2L, "purpose", 0L, "tags", 1L));
         extra.put(BOTH + " outgoing", Map.of("", 6L, "title", 0L, "*", 10L, "purpose", 0L, "tags", 4L));
         extra.put(BOTH + " outgoing(levels=1),incoming(levels=1)", Map.of("", 4L, "title", 0L, "*", 7L,
             "purpose", 0L, "tags", 3L));
@@ -263,8 +276,15 @@ class QueryExpandStatementCountIT {
             assertThat(figures.get("title")).as(call + ": select=title fewer than the standard selection")
                 .isLessThan(figures.get(""));
             assertThat(figures.get("*")).as(call + ": select=* at most as many as * on a page of each kind, for "
-                + "each of the two levels of relations the call reads").isLessThanOrEqualTo(2 * pageEvery);
+                + "each level of each relation the call reads").isLessThanOrEqualTo(levels(relations) * pageEvery);
         });
+    }
+
+    /** The levels of every relation of {@code relations} together, 2 where an entry names none. */
+    private static int levels(String relations) {
+        return Arrays.stream(relations.split(",")).mapToInt(entry -> entry.contains("levels=")
+            ? Integer.parseInt(entry.substring(entry.indexOf("levels=") + 7, entry.indexOf("levels=") + 8)) : 2)
+            .sum();
     }
 
     /**

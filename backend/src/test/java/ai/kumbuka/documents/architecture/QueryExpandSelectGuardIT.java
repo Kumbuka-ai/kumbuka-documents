@@ -79,10 +79,12 @@ class QueryExpandSelectGuardIT {
                 .as("RED STATE: the runtime role, bound to the tenant and the writer, reads the edge of a scope the "
                     + "writer does not see").isEqualTo(1L);
             assertThat(DatabaseResource.asRuntime(OTHER_TENANT, OTHER_MEMBER, "SELECT count(*) FROM edge WHERE "
-                + "scope_id = '" + scopeId + "' AND target_address = '" + OWN + "gs-target'") + DatabaseResource
-                .asRuntime(OTHER_TENANT, OTHER_MEMBER, "SELECT count(*) FROM document WHERE scope_id = '" + scopeId
-                    + "' AND slug = 'gs-ghost'")).as("RED STATE: and bound to the other tenant, the edge and the "
-                + "document of that tenant in the scope read").isEqualTo(2L);
+                + "scope_id = '" + scopeId + "' AND target_address = '" + OWN + "gs-target'"))
+                .as("RED STATE: and bound to the other tenant, the edge of that tenant in the scope read")
+                .isEqualTo(1L);
+            assertThat(DatabaseResource.asRuntime(OTHER_TENANT, OTHER_MEMBER, "SELECT count(*) FROM document WHERE "
+                + "scope_id = '" + scopeId + "' AND slug = 'gs-ghost'"))
+                .as("RED STATE: and the document of that tenant at the path an edge names").isEqualTo(1L);
 
             assertThat(incoming()).as("the scope and the tenant read give their own edge alone, counted alone")
                 .containsExactly(OWN + "gs-own/s");
@@ -144,11 +146,12 @@ class QueryExpandSelectGuardIT {
             MEMBERS_OWN + "gm-target/s tags=[] state=absent sections=-");
         try {
             assertThat(DatabaseResource.asRuntime(OTHER_TENANT, OTHER_MEMBER, "SELECT count(*) FROM tag_attachment "
-                + "WHERE scope_id = '" + scopeId + "'") + DatabaseResource.asRuntime(OTHER_TENANT, OTHER_MEMBER,
-                "SELECT count(*) FROM machine_field WHERE scope_id = '" + scopeId + "'") + DatabaseResource.asRuntime(
-                OTHER_TENANT, OTHER_MEMBER, "SELECT count(*) FROM section WHERE scope_id = '" + scopeId + "'"))
-                .as("RED STATE: bound to the other tenant, the runtime role reads its two tags, its two machine fields "
-                    + "and its section on the objects of the scope read").isEqualTo(5L);
+                + "WHERE scope_id = '" + scopeId + "'")).as("RED STATE: bound to the other tenant, the runtime role "
+                + "reads its two tags on the objects of the scope read").isEqualTo(2L);
+            assertThat(DatabaseResource.asRuntime(OTHER_TENANT, OTHER_MEMBER, "SELECT count(*) FROM machine_field "
+                + "WHERE scope_id = '" + scopeId + "'")).as("RED STATE: and its two machine fields").isEqualTo(2L);
+            assertThat(DatabaseResource.asRuntime(OTHER_TENANT, OTHER_MEMBER, "SELECT count(*) FROM section WHERE "
+                + "scope_id = '" + scopeId + "'")).as("RED STATE: and its section on the document").isEqualTo(1L);
             assertThat(members()).as("the objects at the other end carry their own tags, states and sums alone")
                 .containsExactlyElementsOf(own);
 
