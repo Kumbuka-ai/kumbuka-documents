@@ -11,6 +11,7 @@ import ai.kumbuka.documents.domain.Choice;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.DocumentsException;
+import ai.kumbuka.documents.domain.Expand;
 import ai.kumbuka.documents.domain.Filter;
 import ai.kumbuka.documents.domain.PageCursor;
 import ai.kumbuka.documents.domain.PageRequest;
@@ -33,6 +34,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -500,6 +503,48 @@ class ArgumentFormTest {
         sent.put("select", "body,derived,totals");
         assertThat(ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed().select())
             .isEqualTo(new Choice.Named(List.of("body", "derived", "totals")));
+    }
+
+    @Test
+    void a_query_without_expand_expands_nothing_and_reads_a_list_of_relations_with_their_levels() {
+        assertThat(ArgumentForm.close(Verb.QUERY, query(), ASSISTANT).listed().expand()).isEqualTo(Expand.NONE);
+        Map<String, Expand> read = new LinkedHashMap<>();
+        read.put("outgoing", new Expand(List.of(new Expand.Entry("outgoing", 2))));
+        read.put(" incoming ( levels = 4 ) , outgoing(levels=1) ", new Expand(List.of(
+            new Expand.Entry("incoming", 4), new Expand.Entry("outgoing", 1))));
+        read.put("foo", new Expand(List.of(new Expand.Entry("foo", 2))));
+        read.forEach((text, expand) -> {
+            Map<String, Object> sent = query();
+            sent.put("expand", text);
+            assertThat(ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed().expand()).as(text).isEqualTo(expand);
+        });
+    }
+
+    @Test
+    void an_expand_outside_its_form_is_invalid_naming_expand_and_repeats_nothing_of_it() {
+        String sent = "sentmarker";
+        for (String text : new String[] {"", " ", sent + "\u0000", sent + " ".repeat(2000), sent + ",," + sent,
+            sent + ",", "," + sent, "*", sent + "/" + sent, "ns." + sent, sent + "," + sent, sent + "()",
+            sent + "($select=title)", sent + "(filter=x)", sent + "($levels=2)", sent + "(levels=2;levels=3)",
+            sent + "(levels=0)", sent + "(levels=5)", sent + "(levels=max)", sent + "(levels=+2)",
+            sent + "(levels=02)", sent + "(levels=2", "Sent" + sent, "1" + sent, sent + "-x", "a" + "b".repeat(64),
+            IntStream.range(0, 65).mapToObj(n -> sent + n).collect(Collectors.joining(","))}) {
+            Map<String, Object> arguments = query();
+            arguments.put("expand", text);
+            assertThatThrownBy(() -> ArgumentForm.close(Verb.QUERY, arguments, ASSISTANT))
+                .as(text.length() > 40 ? text.substring(0, 40) : text)
+                .isInstanceOfSatisfying(SurfaceException.class, refused -> {
+                    assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_INVALID);
+                    assertThat(refused.offenders()).containsExactly("expand");
+                    assertThat(String.valueOf(refused.getMessage())).doesNotContain(sent);
+                });
+        }
+        for (Object text : new Object[] {1, true, List.of("outgoing"), Map.of("outgoing", 1)}) {
+            Map<String, Object> arguments = query();
+            arguments.put("expand", text);
+            refused(() -> ArgumentForm.close(Verb.QUERY, arguments, ASSISTANT), RefusalCode.ARGUMENT_INVALID,
+                List.of("expand"));
+        }
     }
 
     @Test

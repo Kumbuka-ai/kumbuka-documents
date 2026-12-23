@@ -141,6 +141,14 @@ public final class AddressParser {
         return RESERVED.contains(segment);
     }
 
+    /**
+     * The address of {@code scope}, {@code <scheme>://<scope>/}, which the
+     * address of each of its objects begins with.
+     */
+    public static String prefix(String scope) {
+        return PREFIX + scope + "/";
+    }
+
     /** The address of the document {@code slug} in {@code folder} of {@code scope}. */
     public static String render(String scope, String folder, String slug) {
         return PREFIX + scope + "/" + folder + "/" + slug;

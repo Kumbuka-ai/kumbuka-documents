@@ -36,9 +36,11 @@ import java.util.Optional;
  * @param token     its conflict token, as the answer carries it
  * @param omitted   the names of the members its selection left out, in the order of {@link DocumentMember}
  *                  ({@link Choice.Chosen#omitted}); empty where it left out none
+ * @param expanded  what the expansion of the query found from it ({@link Expanded}); empty without
+ *                  {@code expand}, and on the last level of an expansion
  */
 public record DocumentHit(String scope, String folder, String slug, Instant createdAt, Map<String, Object> fields,
-                          String token, List<String> omitted) {
+                          String token, List<String> omitted, Optional<Expanded> expanded) implements Hit {
 
     public DocumentHit {
         fields = Collections.unmodifiableMap(new LinkedHashMap<>(fields));
@@ -55,6 +57,16 @@ public record DocumentHit(String scope, String folder, String slug, Instant crea
         Map<String, Object> complete = new LinkedHashMap<>(view.fields());
         totals.ifPresent(sums -> complete.put(DocumentMember.TOTALS.member(), sums.fields()));
         return new DocumentHit(view.scope(), view.folder(), view.slug(), view.createdAt(), chosen.shown(complete),
-            view.token(), chosen.omitted());
+            view.token(), chosen.omitted(), Optional.empty());
+    }
+
+    @Override
+    public DocumentPath path() {
+        return new DocumentPath(folder, slug, Optional.empty());
+    }
+
+    @Override
+    public DocumentHit with(Expanded found) {
+        return new DocumentHit(scope, folder, slug, createdAt, fields, token, omitted, Optional.of(found));
     }
 }

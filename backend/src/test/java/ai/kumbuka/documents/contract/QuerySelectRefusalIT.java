@@ -44,8 +44,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * naming {@code select.<name>} -- the offender names the member path, the
  * message repeats nothing of it --, where the fields of the filter are
  * resolved: after a scope the caller does not see ({@code NOT_FOUND}), an
- * undeclared folder and a foreign cursor. And {@code expand} stays an
- * argument the call does not take.
+ * undeclared folder and a foreign cursor. And {@code as_of}, an argument of
+ * the enterprise edition, stays one the call does not take, beside
+ * {@code select} and {@code expand}, which it takes.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -133,15 +134,15 @@ class QuerySelectRefusalIT {
     }
 
     @Test
-    void expand_stays_an_argument_query_does_not_take() {
+    void as_of_stays_an_argument_query_does_not_take() {
         for (Way way : Way.values()) {
             Map<String, Object> arguments = new LinkedHashMap<>();
             arguments.put("select", "title");
-            arguments.put("expand", "document");
+            arguments.put("as_of", "2026-12-01T00:00:00Z");
             MoveCalls.Answer refused = QueryCalls.query(way, SCOPE, "default", arguments);
             MoveCalls.refused(surface(way), refused, "ARGUMENT_UNKNOWN", 400);
-            assertThat(refused.body().getList("data.accepts")).as(way + ": select is taken, expand is not")
-                .contains("select").doesNotContain("expand");
+            assertThat(refused.body().getList("data.accepts")).as(way + ": select and expand are taken, as_of is not")
+                .contains("select", "expand").doesNotContain("as_of");
         }
     }
 

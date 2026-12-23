@@ -13,6 +13,7 @@ import ai.kumbuka.documents.domain.DeclaredTag;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.EdgePage;
+import ai.kumbuka.documents.domain.Expand;
 import ai.kumbuka.documents.domain.MachineField;
 import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.Projection;
@@ -179,6 +180,8 @@ public class SurfaceDeclaration {
                     Bound.of(QueryModel.NESTING_MAXIMUM), Bound.of(QueryModel.LIST_MAXIMUM))),
                 argument(Choice.ARGUMENT, false, arguments.select(Bound.of(Choice.TEXT_MAXIMUM),
                     Bound.of(Choice.NAMES_MAXIMUM))),
+                argument(Expand.ARGUMENT, false, arguments.expand(Bound.of(Expand.LEVELS_MAXIMUM),
+                    Bound.of(Expand.LEVELS_STANDARD), Bound.of(Expand.BUDGET), Bound.of(Expand.TEXT_MAXIMUM))),
                 count(),
                 pageSize(),
                 argument(ArgumentNames.AFTER, false, arguments.after()),

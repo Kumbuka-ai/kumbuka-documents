@@ -417,9 +417,10 @@ public class VerbSurface {
      * {@code section}, of the sections of their documents, in the check order
      * of C1.3: the form of the arguments -- the target, the grammar and the
      * bounds of the filter, the type of {@code count}, the form of
-     * {@code select}, the form of the cursor -- is closed by the adapter; a
-     * cursor handed out by another listing -- another tenant, scope, folder or
-     * {@code *}, target, sort, direction or filter, never another selection --
+     * {@code select} and of {@code expand}, the form of the cursor -- is
+     * closed by the adapter; a cursor handed out by another listing --
+     * another tenant, scope, folder or {@code *}, target, sort, direction or
+     * filter, never another selection or expansion --
      * is refused before the scope is looked at, as every refusal of a paging
      * argument is decided without knowing the scope; a scope the caller does
      * not see answers {@code NOT_FOUND}, never an empty page; a folder the
@@ -427,8 +428,9 @@ public class VerbSurface {
      * service resolves the fields of the filter against the model of the
      * target ({@code PREDICATE_UNKNOWN}, the operators, the literal types),
      * holds {@code count} against the fields that name a person, resolves the
-     * names of {@code select} against the members of the target, and reads.
-     * The fields and the members are resolved after the scope's visibility
+     * names of {@code select} against the members of the target and then the
+     * names of {@code expand} against the relations, and reads. The fields,
+     * the members and the relations are resolved after the scope's visibility
      * because, once a folder declares its own (REA-0002), they will depend on
      * the folder.
      */
@@ -447,12 +449,13 @@ public class VerbSurface {
             : Optional.of(Folders.requireDeclared(listed.folder()));
         if (listed.target() == QueryModel.Target.SECTION) {
             Selection<SectionHit> found = permitted(() -> documents.querySections(scope.slug(), scope.id(), folder,
-                page, listed.filter(), listed.count(), listed.select()));
+                page, listed.filter(), listed.count(), listed.select(), listed.expand(),
+                AddressParser.prefix(scope.slug())));
             return new Listing(found.page().objects().stream().map(section -> shape.of(section, caller)).toList(),
                 found.page().nextCursor(), found.count());
         }
         Selection<DocumentHit> found = permitted(() -> documents.query(scope.slug(), scope.id(), folder, page,
-            listed.filter(), listed.count(), listed.select()));
+            listed.filter(), listed.count(), listed.select(), listed.expand(), AddressParser.prefix(scope.slug())));
         return new Listing(found.page().objects().stream().map(document -> shape.of(document, caller)).toList(),
             found.page().nextCursor(), found.count());
     }

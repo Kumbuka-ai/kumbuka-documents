@@ -87,6 +87,9 @@ public interface ArgumentDescriptions {
     String select(Bound maximum, Bound names);
 
     @Message
+    String expand(Bound levels, Bound standard, Bound budget, Bound maximum);
+
+    @Message
     String count();
 
     @Message

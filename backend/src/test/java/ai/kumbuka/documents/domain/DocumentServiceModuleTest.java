@@ -51,6 +51,7 @@ class DocumentServiceModuleTest {
 
     private static final Instant NOW = Instant.parse("2026-12-14T06:00:00.123456789Z");
     private static final UUID SCOPE_ID = UUID.fromString("00000000-0000-4000-8000-000000000010");
+    private static final String PREFIX = "documents://probe-documents/";
     private static final UUID TENANT = UUID.fromString("00000000-0000-4000-8000-000000000001");
     private static final Instant LAID = Instant.parse("2026-12-14T05:00:00.000001Z");
     private static final DocumentDraft DRAFT = new DocumentDraft("default", "guide", "The guide", "How to begin",
@@ -314,7 +315,7 @@ class DocumentServiceModuleTest {
         when(documents.page(SCOPE_ID, Optional.of("default"), request, FilterClause.none())).thenReturn(rows);
 
         Selection<DocumentHit> selection = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
-            Optional.empty(), false, new Choice.Standard());
+            Optional.empty(), false, new Choice.Standard(), Expand.NONE, PREFIX);
 
         Page<DocumentHit> page = selection.page();
         assertThat(page.objects()).extracting(DocumentHit::slug).containsExactly("a", "b");
@@ -331,7 +332,7 @@ class DocumentServiceModuleTest {
             .thenReturn(List.of(laid("a"), laid("b")));
 
         Page<DocumentHit> page = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
-            Optional.empty(), false, new Choice.Standard()).page();
+            Optional.empty(), false, new Choice.Standard(), Expand.NONE, PREFIX).page();
 
         assertThat(page.objects()).hasSize(2);
         assertThat(page.nextCursor()).isEmpty();
@@ -346,7 +347,7 @@ class DocumentServiceModuleTest {
         when(documents.count(eq(SCOPE_ID), eq(Optional.empty()), any(FilterClause.class))).thenReturn(7L);
 
         Selection<DocumentHit> selection = service.query("probe-documents", SCOPE_ID, Optional.empty(), request,
-            Optional.of(filter), true, new Choice.Standard());
+            Optional.of(filter), true, new Choice.Standard(), Expand.NONE, PREFIX);
 
         assertThat(selection.page().nextCursor()).map(PageCursor::read).contains(new PageCursor(TENANT,
             "probe-documents", "*", "document", SortKey.SLUG, false, filter.fingerprint(), LAID, "default", "a"));
@@ -359,7 +360,7 @@ class DocumentServiceModuleTest {
         for (String text : new String[] {"trashed_by eq 'x'", "title eq 't' or trashed_by eq 'x'",
             "not (trashed_by ne 'x')", "trashed_by eq null"}) {
             assertThatThrownBy(() -> service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
-                    Optional.of((Filter) QueryModel.parse(text)), true, new Choice.Standard()))
+                    Optional.of((Filter) QueryModel.parse(text)), true, new Choice.Standard(), Expand.NONE, PREFIX))
                 .as(text)
                 .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                     assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_INVALID);
@@ -375,7 +376,8 @@ class DocumentServiceModuleTest {
         PageRequest request = new PageRequest(2, SortKey.SLUG, false, Optional.empty());
 
         assertThatThrownBy(() -> service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
-                Optional.of((Filter) QueryModel.parse("creator eq 'x'")), false, new Choice.Standard()))
+                Optional.of((Filter) QueryModel.parse("creator eq 'x'")), false, new Choice.Standard(), Expand.NONE,
+                PREFIX))
             .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.PREDICATE_UNKNOWN);
                 assertThat(refused.offenders()).containsExactly("filter.creator");

@@ -13,6 +13,8 @@ import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.EdgeLine;
 import ai.kumbuka.documents.domain.EdgePage;
+import ai.kumbuka.documents.domain.Expanded;
+import ai.kumbuka.documents.domain.Hit;
 import ai.kumbuka.documents.domain.Moved;
 import ai.kumbuka.documents.domain.Outline;
 import ai.kumbuka.documents.domain.SectionHit;
@@ -88,15 +90,7 @@ public class AnswerShape {
         String documentAddress = AddressParser.render(document.scope(), document.folder(), document.slug());
         List<Map<String, Object>> edges = new ArrayList<>();
         for (EdgeLine line : page.edges()) {
-            Map<String, Object> edge = new LinkedHashMap<>();
-            edge.put("direction", line.direction());
-            edge.put("source", AddressParser.render(document.scope(), line.source().folder(), line.source().slug())
-                + line.source().section().map(section -> "/" + section).orElse(""));
-            edge.put("target", line.target());
-            edge.put("origin", line.origin());
-            edge.put("state", line.state());
-            line.current().ifPresent(current -> edge.put("current", render(document.scope(), current)));
-            edges.add(edge);
+            edges.add(edge(document.scope(), line));
         }
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("edges", edges);
@@ -140,29 +134,50 @@ public class AnswerShape {
     }
 
     /**
-     * The answer about a document a query of the target {@code document}
-     * lists (REA-0001 S8): its address, the members its selection chose, its
-     * conflict token, and the names of the members its selection left out;
-     * reading it is the call open from it, as from the answer about a
-     * document that stands.
+     * The answer about an object a query shows (REA-0001 S8), on its page or
+     * at the other end of an edge its expansion followed: its address, the
+     * members its selection chose, its conflict token, the names of the
+     * members its selection left out, and what its expansion found from it
+     * under {@code expanded}, each edge in the members of
+     * {@code include=refs} ({@link #edge}) with the answer about the object at
+     * its other end where it shows one; reading it is the call open from it,
+     * as from the answer about a document or a section that stands.
      */
-    public Answer of(DocumentHit document, Caller caller) {
-        return Answer.listed(AddressParser.render(document.scope(), document.folder(), document.slug()),
-            document.fields(), document.token(), List.of(new Step(caller.name(Verb.READ), texts.read())),
-            document.omitted());
+    public Answer of(Hit hit, Caller caller) {
+        List<Answer.Branch> expanded = hit.expanded().map(found -> found.branches().stream()
+            .map(branch -> branch(hit, branch, caller)).toList()).orElse(List.of());
+        return switch (hit) {
+            case DocumentHit document -> Answer.listed(AddressParser.render(document.scope(), document.folder(),
+                    document.slug()), document.fields(), document.token(),
+                List.of(new Step(caller.name(Verb.READ), texts.read())), document.omitted(), expanded);
+            case SectionHit section -> Answer.listed(AddressParser.render(section.scope(), section.folder(),
+                    section.document()) + "/" + section.slug(), section.fields(), section.token(),
+                List.of(new Step(caller.name(Verb.READ), texts.readSection())), section.omitted(), expanded);
+        };
+    }
+
+    private Answer.Branch branch(Hit hit, Expanded.Branch branch, Caller caller) {
+        return new Answer.Branch(branch.relation().member(), branch.edges().stream()
+            .map(link -> new Answer.Linked(edge(hit.scope(), link.line()),
+                link.object().map(object -> of(object, caller))))
+            .toList(), branch.remaining());
     }
 
     /**
-     * The answer about a section a query of the target {@code section} lists
-     * (REA-0001 S8): its address, the members its selection chose, its
-     * conflict token, and the names of the members its selection left out;
-     * reading it is the call open from it, as from the answer about a
-     * section that stands.
+     * One edge as {@code include=refs} and {@code expanded} show it: its
+     * direction, its source as a complete address, its target as written, its
+     * origin, its state, and the complete current address of its target where
+     * the read followed a redirect (C7.2).
      */
-    public Answer of(SectionHit section, Caller caller) {
-        return Answer.listed(AddressParser.render(section.scope(), section.folder(), section.document()) + "/"
-            + section.slug(), section.fields(), section.token(),
-            List.of(new Step(caller.name(Verb.READ), texts.readSection())), section.omitted());
+    private static Map<String, Object> edge(String scope, EdgeLine line) {
+        Map<String, Object> edge = new LinkedHashMap<>();
+        edge.put("direction", line.direction());
+        edge.put("source", render(scope, line.source()));
+        edge.put("target", line.target());
+        edge.put("origin", line.origin());
+        edge.put("state", line.state());
+        line.current().ifPresent(current -> edge.put("current", render(scope, current)));
+        return edge;
     }
 
     /**

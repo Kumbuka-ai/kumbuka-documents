@@ -9,6 +9,7 @@ package ai.kumbuka.documents.adapter.payload;
 
 import ai.kumbuka.documents.domain.Availability;
 import ai.kumbuka.documents.domain.DocumentDraft;
+import ai.kumbuka.documents.domain.Expand;
 import ai.kumbuka.documents.domain.BodyReferences;
 import ai.kumbuka.documents.domain.Choice;
 import ai.kumbuka.documents.domain.DeclaredTag;
@@ -88,6 +89,7 @@ public final class ArgumentForm {
     private static final String FILTER = QueryModel.ARGUMENT;
     private static final String COUNT = "count";
     private static final String SELECT = Choice.ARGUMENT;
+    private static final String EXPAND = Expand.ARGUMENT;
     private static final String AVAILABILITY = "availability";
     private static final String VALID_FROM = "valid_from";
     private static final String VALID_UNTIL = "valid_until";
@@ -596,19 +598,21 @@ public final class ArgumentForm {
      * its message naming no position; {@code select} a text in the form of
      * {@link Choice#read}, else {@code ARGUMENT_INVALID} naming
      * {@code select}, the standard selection where the call leaves it out;
-     * and the cursor readable, else
+     * {@code expand} a text in the form of {@link Expand#read}, else
+     * {@code ARGUMENT_INVALID} naming {@code expand}, no expansion where the
+     * call leaves it out; and the cursor readable, else
      * {@code CURSOR_MALFORMED}, also where a part of it holds U+0000 or its
      * last time lies outside the years 1 to 9999 in UTC, the range of the
      * service ({@code domain.TimeRange}). A field the
      * model does not know, a literal of the wrong type and a time of the
      * filter outside that range are kept in the filter and refused where its
      * fields are resolved, after the scope's
-     * visibility (C1.3), and so is a name of {@code select} that is no member
-     * of the target.
+     * visibility (C1.3), and so are a name of {@code select} that is no
+     * member of the target and a name of {@code expand} that is no relation.
      */
     private static Arguments query(Map<String, Object> arguments) {
         required(arguments, SCOPE, FOLDER, TARGET);
-        text(arguments, SCOPE, FOLDER, TARGET, AFTER, SORT, DIRECTION, FILTER, SELECT);
+        text(arguments, SCOPE, FOLDER, TARGET, AFTER, SORT, DIRECTION, FILTER, SELECT, EXPAND);
         String scope = AddressParser.scope(given(arguments, SCOPE));
         String folder = Folders.EVERY.equals(arguments.get(FOLDER)) ? Folders.EVERY
             : AddressParser.folder(given(arguments, FOLDER));
@@ -628,9 +632,21 @@ public final class ArgumentForm {
             .map(text -> filter(text, target));
         Choice select = Optional.ofNullable((String) arguments.get(SELECT)).map(ArgumentForm::select)
             .orElseGet(Choice.Standard::new);
+        Expand expand = Optional.ofNullable((String) arguments.get(EXPAND)).map(ArgumentForm::expand)
+            .orElse(Expand.NONE);
         Optional<PageCursor> after = Optional.ofNullable((String) arguments.get(AFTER)).map(ArgumentForm::cursor);
         return Arguments.query(scope, new Arguments.Query(folder, target, new PageRequest(size, sort,
-            direction.equals(PageRequest.DIRECTION_DESCENDING), after), filter, count, select));
+            direction.equals(PageRequest.DIRECTION_DESCENDING), after), filter, count, select, expand));
+    }
+
+    /**
+     * The expansion {@code text} spells ({@link Expand#read}), or
+     * {@code ARGUMENT_INVALID} naming {@code expand}, never the expansion:
+     * the message repeats nothing of the text.
+     */
+    private static Expand expand(String text) {
+        return Expand.read(text)
+            .orElseThrow(() -> SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(EXPAND)));
     }
 
     /**

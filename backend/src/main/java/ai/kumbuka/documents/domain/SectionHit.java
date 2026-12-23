@@ -40,9 +40,12 @@ import java.util.Optional;
  * @param token       its conflict token, as the answer carries it
  * @param omitted     the names of the members its selection left out, in the order of {@link SectionMember}
  *                    ({@link Choice.Chosen#omitted}); empty where it left out none
+ * @param expanded    what the expansion of the query found from it ({@link Expanded}); empty without
+ *                    {@code expand}, and on the last level of an expansion
  */
 public record SectionHit(String scope, String folder, String document, String slug, Instant createdAt,
-                         Map<String, Object> fields, String token, List<String> omitted) {
+                         Map<String, Object> fields, String token, List<String> omitted,
+                         Optional<Expanded> expanded) implements Hit {
 
     public SectionHit {
         fields = Collections.unmodifiableMap(new LinkedHashMap<>(fields));
@@ -76,7 +79,17 @@ public record SectionHit(String scope, String folder, String document, String sl
         document.put("purpose", row.documentPurpose());
         complete.put(SectionMember.DOCUMENT.member(), document);
         return new SectionHit(scope, row.folder(), row.document(), row.slug(), micros(row.createdAt()),
-            chosen.shown(complete), view.token(), chosen.omitted());
+            chosen.shown(complete), view.token(), chosen.omitted(), Optional.empty());
+    }
+
+    @Override
+    public DocumentPath path() {
+        return new DocumentPath(folder, document, Optional.of(slug));
+    }
+
+    @Override
+    public SectionHit with(Expanded found) {
+        return new SectionHit(scope, folder, document, slug, createdAt, fields, token, omitted, Optional.of(found));
     }
 
     private static Instant micros(Instant instant) {
