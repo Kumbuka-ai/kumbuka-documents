@@ -41,9 +41,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * of the foreign rows out of a read of the runtime role by the scope, so the
  * red state shows: the runtime role reads them; an edge of another scope and
  * one of another tenant, laid down in the scope read or moved into the tenant
- * of the call, come into {@code edges} with their source as the object; an
- * object of another tenant at a path an edge names comes in as its object once
- * it stands in the tenant read; and a tag, a machine field and a section of
+ * of the call, come into {@code edges} with their source as the object; a
+ * document and a section of another scope at the paths edges name come in as
+ * their objects once laid into the scope read, and a document of another
+ * tenant once moved into the tenant read; and a tag, a machine field and a section of
  * another tenant on the objects at the other end come into their
  * {@code tags}, their state and their sums once moved into the tenant of the
  * call. Each is taken out again. A tag, a machine field or a section of
@@ -67,12 +68,16 @@ class QueryExpandSelectGuardIT {
     @Test
     void a_selection_of_a_relation_shows_and_counts_no_edge_and_no_object_of_another_scope_or_tenant() {
         String scopeId = DatabaseResource.scope(SCOPE);
-        QueryExpandGuardIT.seeded(TENANT, scopeId, "gs-target", "own", List.of(OWN + "gs-ghost"));
+        QueryExpandGuardIT.seeded(TENANT, scopeId, "gs-target", "own", List.of(OWN + "gs-ghost", OWN + "gs-shadow",
+            OWN + "gs-shadow/s"));
         QueryExpandGuardIT.seeded(TENANT, scopeId, "gs-own", "own", List.of(OWN + "gs-target"));
         QueryExpandGuardIT.seeded(TENANT, scopeId, "gs-twin", "own", List.of());
         QueryExpandGuardIT.seeded(TENANT, PRIVATE_ID, "gs-twin", "foreign", List.of(OWN + "gs-target"));
         QueryExpandGuardIT.seeded(OTHER_TENANT, scopeId, "gs-stranger", "foreign", List.of(OWN + "gs-target"));
         QueryExpandGuardIT.seeded(OTHER_TENANT, scopeId, "gs-ghost", "foreign", List.of());
+        QueryExpandGuardIT.seeded(TENANT, PRIVATE_ID, "gs-shadow", "foreign", List.of());
+        List<String> kept = List.of(OWN + "gs-ghost unresolved -", OWN + "gs-shadow unresolved -",
+            OWN + "gs-shadow/s unresolved -");
         try {
             assertThat(DatabaseResource.asRuntime(TENANT, WRITER, "SELECT count(*) FROM edge WHERE scope_id = '"
                 + PRIVATE_ID + "' AND target_address = '" + OWN + "gs-target'"))
@@ -85,11 +90,31 @@ class QueryExpandSelectGuardIT {
             assertThat(DatabaseResource.asRuntime(OTHER_TENANT, OTHER_MEMBER, "SELECT count(*) FROM document WHERE "
                 + "scope_id = '" + scopeId + "' AND slug = 'gs-ghost'"))
                 .as("RED STATE: and the document of that tenant at the path an edge names").isEqualTo(1L);
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, "SELECT count(*) FROM document WHERE scope_id = '"
+                + PRIVATE_ID + "' AND slug = 'gs-shadow'")).as("RED STATE: bound to the tenant and the writer, the "
+                + "runtime role reads the document of a scope the writer does not see at the path an edge names")
+                .isEqualTo(1L);
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, "SELECT count(*) FROM section s JOIN document d ON "
+                + "d.id = s.document_id WHERE d.scope_id = '" + PRIVATE_ID + "' AND d.slug = 'gs-shadow'"))
+                .as("RED STATE: and its section at the path an edge names").isEqualTo(1L);
 
             assertThat(incoming()).as("the scope and the tenant read give their own edge alone, counted alone")
                 .containsExactly(OWN + "gs-own/s");
-            assertThat(outgoing()).as("the object of the other tenant at the path is no object")
-                .containsExactly(OWN + "gs-ghost unresolved -");
+            assertThat(outgoing()).as("the objects of the other tenant and of the other scope at the paths are no "
+                + "objects").containsExactlyElementsOf(kept);
+
+            DatabaseResource.execute("DELETE FROM documents.document WHERE slug = 'gs-shadow'");
+            QueryExpandGuardIT.seeded(TENANT, scopeId, "gs-shadow", "foreign", List.of());
+            try {
+                assertThat(outgoing()).as("RED STATE: the document and the section of the other scope, laid into the "
+                    + "scope read, come in as the objects of the edges").containsExactly(
+                        OWN + "gs-ghost unresolved -", OWN + "gs-shadow resolved foreign",
+                        OWN + "gs-shadow/s resolved foreign");
+            } finally {
+                DatabaseResource.execute("DELETE FROM documents.document WHERE slug = 'gs-shadow'");
+                QueryExpandGuardIT.seeded(TENANT, PRIVATE_ID, "gs-shadow", "foreign", List.of());
+            }
+            assertThat(outgoing()).as("taken out again, neither stands").containsExactlyElementsOf(kept);
 
             QueryExpandGuardIT.edges(TENANT, PRIVATE_ID, "gs-twin", List.of());
             QueryExpandGuardIT.edges(TENANT, scopeId, "gs-twin", List.of(OWN + "gs-target"));
@@ -106,16 +131,17 @@ class QueryExpandSelectGuardIT {
                 assertThat(incoming()).as("RED STATE: the edge of the other tenant, moved into the tenant of the "
                     + "call, comes in").containsExactly(OWN + "gs-own/s", OWN + "gs-stranger/s");
                 assertThat(outgoing()).as("RED STATE: and the document of the other tenant comes in as the object")
-                    .containsExactly(OWN + "gs-ghost resolved foreign");
+                    .containsExactly(OWN + "gs-ghost resolved foreign", OWN + "gs-shadow unresolved -",
+                        OWN + "gs-shadow/s unresolved -");
             } finally {
                 QueryExpandGuardIT.moveTenant(scopeId, "gs-stranger", OTHER_TENANT);
                 QueryExpandGuardIT.moveTenant(scopeId, "gs-ghost", OTHER_TENANT);
             }
             assertThat(incoming()).as("taken out again, the own edge alone").containsExactly(OWN + "gs-own/s");
-            assertThat(outgoing()).as("and no object").containsExactly(OWN + "gs-ghost unresolved -");
+            assertThat(outgoing()).as("and no object").containsExactlyElementsOf(kept);
         } finally {
             DatabaseResource.execute("DELETE FROM documents.document WHERE slug IN ('gs-target', 'gs-own', 'gs-twin', "
-                + "'gs-stranger', 'gs-ghost')");
+                + "'gs-stranger', 'gs-ghost', 'gs-shadow')");
         }
     }
 

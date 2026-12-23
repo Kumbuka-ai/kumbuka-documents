@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,10 +48,15 @@ import static org.assertj.core.api.Assertions.assertThat;
  * statements that read edges hand the service no more than 200 rows, one
  * more per statement at most, outgoing and incoming. The SQL of an expansion
  * reads the column of the body as no value, and no statement it runs -- every
- * statement of the call that the same call without {@code expand} does not
- * run, the reads of the objects at the other ends of the edges among them --
- * compares with {@code LIKE}; that the check would see such a statement in
- * those two reads is shown on a statement built from the recorded one. The
+ * execution of the call beyond the executions of the same call without
+ * {@code expand}, counted text by text, so that a read of the expansion whose
+ * text the page reads too stays in, the reads of the objects at the other ends
+ * of the edges, of the states of their summaries of both kinds and of the
+ * sums of their sections among them -- compares with {@code LIKE}; that the
+ * check would see such a statement in those reads, and that the former
+ * formation of the list, every text of the plain call taken out whole, missed
+ * the states and the sums, is shown on statements built from the recorded
+ * ones. The
  * selection of a relation: as many statements for page_size 1 as for 50 for
  * each selection; the tags, the states and the sums read only where it
  * chooses them, one statement each per relation, level and kind, with the
@@ -217,6 +223,31 @@ class QueryExpandStatementCountIT {
     }
 
     @Test
+    void every_execution_beyond_the_plain_call_counts_the_states_and_the_sums_whose_text_the_page_reads_too() {
+        List<String> plain = StatementRecorder.during(() -> single(""));
+        List<String> expanded = StatementRecorder.during(() -> single("outgoing(levels=1;select=*)"));
+        List<String> expansion = beyond(expanded, plain);
+        List<String> former = expanded.stream().filter(sql -> !plain.contains(sql)).toList();
+        Map<String, List<String>> reads = new LinkedHashMap<>();
+        reads.put("the states of the documents", documentStates(expansion));
+        reads.put("the states of the sections", sectionStates(expansion));
+        reads.put("the sums of the sections of the documents", sums(expansion));
+        assertThat(likeComparisons(expansion)).as("no statement of the expansion compares with like: " + expansion)
+            .isEmpty();
+        reads.forEach((name, read) -> {
+            assertThat(read).as(name + " stand in the list of the expansion: " + expansion).isNotEmpty();
+            assertThat(plain).as(name + ": the page reads the same text, " + plain).contains(read.get(0));
+            assertThat(former).as("RED STATE: the former formation of the list, every text of the plain call taken "
+                + "out whole, leaves out " + name).doesNotContain(read.get(0));
+            String planted = read.get(0) + " and 1 = 1 and 'x' like ?";
+            List<String> changed = new ArrayList<>(expanded);
+            changed.set(changed.lastIndexOf(read.get(0)), planted);
+            assertThat(likeComparisons(beyond(changed, plain))).as("RED STATE: the check finds the like planted in "
+                + name).containsExactly(planted);
+        });
+    }
+
+    @Test
     void the_check_for_like_sees_a_like_in_the_reads_of_the_objects_at_the_other_ends() {
         List<String> expansion = expansionStatements("outgoing,incoming");
         for (List<String> read : List.of(documentsAt(expansion), sectionsAt(expansion))) {
@@ -288,14 +319,72 @@ class QueryExpandStatementCountIT {
     }
 
     /**
-     * Every statement a query of each target of the folder default of
-     * {@value #BOTH}, of 50, with {@code expand} runs that the same query
-     * without it does not: the statements of the expansion.
+     * The statements of the expansion of a query of each target of the folder
+     * default of {@value #BOTH}, of 50, with {@code expand}: of every text the
+     * call runs, each occurrence beyond the plain call
+     * ({@link #beyond}), the same query without {@code expand}.
      */
     private static List<String> expansionStatements(String expand) {
         List<String> plain = StatementRecorder.during(() -> calls(""));
         List<String> expanded = StatementRecorder.during(() -> calls(expand));
-        return expanded.stream().filter(sql -> !plain.contains(sql)).toList();
+        return beyond(expanded, plain);
+    }
+
+    /**
+     * Of {@code expanded}, in its order, every execution of a text beyond as
+     * many as {@code plain} runs of that text: a read whose text the plain
+     * call runs too stays in for each further time the call runs it.
+     */
+    private static List<String> beyond(List<String> expanded, List<String> plain) {
+        Map<String, Integer> left = new HashMap<>();
+        plain.forEach(sql -> left.merge(sql, 1, Integer::sum));
+        List<String> statements = new ArrayList<>();
+        for (String sql : expanded) {
+            int runs = left.getOrDefault(sql, 0);
+            if (runs > 0) {
+                left.put(sql, runs - 1);
+            } else {
+                statements.add(sql);
+            }
+        }
+        return statements;
+    }
+
+    /**
+     * A query of one document of the folder default of {@value #BOTH} and one
+     * of the section of one document, each a page of 1 with the standard
+     * selection, with {@code expand} where it is not empty: the page reads
+     * the states of its object and, for the document, its sums, each for one
+     * object, as the expansion reads them for the one object of each kind a
+     * level shows.
+     */
+    private static void single(String expand) {
+        for (String[] page : new String[][] {{"document", "slug eq 's05'"},
+            {"section", "document/slug eq 's05' and slug eq 'a'"}}) {
+            var call = given().queryParam("target", page[0]).queryParam("filter", page[1]).queryParam("page_size", 1);
+            if (!expand.isEmpty()) {
+                call.queryParam("expand", expand);
+            }
+            Response answer = call.get("/api/" + BOTH + "/default");
+            assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(200);
+        }
+    }
+
+    /** The reads of the states of the summaries of documents among {@code statements}. */
+    private static List<String> documentStates(List<String> statements) {
+        return statements.stream().filter(sql -> sql.contains("machine_field") && sql.contains("document_id")
+            && !sql.contains("section_id")).toList();
+    }
+
+    /** The reads of the states of the summaries of sections among {@code statements}. */
+    private static List<String> sectionStates(List<String> statements) {
+        return statements.stream().filter(sql -> sql.contains("machine_field") && sql.contains("section_id")
+            && !sql.contains("document_id")).toList();
+    }
+
+    /** The reads of the sums of the sections of documents among {@code statements}. */
+    private static List<String> sums(List<String> statements) {
+        return statements.stream().filter(sql -> sql.toLowerCase().contains("sum(")).toList();
     }
 
     private static void calls(String expand) {
