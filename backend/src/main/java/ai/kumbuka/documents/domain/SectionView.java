@@ -32,7 +32,8 @@ import java.util.UUID;
  * @param slug              its slug
  * @param id                its internal identity, which a log line names and no address does
  * @param title             its title
- * @param body              its body
+ * @param body              its body; empty where the view was read without it, as a query reads it
+ * @param size              the size of its body, in bytes of UTF-8
  * @param ordinal           its place in the outline of its document, ascending; not dense
  * @param languageEffective the language it is written in
  * @param availability      its availability at the time of the read: as stored, or {@code expired}
@@ -49,7 +50,7 @@ import java.util.UUID;
  *                          {@code include=meta} or {@code body} and a derive; empty otherwise
  */
 public record SectionView(String scope, String folder, String document, String slug, UUID id, String title,
-                          String body, long ordinal, String languageEffective, String availability,
+                          String body, long size, long ordinal, String languageEffective, String availability,
                           Optional<Instant> validFrom, Optional<Instant> validUntil, boolean guarded,
                           String existence, long version, Instant createdAt, Instant updatedAt,
                           Instant conflictToken, List<String> tags, List<DerivedField> derived)
@@ -67,7 +68,8 @@ public record SectionView(String scope, String folder, String document, String s
      */
     static SectionView of(String scope, Document document, Section section, List<String> tags, Instant now) {
         return new SectionView(scope, document.folder(), document.slug(), section.slug(), section.id(),
-            section.title(), section.body(), section.ordinal(), section.languageEffective(),
+            section.title(), section.body(), section.body().getBytes(StandardCharsets.UTF_8).length,
+            section.ordinal(), section.languageEffective(),
             Availability.at(section.availability(), section.validUntil(), now),
             section.validFrom().map(SectionView::micros), section.validUntil().map(SectionView::micros),
             section.guarded(), document.trashed() ? Document.TRASHED : section.existence(), section.version(),
@@ -77,7 +79,7 @@ public record SectionView(String scope, String folder, String document, String s
 
     /** The section as this view shows it, with {@code fields} as its machine-maintained fields. */
     SectionView withDerived(List<DerivedField> fields) {
-        return new SectionView(scope, folder, document, slug, id, title, body, ordinal, languageEffective,
+        return new SectionView(scope, folder, document, slug, id, title, body, size, ordinal, languageEffective,
             availability, validFrom, validUntil, guarded, existence, version, createdAt, updatedAt, conflictToken,
             tags, fields);
     }
@@ -85,11 +87,6 @@ public record SectionView(String scope, String folder, String document, String s
     /** The conflict token, as the answer carries it. */
     public String token() {
         return conflictToken.toString();
-    }
-
-    /** The size of the body, in bytes of UTF-8. */
-    public long size() {
-        return body.getBytes(StandardCharsets.UTF_8).length;
     }
 
     /**
@@ -102,7 +99,7 @@ public record SectionView(String scope, String folder, String document, String s
         fields.put("slug", slug);
         fields.put("title", title);
         fields.put("ordinal", ordinal);
-        fields.put("size", size());
+        fields.put("size", size);
         fields.put("language_effective", languageEffective);
         fields.put("availability", availability);
         validFrom.ifPresent(at -> fields.put("valid_from", at));

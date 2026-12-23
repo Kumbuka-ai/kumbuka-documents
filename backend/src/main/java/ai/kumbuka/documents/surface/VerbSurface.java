@@ -29,6 +29,8 @@ import ai.kumbuka.documents.domain.OutlineRequest;
 import ai.kumbuka.documents.domain.PageCursor;
 import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.SectionView;
+import ai.kumbuka.documents.domain.QueryModel;
+import ai.kumbuka.documents.domain.SectionHit;
 import ai.kumbuka.documents.domain.Selection;
 import ai.kumbuka.documents.domain.SectionWritten;
 import ai.kumbuka.documents.domain.Tagged;
@@ -410,27 +412,29 @@ public class VerbSurface {
 
     /**
      * One page of the document heads of a folder, or of every folder of the
-     * scope ({@code *}), that the filter takes, in the check order of C1.3:
-     * the form of the arguments -- the grammar and the bounds of the filter,
-     * the type of {@code count}, the form of the cursor -- is closed by the
-     * adapter; a cursor handed out by another listing -- another tenant,
-     * scope, folder or {@code *}, target, sort, direction or filter -- is
-     * refused before the scope is looked at, as every refusal of a paging
-     * argument is decided without knowing the scope; a scope the caller does
-     * not see answers {@code NOT_FOUND}, never an empty page; a folder the
-     * scope has not declared is refused as on a create; then the domain
-     * service resolves the fields of the filter against the model
-     * ({@code PREDICATE_UNKNOWN}, the operators, the literal types), holds
-     * {@code count} against the fields that name a person, and reads. The
-     * fields are resolved after the scope's visibility because, once a folder
-     * declares its own (REA-0002), they will depend on the folder.
+     * scope ({@code *}), that the filter takes, or, with the target
+     * {@code section}, of the sections of their documents, in the check order
+     * of C1.3: the form of the arguments -- the target, the grammar and the
+     * bounds of the filter, the type of {@code count}, the form of the cursor
+     * -- is closed by the adapter; a cursor handed out by another listing --
+     * another tenant, scope, folder or {@code *}, target, sort, direction or
+     * filter -- is refused before the scope is looked at, as every refusal of
+     * a paging argument is decided without knowing the scope; a scope the
+     * caller does not see answers {@code NOT_FOUND}, never an empty page; a
+     * folder the scope has not declared is refused as on a create; then the
+     * domain service resolves the fields of the filter against the model of
+     * the target ({@code PREDICATE_UNKNOWN}, the operators, the literal
+     * types), holds {@code count} against the fields that name a person, and
+     * reads. The fields are resolved after the scope's visibility because,
+     * once a folder declares its own (REA-0002), they will depend on the
+     * folder.
      */
     public Listing query(Arguments arguments, Caller caller) {
         Arguments.Query listed = arguments.listed();
         PageRequest page = listed.page();
         String fingerprint = listed.filter().map(Filter::fingerprint).orElse(PageCursor.UNFILTERED);
         boolean foreign = page.after().map(cursor -> !cursor.belongsTo(tenants.current(), arguments.scope(),
-            listed.folder(), DocumentService.TARGET_DOCUMENT, page.sort(), page.descending(), fingerprint))
+            listed.folder(), listed.target().value(), page.sort(), page.descending(), fingerprint))
             .orElse(false);
         if (foreign) {
             throw foreignCursor();
@@ -438,8 +442,14 @@ public class VerbSurface {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         Optional<String> folder = listed.everyFolder() ? Optional.empty()
             : Optional.of(Folders.requireDeclared(listed.folder()));
-        Selection found = permitted(() -> documents.query(scope.slug(), scope.id(), folder, page, listed.filter(),
-            listed.count()));
+        if (listed.target() == QueryModel.Target.SECTION) {
+            Selection<SectionHit> found = permitted(() -> documents.querySections(scope.slug(), scope.id(), folder,
+                page, listed.filter(), listed.count()));
+            return new Listing(found.page().objects().stream().map(section -> shape.of(section, caller)).toList(),
+                found.page().nextCursor(), found.count());
+        }
+        Selection<DocumentView> found = permitted(() -> documents.query(scope.slug(), scope.id(), folder, page,
+            listed.filter(), listed.count()));
         return new Listing(found.page().objects().stream().map(document -> shape.of(document, caller)).toList(),
             found.page().nextCursor(), found.count());
     }

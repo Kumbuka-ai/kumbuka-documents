@@ -18,7 +18,6 @@ import ai.kumbuka.documents.domain.EdgeCursor;
 import ai.kumbuka.documents.domain.Filter;
 import ai.kumbuka.documents.domain.Folders;
 import ai.kumbuka.documents.domain.MachineField;
-import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.OutlineCursor;
 import ai.kumbuka.documents.domain.PageCursor;
 import ai.kumbuka.documents.domain.PageRequest;
@@ -578,7 +577,8 @@ public final class ArgumentForm {
     /**
      * The arguments of a query: the scope, the folder and the target required,
      * the folder in the grammar of a selector or {@code *} for every folder of
-     * the scope, the target of its one value; the page size a whole number
+     * the scope, the target {@code document} or {@code section}, else
+     * {@code ARGUMENT_INVALID} naming {@code target}; the page size a whole number
      * from 1 to 200, 50 where the call leaves it out, refused with
      * {@code PAGE_SIZE_REJECTED} and never capped (ADR-0049 C4); the sort one
      * of the declared keys, {@code slug} where the call leaves it out, else
@@ -586,12 +586,18 @@ public final class ArgumentForm {
      * {@code asc} where left out; {@code count} a truth value, {@code false}
      * where left out, else {@code ARGUMENT_INVALID} naming {@code count}; the
      * filter a text read by the parser against the model of the system fields
-     * ({@link QueryModel#parse}), refused with {@code ARGUMENT_INVALID} naming
+     * of the target ({@link QueryModel#parse(String, QueryModel.Target)}), refused with {@code ARGUMENT_INVALID} naming
      * {@code filter} where it exceeds a bound or the parser does not take its
      * grammar, the message naming the character at which the parser stopped;
-     * and the cursor readable, else {@code CURSOR_MALFORMED}. A field the
-     * model does not know and a literal of the wrong type are kept in the
-     * filter and refused where its fields are resolved, after the scope's
+     * a filter that holds U+0000 anywhere is refused with
+     * {@code ARGUMENT_INVALID} naming {@code filter} before the parser runs,
+     * its message naming no position; and the cursor readable, else
+     * {@code CURSOR_MALFORMED}, also where a part of it holds U+0000 or its
+     * last time lies outside the years 1 to 9999 in UTC, the range of the
+     * service ({@code domain.TimeRange}). A field the
+     * model does not know, a literal of the wrong type and a time of the
+     * filter outside that range are kept in the filter and refused where its
+     * fields are resolved, after the scope's
      * visibility (C1.3).
      */
     private static Arguments query(Map<String, Object> arguments) {
@@ -600,9 +606,8 @@ public final class ArgumentForm {
         String scope = AddressParser.scope(given(arguments, SCOPE));
         String folder = Folders.EVERY.equals(arguments.get(FOLDER)) ? Folders.EVERY
             : AddressParser.folder(given(arguments, FOLDER));
-        if (!DocumentService.TARGET_DOCUMENT.equals(arguments.get(TARGET))) {
-            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(TARGET));
-        }
+        QueryModel.Target target = QueryModel.Target.spelled(given(arguments, TARGET))
+            .orElseThrow(() -> SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(TARGET)));
         int size = pageSize(arguments);
         SortKey sort = SortKey.spelled((String) arguments.getOrDefault(SORT, SortKey.SLUG.value()))
             .orElseThrow(() -> SurfaceException.offenders(RefusalCode.SORT_UNDECLARED, List.of(SORT)));
@@ -613,19 +618,20 @@ public final class ArgumentForm {
         if (!(arguments.getOrDefault(COUNT, false) instanceof Boolean count)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(COUNT));
         }
-        Optional<Filter> filter = Optional.ofNullable((String) arguments.get(FILTER)).map(ArgumentForm::filter);
+        Optional<Filter> filter = Optional.ofNullable((String) arguments.get(FILTER))
+            .map(text -> filter(text, target));
         Optional<PageCursor> after = Optional.ofNullable((String) arguments.get(AFTER)).map(ArgumentForm::cursor);
-        return Arguments.query(scope, new Arguments.Query(folder, new PageRequest(size, sort,
+        return Arguments.query(scope, new Arguments.Query(folder, target, new PageRequest(size, sort,
             direction.equals(PageRequest.DIRECTION_DESCENDING), after), filter, count));
     }
 
     /**
-     * The filter {@code text} spells, or {@code ARGUMENT_INVALID} naming
-     * {@code filter}, never the filter: where the parser stopped, the message
-     * names the character.
+     * The filter {@code text} spells for {@code target}, or
+     * {@code ARGUMENT_INVALID} naming {@code filter}, never the filter: where
+     * the parser stopped, the message names the character.
      */
-    private static Filter filter(String text) {
-        return switch (QueryModel.parse(text)) {
+    private static Filter filter(String text, QueryModel.Target target) {
+        return switch (QueryModel.parse(text, target)) {
             case Filter read -> read;
             case QueryModel.Unreadable(int position) when position > 0 ->
                 throw SurfaceException.unreadableFilter(FILTER, FilterPosition.at(position));

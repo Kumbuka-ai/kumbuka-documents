@@ -55,8 +55,9 @@ import java.util.Optional;
  * <p>Routes (REA-0001 D9): {@code POST /api/{scope}/{folder}} lays down a
  * document, its slug and its fields in the body and its idempotency key in
  * {@code Idempotency-Key} (C10.4); {@code GET /api/{scope}/{folder}} lists the
- * documents of the folder -- of every folder of the scope where the folder
- * segment is {@code *} --, its arguments in the query, and {@code POST
+ * documents of the folder, or with the target {@code section} their sections
+ * -- of every folder of the scope where the folder segment is {@code *} --,
+ * its arguments in the query, and {@code POST
  * /api/{scope}/{folder}/$query} lists them with the same arguments as one JSON
  * object in the body (REA-0001 A1), where a query parameter beside the body,
  * and a member the query does not take, is refused with

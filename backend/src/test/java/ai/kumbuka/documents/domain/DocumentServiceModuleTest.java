@@ -313,7 +313,7 @@ class DocumentServiceModuleTest {
         List<Document> rows = List.of(laid("a"), laid("b"), laid("c"));
         when(documents.page(SCOPE_ID, Optional.of("default"), request, FilterClause.none())).thenReturn(rows);
 
-        Selection selection = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
+        Selection<DocumentView> selection = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
             Optional.empty(), false);
 
         Page<DocumentView> page = selection.page();
@@ -345,7 +345,7 @@ class DocumentServiceModuleTest {
             .thenReturn(List.of(laid("a"), laid("b")));
         when(documents.count(eq(SCOPE_ID), eq(Optional.empty()), any(FilterClause.class))).thenReturn(7L);
 
-        Selection selection = service.query("probe-documents", SCOPE_ID, Optional.empty(), request,
+        Selection<DocumentView> selection = service.query("probe-documents", SCOPE_ID, Optional.empty(), request,
             Optional.of(filter), true);
 
         assertThat(selection.page().nextCursor()).map(PageCursor::read).contains(new PageCursor(TENANT,

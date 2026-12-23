@@ -15,6 +15,7 @@ import org.apache.olingo.commons.api.edm.provider.CsdlEntityContainer;
 import org.apache.olingo.commons.api.edm.provider.CsdlEntityContainerInfo;
 import org.apache.olingo.commons.api.edm.provider.CsdlEntitySet;
 import org.apache.olingo.commons.api.edm.provider.CsdlEntityType;
+import org.apache.olingo.commons.api.edm.provider.CsdlNavigationProperty;
 import org.apache.olingo.commons.api.edm.provider.CsdlProperty;
 import org.apache.olingo.commons.api.edm.provider.CsdlPropertyRef;
 import org.apache.olingo.commons.api.edm.provider.CsdlSchema;
@@ -53,13 +54,18 @@ import java.util.stream.Collectors;
 /**
  * The model the filter of {@code query} is read against (REA-0001 S8; the
  * concept of the documents, section 6, "The query surface"): the fixed entity
- * model of the system fields of a document, each named as the member the
- * caller reads it under in an answer (C7.6), its kind, whether it may be
- * absent, and whether it names a person ({@link Field#actor}). The filter is an
+ * model of the system fields of a document ({@link Field}) and of a section
+ * ({@link SectionField}), each named as the member the caller reads it under
+ * in an answer (C7.6), its kind, whether it may be absent, and whether it
+ * names a person ({@link Property#actor}). The model of a section carries the
+ * navigation property {@code document}, of the type of the document, so that
+ * a filter of the target {@code section} reaches every field of its document
+ * as {@code document/<field>}; the type of the document is the one the target
+ * {@code document} reads, not a copy of it. The filter is an
  * OData 4.01 {@code $filter} expression, read by the expression parser of
- * Apache Olingo against this model ({@link #parse}); nothing here parses by
- * hand, and only the parser is used -- no OData endpoint, no OData answer, no
- * {@code $metadata}.
+ * Apache Olingo against the type of its target ({@link #parse}); nothing here
+ * parses by hand, and only the parser is used -- no OData endpoint, no OData
+ * answer, no {@code $metadata}.
  *
  * <p>The parser reads the grammar and resolves the names in one pass. What it
  * refuses as grammar is a form defect of the call ({@link Unreadable},
@@ -77,8 +83,8 @@ import java.util.stream.Collectors;
  * {@link #COMPARISONS_MAXIMUM}, {@link #OPERATORS_MAXIMUM},
  * {@link #NESTING_MAXIMUM}, {@link #LIST_MAXIMUM}) are provisional, as the
  * values of the annex table A4 are, until a measurement confirms them. The
- * parser calls itself once per opening bracket, for the right operand of
- * {@code eq} and {@code ne}, and after {@code in} without a bracket; it reads
+ * parser calls itself at most once per opening bracket, for the right operand
+ * of {@code eq} and {@code ne}, and after {@code in} without a bracket; it reads
  * {@code and}, {@code or}, {@code gt}, {@code ge}, {@code lt}, {@code le},
  * {@code add}, {@code sub}, {@code mul}, {@code div} and {@code mod} in
  * loops, but each of them makes the tree it builds one level deeper, and the
@@ -114,7 +120,7 @@ public final class QueryModel {
     /**
      * The most brackets a filter holds open at once, round, square and curly
      * together, outside its text literals ({@link #depth}): counted on the
-     * text before the parser runs, which calls itself once per opening
+     * text before the parser runs, which calls itself at most once per opening
      * bracket; the operators, of which each makes the tree one level deeper,
      * are counted while it reads.
      */
@@ -133,12 +139,28 @@ public final class QueryModel {
     /** The text a refusal path of the filter begins with: {@code filter}, and {@code filter.<field>} for a field. */
     public static final String ARGUMENT = "filter";
 
+    /**
+     * The navigation property of a section to its document, and the segment a
+     * refusal names a field of it under; the target {@code document} is
+     * spelled the same.
+     */
+    public static final String DOCUMENT_NAVIGATION = "document";
+
     private static final String NAMESPACE = "documents";
-    private static final FullQualifiedName DOCUMENT = new FullQualifiedName(NAMESPACE, "Document");
+    private static final FullQualifiedName DOCUMENT_TYPE = new FullQualifiedName(NAMESPACE, "Document");
+    private static final FullQualifiedName SECTION_TYPE = new FullQualifiedName(NAMESPACE, "Section");
+    private static final String SLUG_MEMBER = "slug";
+    private static final String TITLE_MEMBER = "title";
+    private static final String EXISTENCE_MEMBER = "existence";
+    private static final String VERSION_MEMBER = "version";
+    private static final String TAGS_MEMBER = "tags";
     private static final String CONTAINER = "Container";
     private static final String DOCUMENTS = "Documents";
+    private static final String SECTIONS = "Sections";
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_]\\w{0,127}");
     private static final String UNRESOLVED = "unresolved";
+    /** The character U+0000, which no text column of PostgreSQL holds and so no filter compares. */
+    private static final char NUL = '\u0000';
 
     /** The kind of the value of a field. */
     public enum Kind {
@@ -149,32 +171,99 @@ public final class QueryModel {
         /** A whole number. */
         WHOLE,
         /** A collection of the tokens of tags. */
-        TOKENS
+        TOKENS,
+        /** A truth value, compared with {@code eq} and {@code ne} alone. */
+        TRUTH,
+        /**
+         * The state of the machine-maintained summary of an object
+         * ({@link SummaryState}), a text compared with {@code eq}, {@code ne}
+         * and {@code in} alone.
+         */
+        STATE
+    }
+
+    /** The kind of object a query lists, as {@code target} spells it (REA-0001 S8). */
+    public enum Target {
+        /** The documents of the folder. */
+        DOCUMENT(DOCUMENT_NAVIGATION),
+        /** The sections of the documents of the folder. */
+        SECTION("section");
+
+        private final String value;
+
+        Target(String value) {
+            this.value = value;
+        }
+
+        /** The target as the declaration and a caller spell it. */
+        public String value() {
+            return value;
+        }
+
+        /** Every target, as spelled, in the order of the declaration. */
+        public static List<String> spellings() {
+            return Arrays.stream(values()).map(Target::value).toList();
+        }
+
+        /** The target spelled {@code value}, where there is one. */
+        public static Optional<Target> spelled(String value) {
+            return Arrays.stream(values()).filter(target -> target.value.equals(value)).findFirst();
+        }
     }
 
     /**
-     * The fields of a document a filter of this step takes, each named as the
-     * member the caller reads it under (C7.6), with the attribute of the
-     * entity it reads.
+     * A field of the model: of a document ({@link Field}) or of a section
+     * ({@link SectionField}).
      */
-    public enum Field {
-        SLUG("slug", "slug", Kind.TEXT, false, false),
-        TITLE("title", "title", Kind.TEXT, false, false),
+    public sealed interface Property permits Field, SectionField {
+
+        /** The name of the field, as the caller reads the member in an answer and writes it in a filter. */
+        String member();
+
+        /** The attribute of the entity the field reads; the one place a filter names a column. */
+        String attribute();
+
+        Kind kind();
+
+        /** Whether an object may lack the field, so that {@code eq null} and {@code ne null} apply to it. */
+        boolean absent();
+
+        /**
+         * Whether the field names a person, so that a count over a filter that
+         * touches it would be a figure per person (the concept of the
+         * documents, section 6, "No figure per person").
+         */
+        boolean actor();
+    }
+
+    /**
+     * The fields of a document a filter takes, each named as the member the
+     * caller reads it under (C7.6), with the attribute of the entity it reads;
+     * with the target {@code section} each under {@code document/<field>}.
+     */
+    public enum Field implements Property {
+        SLUG(SLUG_MEMBER, SLUG_MEMBER, Kind.TEXT, false, false),
+        TITLE(TITLE_MEMBER, TITLE_MEMBER, Kind.TEXT, false, false),
         PURPOSE("purpose", "purpose", Kind.TEXT, false, false),
         LANGUAGE("language", "language", Kind.TEXT, false, false),
         /** The summary an edit writes, never a derived one. */
         SUMMARY("summary", "summary", Kind.TEXT, true, false),
-        EXISTENCE("existence", "existence", Kind.TEXT, false, false),
+        EXISTENCE(EXISTENCE_MEMBER, EXISTENCE_MEMBER, Kind.TEXT, false, false),
         /** Who moved the document into the trash: the one field of this step that names a person. */
         TRASHED_BY("trashed_by", "trashedBy", Kind.TEXT, true, true),
         TRASHED_AT("trashed_at", "trashedAt", Kind.TIME, true, false),
         CREATED_AT("created_at", "createdAt", Kind.TIME, false, false),
         UPDATED_AT("updated_at", "updatedAt", Kind.TIME, false, false),
-        VERSION("version", "version", Kind.WHOLE, false, false),
+        VERSION(VERSION_MEMBER, VERSION_MEMBER, Kind.WHOLE, false, false),
         /** The folder of the document, of use with the folder {@code *}. */
         FOLDER("folder", "folder", Kind.TEXT, false, false),
         /** The tokens attached to the document, read in the relation of the tags. */
-        TAGS("tags", "tags", Kind.TOKENS, false, false);
+        TAGS(TAGS_MEMBER, TAGS_MEMBER, Kind.TOKENS, false, false),
+        /**
+         * The state of the machine-maintained summary of the document, read in
+         * the relation of the machine fields; never the summary an edit writes.
+         */
+        DERIVED_SUMMARY_STATE(SummaryState.MEMBER, "id", Kind.STATE, false, false);
 
         private final String member;
         private final String attribute;
@@ -190,30 +279,27 @@ public final class QueryModel {
             this.actor = actor;
         }
 
-        /** The name of the field, as the caller reads the member in an answer and writes it in a filter. */
+        @Override
         public String member() {
             return member;
         }
 
-        /** The attribute of the entity the field reads; the one place a filter names a column. */
+        @Override
         public String attribute() {
             return attribute;
         }
 
+        @Override
         public Kind kind() {
             return kind;
         }
 
-        /** Whether a document may lack the field, so that {@code eq null} and {@code ne null} apply to it. */
+        @Override
         public boolean absent() {
             return absent;
         }
 
-        /**
-         * Whether the field names a person, so that a count over a filter that
-         * touches it would be a figure per person (the concept of the
-         * documents, section 6, "No figure per person").
-         */
+        @Override
         public boolean actor() {
             return actor;
         }
@@ -225,6 +311,84 @@ public final class QueryModel {
 
         /** The field named {@code member}, where the model has one. */
         public static Optional<Field> named(String member) {
+            return Arrays.stream(values()).filter(field -> field.member.equals(member)).findFirst();
+        }
+    }
+
+    /**
+     * The fields of a section a filter of the target {@code section} takes,
+     * each named as the member the caller reads it under in the object of a
+     * section (C7.6), with the attribute of the entity it reads. Its
+     * {@code availability} and {@code existence} are compared as a read shows
+     * them, not as they are stored: {@code expired} computed from the validity
+     * window ({@link Availability}), and {@code trashed} where the document
+     * lies in the trash (REA-0001 A5); its {@code size} is the size of the
+     * body in bytes of UTF-8, as the store counts it. Its {@code tags} are the
+     * tokens attached to the section itself, never those of its document
+     * (ADR-0054). No field reads the text of the body.
+     */
+    public enum SectionField implements Property {
+        SLUG(SLUG_MEMBER, SLUG_MEMBER, Kind.TEXT, false),
+        TITLE(TITLE_MEMBER, TITLE_MEMBER, Kind.TEXT, false),
+        ORDINAL("ordinal", "ordinal", Kind.WHOLE, false),
+        /** The size of the body in bytes of UTF-8, counted by the store. */
+        SIZE("size", "body", Kind.WHOLE, false),
+        LANGUAGE_EFFECTIVE("language_effective", "languageEffective", Kind.TEXT, false),
+        /** The availability a read shows: as stored, or {@code expired}. */
+        AVAILABILITY("availability", "availability", Kind.TEXT, false),
+        VALID_FROM("valid_from", "validFrom", Kind.TIME, true),
+        VALID_UNTIL("valid_until", "validUntil", Kind.TIME, true),
+        PROTECTED("protected", "guarded", Kind.TRUTH, false),
+        /** The existence a read shows: {@code trashed} where the document lies in the trash, else as stored. */
+        EXISTENCE(EXISTENCE_MEMBER, EXISTENCE_MEMBER, Kind.TEXT, false),
+        VERSION(VERSION_MEMBER, VERSION_MEMBER, Kind.WHOLE, false),
+        CREATED_AT("created_at", "createdAt", Kind.TIME, false),
+        UPDATED_AT("updated_at", "updatedAt", Kind.TIME, false),
+        /** The tokens attached to the section itself, read in the relation of the tags. */
+        TAGS(TAGS_MEMBER, TAGS_MEMBER, Kind.TOKENS, false),
+        /** The state of the machine-maintained summary of the section, read in the relation of the machine fields. */
+        DERIVED_SUMMARY_STATE(SummaryState.MEMBER, "id", Kind.STATE, false);
+
+        private final String member;
+        private final String attribute;
+        private final Kind kind;
+        private final boolean absent;
+
+        SectionField(String member, String attribute, Kind kind, boolean absent) {
+            this.member = member;
+            this.attribute = attribute;
+            this.kind = kind;
+            this.absent = absent;
+        }
+
+        @Override
+        public String member() {
+            return member;
+        }
+
+        @Override
+        public String attribute() {
+            return attribute;
+        }
+
+        @Override
+        public Kind kind() {
+            return kind;
+        }
+
+        @Override
+        public boolean absent() {
+            return absent;
+        }
+
+        /** No field of a section names a person. */
+        @Override
+        public boolean actor() {
+            return false;
+        }
+
+        /** The field named {@code member}, where the model of a section has one. */
+        public static Optional<SectionField> named(String member) {
             return Arrays.stream(values()).filter(field -> field.member.equals(member)).findFirst();
         }
     }
@@ -247,20 +411,28 @@ public final class QueryModel {
     private QueryModel() {
     }
 
+    /** The filter {@code text} spells for the target {@code document}: {@link #parse(String, Target)}. */
+    public static Reading parse(String text) {
+        return parse(text, Target.DOCUMENT);
+    }
+
     /**
      * The filter {@code text} spells, read by Olingo's expression parser
-     * against the model of the system fields; {@link Unreadable} where the
+     * against the type of {@code target} -- the document, or the section with
+     * its document under {@code document} --; {@link Unreadable} where the
      * text is longer than {@value #TEXT_MAXIMUM} characters or holds more than
      * {@value #BRACKETS_MAXIMUM} brackets open at once -- both decided before
-     * the parser runs --, holds more than {@value #COMPARISONS_MAXIMUM}
+     * the parser runs --, holds the character U+0000, which the database
+     * cannot hold, wherever it stands -- decided before the parser runs as
+     * well, without a position --, holds more than {@value #COMPARISONS_MAXIMUM}
      * comparison operators or {@value #OPERATORS_MAXIMUM} other operators --
      * both counted by the tokenizer while the parser reads, which stops it --,
      * is not in the
      * grammar of a {@code $filter} expression, holds an operand the parser
      * throws on, or exceeds a bound of the filter.
      */
-    public static Reading parse(String text) {
-        if (text.length() > TEXT_MAXIMUM || depth(text) > BRACKETS_MAXIMUM) {
+    public static Reading parse(String text, Target target) {
+        if (text.length() > TEXT_MAXIMUM || text.indexOf(NUL) >= 0 || depth(text) > BRACKETS_MAXIMUM) {
             return new Unreadable(0);
         }
         Edm edm = new EdmProviderImpl(new Provider());
@@ -268,7 +440,7 @@ public final class QueryModel {
         Expression expression;
         try {
             expression = new FilterParser(edm, OData.newInstance())
-                .parse(tokenizer, edm.getEntityType(DOCUMENT), null, Map.of()).getExpression();
+                .parse(tokenizer, edm.getEntityType(type(target)), null, Map.of()).getExpression();
             if (tokenizer.exceeded()) {
                 return new Unreadable(0);
             }
@@ -279,7 +451,7 @@ public final class QueryModel {
             if (tokenizer.exceeded()) {
                 return new Unreadable(0);
             }
-            Filter.Refusal refusal = refusal(unresolved, tokenizer);
+            Filter.Refusal refusal = refusal(unresolved, tokenizer, target);
             if (refusal.reason() == DocumentsException.Reason.ARGUMENT_INVALID && !tokenizer.atEnd()) {
                 return new Unreadable(tokenizer.stop());
             }
@@ -300,22 +472,35 @@ public final class QueryModel {
         return Filter.of(expression, fingerprint(canonical(expression)));
     }
 
+    /** The entity type a filter of {@code target} is read against. */
+    private static FullQualifiedName type(Target target) {
+        return switch (target) {
+            case DOCUMENT -> DOCUMENT_TYPE;
+            case SECTION -> SECTION_TYPE;
+        };
+    }
+
     /**
      * The refusal of a filter the parser read and could not resolve: a field
      * the model does not know is {@code PREDICATE_UNKNOWN}, naming it under
      * {@code filter.<name>} where the name is in the grammar of an OData
-     * identifier; anything else -- a literal of the wrong type, a function the
-     * standard does not know -- is {@code ARGUMENT_INVALID} naming
-     * {@code filter}. The name is the last token the parser read before it
-     * stopped, which is the name it could not resolve.
+     * identifier, and under {@code filter.document.<name>} where the target
+     * is {@code section} and the parser read it right after
+     * {@code document/}; anything else -- a literal of the wrong type, a
+     * function the standard does not know -- is {@code ARGUMENT_INVALID}
+     * naming {@code filter}. The name is the last token the parser read
+     * before it stopped, which is the name it could not resolve.
      */
-    private static Filter.Refusal refusal(UriParserSemanticException unresolved, Tracking tokenizer) {
+    private static Filter.Refusal refusal(UriParserSemanticException unresolved, Tracking tokenizer, Target target) {
         ODataLibraryException.MessageKey key = unresolved.getMessageKey();
         boolean unknown = key == UriParserSemanticException.MessageKeys.EXPRESSION_PROPERTY_NOT_IN_TYPE
             || key == UriParserSemanticException.MessageKeys.PROPERTY_NOT_IN_TYPE;
         String name = tokenizer.getText();
         if (unknown && IDENTIFIER.matcher(name).matches()) {
-            return new Filter.Refusal(DocumentsException.Reason.PREDICATE_UNKNOWN, List.of(ARGUMENT + "." + name));
+            String under = target == Target.SECTION && tokenizer.after(DOCUMENT_NAVIGATION + "/", name)
+                ? "." + DOCUMENT_NAVIGATION : "";
+            return new Filter.Refusal(DocumentsException.Reason.PREDICATE_UNKNOWN,
+                List.of(ARGUMENT + under + "." + name));
         }
         if (unknown) {
             return new Filter.Refusal(DocumentsException.Reason.PREDICATE_UNKNOWN, List.of(ARGUMENT));
@@ -590,6 +775,16 @@ public final class QueryModel {
             return comparisonsTaken > COMPARISONS_MAXIMUM || operatorsTaken > OPERATORS_MAXIMUM;
         }
 
+        /**
+         * Whether the last token taken, {@code token}, follows {@code prefix}
+         * directly in the text the parser reads.
+         */
+        boolean after(String prefix, String token) {
+            int start = position - token.length();
+            return start >= prefix.length() && text.startsWith(token, start) && text.startsWith(prefix,
+                start - prefix.length());
+        }
+
         /** Whether the parser took every character but blanks. */
         boolean atEnd() {
             return skipped() == text.length();
@@ -681,32 +876,37 @@ public final class QueryModel {
     }
 
     /**
-     * The model as Olingo reads it: one entity type of the system fields, in
-     * one container. It serves the parser alone.
+     * The model as Olingo reads it: the entity type of the system fields of a
+     * document, and that of a section with the navigation property
+     * {@code document} to the type of the document, in one container. It
+     * serves the parser alone.
      */
     private static final class Provider extends CsdlAbstractEdmProvider {
 
         @Override
         public @Nullable CsdlEntityType getEntityType(FullQualifiedName name) {
-            if (!DOCUMENT.equals(name)) {
-                return null;
+            if (DOCUMENT_TYPE.equals(name)) {
+                return new CsdlEntityType().setName(DOCUMENT_TYPE.getName()).setProperties(properties(Field.values()))
+                    .setKey(List.of(new CsdlPropertyRef().setName(Field.SLUG.member())));
             }
-            List<CsdlProperty> properties = Arrays.stream(Field.values()).map(field -> new CsdlProperty()
-                .setName(field.member()).setType(type(field.kind()).getFullQualifiedName())
-                .setCollection(field.kind() == Kind.TOKENS).setNullable(field.absent())).toList();
-            return new CsdlEntityType().setName(DOCUMENT.getName()).setProperties(properties)
-                .setKey(List.of(new CsdlPropertyRef().setName(Field.SLUG.member())));
+            if (SECTION_TYPE.equals(name)) {
+                return new CsdlEntityType().setName(SECTION_TYPE.getName())
+                    .setProperties(properties(SectionField.values()))
+                    .setNavigationProperties(List.of(new CsdlNavigationProperty().setName(DOCUMENT_NAVIGATION)
+                        .setType(DOCUMENT_TYPE).setNullable(false)))
+                    .setKey(List.of(new CsdlPropertyRef().setName(SectionField.SLUG.member())));
+            }
+            return null;
         }
 
         @Override
         public @Nullable CsdlEntitySet getEntitySet(FullQualifiedName container, String name) {
-            return DOCUMENTS.equals(name) ? new CsdlEntitySet().setName(DOCUMENTS).setType(DOCUMENT) : null;
+            return sets().stream().filter(set -> set.getName().equals(name)).findFirst().orElse(null);
         }
 
         @Override
         public CsdlEntityContainer getEntityContainer() {
-            return new CsdlEntityContainer().setName(CONTAINER)
-                .setEntitySets(List.of(new CsdlEntitySet().setName(DOCUMENTS).setType(DOCUMENT)));
+            return new CsdlEntityContainer().setName(CONTAINER).setEntitySets(sets());
         }
 
         @Override
@@ -717,13 +917,26 @@ public final class QueryModel {
         @Override
         public List<CsdlSchema> getSchemas() {
             return List.of(new CsdlSchema().setNamespace(NAMESPACE)
-                .setEntityTypes(List.of(java.util.Objects.requireNonNull(getEntityType(DOCUMENT), "the document")))
+                .setEntityTypes(List.of(java.util.Objects.requireNonNull(getEntityType(DOCUMENT_TYPE), "the document"),
+                    java.util.Objects.requireNonNull(getEntityType(SECTION_TYPE), "the section")))
                 .setEntityContainer(getEntityContainer()));
+        }
+
+        private static List<CsdlEntitySet> sets() {
+            return List.of(new CsdlEntitySet().setName(DOCUMENTS).setType(DOCUMENT_TYPE),
+                new CsdlEntitySet().setName(SECTIONS).setType(SECTION_TYPE));
+        }
+
+        private static List<CsdlProperty> properties(Property[] fields) {
+            return Arrays.stream(fields).map(field -> new CsdlProperty().setName(field.member())
+                .setType(type(field.kind()).getFullQualifiedName()).setCollection(field.kind() == Kind.TOKENS)
+                .setNullable(field.absent())).toList();
         }
 
         private static EdmPrimitiveTypeKind type(Kind kind) {
             return switch (kind) {
-                case TEXT, TOKENS -> EdmPrimitiveTypeKind.String;
+                case TEXT, TOKENS, STATE -> EdmPrimitiveTypeKind.String;
+                case TRUTH -> EdmPrimitiveTypeKind.Boolean;
                 case TIME -> EdmPrimitiveTypeKind.DateTimeOffset;
                 case WHOLE -> EdmPrimitiveTypeKind.Int64;
             };

@@ -87,7 +87,9 @@ import java.util.stream.Collectors;
  * {@code include=meta} shows them under {@code fields.derived}, each marked
  * stale once the version of the object has moved past the version whose text
  * the writer read, read with one statement whatever their number; every other
- * answer reads none.
+ * answer reads none, but for a query, which shows the state of the
+ * machine-maintained summary of each object of its page
+ * ({@link SummaryState}), read with one statement for the page.
  */
 @ApplicationScoped
 public class DocumentService {
@@ -136,9 +138,6 @@ public class DocumentService {
 
     /** The most addresses an emptying of the trash takes (REA-0001 S12, as the page size bounds a listing). */
     public static final int EMPTY_MAXIMUM = 200;
-
-    /** The one kind of object a listing of this step lists; sections come with the sections (REA-0001 S8). */
-    public static final String TARGET_DOCUMENT = "document";
 
     private static final String ORDER = "fields.order";
     private static final String AFTER = "after";
@@ -1137,8 +1136,10 @@ public class DocumentService {
      * {@code existence} a document in the trash leaves the listing (the
      * sections concept, section 13), and the pages run over the live
      * documents; with one, the filter alone decides (the concept of the
-     * documents, section 6). The tags of the heads of the page are read by
-     * one statement for the page.
+     * documents, section 6). Each head carries the state of its
+     * machine-maintained summary ({@link SummaryState}). The tags and the
+     * input versions of the machine summaries of the heads of the page are
+     * read by one statement each for the page.
      *
      * <p>The fields of the filter are resolved here, before anything is read
      * ({@link FilterClause#of}, C1.3): a field the model does not know is
@@ -1149,41 +1150,121 @@ public class DocumentService {
      * per person (the concept of the documents, section 6) --; otherwise the
      * documents the folder and the filter select over all pages are counted
      * with one statement more for the page. The statements of a page are
-     * fixed in number, whatever its size and the number of tags the filter
-     * names: the page, the tags of its heads, and the count where asked.
+     * fixed in number, whatever its size and the number of predicates the
+     * filter names: the page, the tags of its heads, the machine summaries of
+     * its heads, and the count where asked; a page without a head reads
+     * neither tags nor summaries.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
      * @param folder  the folder listed; empty for every folder of the scope
      * @param request the page asked for
-     * @param filter  the filter of the query, as its form read it; empty where the call sends none
+     * @param filter  the filter of the query, as its form read it for the target {@code document}; empty where
+     *                the call sends none
      * @param count   whether the answer counts the documents of every page
      */
     @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
-    public Selection query(String scope, UUID scopeId, Optional<String> folder, PageRequest request,
-                           Optional<Filter> filter, boolean count) {
+    public Selection<DocumentView> query(String scope, UUID scopeId, Optional<String> folder, PageRequest request,
+                                         Optional<Filter> filter, boolean count) {
         FilterClause clause = filter.map(FilterClause::of).orElse(FilterClause.none());
+        refuseUnresolved(clause, count);
+        List<Document> found = documents.page(scopeId, folder, request, clause);
+        List<Document> shown = found.stream().limit(request.size()).toList();
+        List<UUID> ids = shown.stream().map(Document::id).toList();
+        Map<UUID, List<String>> attached = tags.ofDocuments(scopeId, ids);
+        Map<UUID, Long> summaries = machineFields.summariesOfDocuments(scopeId, ids);
+        List<DocumentView> page = shown.stream().map(document -> DocumentView.of(scope, document,
+                attached.getOrDefault(document.id(), List.of()))
+            .withSummaryState(SummaryState.of(Optional.ofNullable(summaries.get(document.id())), document.version())))
+            .toList();
+        Optional<String> next = Optional.empty();
+        if (found.size() > request.size()) {
+            DocumentView last = page.get(page.size() - 1);
+            next = Optional.of(new PageCursor(tenants.current(), scope, folder.orElse(Folders.EVERY),
+                QueryModel.Target.DOCUMENT.value(), request.sort(), request.descending(),
+                filter.map(Filter::fingerprint).orElse(PageCursor.UNFILTERED), last.createdAt(), last.folder(),
+                last.slug()).write());
+        }
+        Optional<Long> counted = count ? Optional.of(documents.count(scopeId, folder, clause)) : Optional.empty();
+        return new Selection<>(new Page<>(page, next), counted);
+    }
+
+    /**
+     * One page of the sections of the documents of {@code folder} of
+     * {@code scope} -- of every folder of the scope where {@code folder} is
+     * empty, the folder {@code *} -- that {@code filter} takes, the query of
+     * the target {@code section} (REA-0001 S8; the concept of the documents,
+     * section 6): by keyset on the sort asked for, the slug of a section or
+     * the time it was laid down, then the folder with {@code *}, the slug of
+     * its document and its own slug (ADR-0049); at most {@code request.size()}
+     * sections, and the cursor of the next page where one more stands, of the
+     * form of a listing of sections, bound to this listing and to the
+     * fingerprint of its filter (C9.1). Without a predicate on the existence
+     * of a section or of its document, a section of a document in the trash
+     * leaves the listing; with one, the filter alone decides.
+     *
+     * <p>The time of the service clock is taken once for the call: the
+     * condition of the statement compares the availability at it, and the
+     * answer shows the availability computed at it ({@link Availability}), so
+     * that a section the filter takes as {@code expired} is shown so. No body
+     * is read: the size is counted by the store. Each section carries its own
+     * tags, the state of its machine-maintained summary and the title and the
+     * purpose of its document ({@link SectionHit}).
+     *
+     * <p>The refusals are those of {@link #query}, decided before anything is
+     * read; a filter that touches who moved the document into the trash
+     * ({@code document/trashed_by}) refuses {@code count}. The statements of
+     * a page are fixed in number, whatever its size, the number of documents
+     * its sections belong to and the number of predicates the filter names:
+     * the page, the tags of its sections, the machine summaries of its
+     * sections, and the count where asked.
+     *
+     * @param scope   the slug of the scope, as the call addresses it
+     * @param scopeId the technical identity of that scope, as the directory resolved it
+     * @param folder  the folder listed; empty for every folder of the scope
+     * @param request the page asked for
+     * @param filter  the filter of the query, as its form read it for the target {@code section}; empty where
+     *                the call sends none
+     * @param count   whether the answer counts the sections of every page
+     */
+    @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
+    public Selection<SectionHit> querySections(String scope, UUID scopeId, Optional<String> folder,
+                                               PageRequest request, Optional<Filter> filter, boolean count) {
+        Instant now = now();
+        FilterClause clause = filter.map(read -> FilterClause.ofSections(read, now)).orElse(FilterClause.none());
+        refuseUnresolved(clause, count);
+        List<ListedSection> found = sections.page(scopeId, folder, request, clause);
+        List<ListedSection> shown = found.stream().limit(request.size()).toList();
+        List<UUID> ids = shown.stream().map(ListedSection::id).toList();
+        Map<UUID, List<String>> attached = tags.ofSections(scopeId, ids);
+        Map<UUID, Long> summaries = machineFields.summariesOfSections(scopeId, ids);
+        List<SectionHit> page = shown.stream().map(row -> SectionHit.of(scope, row,
+            attached.getOrDefault(row.id(), List.of()),
+            SummaryState.of(Optional.ofNullable(summaries.get(row.id())), row.version()), now)).toList();
+        Optional<String> next = Optional.empty();
+        if (found.size() > request.size()) {
+            SectionHit last = page.get(page.size() - 1);
+            next = Optional.of(new PageCursor(tenants.current(), scope, folder.orElse(Folders.EVERY),
+                QueryModel.Target.SECTION.value(), request.sort(), request.descending(),
+                filter.map(Filter::fingerprint).orElse(PageCursor.UNFILTERED), last.createdAt(), last.folder(),
+                last.document(), last.slug()).write());
+        }
+        Optional<Long> counted = count ? Optional.of(sections.count(scopeId, folder, clause)) : Optional.empty();
+        return new Selection<>(new Page<>(page, next), counted);
+    }
+
+    /**
+     * Raises the refusal of a filter whose fields did not resolve, and refuses
+     * {@code count} over a filter that touches a field naming a person with
+     * {@code ARGUMENT_INVALID} naming {@code count}.
+     */
+    private static void refuseUnresolved(FilterClause clause, boolean count) {
         if (clause.refusal().isPresent()) {
             throw clause.refusal().get().raised();
         }
         if (count && clause.touchesActor()) {
             throw DocumentsException.offenders(DocumentsException.Reason.ARGUMENT_INVALID, List.of(COUNT));
         }
-        List<Document> found = documents.page(scopeId, folder, request, clause);
-        List<Document> shown = found.stream().limit(request.size()).toList();
-        Map<UUID, List<String>> attached = tags.ofDocuments(shown.stream().map(Document::id).toList());
-        List<DocumentView> page = shown.stream().map(document -> DocumentView.of(scope, document,
-            attached.getOrDefault(document.id(), List.of()))).toList();
-        Optional<String> next = Optional.empty();
-        if (found.size() > request.size()) {
-            DocumentView last = page.get(page.size() - 1);
-            next = Optional.of(new PageCursor(tenants.current(), scope, folder.orElse(Folders.EVERY),
-                TARGET_DOCUMENT, request.sort(), request.descending(),
-                filter.map(Filter::fingerprint).orElse(PageCursor.UNFILTERED), last.createdAt(), last.folder(),
-                last.slug()).write());
-        }
-        Optional<Long> counted = count ? Optional.of(documents.count(scopeId, folder, clause)) : Optional.empty();
-        return new Selection(new Page<>(page, next), counted);
     }
 
     /**

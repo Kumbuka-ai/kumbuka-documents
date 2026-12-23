@@ -14,6 +14,7 @@ import ai.kumbuka.documents.domain.EdgeLine;
 import ai.kumbuka.documents.domain.EdgePage;
 import ai.kumbuka.documents.domain.Moved;
 import ai.kumbuka.documents.domain.Outline;
+import ai.kumbuka.documents.domain.SectionHit;
 import ai.kumbuka.documents.domain.SectionView;
 import jakarta.enterprise.context.ApplicationScoped;
 
@@ -135,6 +136,18 @@ public class AnswerShape {
     private static String render(String scope, DocumentPath path) {
         return AddressParser.render(scope, path.folder(), path.slug()) + path.section().map(name -> "/" + name)
             .orElse("");
+    }
+
+    /**
+     * The answer about a section a query of the target {@code section} lists
+     * (REA-0001 S8): its address, the fields of the object of a section, its
+     * conflict token; reading it is the call open from it, as from the answer
+     * about a section that stands.
+     */
+    public Answer of(SectionHit section, Caller caller) {
+        return new Answer(AddressParser.render(section.scope(), section.folder(), section.document()) + "/"
+            + section.slug(), section.fields(), section.token(),
+            List.of(new Step(caller.name(Verb.READ), texts.readSection())));
     }
 
     /**

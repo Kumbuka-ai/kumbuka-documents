@@ -11,6 +11,7 @@ import ai.kumbuka.documents.domain.TagAttachment;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
 import java.util.ArrayList;
@@ -30,7 +31,9 @@ import java.util.UUID;
  * answers. The tokens of the objects of one answer are read with a fixed
  * number of statements, whatever the number of objects: one per kind of owner
  * the answer reads, {@link #ofDocuments} for its documents and
- * {@link #ofSections} for its sections, never one per row of a page.
+ * {@link #ofSections} for its sections, never one per row of a page. A query
+ * reads them bound to the scope it reads as well ({@link #ofDocuments(UUID,
+ * Collection)}, {@link #ofSections(UUID, Collection)}).
  * The order of the tokens is the domain's ({@link TagAttachment#BYTE_ORDER}),
  * not the collation's, so no statement here sorts.
  */
@@ -56,6 +59,28 @@ public class TagAttachmentRepository {
     @Transactional
     public Map<UUID, List<String>> ofSections(Collection<UUID> sectionIds) {
         return byOwner("SELECT t.sectionId, t.token FROM TagAttachment t WHERE t.sectionId IN :owners", sectionIds);
+    }
+
+    /**
+     * The tokens attached to each of the documents {@code documentIds} of the
+     * scope {@code scopeId}, by document, the statement bound to the scope;
+     * one without any is absent.
+     */
+    @Transactional
+    public Map<UUID, List<String>> ofDocuments(UUID scopeId, Collection<UUID> documentIds) {
+        return byOwner("SELECT t.documentId, t.token FROM TagAttachment t WHERE t.scopeId = :scope"
+            + " AND t.documentId IN :owners", scopeId, documentIds);
+    }
+
+    /**
+     * The tokens attached to each of the sections {@code sectionIds} of the
+     * scope {@code scopeId}, by section, the statement bound to the scope; one
+     * without any is absent.
+     */
+    @Transactional
+    public Map<UUID, List<String>> ofSections(UUID scopeId, Collection<UUID> sectionIds) {
+        return byOwner("SELECT t.sectionId, t.token FROM TagAttachment t WHERE t.scopeId = :scope"
+            + " AND t.sectionId IN :owners", scopeId, sectionIds);
     }
 
     /** The attachment of {@code token} to the document {@code documentId}, where it stands. */
@@ -97,8 +122,22 @@ public class TagAttachmentRepository {
         if (owners.isEmpty()) {
             return tokens;
         }
-        entities.createQuery(statement, Object[].class).setParameter("owners", owners).getResultList()
-            .forEach(row -> tokens.computeIfAbsent((UUID) row[0], owner -> new ArrayList<>()).add((String) row[1]));
+        collect(entities.createQuery(statement, Object[].class).setParameter("owners", owners), tokens);
         return tokens;
+    }
+
+    private Map<UUID, List<String>> byOwner(String statement, UUID scopeId, Collection<UUID> owners) {
+        Map<UUID, List<String>> tokens = new HashMap<>();
+        if (owners.isEmpty()) {
+            return tokens;
+        }
+        collect(entities.createQuery(statement, Object[].class).setParameter("scope", scopeId)
+            .setParameter("owners", owners), tokens);
+        return tokens;
+    }
+
+    private static void collect(TypedQuery<Object[]> query, Map<UUID, List<String>> tokens) {
+        query.getResultList().forEach(row -> tokens.computeIfAbsent((UUID) row[0], owner -> new ArrayList<>())
+            .add((String) row[1]));
     }
 }

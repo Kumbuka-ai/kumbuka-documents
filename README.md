@@ -169,7 +169,7 @@ one or the document lies in the trash.
 | read a section | `GET /api/{scope}/{folder}/{document}/{section}?include=meta` or `include=body` | `documents_read` | `documents.content.read` |
 | read a former address | any read above on the former path, answered `308` with `Location` | `documents_read`, answered with `current_address` | `documents.content.read` |
 | edit | `PATCH /api/{scope}/{folder}/{document}` | `documents_edit` | `documents.document.edit` |
-| query | `GET /api/{scope}/{folder}?target=document`, every folder with `GET /api/{scope}/*?target=document`, the arguments in the body with `POST /api/{scope}/{folder}/$query` | `documents_query` | `documents.content.read` |
+| query | `GET /api/{scope}/{folder}?target=document` or `?target=section`, every folder with `GET /api/{scope}/*?target=document` or `?target=section`, the arguments in the body with `POST /api/{scope}/{folder}/$query` | `documents_query` | `documents.content.read` |
 | write | `PUT /api/{scope}/{folder}/{document}/{section}` | `documents_write` | `documents.section.write` |
 | remove | `POST /api/{scope}/{folder}/{document}/{section}:remove` | `documents_remove` | `documents.document.edit` |
 | curate | `POST /api/{scope}/{folder}/{document}/{section}:curate` | `documents_curate` | `documents.section.curate` |
@@ -197,7 +197,7 @@ are shared codes.
 | trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | tag_attach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `VALUE_WITHDRAWN`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 | tag_detach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
-| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and query does not take), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED`; `ARGUMENT_INVALID` names `filter`, `filter.<field>` or `count` (see query) |
+| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and the model of the target does not hold), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED`; `ARGUMENT_INVALID` names `target`, `filter`, `filter.<field>`, `filter.document.<field>` or `count` (see query) |
 | digest | `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED` |
 | derive | `ADDRESS_TRUNCATED` (a scope or folder address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 
@@ -439,8 +439,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   address, which a create cannot take (`ADDRESS_OCCUPIED`); no redirect is
   written, and its sections, edges and attachment references stay as they
   are. A document already in the trash is refused with `TRANSITION_REFUSED`.
-  It stays readable; query leaves it out unless its filter names `existence`
-  (the trash view, see query), and its edges leave the incoming
+  It stays readable; query leaves it and its sections out unless its filter
+  names an existence (the trash view, see query), and its edges leave the incoming
   edges of their targets. Restoring it is `restore`, and deleting it for good
   is `empty`, both on the administration surface.
 - **tag_attach and tag_detach** take two arguments, both required and
@@ -495,95 +495,159 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   is archived or protected; curate, protect and trash set these states.
 - **query** lists the documents of a folder, or of every folder of the
   scope with the folder `*` (`GET /api/{scope}/*`, `folder` `*` on MCP; every
-  other call takes no `*`). It takes `target` (`document`, required),
-  `filter`, `count`, `page_size` (1 to 200, default 50), `sort` (`slug`, the
-  default, or `created_at`), `direction` (`asc`, the default, or `desc`) and
-  `after`. It answers one page `{objects, next_cursor}`, with `count` beside
-  them where the call asks for it; `next_cursor` is absent on the last page.
-  Each object carries its `tags`, and no `derived`, which a read shows.
+  other call takes no `*`), or, with the target `section`, the sections of
+  those documents. It takes `target` (`document` or `section`, required, no
+  default), `filter`, `count`, `page_size` (1 to 200, default 50), `sort`
+  (`slug`, the default, or `created_at`), `direction` (`asc`, the default, or
+  `desc`) and `after`; both targets take every argument, on every route. It
+  answers one page `{objects, next_cursor}`, with `count` beside them where
+  the call asks for it; `next_cursor` is absent on the last page.
+  - **The object of a document** carries its fields as `read` with
+    `include=meta` shows them, its `tags` among them, no `derived`, which a
+    read shows, and `derived_summary_state`.
+  - **The object of a section** has the form of the answer of `read` with
+    `include=meta` on the section -- `address`, `fields`, `conflict_token` and
+    `next` (the read) -- and its `fields` hold the members of that answer with
+    the same values, with three differences: no `derived`;
+    `derived_summary_state`; and `document`, an object with the `title` and
+    the `purpose` of its document. No body is loaded for it: `size` is counted
+    by the database in bytes (`octet_length`), as the outline counts it.
+    `availability` is computed as a read computes it (`expired` once an active
+    or inactive section has reached its `valid_until`), and `existence` reads
+    `trashed` where the document lies in the trash, both against one time of
+    the service clock, taken once per call and used by the statement and by
+    the answer alike.
+  - **`derived_summary_state`** is the state of the machine-maintained
+    summary of the object, the field `summary` that `derive` writes:
+    `absent` where the object carries none, `stale` where the version it was
+    derived from differs from the version of the object (the rule by which a
+    read marks it `stale`), else `present`. The authored `summary` of a
+    document is another field and changes nothing here: a document with an
+    authored summary and no machine-maintained one is `absent`. It is a member
+    of every object of query, of both targets, and of no other answer. With a
+    filter on the document, `derived_summary_state in ('absent', 'stale')`
+    finds the sections of a document whose summary is missing or behind
+    their text.
   - **`filter`** is an OData 4.01 `$filter` expression, the option without
     its `$`, as every argument of the service is spelled. It is read by the
     URI and expression parser of [Apache Olingo](https://olingo.apache.org/)
     OData 4 (`odata-server-core`, Apache License 2.0) against a fixed model of
-    the system fields of a document, and only the parser is used: there is
+    the system fields of the target, and only the parser is used: there is
     no OData endpoint, no OData answer and no `$metadata`. The Apache
     Olingo project has been retired to the Apache Attic since December 2025
     (<https://attic.apache.org/projects/olingo.html>), so 5.0.0 receives no
     further maintenance; the parser and its tree are therefore used in three
     classes alone -- `domain.QueryModel` (the model and the parse),
     `domain.Filter` (which carries the tree) and `repository.FilterClause`
-    (the translation) --, and no other class imports Olingo. The tree the parser
-    delivers is translated into the condition of the statement that reads the
-    page; every value is a bound parameter and every field name comes from
-    the fixed table of the model, so no text of the caller becomes part of a
-    statement. The filter is part of the statement, never a filtering after
-    the read.
-  - **Fields**, each named as the member a caller reads it under: `slug`,
-    `title`, `purpose`, `language`, `summary` (the summary an edit writes),
-    `existence`, `trashed_by` and `folder`, texts; `trashed_at`, `created_at`
-    and `updated_at`, times with their zone (`2026-12-22T10:00:00Z`);
-    `version`, a whole number; `tags`, the collection of the tokens attached
-    to the document.
+    (the translation) --, and no other class imports Olingo. The model of a
+    section carries the navigation property `document`, whose type is the
+    model of the document itself. The tree the parser delivers is translated
+    into the condition of the statement that reads the page; every value is
+    a bound parameter and every field name comes from the fixed table of the
+    model, so no text of the caller becomes part of a statement. The filter
+    is part of the statement, never a filtering after the read.
+  - **Fields of the target `document`**, each named as the member a caller
+    reads it under: `slug`, `title`, `purpose`, `language`, `summary` (the
+    summary an edit writes), `existence`, `trashed_by` and `folder`, texts;
+    `trashed_at`, `created_at` and `updated_at`, times with their zone
+    (`2026-12-22T10:00:00Z`); `version`, a whole number; `tags`, the
+    collection of the tokens attached to the document; and
+    `derived_summary_state`.
+  - **Fields of the target `section`**: `slug`, `title`,
+    `language_effective`, `availability` and `existence`, texts, the last two
+    compared as the object shows them; `ordinal`, `size` and `version`, whole
+    numbers; `valid_from` and `valid_until`, which a section may lack, and
+    `created_at` and `updated_at`, times; `protected`, a truth value; `tags`,
+    the tokens attached to the section itself, never those of its document;
+    `derived_summary_state`; and every field of the target `document` under
+    `document/<field>`, with the same operators and the same meaning
+    (`document/slug eq 'handbuch'`, `document/folder in ('default')`,
+    `document/tags/any(t: t eq 'component:router')`,
+    `document/derived_summary_state eq 'stale'`). The folder of a section is
+    `document/folder`.
   - **Operators**: `eq`, `ne`, `gt`, `ge`, `lt` and `le` on texts, numbers and
-    times; `eq null` and `ne null` on the fields a document may lack
-    (`summary`, `trashed_by`, `trashed_at`); `and`, `or`, `not` and
-    parentheses; `in` with a list of literals (`language in ('en', 'de')`);
-    `contains`, `startswith` and `endswith` on a text, upper and lower case
-    apart, with `%`, `_` and the escape character of the pattern escaped, so
-    that a value is matched literally; and on `tags` the lambdas `any` and
+    times; `eq null` and `ne null` on the fields an object may lack
+    (`summary`, `trashed_by`, `trashed_at`, `valid_from`, `valid_until`);
+    `and`, `or`, `not` and parentheses; `in` with a list of literals
+    (`language in ('en', 'de')`); `contains`, `startswith` and `endswith` on
+    a text, upper and lower case apart, with `%`, `_` and the escape
+    character of the pattern escaped, so that a value is matched literally;
+    on `protected` `eq` and `ne` with `true` or `false`, in either order;
+    on `derived_summary_state` `eq`, `ne` and `in` with text literals, where
+    a value that is none of `absent`, `present` and `stale` matches no object
+    with `eq` and every object with `ne`; and on `tags` the lambdas `any` and
     `all`, each with a predicate of `eq` and `in` on its variable
     (`tags/any(t: t eq 'component:router')`); `tags/any()` without one is
-    refused with `ARGUMENT_INVALID` naming `filter.tags`. `all` is true on a
-    document without tags, as OData reads it, so it includes such a
-    document. A comparison on a field a document lacks is false, and `ne`
-    true, as OData reads it. A token the scope does not declare is never
-    refused and matches no tag: `any` on it is empty, `all` on it names
-    exactly the documents without tags. The vocabulary is not read.
-  - **Bounds**, provisional until a measurement confirms them: at most 2000
-    characters; at most 32 brackets open at once, round, square and curly
-    together, whatever they open (a group, a function, the list after `in`,
-    a lambda), outside text literals; 32 comparisons (each comparison, `in`
-    and text function, inside a lambda too, so at most 32 lambdas); a nesting
-    of 8 (a chain of one logical operator is one level); at most 64 other
-    operators (`and`, `or`, `not`, the sign, `add`, `sub`, `mul`, `div`,
-    `mod` together; 32 comparisons need 31 links and at most 32 `not`); and
-    50 values after `in`. The parser calls itself once per opening bracket,
-    for the right operand of `eq` and `ne` and after `in` without a bracket;
-    `and`, `or`, `gt`, `ge`, `lt`, `le` and the arithmetic operators it reads
-    in loops, but each of them makes the tree one level deeper, and the
-    service walks the tree recursively. So the length and the brackets are
-    counted on the text before it runs, and the operators (the comparison
-    operators against the 32 comparisons, the others against the 64) by the
-    tokenizer it reads with, while it reads, which ends the reading once a
-    count is exceeded; the comparisons, the nesting and the list are
-    measured on the tree after.
+    refused with `ARGUMENT_INVALID` naming `filter.tags`. `all` is true on an
+    object without tags, as OData reads it, so it includes such an object.
+    A comparison on a field an object lacks is false, and `ne` true, as OData
+    reads it. A token the scope does not declare is never refused and matches
+    no tag: `any` on it is empty, `all` on it names exactly the objects
+    without tags. The vocabulary is not read.
+  - **Bounds**, provisional until a measurement confirms them, the same for
+    both targets: at most 2000 characters; at most 32 brackets open at once,
+    round, square and curly together, whatever they open (a group, a
+    function, the list after `in`, a lambda), outside text literals; 32
+    comparisons (each comparison, `in` and text function, inside a lambda
+    too, so at most 32 lambdas); a nesting of 8 (a chain of one logical
+    operator is one level); at most 64 other operators (`and`, `or`, `not`,
+    the sign, `add`, `sub`, `mul`, `div`, `mod` together; 32 comparisons need
+    31 links and at most 32 `not`); and 50 values after `in`. The parser
+    calls itself at most once per opening bracket, for the right operand of
+    `eq` and `ne` and after `in` without a bracket; `and`, `or`, `gt`, `ge`,
+    `lt`, `le` and the arithmetic operators it reads in loops, but each of
+    them makes the tree one level deeper, and the service walks the tree
+    recursively. So the length and the brackets are counted on the text
+    before it runs, and the operators (the comparison operators against the
+    32 comparisons, the others against the 64) by the tokenizer it reads
+    with, while it reads, which ends the reading once a count is exceeded;
+    the comparisons, the nesting and the list are measured on the tree after.
     A JSON literal (`[...]`, `{...}`) and a literal of geography or geometry
     are not read: the service carries neither, and such a text is refused as
     out of the grammar (`ARGUMENT_INVALID` with its position) or, where the
     parser reads a name in its place (`geography`), with `PREDICATE_UNKNOWN`.
-  - **Refusals of the filter**: a text the parser does not take is
-    `ARGUMENT_INVALID` naming `filter`, its message naming the character at
-    which the parser stopped; a filter over a bound is `ARGUMENT_INVALID`
-    naming `filter`; a field the model does not know -- `creator`,
-    `contributor` and every field of a section among them -- is
-    `PREDICATE_UNKNOWN` (422) naming `filter.<name>`; an operator or a
-    function the service does not carry (`tolower`, `year`, `has`,
-    arithmetic) and a literal of the wrong type are `ARGUMENT_INVALID`
-    naming `filter.<field>`, or `filter` where the parser finds the type
-    before the field. No refusal repeats a value the call sent. The fields
-    are resolved after the scope's visibility and the cursor, so a scope the
-    caller does not see answers `NOT_FOUND` first.
+  - **Refusals of the filter**, the same on both targets: a text the parser
+    does not take is `ARGUMENT_INVALID` naming `filter`, its message naming
+    the character at which the parser stopped; a filter over a bound is
+    `ARGUMENT_INVALID` naming `filter`; a filter that holds the character
+    U+0000 anywhere, which the database cannot hold, is `ARGUMENT_INVALID`
+    naming `filter` before the parser runs and before the scope is looked
+    at, its message naming no position; a time outside the years 1 to 9999
+    in UTC (`0001-01-01T00:00:00Z` up to before `+10000-01-01T00:00:00Z`),
+    the range of the service, narrower than that of the database, is
+    `ARGUMENT_INVALID` naming `filter.<field>` or `filter.document.<field>`,
+    after its offset is taken into account, in every comparison and every
+    list after `in`; a field the model of the target does
+    not know is `PREDICATE_UNKNOWN` (422) naming `filter.<name>`, and
+    `filter.document.<name>` where it follows `document/` -- `creator`,
+    `contributor` and `body` among them, with the target `section` the
+    fields only a document carries when written without `document/`, and
+    with the target `document` the fields only a section carries; an
+    operator or a function the service does not carry (`tolower`, `year`,
+    `has`, arithmetic) and a literal of the wrong type are
+    `ARGUMENT_INVALID` naming `filter.<field>` or `filter.document.<field>`,
+    or `filter` where the parser finds the type before the field. The
+    parser takes, and the service refuses with `ARGUMENT_INVALID`, the
+    navigation compared on its own (`document eq null`), a count of a
+    collection (`document/tags/$count gt 1`), a lambda without a predicate,
+    a comparison of two fields, a path through `$it`, and `protected` or
+    `not protected` without a comparison. No refusal repeats a value the call
+    sent. The fields are resolved after the scope's visibility and the
+    cursor, so a scope the caller does not see answers `NOT_FOUND` first.
   - **`count`**, a truth value, `false` by default: with `true` every page
-    carries `count`, the number of documents the target, the folder and the
-    filter select over all pages, counted by a statement of its own. Where
-    the filter touches a field that names a person -- in this step
-    `trashed_by`, in any branch of `or` and under `not` too -- `count` `true`
-    is refused with `ARGUMENT_INVALID` naming `count`: no figure per person.
-  - **The trash view**: without a predicate on `existence` a query lists the
-    live documents alone, as before; where the filter names `existence`
-    anywhere, the filter alone decides. `existence eq 'trashed'` with the
-    folder `*` is the trash of the scope. The values are `live` and
-    `trashed`; another value gives an empty result.
+    carries `count`, the number of objects of the target the folder and the
+    filter select over all pages, counted by a statement of its own under
+    the condition of the page. Where the filter touches a field that names a
+    person -- `trashed_by`, with the target `section` `document/trashed_by`,
+    in any branch of `or` and under `not` too -- `count` `true` is refused
+    with `ARGUMENT_INVALID` naming `count`: no figure per person.
+  - **The trash view**: without a predicate on `existence` a query of
+    documents lists the live documents alone, and a query of sections, with
+    no predicate on `existence` or `document/existence`, the live sections of
+    live documents alone; where the filter names one of them anywhere, the
+    filter alone decides. `existence eq 'trashed'` with the folder `*` is the
+    trash of the scope, of its documents or of their sections. Another value
+    gives an empty result.
   - **`POST /api/{scope}/{folder}/$query`** takes the same arguments as one
     JSON object in the body -- `target`, `filter`, `count`, `page_size`,
     `sort`, `direction`, `after` -- with the same checks and the same answer
@@ -592,30 +656,51 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     (`ARGUMENT_MISSING`), and every other method on the path answers
     `VERB_NOT_CARRIED` with `Allow: POST`. It is REST alone; the tool takes
     its arguments in the call anyway.
-  - **Order and cursor**: the order is the sort key and then the slug, and
-    with `*` the sort key, then the folder, then the slug. The cursor is
-    opaque but neither signed nor encrypted: whoever decodes it can read it,
-    and a text of its form is a cursor whoever wrote it. What binds it to the
-    listing that handed it out are its bindings -- the tenant, the scope, the
-    folder or `*`, the target, the sort, the direction and a SHA-256
+  - **Order and cursor**: documents are ordered by the sort key and then the
+    slug, and with `*` by the sort key, then the folder, then the slug.
+    Sections are ordered by the sort key -- the slug of the section, or the
+    time it was laid down --, then, with `*`, the folder of the document,
+    then the slug of the document, then the slug of the section where it is
+    not the sort key already; the order of the outline is read with
+    `include=outline`. The cursor is opaque but neither signed nor
+    encrypted: whoever decodes it can read it, and a text of its form is a
+    cursor whoever wrote it. A cursor of documents is of the form `d2`; a
+    cursor of sections is of the form `d3`, which carries the slug of the
+    last document beside the parts of `d2`. What binds a cursor to the
+    listing that handed it out are its bindings -- the tenant, the scope,
+    the folder or `*`, the target, the sort, the direction and a SHA-256
     fingerprint of the filter as the parser read it, so that whitespace does
     not count --, checked on every page before the scope is looked at: a
-    cursor bound to another listing is refused with `CURSOR_FOREIGN`, and a
-    text that is not of its form, the cursor of a read or of a digest among
-    them, with `CURSOR_MALFORMED`. It binds neither the page size nor
-    `count`. A cursor of the form before the filter is read as the cursor of
-    a listing of its folder without a filter, so a walk begun before goes on.
-  - **Statements**: a page is read with a fixed number of statements,
-    whatever its size and the number of tag predicates in the filter: the
-    page, the tags of its documents, and with `count` the count. `tags/any`
-    and `tags/all` are an `EXISTS` and a `NOT EXISTS` on the tag attachments
-    in the same statement, bound to the scope; the tenant is bound by the ORM
-    and the tenant policy.
-  - **What this step leaves out**: the target `section` and every field of a
-    section, `select`, the filter on the state of a machine-maintained field
+    cursor bound to another listing, of the other target among them, is
+    refused with `CURSOR_FOREIGN`, and a text that is not of its form, the
+    cursor of a read or of a digest among them, with `CURSOR_MALFORMED`; so
+    is a text one of whose parts holds U+0000, which the store cannot hold
+    in a text, or whose last time lies outside the years 1 to 9999 in UTC,
+    the range of the service, since the parts of a cursor are bound to the
+    statement;
+    and so is a text of the form `d1` or `d2` that names the target `section`,
+    and one of the form `d3` that names the target `document`. It binds
+    neither the page size nor `count`. A cursor of the form `d1`, from before
+    the filter, is read as the cursor of a listing of documents of its folder
+    without a filter, so a walk begun before goes on.
+  - **Statements**: a page is read with a fixed number of statements for
+    each target, whatever its size, the number of documents its sections
+    belong to and the number of predicates in the filter: the page; the tags
+    of its objects; the states of the machine-maintained summaries of its
+    objects, one statement for the page; and with `count` the count. A page
+    without an object reads neither tags nor summaries. `tags/any` and
+    `tags/all` are an `EXISTS` and a `NOT EXISTS` on the tag attachments, and
+    `derived_summary_state` an `EXISTS` or a `NOT EXISTS` on the machine
+    fields, in the same statement; every statement and every subquery is
+    bound to the scope, a section is joined to its document by the identity
+    and the scope of the document, and the tenant is bound by the ORM and
+    the tenant policy.
+  - **What this step leaves out**: `select` and what a selection leaves out
     (the next step of the query surface), `expand` (the step after it), the
-    date functions and the further text functions of the standard, which
-    are refused, and `creator` and `contributor`, which the service does not
+    search and every filter on the text of a section, so that `body` is no
+    field of the filter; the date functions and the further text functions
+    of the standard, which are refused; a filter on the state of the tag
+    suggestions; and `creator` and `contributor`, which the service does not
     store yet.
 - **digest** is the catalogue of a scope: what there is in it, read before a
   text is loaded, and no search with an empty query. On REST it is
@@ -712,7 +797,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   are two fields: neither writes the other. A read with `meta` or `body` and
   the answer of derive alone carry `derived`; every other answer -- those of
   the other writing calls, the outline, the full document, query, digest,
-  the edges and the administration surface -- carries none.
+  the edges and the administration surface -- carries none. An object of
+  query carries `derived_summary_state` instead, the state of the derived
+  summary, which a filter of query takes too (see query).
   **Checks**, in the order of tag_attach: the form of the arguments; the
   scope's visibility (`NOT_FOUND`); the object, resolved as a read resolves
   it (`NOT_FOUND`; a former address passes); the permission
@@ -727,9 +814,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   come with the folder declarations; embeddings and a vector search; any
   generation by the service itself, which derives nothing on its own (the
   witnessed write is the generation adapter of the enterprise edition); a
-  filter of query by the state of a derived field, which comes with the next
-  step of the query surface; and the move of a suggestion into an attachment, which is
-  `tag_attach`.
+  filter of query by the state of the tag suggestions, where query filters
+  by the state of the summary alone; and the move of a suggestion into an
+  attachment, which is `tag_attach`.
 
 </details>
 
@@ -863,7 +950,9 @@ The container listens on port 8080 only, serves plain HTTP and runs as a
 non-root user; terminate TLS in front of it. Images are tagged `vX.Y.Z`,
 `X.Y.Z` and `latest`. [`ci/start-probe.sh`](ci/start-probe.sh) starts the
 image this way beside a database and an issuer and drives a document through
-create, read, edit and query, finds it with its purpose in the catalogue of
+create, read, edit and query, writes a section on it and finds exactly that
+section by a query of the target `section` filtered on `document/slug`, finds
+the document with its purpose in the catalogue of
 its scope, attaches a tag the scope declares and reads
 it, has an undeclared one refused with `VALUE_UNDECLARED`, detaches the tag
 and reads none, derives a summary on it and reads it back under `derived`,

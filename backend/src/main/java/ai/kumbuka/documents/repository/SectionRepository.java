@@ -7,7 +7,10 @@
  */
 package ai.kumbuka.documents.repository;
 
+import ai.kumbuka.documents.domain.Document;
+import ai.kumbuka.documents.domain.ListedSection;
 import ai.kumbuka.documents.domain.OutlineTotals;
+import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.Section;
 import ai.kumbuka.documents.domain.SectionLine;
 import ai.kumbuka.documents.tenancy.TenantBound;
@@ -34,7 +37,9 @@ import java.util.UUID;
  * so that two calls on one document always take their locks in one order.
  * The outline is read without the bodies: its sums by one aggregate
  * ({@link #totals}), its rows with the size the store counts
- * ({@link #lines}).
+ * ({@link #lines}). A query of the target {@code section} reads a page of the
+ * sections its folder and its filter select ({@link #page}), without the
+ * bodies too, and, where it asks, counts them ({@link #count}).
  */
 @ApplicationScoped
 @TenantBound
@@ -42,6 +47,16 @@ public class SectionRepository {
 
     private static final String DOCUMENT = "document";
     private static final String AFTER = "after";
+    private static final String SCOPE = "scope";
+    private static final String FOLDER = "folder";
+    private static final String LIVE = "live";
+
+    /**
+     * The sections of a query and their documents: each section with its
+     * document, joined by the identity and the scope of the document.
+     */
+    private static final String JOINED = " FROM Section s JOIN Document d ON d.id = s.documentId"
+        + " AND d.scopeId = s.scopeId WHERE ";
 
     private final EntityManager entities;
 
@@ -126,6 +141,79 @@ public class SectionRepository {
             .stream().map(row -> new SectionLine((UUID) row[0], (String) row[1], (String) row[2],
                 ((Number) row[3]).longValue(), ((Number) row[4]).longValue(), (String) row[5],
                 Optional.ofNullable((Instant) row[6]), ((Number) row[7]).longValue())).toList();
+    }
+
+    /**
+     * At most {@code request.size() + 1} sections of the documents of
+     * {@code folder} of the scope {@code scopeId} -- of every folder of the
+     * scope where {@code folder} is empty, the folder {@code *} -- that
+     * {@code filter} takes, after the cursor, in the order asked for, cut by
+     * keyset in the store ({@link KeysetClause#ofSections}, C9.3), each with
+     * the folder, the slug, the title, the purpose and the existence of its
+     * document and the size of its body as the store counts it in bytes of
+     * UTF-8; no body is loaded. Where the filter names neither the existence
+     * of a section nor that of its document, the statement itself leaves out
+     * every section that is not live and every section of a document in the
+     * trash, so that the pages, their cursors and their order run over the
+     * live sections of live documents alone; where it names one, the filter
+     * alone decides (the concept of the documents, section 6). The filter is
+     * part of the statement, never a filtering after the read; the statement
+     * binds the section and its document to the scope, and joins them by the
+     * identity and the scope of the document, and the tenant is bound by the
+     * ORM and the tenant policy, the relations of the tags and of the machine
+     * fields in the filter included.
+     */
+    @Transactional
+    public List<ListedSection> page(UUID scopeId, Optional<String> folder, PageRequest request, FilterClause filter) {
+        KeysetClause keyset = KeysetClause.ofSections(request, folder.isEmpty());
+        TypedQuery<Object[]> query = entities.createQuery("SELECT s.id, d.folder, d.slug, d.title, d.purpose,"
+                + " d.existence, s.slug, s.title, s.ordinal, octet_length(s.body), s.languageEffective, s.availability,"
+                + " s.validFrom, s.validUntil, s.guarded, s.existence, s.version, s.createdAt, s.updatedAt,"
+                + " s.conflictToken" + JOINED + selected(folder, filter) + keyset.where(FilterClause.DOCUMENT)
+                + keyset.order(FilterClause.DOCUMENT), Object[].class)
+            .setMaxResults(keyset.fetch());
+        bindSelected(query, scopeId, folder, filter);
+        keyset.bind(query);
+        return query.getResultList().stream().map(row -> new ListedSection((UUID) row[0], (String) row[1],
+            (String) row[2], (String) row[3], (String) row[4], (String) row[5], (String) row[6], (String) row[7],
+            ((Number) row[8]).longValue(), ((Number) row[9]).longValue(), (String) row[10], (String) row[11],
+            Optional.ofNullable((Instant) row[12]), Optional.ofNullable((Instant) row[13]), (Boolean) row[14],
+            (String) row[15], ((Number) row[16]).longValue(), (Instant) row[17], (Instant) row[18],
+            (Instant) row[19])).toList();
+    }
+
+    /**
+     * How many sections {@link #page} selects over all its pages: those of the
+     * documents of the folder, or of every folder, of the scope
+     * {@code scopeId} that {@code filter} takes, counted in the store under the
+     * same condition without the cursor, one statement.
+     */
+    @Transactional
+    public long count(UUID scopeId, Optional<String> folder, FilterClause filter) {
+        TypedQuery<Long> query = entities.createQuery("SELECT COUNT(s)" + JOINED + selected(folder, filter),
+            Long.class);
+        bindSelected(query, scopeId, folder, filter);
+        return query.getSingleResult();
+    }
+
+    /**
+     * The condition of a listing of sections: the section and its document in
+     * the scope, the folder of the document where one is named, the live
+     * sections of live documents unless the filter names an existence, and the
+     * filter.
+     */
+    private static String selected(Optional<String> folder, FilterClause filter) {
+        return "s.scopeId = :scope AND d.scopeId = :scope" + (folder.isPresent() ? " AND d.folder = :folder" : "")
+            + (filter.namesExistence() ? "" : " AND s.existence = :live AND d.existence = :live") + filter.where();
+    }
+
+    private static void bindSelected(TypedQuery<?> query, UUID scopeId, Optional<String> folder, FilterClause filter) {
+        query.setParameter(SCOPE, scopeId);
+        folder.ifPresent(named -> query.setParameter(FOLDER, named));
+        if (!filter.namesExistence()) {
+            query.setParameter(LIVE, Document.LIVE);
+        }
+        filter.bind(query);
     }
 
     /**

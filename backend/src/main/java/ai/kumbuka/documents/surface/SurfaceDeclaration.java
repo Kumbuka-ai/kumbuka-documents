@@ -11,7 +11,6 @@ import ai.kumbuka.documents.domain.Availability;
 import ai.kumbuka.documents.domain.DeclaredTag;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
-import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.EdgePage;
 import ai.kumbuka.documents.domain.MachineField;
 import ai.kumbuka.documents.domain.PageRequest;
@@ -402,13 +401,12 @@ public class SurfaceDeclaration {
 
     /**
      * {@code target}, required and without a default (DEC-0023): it says which
-     * kind of object the listing holds, and with the sections a second kind
-     * comes, so a default would answer documents to a caller who meant
-     * sections. One value in this step (REA-0001 S8).
+     * kind of object the listing holds, documents or sections, so a default
+     * would answer documents to a caller who meant sections (REA-0001 S8).
      */
     private Map<String, Object> target() {
         return fixed(argument("target", true, arguments.target()), Optional.empty(),
-            List.of(DocumentService.TARGET_DOCUMENT), List.of(values.targetDocument()));
+            QueryModel.Target.spellings(), List.of(values.targetDocument(), values.targetSection()));
     }
 
     /** {@code count}, a truth value, {@code false} where the call leaves it out (REA-0001 S8). */

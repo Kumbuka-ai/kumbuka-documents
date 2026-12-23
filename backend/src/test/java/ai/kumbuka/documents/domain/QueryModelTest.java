@@ -19,10 +19,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The model the filter of {@code query} is read against (REA-0001 S8): the
- * fields of this step, each named as the member of the answer, the one field
- * that names a person, Olingo's parser reading the grammar, the refusals it
- * keeps for the resolution of the fields, the bounds of a filter, and the
- * fingerprint of the form the parser delivered.
+ * fields of a document and of a section, each named as the member of the
+ * answer, the one field that names a person, the navigation of a section to
+ * its document, Olingo's parser reading the grammar, the refusals it keeps for
+ * the resolution of the fields, the bounds of a filter, and the fingerprint of
+ * the form the parser delivered.
  */
 class QueryModelTest {
 
@@ -30,13 +31,85 @@ class QueryModelTest {
     void the_fields_are_the_system_fields_named_as_the_members_of_an_answer() {
         assertThat(List.of(QueryModel.Field.values())).extracting(QueryModel.Field::member).containsExactly("slug",
             "title", "purpose", "language", "summary", "existence", "trashed_by", "trashed_at", "created_at",
-            "updated_at", "version", "folder", "tags");
+            "updated_at", "version", "folder", "tags", "derived_summary_state");
         assertThat(List.of(QueryModel.Field.values())).filteredOn(QueryModel.Field::actor)
             .containsExactly(QueryModel.Field.TRASHED_BY);
         assertThat(List.of(QueryModel.Field.values())).filteredOn(QueryModel.Field::absent)
             .containsExactly(QueryModel.Field.SUMMARY, QueryModel.Field.TRASHED_BY, QueryModel.Field.TRASHED_AT);
         assertThat(QueryModel.Field.named("creator")).as("not stored in this step").isEmpty();
         assertThat(QueryModel.Field.named("contributor")).isEmpty();
+    }
+
+    @Test
+    void the_fields_of_a_section_are_named_as_the_members_of_its_object_and_none_names_a_person() {
+        assertThat(List.of(QueryModel.SectionField.values())).extracting(QueryModel.SectionField::member)
+            .containsExactly("slug", "title", "ordinal", "size", "language_effective", "availability", "valid_from",
+                "valid_until", "protected", "existence", "version", "created_at", "updated_at", "tags",
+                "derived_summary_state");
+        assertThat(List.of(QueryModel.SectionField.values())).filteredOn(QueryModel.SectionField::absent)
+            .containsExactly(QueryModel.SectionField.VALID_FROM, QueryModel.SectionField.VALID_UNTIL);
+        assertThat(List.of(QueryModel.SectionField.values())).filteredOn(QueryModel.SectionField::actor).isEmpty();
+        assertThat(QueryModel.SectionField.named("body")).as("the text is no field of a filter").isEmpty();
+        assertThat(QueryModel.Target.spellings()).containsExactly("document", "section");
+        assertThat(QueryModel.Target.spelled("sections")).isEmpty();
+    }
+
+    @Test
+    void the_parser_reads_every_field_of_a_section_and_every_field_of_its_document_under_document() {
+        for (String text : new String[] {"slug eq 'a'", "title ne 'a'", "ordinal gt 1", "size le 10",
+            "language_effective in ('en', 'de')", "availability eq 'expired'", "valid_from eq null",
+            "valid_until lt 2026-12-22T10:00:00Z", "protected eq true", "false ne protected",
+            "existence eq 'trashed'", "version ge 2", "created_at gt 2026-12-22T10:00:00Z",
+            "updated_at le 2026-12-22T10:00:00+01:00", "tags/any(t: t eq 'a')", "tags/all(t: t in ('a', 'b'))",
+            "derived_summary_state in ('absent', 'stale')", "document/slug eq 'handbuch'",
+            "document/folder in ('default')", "document/tags/any(t: t eq 'component:router')",
+            "document/derived_summary_state eq 'stale'", "document/trashed_by eq null",
+            "contains(document/title, 'a') and startswith(title, 'b')", "document/existence ne 'live'"}) {
+            assertThat(QueryModel.parse(text, QueryModel.Target.SECTION)).as(text)
+                .isInstanceOfSatisfying(Filter.class, filter -> {
+                    assertThat(filter.expression()).isPresent();
+                    assertThat(filter.refusal()).isEmpty();
+                });
+        }
+    }
+
+    @Test
+    void a_field_the_model_of_the_target_does_not_know_is_predicate_unknown_naming_it_under_its_object() {
+        Map<String, String> sections = new LinkedHashMap<>();
+        for (String name : new String[] {"creator", "contributor", "body", "purpose", "summary", "language",
+            "folder", "trashed_by", "trashed_at"}) {
+            sections.put(name + " eq 'x'", "filter." + name);
+        }
+        sections.put("document/creator eq 'x'", "filter.document.creator");
+        sections.put("document/contributor eq 'x'", "filter.document.contributor");
+        sections.put("document/body eq 'x'", "filter.document.body");
+        sections.put("document/ordinal eq 1", "filter.document.ordinal");
+        sections.put("document/availability eq 'x'", "filter.document.availability");
+        sections.put("slug eq 'a' or document/creator eq 'x'", "filter.document.creator");
+        sections.forEach((text, offender) -> assertThat(QueryModel.parse(text, QueryModel.Target.SECTION)).as(text)
+            .isInstanceOfSatisfying(Filter.class, filter -> assertThat(filter.refusal()).contains(new Filter.Refusal(
+                DocumentsException.Reason.PREDICATE_UNKNOWN, List.of(offender)))));
+        Map<String, String> documents = new LinkedHashMap<>();
+        for (String name : new String[] {"ordinal", "size", "availability", "protected", "valid_until",
+            "language_effective"}) {
+            documents.put(name + " eq 'x'", "filter." + name);
+        }
+        documents.put("document/slug eq 'x'", "filter.document");
+        documents.forEach((text, offender) -> assertThat(QueryModel.parse(text)).as(text)
+            .isInstanceOfSatisfying(Filter.class, filter -> assertThat(filter.refusal()).contains(new Filter.Refusal(
+                DocumentsException.Reason.PREDICATE_UNKNOWN, List.of(offender)))));
+    }
+
+    @Test
+    void an_in_on_the_navigation_itself_is_unreadable_and_the_bounds_hold_under_document_too() {
+        assertThat(QueryModel.parse("document in ('a')", QueryModel.Target.SECTION))
+            .isInstanceOf(QueryModel.Unreadable.class);
+        String navigated = String.join(" and ", Collections.nCopies(32, "document/version gt 1"));
+        assertThat(QueryModel.parse(navigated, QueryModel.Target.SECTION)).isInstanceOf(Filter.class);
+        assertThat(QueryModel.parse(navigated + " and document/version gt 1", QueryModel.Target.SECTION))
+            .isEqualTo(new QueryModel.Unreadable(0));
+        assertThat(QueryModel.parse(String.join(" and ", Collections.nCopies(33,
+            "document/tags/any(t: t eq 'a')")), QueryModel.Target.SECTION)).isEqualTo(new QueryModel.Unreadable(0));
     }
 
     @Test
@@ -52,6 +125,22 @@ class QueryModelTest {
                 assertThat(filter.refusal()).isEmpty();
             });
         }
+    }
+
+    @Test
+    void a_text_that_holds_u0000_anywhere_is_unreadable_without_a_position_on_both_targets() {
+        String nul = "\u0000";
+        for (String text : new String[] {"slug eq '" + nul + "'", "contains(title,'" + nul + "')",
+            "title in ('a','" + nul + "')", "tags/any(t: t eq '" + nul + "')", nul + "slug eq 'a'"}) {
+            for (QueryModel.Target target : QueryModel.Target.values()) {
+                assertThat(QueryModel.parse(text, target)).as(target + ": " + text.replace(nul, "<NUL>"))
+                    .isEqualTo(new QueryModel.Unreadable(0));
+            }
+        }
+        assertThat(QueryModel.parse("document/slug eq '" + nul + "'", QueryModel.Target.SECTION))
+            .isEqualTo(new QueryModel.Unreadable(0));
+        assertThat(QueryModel.parse("slug eq 'a\u0001'")).as("another control character is a value like any")
+            .isInstanceOf(Filter.class);
     }
 
     @Test
