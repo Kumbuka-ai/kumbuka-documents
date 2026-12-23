@@ -661,7 +661,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     edge reads the state its missing `object` fits -- `trashed` or
     `unresolved`, never `resolved` without an object for that reason --, and
     an incoming edge whose source is gone or in the trash is no longer an
-    incoming edge and is left out; no call fails on it.
+    incoming edge and is left out: it was read and spent from the budget,
+    and is counted neither under `edges` nor under `remaining`. No call fails
+    on it.
   - **The budget**: 200 edges per call, over every object of the page, both
     relations and every level together; an edge carries at most one object,
     so at most 200 objects besides those of the page, which do not count. It

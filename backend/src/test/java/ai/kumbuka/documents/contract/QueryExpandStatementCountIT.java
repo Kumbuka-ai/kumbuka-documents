@@ -117,6 +117,17 @@ class QueryExpandStatementCountIT {
             + "statements, never more").isLessThan(few);
         assertThat(few).as("one edge per object leaves budget for every level")
             .isEqualTo(prepared(FEW, "slug ge 's05'", 1, "outgoing,incoming"));
+        List<String> statements = StatementRecorder.during(() -> assertThat(given().queryParam("target", "document")
+            .queryParam("filter", "slug ge 's05'").queryParam("page_size", 50).queryParam("expand",
+                "outgoing,incoming").get("/api/" + MANY + "/default").statusCode()).isEqualTo(200));
+        assertThat(statements.stream().filter(sql -> sql.contains("count(distinct")).count())
+            .as("every level of both relations counts its edges: " + statements).isEqualTo(4L);
+        assertThat(statements.stream().filter(sql -> sql.contains("min(e1_0.state)")).count())
+            .as("the first level of each relation reads its edges, the second, whose budget is spent, none")
+            .isEqualTo(2L);
+        assertThat(statements.stream().filter(sql -> sql.contains("octet_length(s1_0.body),s1_0.language_effective"))
+            .count()).as("and the second reads no object at the end of an edge: the sections of the first level "
+                + "alone, one statement per relation").isEqualTo(2L);
     }
 
     @Test

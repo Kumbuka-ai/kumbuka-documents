@@ -45,8 +45,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code levels=4}; the three ways in alike; a walk whose {@code expand}
  * changes from page to page, without a double or a gap, and {@code count}
  * unchanged. Every expectation is a literal of the order or of the test, or
- * the answer of read or of a query without {@code expand}, never a constant of
- * the service. An edge whose target begins like the address of a document
+ * the answer of read or of a query without {@code expand}; the one constant
+ * of the service it reads is the scheme of another service, which an address
+ * of the test data is built from at the run time, as the order asks, and the
+ * state of that edge is a literal. An edge whose target begins like the address of a document
  * but names another one is no incoming edge of it.
  */
 @QuarkusTest

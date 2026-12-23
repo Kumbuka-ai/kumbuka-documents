@@ -29,7 +29,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * brackets and {@code =} --, every text outside it, the two relations in their
  * fixed order whatever the order sent, and every name that is no relation
  * refused under {@code expand.<name>}. Every expectation is a literal of the
- * order.
+ * order, but one: the description of {@code expand} is held against every
+ * relation of the table, read from the table on purpose, so that a relation
+ * added to it without a description turns the test red; the two relations of
+ * today are held as literals beside it.
  */
 class ExpandTest {
 

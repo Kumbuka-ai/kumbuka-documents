@@ -51,7 +51,8 @@ import java.util.UUID;
  * longer does keeps that rule true: an outgoing edge to a target found in the
  * trash reads {@code trashed}, to one found nowhere {@code unresolved}, and an
  * incoming edge whose source is gone or in the trash is no longer an incoming
- * edge and is left out; no call fails on it.
+ * edge and is left out, spent from the budget and counted neither under
+ * {@code edges} nor under {@code remaining}; no call fails on it.
  *
  * <p><strong>The budget.</strong> Spent in the order of the walk. The edges of
  * the objects of a level are counted in the store, grouped by object, and only
