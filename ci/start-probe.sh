@@ -15,7 +15,9 @@
 # with the declaration of the service documents by the started container, and
 # a document laid down, read back, edited under the token read and found by a
 # query of its folder -- also filtered by its slug and counted, in the query
-# and in the body of $query -- and with its purpose in the catalogue of its scope, whose
+# and in the body of $query --, a section written on it and found by a query of
+# the target section filtered on document/slug, and with its purpose in the
+# catalogue of its scope, whose
 # folders name default, through the started container; a tag the scope declares
 # attached to it and read back, an undeclared one refused with
 # VALUE_UNDECLARED, the tag detached and the document read without it; a
@@ -477,6 +479,44 @@ echo "POST /api/$scope/default/\$query -> $status $(jq -c '{objects: [.objects[]
 jq -e --arg address "$address" '[.objects[] | .address] == [$address] and .count == 1' <<<"$body" >/dev/null \
   || { echo "::error::\$query does not find exactly the document laid down with count 1"; exit 1; }
 
+# The query of the sections (REA-0001 S8): the document holds no section at this
+# point of the probe, so one is written on it first, through the tool, which
+# takes the same arguments as PUT; the query with the target section and a
+# filter on document/slug then finds exactly that section, counted 1, with the
+# title of its document and the state of its machine-maintained summary. The
+# new section moves the time and the conflict token of the document and not its
+# version (REA-0001 S7), so the token the steps below work under is read again.
+write_request="$(jq -cn --arg address "$address/intro" '{jsonrpc: "2.0", id: 1, method: "tools/call",
+  params: {name: "documents_write", arguments: {address: $address,
+  fields: {title: "Intro", body: "Proves the query of sections."}}}}')"
+written="$(ask /mcp --header "Authorization: Bearer $token" --header "Content-Type: application/json" \
+  --post-data "$write_request")"
+status="$(printf '%s\n' "$written" | sed -n 1p)"
+body="$(printf '%s\n' "$written" | tail -n +2)"
+echo "POST /mcp documents_write $address/intro -> $status $(jq -c '{isError: .result.isError, address: .result.structuredContent.address}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] && jq -e --arg address "$address/intro" '.result.isError == false
+  and .result.structuredContent.address == $address' <<<"$body" >/dev/null \
+  || { echo "::error::documents_write did not lay down the section $address/intro: $(printf '%s' "$body" | head -c 300)"; exit 1; }
+sections="$(ask "/api/$scope/default?target=section&filter=document%2Fslug%20eq%20%27start-probe%27&count=true" \
+  --header "Authorization: Bearer $token")"
+status="$(printf '%s\n' "$sections" | sed -n 1p)"
+body="$(printf '%s\n' "$sections" | tail -n +2)"
+echo "GET /api/$scope/default?target=section&filter=document/slug eq 'start-probe'&count=true -> $status $(jq -c '{objects: [.objects[] | {address, document: .fields.document.title, state: .fields.derived_summary_state}], count}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] \
+  || { echo "::error::the query of the sections answered $status, not 200"; exit 1; }
+jq -e --arg address "$address/intro" '[.objects[] | .address] == [$address] and .count == 1
+  and .objects[0].fields.document.title == "Start probe, edited"
+  and .objects[0].fields.derived_summary_state == "absent"' <<<"$body" >/dev/null \
+  || { echo "::error::the query of the sections does not find exactly the section written, counted 1, with its document"; exit 1; }
+reread="$(ask "/api/$scope/default/start-probe?include=meta" --header "Authorization: Bearer $token")"
+status="$(printf '%s\n' "$reread" | sed -n 1p)"
+body="$(printf '%s\n' "$reread" | tail -n +2)"
+[ "$status" = 200 ] && jq -e '.fields.version == 2' <<<"$body" >/dev/null \
+  || { echo "::error::the document read after the section answered $status, or its version moved"; exit 1; }
+edited_token="$(jq -r '.conflict_token' <<<"$body")"
+[ -n "$edited_token" ] && [ "$edited_token" != null ] \
+  || { echo "::error::the document read after the section carries no conflict token"; exit 1; }
+
 # The catalogue of the scope (digest, REA-0001 S8): the document is on its first
 # page with its purpose, and the folders name default.
 catalogue="$(ask "/api/$scope:digest" --header "Authorization: Bearer $token" \
@@ -642,4 +682,4 @@ status="$(printf '%s\n' "$gone" | sed -n 1p)"
 echo "GET /api/$scope/default/start-probe?include=meta after the emptying -> $status"
 [ "$status" = 404 ] \
   || { echo "::error::the emptied document is read with $status, not 404"; exit 1; }
-echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, lays down and reads back a document, edits it under the token read and finds it by a query of its folder, filtered by its slug and counted 1 in the query and in the body of \$query, and with its purpose in the catalogue of its scope, attaches a declared tag and reads it, refuses an undeclared one with VALUE_UNDECLARED, detaches the tag and reads none, derives a summary and reads it under derived, not stale, refuses its restore to another client with ACTOR_DELEGATED, restores it for the console, empties it from the trash and reads it as absent"
+echo "GREEN: the started image is ready, serves the declaration of the service $SERVICE, lays down and reads back a document, edits it under the token read and finds it by a query of its folder, filtered by its slug and counted 1 in the query and in the body of \$query, writes a section on it and finds exactly that section by a query of the target section filtered on document/slug, and with its purpose in the catalogue of its scope, attaches a declared tag and reads it, refuses an undeclared one with VALUE_UNDECLARED, detaches the tag and reads none, derives a summary and reads it under derived, not stale, refuses its restore to another client with ACTOR_DELEGATED, restores it for the console, empties it from the trash and reads it as absent"

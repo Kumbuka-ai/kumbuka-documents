@@ -9,8 +9,11 @@ package ai.kumbuka.documents.adapter.payload;
 
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
+import ai.kumbuka.documents.domain.DocumentsException;
+import ai.kumbuka.documents.domain.Filter;
 import ai.kumbuka.documents.domain.PageCursor;
 import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.QueryModel;
 import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Caller;
@@ -287,9 +290,17 @@ class ArgumentFormTest {
         sent.remove("target");
         refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.ARGUMENT_MISSING,
             List.of("target"));
+        for (String other : new String[] {"sections", "documents", "Section", "", "folder"}) {
+            sent.put("target", other);
+            refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.ARGUMENT_INVALID,
+                List.of("target"));
+        }
         sent.put("target", "section");
-        refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.ARGUMENT_INVALID,
-            List.of("target"));
+        assertThat(ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed().target()).as("the target section")
+            .isEqualTo(QueryModel.Target.SECTION);
+        sent.put("target", "document");
+        assertThat(ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed().target())
+            .isEqualTo(QueryModel.Target.DOCUMENT);
         sent.remove("folder");
         sent.remove("scope");
         sent.put("target", "document");
@@ -411,6 +422,19 @@ class ArgumentFormTest {
         sent.put("filter", Map.of("slug", "a"));
         refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.ARGUMENT_INVALID,
             List.of("filter"));
+    }
+
+    @Test
+    void the_filter_is_read_against_the_model_of_its_target() {
+        Map<String, Object> sent = query();
+        sent.put("target", "section");
+        sent.put("filter", "document/slug eq 'guide' and ordinal gt 1");
+        assertThat(ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed().filter()).as("a section")
+            .get().satisfies(filter -> assertThat(filter.refusal()).isEmpty());
+        sent.put("target", "document");
+        assertThat(ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed().filter()).as("a document")
+            .get().satisfies(filter -> assertThat(filter.refusal()).contains(new Filter.Refusal(
+                DocumentsException.Reason.PREDICATE_UNKNOWN, List.of("filter.document"))));
     }
 
     @Test

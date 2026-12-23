@@ -13,7 +13,10 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
 
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -24,7 +27,10 @@ import java.util.UUID;
  * not carry, writes one it carries anew, and deletes one it sends as
  * {@code null}; a read with {@code include=meta} reads the fields of its
  * object. The fields of one object are read with one statement, whatever
- * their number, by the unique index of the owner and the name.
+ * their number, by the unique index of the owner and the name. A query reads
+ * the input versions of the machine-maintained summaries of the objects of a
+ * page with one statement for the page, bound to the scope it reads
+ * ({@link #summariesOfDocuments}, {@link #summariesOfSections}).
  */
 @ApplicationScoped
 @TenantBound
@@ -50,6 +56,39 @@ public class MachineFieldRepository {
     public List<MachineField> ofSection(UUID sectionId) {
         return entities.createQuery("SELECT f FROM MachineField f WHERE f.sectionId = :owner", MachineField.class)
             .setParameter(OWNER, sectionId).getResultList();
+    }
+
+    /**
+     * The input version of the machine-maintained summary of each of the
+     * documents {@code documentIds} of the scope {@code scopeId}, by document,
+     * one statement bound to the scope; a document without one is absent.
+     */
+    @Transactional
+    public Map<UUID, Long> summariesOfDocuments(UUID scopeId, Collection<UUID> documentIds) {
+        return summaries("SELECT f.documentId, f.inputVersion FROM MachineField f WHERE f.scopeId = :scope"
+            + " AND f.name = :name AND f.documentId IN :owners", scopeId, documentIds);
+    }
+
+    /**
+     * The input version of the machine-maintained summary of each of the
+     * sections {@code sectionIds} of the scope {@code scopeId}, by section,
+     * one statement bound to the scope; a section without one is absent.
+     */
+    @Transactional
+    public Map<UUID, Long> summariesOfSections(UUID scopeId, Collection<UUID> sectionIds) {
+        return summaries("SELECT f.sectionId, f.inputVersion FROM MachineField f WHERE f.scopeId = :scope"
+            + " AND f.name = :name AND f.sectionId IN :owners", scopeId, sectionIds);
+    }
+
+    private Map<UUID, Long> summaries(String statement, UUID scopeId, Collection<UUID> owners) {
+        Map<UUID, Long> versions = new HashMap<>();
+        if (owners.isEmpty()) {
+            return versions;
+        }
+        entities.createQuery(statement, Object[].class).setParameter("scope", scopeId)
+            .setParameter("name", MachineField.SUMMARY).setParameter("owners", owners).getResultList()
+            .forEach(row -> versions.put((UUID) row[0], ((Number) row[1]).longValue()));
+        return versions;
     }
 
     /** Stores a new field. */

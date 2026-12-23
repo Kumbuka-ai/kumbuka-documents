@@ -114,6 +114,41 @@ class PageCursorTest {
     }
 
     @Test
+    void a_cursor_of_sections_is_of_the_form_d3_and_carries_the_slug_of_the_last_document() {
+        PageCursor sections = new PageCursor(TENANT, "probe-documents", "*", "section", SortKey.CREATED_AT, true,
+            FILTER, LAST, "reports", "handbuch", "intro");
+
+        String text = sections.write();
+
+        assertThat(new String(Base64.getUrlDecoder().decode(text), StandardCharsets.UTF_8)).startsWith("d3|")
+            .endsWith("|reports|handbuch|intro");
+        assertThat(PageCursor.read(text)).isEqualTo(sections);
+        assertThat(new String(Base64.getUrlDecoder().decode(CURSOR.write()), StandardCharsets.UTF_8))
+            .as("a cursor of documents keeps its form").startsWith("d2|").endsWith("|default|guide_2-b");
+        assertThat(sections.belongsTo(TENANT, "probe-documents", "*", "document", SortKey.CREATED_AT, true, FILTER))
+            .as("a listing of documents").isFalse();
+    }
+
+    @Test
+    void a_form_that_names_the_other_target_is_unreadable() {
+        String section = String.join("|", "d3", TENANT.toString(), "probe-documents", "default", "section",
+            "slug", "asc", FILTER, LAST.toString(), "default", "handbuch", "intro");
+        assertThat(PageCursor.read(encode(section)).target()).isEqualTo("section");
+        String document = new String(Base64.getUrlDecoder().decode(CURSOR.write()), StandardCharsets.UTF_8);
+        for (String text : new String[] {
+            encode(section.replace("|section|", "|document|")),
+            encode(section.replace("|handbuch|", "||")),
+            encode(section.replace("|intro", "|")),
+            encode(section.replace("d3|", "d2|")),
+            encode(document.replace("d2|", "d3|")),
+            encode(document.replace("|document|", "|section|")),
+            encode(String.join("|", "d1", TENANT.toString(), "probe-documents", "default", "section", "slug", "asc",
+                LAST.toString(), "intro"))}) {
+            assertThatThrownBy(() -> PageCursor.read(text)).as(text).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
     void the_sort_keys_are_spelled_as_the_members_they_name() {
         assertThat(SortKey.spellings()).containsExactly("slug", "created_at");
         assertThat(SortKey.spelled("created_at")).contains(SortKey.CREATED_AT);

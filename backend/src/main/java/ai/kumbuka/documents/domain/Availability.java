@@ -15,9 +15,14 @@ import java.util.Optional;
  * The availability of a section as a caller reads it (REA-0001 S10, A5; the
  * sections concept, section 13, "Validity and expiry"): the stored value, or
  * {@code expired}, computed on the read from the validity window and the time
- * of the service clock, and never stored. This class is the one place the
- * computation is made; the read of a section and the rows of the outline and
- * of the full document take their availability from it.
+ * of the service clock, and never stored. This class is the one place in Java
+ * the computation is made; the read of a section, the rows of the outline and
+ * of the full document and the objects of a query of sections take their
+ * availability from it. A filter of a query on {@code availability} compares
+ * the same value in its statement, written once more in JPQL by
+ * {@code repository.FilterClause} against the same time; a test of the
+ * service holds the two equal over every stored value and the bounds of the
+ * window.
  */
 public final class Availability {
 

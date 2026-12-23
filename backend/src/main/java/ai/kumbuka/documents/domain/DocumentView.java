@@ -39,12 +39,14 @@ import java.util.UUID;
  * @param tags          the tokens attached to the document itself, by {@link TagAttachment#BYTE_ORDER}
  * @param derived       its machine-maintained fields, where the answer reads them: a read with
  *                      {@code include=meta} and a derive; empty otherwise, and for every other answer
+ * @param summaryState  the state of its machine-maintained summary ({@link SummaryState}), where the answer
+ *                      shows it: a query alone; empty for every other answer
  */
 public record DocumentView(String scope, String folder, String slug, UUID id, String title, String purpose,
                            String language, Optional<String> summary, String existence,
                            Optional<String> trashedBy, Optional<Instant> trashedAt, long version,
                            Instant createdAt, Instant updatedAt, Instant conflictToken, List<String> tags,
-                           List<DerivedField> derived)
+                           List<DerivedField> derived, Optional<String> summaryState)
     implements Tagged, Derived {
 
     public DocumentView {
@@ -57,13 +59,20 @@ public record DocumentView(String scope, String folder, String slug, UUID id, St
         return new DocumentView(scope, document.folder(), document.slug(), document.id(), document.title(),
             document.purpose(), document.language(), document.summary(), document.existence(), document.trashedBy(),
             document.trashedAt().map(DocumentView::micros), document.version(), micros(document.createdAt()),
-            micros(document.updatedAt()), conflictTokenOf(document), TagAttachment.inByteOrder(tags), List.of());
+            micros(document.updatedAt()), conflictTokenOf(document), TagAttachment.inByteOrder(tags), List.of(),
+            Optional.empty());
     }
 
     /** The document as this view shows it, with {@code fields} as its machine-maintained fields. */
     DocumentView withDerived(List<DerivedField> fields) {
         return new DocumentView(scope, folder, slug, id, title, purpose, language, summary, existence, trashedBy,
-            trashedAt, version, createdAt, updatedAt, conflictToken, tags, fields);
+            trashedAt, version, createdAt, updatedAt, conflictToken, tags, fields, summaryState);
+    }
+
+    /** The document as this view shows it, with {@code state} as the state of its machine-maintained summary. */
+    DocumentView withSummaryState(String state) {
+        return new DocumentView(scope, folder, slug, id, title, purpose, language, summary, existence, trashedBy,
+            trashedAt, version, createdAt, updatedAt, conflictToken, tags, derived, Optional.of(state));
     }
 
     /** The moment the conflict token of {@code document} names, as a view of it carries it. */
@@ -79,8 +88,10 @@ public record DocumentView(String scope, String folder, String slug, UUID id, St
     /**
      * The content of {@code fields}, in its order; a member without a value is
      * absent (C7.2): {@code derived} where the view carries machine-maintained
-     * fields. The authored {@code summary} and a derived summary are two
-     * members, and neither stands in for the other.
+     * fields, {@value SummaryState#MEMBER} where it carries the state of its
+     * machine-maintained summary, as a query shows it. The authored
+     * {@code summary} and a derived summary are two members, and neither
+     * stands in for the other.
      */
     public Map<String, Object> fields() {
         Map<String, Object> fields = new LinkedHashMap<>();
@@ -95,6 +106,7 @@ public record DocumentView(String scope, String folder, String slug, UUID id, St
         fields.put("created_at", createdAt);
         fields.put("updated_at", updatedAt);
         fields.put("tags", tags);
+        summaryState.ifPresent(state -> fields.put(SummaryState.MEMBER, state));
         if (!derived.isEmpty()) {
             fields.put("derived", DerivedField.shown(derived));
         }

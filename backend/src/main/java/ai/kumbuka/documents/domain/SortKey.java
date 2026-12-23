@@ -12,18 +12,19 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * The keys a listing of documents sorts by (ADR-0049 C18 to C20, C9.1). A key
- * is spelled as the member it names, because the caller reads it back under
- * that name (C7.6). Every key is a total order: the slug is unique in its scope
- * and folder, and the creation time ends in the slug as its last key, never in
- * an internal identity (ADR-0049 C22).
+ * The keys a listing of documents or of sections sorts by (ADR-0049 C18 to
+ * C20, C9.1). A key is spelled as the member it names, because the caller
+ * reads it back under that name (C7.6). Every key ends in slugs and never in
+ * an internal identity (ADR-0049 C22): the slug of a document is unique in its
+ * scope and folder, that of a section in its document, and the listing
+ * completes each key to a total order ({@code repository.KeysetClause}).
  */
 public enum SortKey {
 
-    /** By the slug, the identifier of a document in its folder; the default of a listing. */
+    /** By the slug, the identifier of a document in its folder or of a section in its document; the default. */
     SLUG("slug"),
 
-    /** By the time a document was laid down, and among equal times by its slug. */
+    /** By the time a document or a section was laid down, and among equal times by the slugs. */
     CREATED_AT("created_at");
 
     private final String value;

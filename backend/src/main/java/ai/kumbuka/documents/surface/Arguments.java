@@ -16,6 +16,7 @@ import ai.kumbuka.documents.domain.Filter;
 import ai.kumbuka.documents.domain.Folders;
 import ai.kumbuka.documents.domain.OutlineCursor;
 import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.QueryModel;
 import ai.kumbuka.documents.domain.Projection;
 import ai.kumbuka.documents.domain.SectionCuration;
 import ai.kumbuka.documents.domain.SectionWrite;
@@ -109,11 +110,13 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
      * What a query lists.
      *
      * @param folder the folder listed, or {@code *} for every folder of the scope
+     * @param target the kind of object listed: documents, or the sections of the documents
      * @param page   the page asked for
-     * @param filter the filter, as its form read it; empty where the call sends none
-     * @param count  whether the answer counts the documents of every page
+     * @param filter the filter, as its form read it for the target; empty where the call sends none
+     * @param count  whether the answer counts the objects of every page
      */
-    public record Query(String folder, PageRequest page, Optional<Filter> filter, boolean count) {
+    public record Query(String folder, QueryModel.Target target, PageRequest page, Optional<Filter> filter,
+                        boolean count) {
 
         /** Whether the query lists every folder of the scope. */
         public boolean everyFolder() {

@@ -11,15 +11,16 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * What a query answers (REA-0001 S8): one page of the documents its folder and
- * its filter select, and, where the call asks for it, how many they are over
- * all pages.
+ * What a query answers (REA-0001 S8): one page of the objects of its target --
+ * documents or sections -- its folder and its filter select, and, where the
+ * call asks for it, how many they are over all pages.
  *
  * @param page  the page, and where the listing goes on
- * @param count the number of documents the folder and the filter select over all pages; empty where the
+ * @param count the number of objects the folder and the filter select over all pages; empty where the
  *              call does not ask
+ * @param <T>   what the query lists
  */
-public record Selection(Page<DocumentView> page, Optional<Long> count) {
+public record Selection<T>(Page<T> page, Optional<Long> count) {
 
     public Selection {
         Objects.requireNonNull(page, "page");

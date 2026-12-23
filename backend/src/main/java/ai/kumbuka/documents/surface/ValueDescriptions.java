@@ -33,6 +33,9 @@ public interface ValueDescriptions {
     String targetDocument();
 
     @Message
+    String targetSection();
+
+    @Message
     String sortSlug();
 
     @Message
