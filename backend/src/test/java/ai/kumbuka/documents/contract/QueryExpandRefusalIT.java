@@ -35,9 +35,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * against the running service and PostgreSQL under the real roles (C22.3): a
  * text outside the form of {@code expand} -- empty, blanks alone, U+0000,
  * over 2000 characters, an empty entry, {@code *}, a path, a namespace, a
- * relation twice, an empty or another option, {@code levels} 0, 5,
- * {@code max}, {@code +2} or {@code 02}, an open bracket, a name outside the
- * grammar, over 64 entries -- is {@code ARGUMENT_INVALID} naming
+ * relation twice, an empty, another or a repeated option, {@code levels} 0,
+ * 5, {@code max}, {@code +2} or {@code 02}, a selection of a relation outside
+ * the form of {@code select} (empty, blanks, a comma at either end, {@code *}
+ * beside a name, a path, a namespace, a bracket, 65 names), {@code $select},
+ * {@code SELECT}, {@code filter} per relation, an open bracket, a bracket
+ * closed twice, text after the bracket, a name outside the grammar, over 64
+ * entries -- is {@code ARGUMENT_INVALID} naming
  * {@code expand}, before the scope's visibility, on every way in and for both
  * targets, and so is a value that is no text, sent in the body of
  * {@code $query} and on MCP, the two ways that carry one; none of these
@@ -46,7 +50,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * the order sent, the message repeating none of them, where the names of
  * {@code select} are resolved and after them: after a scope the caller does
  * not see ({@code NOT_FOUND}), an undeclared folder, a foreign cursor and an
- * unknown name of {@code select}.
+ * unknown name of {@code select}. A name of the selection of a relation that
+ * is a member of neither a document nor a section is {@code ARGUMENT_INVALID}
+ * naming {@code expand.<relation>.select.<name>}, in the same refusal as an
+ * unknown relation and in the order of the entries and names sent, at the same
+ * place of the order of the checks.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -73,7 +81,14 @@ class QueryExpandRefusalIT {
             "outgoing(filter=" + SENT + ")", "outgoing($levels=2)", "outgoing(levels=2;levels=3)",
             "outgoing(levels=0)", "outgoing(levels=5)", "outgoing(levels=max)", "outgoing(levels=+2)",
             "outgoing(levels=02)", "outgoing(levels=2", "outgoing(", "Outgoing" + SENT, "1" + SENT, SENT + "-x",
-            SENT + "x".repeat(60), SENT + " outgoing", entries);
+            SENT + "x".repeat(60), SENT + " outgoing", entries, "outgoing(select=)", "outgoing(select= )",
+            "outgoing(select=" + SENT + ",)", "outgoing(select=," + SENT + ")", "outgoing(select=*," + SENT + ")",
+            "outgoing(select=a/" + SENT + ")", "outgoing(select=ns." + SENT + ")", "outgoing(select=" + SENT + "(x))",
+            "outgoing(select=title;select=" + SENT + ")", "outgoing(levels=2;levels=3)", "outgoing(levels=2;)",
+            "outgoing(;levels=2)", "outgoing(SELECT=" + SENT + ")", "outgoing(select=" + SENT,
+            "outgoing(select=" + SENT + "))", "outgoing(select=" + SENT + ")x",
+            "outgoing(select=" + IntStream.range(0, 65).mapToObj(n -> SENT + n).collect(Collectors.joining(","))
+                + ")", "outgoing(filter=title eq '" + SENT + "')", "outgoing(orderby=" + SENT + ")");
         for (Way way : Way.values()) {
             for (String target : new String[] {"document", "section"}) {
                 for (String text : texts) {
@@ -138,6 +153,54 @@ class QueryExpandRefusalIT {
             arguments.put("expand", "document");
             arguments.put("after", foreign);
             refusedNaming(way, QueryCalls.query(way, SCOPE, "default", arguments), "CURSOR_FOREIGN", 400, "after");
+        }
+    }
+
+    @Test
+    void a_name_of_the_selection_of_a_relation_that_is_no_member_of_either_kind_is_invalid_naming_its_path() {
+        for (Way way : Way.values()) {
+            for (String target : new String[] {"document", "section"}) {
+                for (String name : new String[] {SENT, "body", "address", "fields", "derived"}) {
+                    MoveCalls.Answer unknown = expand(way, SCOPE, "default", target, "outgoing(select=title," + name
+                        + ")");
+                    MoveCalls.refused(surface(way), unknown, "ARGUMENT_INVALID", 400);
+                    assertThat(unknown.body().getList("data.offenders")).as(way + ": " + unknown.raw())
+                        .containsExactly("expand.outgoing.select." + name);
+                    assertThat(unknown.body().getString("data.attempted")).as(unknown.raw())
+                        .isEqualTo(way == Way.MCP ? "documents_query" : "query");
+                    assertThat(unknown.body().getString("message")).as(way + ": the message repeats nothing of the "
+                        + "names sent").isNotBlank().doesNotContain(SENT);
+                }
+                MoveCalls.Answer both = expand(way, SCOPE, "*", target, "incoming(levels=1;select=" + SENT
+                    + "a,purpose," + SENT + "b)," + SENT + "(select=" + SENT + "c),outgoing(select=slug," + SENT
+                    + "d)");
+                MoveCalls.refused(surface(way), both, "ARGUMENT_INVALID", 400);
+                assertThat(both.body().getList("data.offenders")).as(way + ": every defect in the order of the "
+                    + "entries and of the names sent, the selection of a name that is no relation not looked at: "
+                    + both.raw()).containsExactly("expand.incoming.select." + SENT + "a", "expand.incoming.select."
+                    + SENT + "b", "expand." + SENT, "expand.outgoing.select." + SENT + "d");
+                assertThat(both.body().getString("message")).isNotBlank().doesNotContain(SENT);
+            }
+        }
+    }
+
+    @Test
+    void an_invisible_scope_and_an_unknown_name_of_select_answer_before_an_unknown_name_of_a_selection() {
+        for (Way way : Way.values()) {
+            for (String target : new String[] {"document", "section"}) {
+                MoveCalls.refused(surface(way), expand(way, "no-such-scope", "default", target,
+                    "outgoing(select=" + SENT + ")"), "NOT_FOUND", 404);
+                MoveCalls.refused(surface(way), expand(way, DatabaseResource.PRIVATE, "default", target,
+                    "outgoing(select=" + SENT + ")"), "NOT_FOUND", 404);
+                Map<String, Object> both = new LinkedHashMap<>();
+                both.put("target", target);
+                both.put("select", "title," + SENT);
+                both.put("expand", "outgoing(select=" + SENT + "x)," + SENT + "y");
+                MoveCalls.Answer select = QueryCalls.query(way, SCOPE, "default", both);
+                MoveCalls.refused(surface(way), select, "ARGUMENT_INVALID", 400);
+                assertThat(select.body().getList("data.offenders")).as(way + ": the names of select first: "
+                    + select.raw()).containsExactly("select." + SENT);
+            }
         }
     }
 

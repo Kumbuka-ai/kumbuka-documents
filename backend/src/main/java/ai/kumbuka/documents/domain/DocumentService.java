@@ -1154,15 +1154,19 @@ public class DocumentService {
      * {@code select} that is no member of a document is refused with
      * {@code ARGUMENT_INVALID} naming {@code select.<name>} ({@link Choice#of});
      * then a name of {@code expand} that is no relation is refused with
-     * {@code ARGUMENT_INVALID} naming {@code expand.<name>}
-     * ({@link Expand#reaches}).
+     * {@code ARGUMENT_INVALID} naming {@code expand.<name>}, and a name of the
+     * selection of a relation that is a member neither of a document nor of a
+     * section naming {@code expand.<relation>.select.<name>}, all of them in
+     * one refusal in the order sent ({@link Expand#reaches}).
      *
      * <p>With {@code expand}, each head carries what the expansion found from
      * it ({@link EdgeExpansion}): the edges of each relation asked for, to its
-     * depth, within {@link Expand#BUDGET} edges per call, read by statements
-     * of their own, bounded per relation and level, at the one time of the
-     * call. The expansion changes neither the page, nor its cursor, nor the
-     * count.
+     * depth, within {@link Expand#BUDGET} edges per call, each object at the
+     * other end of an edge in the members the selection of its relation
+     * chooses for its kind, read by statements of their own, bounded per
+     * relation, level and selection, at the one time of the call. The
+     * expansion changes neither the page, nor its selection, nor its cursor,
+     * nor the count.
      *
      * <p>Without {@code expand}, the statements of a page are fixed in number
      * for a selection, whatever its size and the number of predicates the
@@ -1266,8 +1270,10 @@ public class DocumentService {
      * {@code select} that is no member of a section is refused with
      * {@code ARGUMENT_INVALID} naming {@code select.<name>}, and then a name
      * of {@code expand} that is no relation with {@code ARGUMENT_INVALID}
-     * naming {@code expand.<name>}. Without {@code expand}, the statements of
-     * a page are fixed in number for a selection, whatever its size, the
+     * naming {@code expand.<name>}, and a name of the selection of a relation
+     * that is a member of neither kind naming
+     * {@code expand.<relation>.select.<name>}. Without {@code expand}, the
+     * statements of a page are fixed in number for a selection, whatever its size, the
      * number of documents its sections belong to and the number of predicates
      * the filter names: the page; the tags of its sections where the
      * selection chose {@code tags}; the input versions of their

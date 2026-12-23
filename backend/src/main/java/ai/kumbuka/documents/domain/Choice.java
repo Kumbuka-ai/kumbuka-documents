@@ -36,6 +36,12 @@ import java.util.regex.Pattern;
  * cursor (C1.3), because the members will depend on the folder once a folder
  * declares its own fields (REA-0002). A selection binds no cursor: a cursor
  * continues a listing under another selection.
+ *
+ * <p>The same form is the option {@code select} of a relation of
+ * {@code expand} ({@link Expand}), which chooses the members of the objects
+ * at the other end of its edges and not of the page: its names are held
+ * against the tables of both targets ({@link #unknown}), and it chooses for
+ * each object by the table of its kind ({@link #within}).
  */
 public sealed interface Choice {
 
@@ -111,24 +117,45 @@ public sealed interface Choice {
      * {@code select.<name>}, every such name of the list in the order sent.
      */
     default Chosen of(QueryModel.Target target) {
+        List<String> unknown = unknown(List.of(target)).stream().map(name -> ARGUMENT + "." + name).toList();
+        if (!unknown.isEmpty()) {
+            throw DocumentsException.offenders(DocumentsException.Reason.ARGUMENT_INVALID, unknown);
+        }
+        return within(target);
+    }
+
+    /**
+     * The names of the list that are a member of none of {@code targets}, in
+     * the order sent; none without {@code select} and with {@code *}.
+     */
+    default List<String> unknown(List<QueryModel.Target> targets) {
+        if (!(this instanceof Named(List<String> names))) {
+            return List.of();
+        }
+        return names.stream().filter(name -> targets.stream().flatMap(target -> target.members().stream())
+            .noneMatch(member -> member.member().equals(name))).toList();
+    }
+
+    /**
+     * The members of {@code target} this selection chooses, by the table of
+     * the target, refusing nothing: its cheap members without {@code select},
+     * every member with {@code *}, the members a list names, a name that is
+     * no member of the target taking no effect on it. The selection of a
+     * relation of {@code expand} chooses so for each kind of object at the
+     * other end of its edges, once its names are held against both tables
+     * ({@link Expand#reaches}); with a list that names no member of the
+     * target, it chooses none and leaves out every one.
+     */
+    default Chosen within(QueryModel.Target target) {
         List<QueryMember> table = target.members();
         List<QueryMember> chosen = switch (this) {
             case Standard standard -> table.stream().filter(QueryMember::standard).toList();
             case Every every -> table;
-            case Named(List<String> names) -> named(table, names);
+            case Named(List<String> names) -> table.stream().filter(member -> names.contains(member.member()))
+                .toList();
         };
         return new Chosen(chosen, table.stream().filter(member -> !chosen.contains(member))
             .map(QueryMember::member).toList());
-    }
-
-    private static List<QueryMember> named(List<QueryMember> table, List<String> names) {
-        List<String> unknown = names.stream()
-            .filter(name -> table.stream().noneMatch(member -> member.member().equals(name)))
-            .map(name -> ARGUMENT + "." + name).toList();
-        if (!unknown.isEmpty()) {
-            throw DocumentsException.offenders(DocumentsException.Reason.ARGUMENT_INVALID, unknown);
-        }
-        return table.stream().filter(member -> names.contains(member.member())).toList();
     }
 
     /**
@@ -139,7 +166,10 @@ public sealed interface Choice {
      * alone, never by the values an object carries -- a member chosen without
      * a value is absent from {@code fields} and not named here, a member left
      * out is named here whatever its value. Empty where the selection leaves
-     * out none, with {@code *} or a list that names every member.
+     * out none, with {@code *} or a list that names every member. The
+     * selection of a relation of {@code expand} forms one for each kind of
+     * object at the other end of its edges, once per call
+     * ({@link Expand.Reach}).
      *
      * @param members the members chosen, in the order of the table
      * @param omitted the names of the members of the table not chosen, in the order of the table

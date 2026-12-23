@@ -506,13 +506,19 @@ class ArgumentFormTest {
     }
 
     @Test
-    void a_query_without_expand_expands_nothing_and_reads_a_list_of_relations_with_their_levels() {
+    void a_query_without_expand_expands_nothing_and_reads_a_list_of_relations_with_their_levels_and_selections() {
         assertThat(ArgumentForm.close(Verb.QUERY, query(), ASSISTANT).listed().expand()).isEqualTo(Expand.NONE);
         Map<String, Expand> read = new LinkedHashMap<>();
         read.put("outgoing", new Expand(List.of(new Expand.Entry("outgoing", 2))));
         read.put(" incoming ( levels = 4 ) , outgoing(levels=1) ", new Expand(List.of(
             new Expand.Entry("incoming", 4), new Expand.Entry("outgoing", 1))));
         read.put("foo", new Expand(List.of(new Expand.Entry("foo", 2))));
+        read.put("outgoing(levels=3;select=title,tags)", new Expand(List.of(new Expand.Entry("outgoing", 3,
+            new Choice.Named(List.of("title", "tags"))))));
+        read.put("incoming( select = * ; levels = 1 ),outgoing", new Expand(List.of(new Expand.Entry("incoming", 1,
+            new Choice.Every()), new Expand.Entry("outgoing", 2))));
+        read.put("outgoing(select=foo)", new Expand(List.of(new Expand.Entry("outgoing", 2,
+            new Choice.Named(List.of("foo"))))));
         read.forEach((text, expand) -> {
             Map<String, Object> sent = query();
             sent.put("expand", text);
@@ -528,6 +534,9 @@ class ArgumentFormTest {
             sent + "($select=title)", sent + "(filter=x)", sent + "($levels=2)", sent + "(levels=2;levels=3)",
             sent + "(levels=0)", sent + "(levels=5)", sent + "(levels=max)", sent + "(levels=+2)",
             sent + "(levels=02)", sent + "(levels=2", "Sent" + sent, "1" + sent, sent + "-x", "a" + "b".repeat(64),
+            "outgoing(select=" + sent + ",)", "outgoing(select=*," + sent + ")", "outgoing(select=" + sent + ";select="
+            + sent + ")", "outgoing(select=" + sent + "/x)", "outgoing(SELECT=" + sent + ")", "outgoing(select=" + sent,
+            "outgoing(select=" + sent + "))", "outgoing(select=" + sent + ")x",
             IntStream.range(0, 65).mapToObj(n -> sent + n).collect(Collectors.joining(","))}) {
             Map<String, Object> arguments = query();
             arguments.put("expand", text);

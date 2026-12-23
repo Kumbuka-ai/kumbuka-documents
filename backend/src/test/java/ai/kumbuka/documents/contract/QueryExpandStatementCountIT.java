@@ -24,7 +24,9 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -44,8 +46,17 @@ import static org.assertj.core.api.Assertions.assertThat;
  * for an object with 450 edges, far more than the budget of 200, the
  * statements that read edges hand the service no more than 200 rows, one
  * more per statement at most, outgoing and incoming. The SQL of an expansion
- * reads the column of the body as no value, and compares no address with
- * {@code LIKE}.
+ * reads the column of the body as no value, and no statement it runs -- every
+ * statement of the call that the same call without {@code expand} does not
+ * run, the reads of the objects at the other ends of the edges among them --
+ * compares with {@code LIKE}; that the check would see such a statement in
+ * those two reads is shown on a statement built from the recorded one. The
+ * selection of a relation: as many statements for page_size 1 as for 50 for
+ * each selection; the tags, the states and the sums read only where it
+ * chooses them, one statement each per relation, level and kind, with the
+ * figures per relation, level and selection held as literals of the test --
+ * {@code select=title} none of them, fewer than the standard selection,
+ * {@code select=*} at most as many as {@code *} on a page of each kind.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -56,6 +67,8 @@ class QueryExpandStatementCountIT {
     private static final String FEW = "query-expand-count-few";
     private static final String MANY = "query-expand-count-many";
     private static final String WIDE = "query-expand-count-wide";
+    private static final String BOTH = "query-expand-count-both";
+    private static final Pattern DOCUMENT_AT = Pattern.compile("\\bfrom (?:documents\\.)?document \\w+ where\\b");
     private static final Pattern SIZE = Pattern.compile("octet_length\\(\\w+\\.body\\)");
     private static final Pattern BODY = Pattern.compile("\\bbody\\b");
 
@@ -71,7 +84,7 @@ class QueryExpandStatementCountIT {
             return;
         }
         laid = true;
-        for (String scope : List.of(FEW, MANY, WIDE)) {
+        for (String scope : List.of(FEW, MANY, WIDE, BOTH)) {
             DatabaseResource.scope(scope);
         }
         for (int i = 0; i < 60; i++) {
@@ -82,6 +95,13 @@ class QueryExpandStatementCountIT {
             ExpandCalls.section(FEW, slug(i), "a", ExpandCalls.own(FEW) + slug(i + 1) + "/a");
             ExpandCalls.section(MANY, slug(i), "a", ExpandCalls.own(MANY) + slug(i + 1) + "/a "
                 + ExpandCalls.own(MANY) + slug(i + 2) + "/a");
+        }
+        for (int i = 0; i < 60; i++) {
+            ExpandCalls.document(BOTH, slug(i));
+        }
+        for (int i = 0; i < 60; i++) {
+            ExpandCalls.section(BOTH, slug(i), "a", ExpandCalls.own(BOTH) + slug(i + 1) + " "
+                + ExpandCalls.own(BOTH) + slug(i + 1) + "/a");
         }
         for (String slug : List.of("wide", "hot", "feed", "bare")) {
             ExpandCalls.document(WIDE, slug);
@@ -168,20 +188,157 @@ class QueryExpandStatementCountIT {
     }
 
     @Test
-    void the_sql_of_an_expansion_reads_no_body_and_compares_no_address_with_like() {
-        List<String> statements = StatementRecorder.during(() -> {
-            for (String target : List.of("document", "section")) {
-                Response answer = given().queryParam("target", target).queryParam("page_size", 50)
-                    .queryParam("expand", "outgoing,incoming").get("/api/" + MANY + "/default");
-                assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(200);
-            }
-        });
-        List<String> edges = statements.stream().filter(sql -> sql.contains("edge")).toList();
-        assertThat(edges).as("the statements of the edges were recorded: " + statements).isNotEmpty();
-        assertThat(statements).as("no statement reads the body as a value")
+    void the_sql_of_an_expansion_reads_no_body_and_no_statement_it_runs_compares_with_like() {
+        List<String> expansion = expansionStatements("outgoing,incoming");
+        assertThat(expansion.stream().filter(sql -> sql.contains("edge")).toList())
+            .as("the statements of the edges were recorded: " + expansion).isNotEmpty();
+        assertThat(documentsAt(expansion)).as("the read of the documents at the other ends was recorded: "
+            + expansion).isNotEmpty();
+        assertThat(sectionsAt(expansion)).as("the read of the sections at the other ends was recorded: "
+            + expansion).isNotEmpty();
+        List<String> statements = StatementRecorder.during(() -> calls("outgoing,incoming"));
+        assertThat(statements).as("no statement of the call reads the body as a value")
             .allSatisfy(sql -> assertThat(BODY.matcher(SIZE.matcher(sql).replaceAll("")).find()).as(sql).isFalse());
-        assertThat(edges).as("no statement of the edges compares with like")
-            .allSatisfy(sql -> assertThat(sql.toLowerCase()).as(sql).doesNotContain(" like "));
+        assertThat(likeComparisons(expansion)).as("no statement of the expansion compares with like").isEmpty();
+        List<String> chosen = expansionStatements("outgoing(select=*),incoming(select=*)");
+        assertThat(chosen.stream().filter(sql -> sql.contains("tag_attachment")).toList())
+            .as("with select=* the tags of the objects are read too: " + chosen).isNotEmpty();
+        assertThat(likeComparisons(chosen)).as("and no statement of that expansion compares with like").isEmpty();
+    }
+
+    @Test
+    void the_check_for_like_sees_a_like_in_the_reads_of_the_objects_at_the_other_ends() {
+        List<String> expansion = expansionStatements("outgoing,incoming");
+        for (List<String> read : List.of(documentsAt(expansion), sectionsAt(expansion))) {
+            assertThat(read).as("the read was recorded: " + expansion).isNotEmpty();
+            String planted = read.get(0) + " and d1_0.slug like ?";
+            List<String> changed = new ArrayList<>(expansion);
+            changed.set(changed.indexOf(read.get(0)), planted);
+            assertThat(planted).as("RED STATE: the former check, the statements that name edge alone, does not "
+                + "see this read").doesNotContain("edge");
+            assertThat(documentsAt(changed).contains(planted) || sectionsAt(changed).contains(planted))
+                .as("the statement built from the read is still recognised as that read").isTrue();
+            assertThat(likeComparisons(changed)).as("RED STATE: the check finds the like planted in the read")
+                .containsExactly(planted);
+        }
+    }
+
+    @Test
+    void a_selection_of_a_relation_takes_as_many_statements_for_page_size_1_as_for_50_and_reads_what_it_chooses() {
+        Map<String, Map<String, Long>> extra = new LinkedHashMap<>();
+        extra.put(FEW + " outgoing", Map.of("", 2L, "title", 0L, "*", 4L, "purpose", 0L, "tags", 2L));
+        extra.put(FEW + " outgoing(levels=1),incoming(levels=1)", Map.of("", 2L, "title", 0L, "*", 4L,
+            "purpose", 0L, "tags", 2L));
+        extra.put(BOTH + " outgoing", Map.of("", 6L, "title", 0L, "*", 10L, "purpose", 0L, "tags", 4L));
+        extra.put(BOTH + " outgoing(levels=1),incoming(levels=1)", Map.of("", 4L, "title", 0L, "*", 7L,
+            "purpose", 0L, "tags", 3L));
+        Map<String, Long> page = new LinkedHashMap<>();
+        for (String target : List.of("document", "section")) {
+            for (String select : List.of("title", "*")) {
+                page.put(target + " " + select, preparedPage(BOTH, target, select));
+            }
+        }
+        long pageEvery = page.get("document *") - page.get("document title") + page.get("section *")
+            - page.get("section title");
+        assertThat(pageEvery).as("* on a page of documents and on a page of sections, beyond select=title")
+            .isEqualTo(5L);
+        extra.forEach((call, figures) -> {
+            String scope = call.substring(0, call.indexOf(' '));
+            String relations = call.substring(call.indexOf(' ') + 1);
+            Long title = null;
+            for (String select : List.of("title", "", "*", "purpose", "tags")) {
+                String expand = selected(relations, select);
+                List<Long> measured = new ArrayList<>();
+                for (int size : new int[] {1, 50}) {
+                    measured.add(prepared(scope, "slug ge 's05'", size, expand));
+                }
+                assertThat(measured).as(scope + " " + expand + ": page_size 1 and 50").containsOnly(measured.get(0));
+                if (title == null) {
+                    title = measured.get(0);
+                }
+                assertThat(measured.get(0) - title).as(scope + " " + expand + ": the tags, the states and the sums "
+                    + "the selection chooses, one statement each per relation, level and kind, beyond select=title")
+                    .isEqualTo(figures.get(select));
+            }
+            assertThat(figures.get("title")).as(call + ": select=title fewer than the standard selection")
+                .isLessThan(figures.get(""));
+            assertThat(figures.get("*")).as(call + ": select=* at most as many as * on a page of each kind, for "
+                + "each of the two levels of relations the call reads").isLessThanOrEqualTo(2 * pageEvery);
+        });
+    }
+
+    /**
+     * Every statement a query of each target of the folder default of
+     * {@value #BOTH}, of 50, with {@code expand} runs that the same query
+     * without it does not: the statements of the expansion.
+     */
+    private static List<String> expansionStatements(String expand) {
+        List<String> plain = StatementRecorder.during(() -> calls(""));
+        List<String> expanded = StatementRecorder.during(() -> calls(expand));
+        return expanded.stream().filter(sql -> !plain.contains(sql)).toList();
+    }
+
+    private static void calls(String expand) {
+        for (String target : List.of("document", "section")) {
+            var call = given().queryParam("target", target).queryParam("page_size", 50);
+            if (!expand.isEmpty()) {
+                call.queryParam("expand", expand);
+            }
+            Response answer = call.get("/api/" + BOTH + "/default");
+            assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(200);
+        }
+    }
+
+    /** The statements among {@code statements} that read documents by their paths, DocumentRepository.at. */
+    private static List<String> documentsAt(List<String> statements) {
+        return statements.stream().filter(sql -> DOCUMENT_AT.matcher(sql).find() && paths(sql)).toList();
+    }
+
+    /** The statements among {@code statements} that read sections by their paths, SectionRepository.at. */
+    private static List<String> sectionsAt(List<String> statements) {
+        return statements.stream().filter(sql -> sql.contains("octet_length(") && paths(sql)).toList();
+    }
+
+    /** Whether {@code sql} joins the parts of a path, as the reads by paths compare them. */
+    private static boolean paths(String sql) {
+        return sql.contains("||") || sql.toLowerCase().contains("concat(");
+    }
+
+    /** The statements among {@code statements} that compare with {@code LIKE}. */
+    private static List<String> likeComparisons(List<String> statements) {
+        return statements.stream().filter(sql -> sql.toLowerCase().contains(" like ")).toList();
+    }
+
+    /** {@code relations} with {@code select=<select>} added to each entry; unchanged where it is empty. */
+    private static String selected(String relations, String select) {
+        if (select.isEmpty()) {
+            return relations;
+        }
+        return String.join(",", Arrays.stream(relations.split(",")).map(entry -> entry.endsWith(")")
+            ? entry.substring(0, entry.length() - 1) + ";select=" + select + ")" : entry + "(select=" + select + ")")
+            .toList());
+    }
+
+    /**
+     * The statements the service prepares for one page of 50 of {@code target}
+     * of the folder default of {@code scope} with {@code select}, without
+     * {@code expand}.
+     */
+    private long preparedPage(String scope, String target, String select) {
+        Statistics statistics = factory.getStatistics();
+        boolean enabled = statistics.isStatisticsEnabled();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+        try {
+            Response answer = given().queryParam("target", target).queryParam("select", select)
+                .queryParam("page_size", 50).get("/api/" + scope + "/default");
+            assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(200);
+            long prepared = statistics.getPrepareStatementCount();
+            assertThat(prepared).as("the statistics measured the call").isPositive();
+            return prepared;
+        } finally {
+            statistics.setStatisticsEnabled(enabled);
+        }
     }
 
     /**

@@ -42,6 +42,16 @@ import java.util.UUID;
  * relation, is an object of the next level of that relation and carries that
  * relation alone under {@code expanded}.
  *
+ * <p><strong>The members of an object.</strong> An object at the other end of
+ * an edge carries the members the selection of its relation chooses for its
+ * kind ({@link Expand.Reach#documents}, {@link Expand.Reach#sections}), on
+ * every level of the relation: the standard selection of its kind without the
+ * option {@code select}, every member of its kind with {@code *}, and with a
+ * list the members of its kind the list names, none where it names none, so
+ * that {@code fields} is empty and {@code omitted} names every member of its
+ * kind. {@code address}, {@code conflict_token}, {@code next},
+ * {@code expanded} and the edge itself do not depend on the selection.
+ *
  * <p><strong>Each object once per relation.</strong> An object that stands on
  * the page, or that an earlier edge of the same relation showed, is not shown
  * again: its edge stands with its state and without {@code object}. So every
@@ -66,10 +76,13 @@ import java.util.UUID;
  * reads nothing. Every other reads, at most, for its documents and for its
  * sections apart: the count of their edges and, where the budget admits any,
  * the edges; the statements of {@link EdgeIndex#computed} for its edges; the
- * documents and the sections at their other ends, by their paths; and the
- * members the standard selection names that need a read of their own -- the
- * states of the summaries of the documents and of the sections, and the sums
- * of the sections of the documents. None per object or per edge, and no body.
+ * documents and the sections at their other ends, by their paths; and, each
+ * only where the selection of the relation chooses it for that kind, the
+ * members that need a read of their own -- the tags of the documents and of
+ * the sections, the states of their summaries, and the sums of the sections
+ * of the documents. So the number of statements is bounded by the
+ * relations, their levels and their selections alone. None per object or per
+ * edge, and no body.
  */
 final class EdgeExpansion {
 
@@ -137,7 +150,7 @@ final class EdgeExpansion {
             for (Expand.Reach reach : reaches) {
                 if (depth <= reach.levels()) {
                     List<Holder> holders = level.getOrDefault(reach.relation(), List.of());
-                    level.put(reach.relation(), walk.stage(reach.relation(), holders, depth < reach.levels()));
+                    level.put(reach.relation(), walk.stage(reach, holders, depth < reach.levels()));
                 }
             }
         }
@@ -165,15 +178,17 @@ final class EdgeExpansion {
         }
 
         /**
-         * One level of {@code relation} from {@code holders}: their edges,
-         * within the budget, each with its object where one is shown; answers
-         * the objects of the next level, which are none where
+         * One level of the relation of {@code reach} from {@code holders}:
+         * their edges, within the budget, each with its object where one is
+         * shown, in the members the selection of the relation chooses for its
+         * kind; answers the objects of the next level, which are none where
          * {@code further} is false.
          */
-        private List<Holder> stage(Relation relation, List<Holder> holders, boolean further) {
+        private List<Holder> stage(Expand.Reach reach, List<Holder> holders, boolean further) {
             if (holders.isEmpty()) {
                 return List.of();
             }
+            Relation relation = reach.relation();
             Map<String, Long> counted = new HashMap<>();
             counted.putAll(count(relation, holders, true));
             counted.putAll(count(relation, holders, false));
@@ -207,7 +222,7 @@ final class EdgeExpansion {
                 computed.forEach(line -> other(relation, line).filter(path -> !shownIn(relation).contains(path))
                     .ifPresent(wanted::add));
             }
-            Shown objects = objectsAt(wanted);
+            Shown objects = objectsAt(wanted, reach);
             List<Holder> next = new ArrayList<>();
             for (Holder holder : holders) {
                 for (EdgeLine line : holder.lines) {
@@ -295,12 +310,14 @@ final class EdgeExpansion {
 
         /**
          * The objects at {@code paths} as a query shows them with the
-         * standard selection of their kind, at the time of the call: the
-         * documents and the sections, and the members of the standard
-         * selection that need a read of their own, each one statement for all
-         * of them.
+         * selection {@code reach} formed for their kind, at the time of the
+         * call: the documents and the sections, and the members of that
+         * selection that need a read of their own -- the tags, the states of
+         * the summaries and the sums of the sections of the documents --, each
+         * one statement for all of them and none where the selection of the
+         * kind does not choose it ({@link Choice.Chosen#has}).
          */
-        private Shown objectsAt(Set<DocumentPath> paths) {
+        private Shown objectsAt(Set<DocumentPath> paths, Expand.Reach reach) {
             Map<DocumentPath, Shown.Found> found = new HashMap<>();
             List<Document> placed = documents.at(scopeId, paths.stream().filter(path -> path.section().isEmpty())
                 .toList());
@@ -309,7 +326,7 @@ final class EdgeExpansion {
             placed.stream().filter(document -> !live.contains(document)).forEach(document -> held(found,
                 new DocumentPath(document.folder(), document.slug(), Optional.empty()),
                 new Shown.Found(document.id(), Optional.empty())));
-            Choice.Chosen documentChoice = new Choice.Standard().of(QueryModel.Target.DOCUMENT);
+            Choice.Chosen documentChoice = reach.documents();
             List<UUID> documentIds = live.stream().map(Document::id).toList();
             Map<UUID, List<String>> documentTags = documentChoice.has(DocumentMember.TAGS)
                 ? tags.ofDocuments(scopeId, documentIds) : Map.of();
@@ -328,7 +345,7 @@ final class EdgeExpansion {
                 && Document.LIVE.equals(row.documentExistence())).toList();
             rows.stream().filter(row -> !standing.contains(row) && Document.LIVE.equals(row.existence()))
                 .forEach(row -> held(found, path(row), new Shown.Found(row.id(), Optional.empty())));
-            Choice.Chosen sectionChoice = new Choice.Standard().of(QueryModel.Target.SECTION);
+            Choice.Chosen sectionChoice = reach.sections();
             List<UUID> sectionIds = standing.stream().map(ListedSection::id).toList();
             Map<UUID, List<String>> sectionTags = sectionChoice.has(SectionMember.TAGS)
                 ? tags.ofSections(scopeId, sectionIds) : Map.of();

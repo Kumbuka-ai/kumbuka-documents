@@ -18,7 +18,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * The selection of a query held against the table of its target (REA-0001
  * S8; the concept of the documents, sections 6 and 7): the complete object of
  * each target in its fixed order, the standard selection, a list in the
- * fixed order, what each selection leaves out, and the names it refuses. Every expectation is a literal of the
+ * fixed order, what each selection leaves out, and the names it refuses; and,
+ * for the selection of a relation, what a list chooses within each table
+ * without refusing, and which names no table holds. Every expectation is a literal of the
  * order: the members of read with {@code include=meta} in their order, the
  * new members at their fixed place, and the cheap members the order names.
  */
@@ -129,5 +131,32 @@ class ChoiceTest {
         assertThat(OutlineTotals.estimate(5)).isEqualTo(2);
         assertThat(new OutlineTotals(2, 9).fields()).containsExactly(java.util.Map.entry("section_count", 2L),
             java.util.Map.entry("size", 9L), java.util.Map.entry("tokens_estimated", 3L));
+    }
+    @Test
+    void within_a_target_a_list_chooses_the_names_of_its_table_and_refuses_none() {
+        Choice list = new Choice.Named(List.of("slug", "purpose", "title", "foo"));
+        Choice.Chosen document = list.within(QueryModel.Target.DOCUMENT);
+        assertThat(document.members()).extracting(QueryMember::member).containsExactly("title", "purpose");
+        assertThat(document.omitted()).containsExactly("language", "summary", "existence", "trashed_by",
+            "trashed_at", "version", "created_at", "updated_at", "tags", "derived_summary_state", "totals");
+        Choice.Chosen section = list.within(QueryModel.Target.SECTION);
+        assertThat(section.members()).extracting(QueryMember::member).containsExactly("slug", "title");
+        Choice.Chosen none = new Choice.Named(List.of("totals")).within(QueryModel.Target.SECTION);
+        assertThat(none.members()).as("no member of the table named: none chosen").isEmpty();
+        assertThat(none.omitted()).as("and every one left out").containsExactlyElementsOf(SECTION);
+        assertThat(new Choice.Every().within(QueryModel.Target.SECTION).omitted()).isEmpty();
+        assertThat(new Choice.Standard().within(QueryModel.Target.DOCUMENT).members()).extracting(QueryMember::member)
+            .containsExactly("title", "purpose", "summary", "version", "derived_summary_state", "totals");
+    }
+
+    @Test
+    void the_unknown_names_are_those_of_no_table_named_in_the_order_sent() {
+        List<QueryModel.Target> both = List.of(QueryModel.Target.DOCUMENT, QueryModel.Target.SECTION);
+        assertThat(new Choice.Named(List.of("zeta", "slug", "purpose", "alpha", "body")).unknown(both))
+            .containsExactly("zeta", "alpha", "body");
+        assertThat(new Choice.Named(List.of("slug", "purpose")).unknown(List.of(QueryModel.Target.DOCUMENT)))
+            .containsExactly("slug");
+        assertThat(new Choice.Every().unknown(both)).isEmpty();
+        assertThat(new Choice.Standard().unknown(both)).isEmpty();
     }
 }

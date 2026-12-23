@@ -28,6 +28,9 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -36,10 +39,16 @@ import static org.mockito.Mockito.when;
  * mocked repositories, the one way to place a change between two statements:
  * an outgoing edge whose target the computation of the states found standing
  * and the read of the objects no longer finds reads {@code unresolved}, never
- * {@code resolved} without an object; and an incoming edge whose source the
- * read of the objects no longer finds is left out, its edge spent from the
- * budget and counted neither under {@code edges} nor under {@code remaining}.
- * No call fails on either.
+ * {@code resolved} without an object, and one whose target the computation
+ * found standing and the read of the objects finds in the trash reads
+ * {@code trashed}, never {@code resolved} without an object; and an incoming
+ * edge whose source the read of the objects no longer finds is left out, its
+ * edge spent from the budget and counted neither under {@code edges} nor under
+ * {@code remaining}. No call fails on any of them. And the selection of a
+ * relation: the object at the other end carries the members it chooses for its
+ * kind, and the tags, the state of the summary and the sums are read only
+ * where it chooses them -- with {@code select=title} none of them, with
+ * {@code *} each once.
  */
 class EdgeExpansionModuleTest {
 
@@ -51,8 +60,10 @@ class EdgeExpansionModuleTest {
     private final EdgeRepository edges = mock(EdgeRepository.class);
     private final DocumentRepository documents = mock(DocumentRepository.class);
     private final SectionRepository sections = mock(SectionRepository.class);
-    private final EdgeExpansion expansion = new EdgeExpansion(edges, documents, sections,
-        mock(TagAttachmentRepository.class), mock(MachineFieldRepository.class), new EdgeIndex(edges, documents));
+    private final TagAttachmentRepository tags = mock(TagAttachmentRepository.class);
+    private final MachineFieldRepository machineFields = mock(MachineFieldRepository.class);
+    private final EdgeExpansion expansion = new EdgeExpansion(edges, documents, sections, tags, machineFields,
+        new EdgeIndex(edges, documents));
 
     @Test
     void an_outgoing_edge_to_an_object_gone_before_it_is_read_is_unresolved_and_carries_no_object() {
@@ -96,5 +107,94 @@ class EdgeExpansionModuleTest {
         assertThat(branch.relation()).isEqualTo(Relation.INCOMING);
         assertThat(branch.edges()).as("the source is gone: no incoming edge any more").isEmpty();
         assertThat(branch.remaining()).as("read and spent, so not remaining either").isZero();
+    }
+    @Test
+    void an_outgoing_edge_to_a_target_found_standing_and_in_the_trash_at_the_read_is_trashed_without_object() {
+        UUID page = UUID.randomUUID();
+        DocumentPath binned = new DocumentPath("default", "binned", Optional.empty());
+        EdgeLine line = new EdgeLine(EdgeLine.OUTGOING, new DocumentPath("default", "page", Optional.of("s")),
+            PREFIX + "default/binned", Edge.PROSE, Edge.RESOLVED);
+        when(edges.countOut(eq(SCOPE_ID), eq(true), anyCollection())).thenReturn(Map.of(page.toString(), 1L));
+        when(edges.readOut(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt()))
+            .thenReturn(List.of(new OwnedEdge(page.toString(), line)));
+        when(edges.standing(eq(SCOPE_ID), anyCollection())).thenReturn(Set.of(binned));
+        Document trashed = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "binned", "t", "p",
+            "en"), NOW);
+        trashed.trash("someone", NOW);
+        when(documents.at(eq(SCOPE_ID), anyList())).thenReturn(List.of(trashed));
+
+        Map<DocumentPath, Expanded> found = expansion.expand(SCOPE, SCOPE_ID, PREFIX, List.of(new EdgeExpansion.Node(
+            new DocumentPath("default", "page", Optional.empty()), page)), List.of(new Expand.Reach(Relation.OUTGOING,
+            1)), NOW);
+
+        Expanded.Branch branch = found.get(new DocumentPath("default", "page", Optional.empty())).branches().get(0);
+        assertThat(branch.edges()).hasSize(1);
+        assertThat(branch.edges().get(0).line().state()).as("found standing, in the trash at the read")
+            .isEqualTo("trashed");
+        assertThat(branch.edges().get(0).object()).as("never resolved without an object").isEmpty();
+        assertThat(branch.remaining()).isZero();
+    }
+
+    @Test
+    void the_selection_title_reads_no_tags_no_state_and_no_sums_and_shows_the_title_alone() {
+        Expanded.Link link = reached("outgoing(levels=1;select=title)");
+        DocumentHit object = (DocumentHit) link.object().orElseThrow();
+        assertThat(object.fields()).containsExactly(Map.entry("title", "Target"));
+        assertThat(object.omitted()).containsExactly("purpose", "language", "summary", "existence",
+            "trashed_by", "trashed_at", "version", "created_at", "updated_at", "tags", "derived_summary_state",
+            "totals");
+        verify(tags, never()).ofDocuments(any(), anyCollection());
+        verify(machineFields, never()).summariesOfDocuments(any(), anyCollection());
+        verify(sections, never()).totals(any(), anyCollection());
+    }
+
+    @Test
+    void a_selection_of_section_members_alone_leaves_a_document_with_empty_fields_and_every_member_omitted() {
+        Expanded.Link link = reached("outgoing(levels=1;select=slug,ordinal)");
+        DocumentHit object = (DocumentHit) link.object().orElseThrow();
+        assertThat(object.fields()).as("the object stands, with empty fields").isEmpty();
+        assertThat(object.omitted()).containsExactly("title", "purpose", "language", "summary", "existence",
+            "trashed_by", "trashed_at", "version", "created_at", "updated_at", "tags", "derived_summary_state",
+            "totals");
+        verify(tags, never()).ofDocuments(any(), anyCollection());
+        verify(machineFields, never()).summariesOfDocuments(any(), anyCollection());
+        verify(sections, never()).totals(any(), anyCollection());
+    }
+
+    @Test
+    void the_selection_every_reads_the_tags_the_state_and_the_sums_once_each() {
+        Expanded.Link link = reached("outgoing(levels=1;select=*)");
+        DocumentHit object = (DocumentHit) link.object().orElseThrow();
+        assertThat(object.omitted()).isEmpty();
+        assertThat(object.fields()).containsKeys("title", "tags", "derived_summary_state", "totals");
+        verify(tags, times(1)).ofDocuments(eq(SCOPE_ID), anyCollection());
+        verify(machineFields, times(1)).summariesOfDocuments(eq(SCOPE_ID), anyCollection());
+        verify(sections, times(1)).totals(eq(SCOPE_ID), anyCollection());
+    }
+
+    /**
+     * The one edge of the document page to the live document target, read
+     * under {@code expand}, with the object at its other end.
+     */
+    private Expanded.Link reached(String expand) {
+        UUID page = UUID.randomUUID();
+        DocumentPath target = new DocumentPath("default", "target", Optional.empty());
+        EdgeLine line = new EdgeLine(EdgeLine.OUTGOING, new DocumentPath("default", "page", Optional.of("s")),
+            PREFIX + "default/target", Edge.PROSE, Edge.RESOLVED);
+        when(edges.countOut(eq(SCOPE_ID), eq(true), anyCollection())).thenReturn(Map.of(page.toString(), 1L));
+        when(edges.readOut(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt()))
+            .thenReturn(List.of(new OwnedEdge(page.toString(), line)));
+        when(edges.standing(eq(SCOPE_ID), anyCollection())).thenReturn(Set.of(target));
+        when(documents.at(eq(SCOPE_ID), anyList())).thenReturn(List.of(new Document(UUID.randomUUID(), SCOPE_ID,
+            new DocumentDraft("default", "target", "Target", "p", "en"), NOW)));
+
+        Map<DocumentPath, Expanded> found = expansion.expand(SCOPE, SCOPE_ID, PREFIX, List.of(new EdgeExpansion.Node(
+            new DocumentPath("default", "page", Optional.empty()), page)), Expand.read(expand).orElseThrow().reaches(),
+            NOW);
+
+        Expanded.Branch branch = found.get(new DocumentPath("default", "page", Optional.empty())).branches().get(0);
+        assertThat(branch.edges()).hasSize(1);
+        assertThat(branch.edges().get(0).line().state()).isEqualTo("resolved");
+        return branch.edges().get(0);
     }
 }

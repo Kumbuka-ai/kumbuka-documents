@@ -608,7 +608,9 @@ public final class ArgumentForm {
      * filter outside that range are kept in the filter and refused where its
      * fields are resolved, after the scope's
      * visibility (C1.3), and so are a name of {@code select} that is no
-     * member of the target and a name of {@code expand} that is no relation.
+     * member of the target, a name of {@code expand} that is no relation and
+     * a name of the selection of a relation that is a member of neither a
+     * document nor a section.
      */
     private static Arguments query(Map<String, Object> arguments) {
         required(arguments, SCOPE, FOLDER, TARGET);

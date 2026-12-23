@@ -197,7 +197,7 @@ are shared codes.
 | trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | tag_attach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `VALUE_WITHDRAWN`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 | tag_detach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
-| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and the model of the target does not hold), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED`; `ARGUMENT_INVALID` names `target`, `filter`, `filter.<field>`, `filter.document.<field>`, `select`, `select.<name>`, `expand`, `expand.<name>` or `count` (see query) |
+| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and the model of the target does not hold), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED`; `ARGUMENT_INVALID` names `target`, `filter`, `filter.<field>`, `filter.document.<field>`, `select`, `select.<name>`, `expand`, `expand.<name>`, `expand.<name>.select.<member>` or `count` (see query) |
 | digest | `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED` |
 | derive | `ADDRESS_TRUNCATED` (a scope or folder address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 
@@ -584,8 +584,11 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     every member, it is absent. It stands on the object, never under
     `fields` and never on the page, which stays `{objects, next_cursor}`
     (C9.2); an empty page names nothing. It is formed once per call from the
-    one table, with no statement of its own. No other answer carries it:
-    neither `read`, `digest`, the writing calls nor a refusal.
+    one table, with no statement of its own. An object at the other end of
+    an edge of `expand` carries it by the same rule, from the table of its
+    kind and the selection of its relation (see `select` per relation). No
+    other answer carries it: neither `read`, `digest`, the writing calls nor
+    a refusal.
   - **Refusals of `select`**: an empty text, a text of blanks alone, a text
     that holds U+0000 or more than 2000 characters, more than 64 distinct
     names, an empty entry (`title,,purpose`, a comma at either end), a path
@@ -606,16 +609,23 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     `ARGUMENT_UNKNOWN`.
   - **`expand`** follows the edges of the objects of the page in the same
     call (REA-0001 S8, A4; the concept of the documents, section 6), in the
-    form of an OData 4.01 `$expand` restricted to a list of relation names
-    separated by commas, each with at most the one option `(levels=n)`, `n` a
-    digit from 1 to 4, 2 where the option is left out
-    (`outgoing`, `outgoing(levels=3),incoming`); blanks around the commas,
-    the brackets and `=` are allowed. The option is `levels` without `$`, as
-    every argument of the service is spelled. It is read by the service
+    form of an OData 4.01 `$expand` restricted to a list of entries
+    separated by the commas outside brackets, each a relation name, followed
+    where the call wants by one bracket with one or two options separated by
+    `;`, each at most once and in either order: `levels=n`, `n` a digit from
+    1 to 4, 2 where the option is left out, and `select=<selection>` (see
+    `select` per relation); `outgoing`, `outgoing(levels=3),incoming`,
+    `outgoing(levels=3;select=title,tags)`,
+    `incoming( select = * ; levels = 1 ),outgoing`. A comma inside a bracket
+    separates the names of a selection, not entries. Blanks around the
+    commas, `;`, `=` and the brackets are allowed. The options are `levels`
+    and `select` without `$`, as every argument of the service is spelled,
+    and `filter` per relation is not carried yet. It is read by the service
     itself, not by the parser of the filter, and takes the same checks on
     `GET` (the parameter `expand`), in the body of `$query` (the member
     `expand`) and on MCP (the argument `expand`, a text), with the same
-    answer, on both targets. There are two relations, named as the
+    answer, on both targets. On `GET` the value is percent-encoded like
+    every query parameter, `;` as `%3B`. There are two relations, named as the
     directions of `read` with `include=refs`: `outgoing`, the edges that go
     out from the object, and `incoming`, the edges that come in to it; which
     edges belong to an object is the rule of that read -- of a document its
@@ -626,8 +636,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     read alone and from a live source. The service carries the edges of the
     prose alone; the relations a folder declares come with the declarations
     of the folders. `expand` is no part of the bindings of the cursor and
-    changes neither the page, nor its order, nor `count`; `select` chooses the
-    members of the objects of the page alone.
+    changes neither the page, nor its order, nor `count`, nor the budget;
+    the `select` of the call chooses the members of the objects of the page
+    alone, and the selection of a relation those of the objects shown under
+    that relation alone.
   - **`expanded`**: with `expand`, every object of the page carries
     `expanded` beside `fields`, an object with one member per relation asked
     for, `outgoing` before `incoming` whatever the order sent, each with both
@@ -640,9 +652,11 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     `moved`; of an incoming edge its source. An outgoing edge `trashed`,
     `unresolved` or `cross-service-unchecked` carries no `object`.
     `object` has the form of an object of a page of query -- `address`,
-    `fields`, `conflict_token`, `next` and `omitted` -- with the standard
-    selection of its kind, document or section, whatever the target and the
-    `select` of the call, computed at the one time of the call. Below the
+    `fields`, `conflict_token`, `next` and `omitted` where it leaves out a
+    member -- with the selection of its relation for its kind, document or
+    section (see `select` per relation), the standard selection of its kind
+    where the relation names none, whatever the target and the `select` of
+    the call, computed at the one time of the call. Below the
     last level it carries `expanded` itself, with exactly the one relation it
     was reached by: `levels` repeats a relation, it does not mix them. On the
     last level it carries none. `remaining` is how many edges of the object
@@ -652,6 +666,31 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     is not counted in it (see the next point). Without
     `expand` every answer is the one it was before, and the page stays
     `{objects, next_cursor}`, with `count` where asked.
+  - **`select` per relation**: the option `select` of an entry of `expand`
+    chooses the members of every `object` shown under that relation, on
+    every level (`levels` repeats the relation with its selection), and of
+    no object of the page. It has the form of the argument `select`: `*`
+    alone, or a list of names in the grammar `[a-z_][a-z0-9_]{0,63}`
+    separated by commas, a name named twice counted once, at most 64 names.
+    A relation joins objects of both kinds -- an outgoing edge reaches a
+    document or a section --, so a name is held against the members of a
+    document and of a section together: a name that is a member of either is
+    valid, and one that is a member of neither is `ARGUMENT_INVALID` naming
+    `expand.<relation>.select.<name>`. For an object of a kind, a document
+    or a section, the relation without `select` chooses the standard
+    selection of that kind, as before; `select=*` every member of that
+    kind; and a list the members of that kind it names, in the order of the
+    complete object of that kind. A name only the other kind carries takes
+    no effect on the object and stands neither in its `fields` nor in its
+    `omitted`. A list that names no member of the kind of an object leaves
+    it with empty `fields` -- the member stands, as an empty object -- and
+    `omitted` naming every member of its kind; the object is still shown.
+    `omitted` names, as on the page, the members of its kind the selection
+    left out, in the order of the complete object, and is absent where
+    nothing is left out. The edge, `address`, `conflict_token`, `next` and
+    `expanded` do not depend on the selection, and neither do the budget,
+    `remaining`, the order and the states of the edges. A call without the
+    option answers as it did before it.
   - **Each object once per relation**: within a relation the expansion goes
     level by level, every edge of the objects of one level before those of
     the next. An object that stands on the page, or that an earlier edge of
@@ -682,18 +721,29 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   - **Refusals of `expand`**: an empty text, a text of blanks alone, a text
     that holds U+0000 or more than 2000 characters, an empty entry, `*`, a
     path (`outgoing/incoming`), a name with a namespace, a relation named
-    twice, an empty or another option (`outgoing()`,
-    `outgoing($select=title)`, `outgoing(filter=...)`, `outgoing($levels=2)`,
-    `outgoing(levels=2;levels=3)`), `levels` 0, 5, `max`, `+2` or `02`, an
-    open bracket, an entry outside the grammar `[a-z_][a-z0-9_]{0,63}` and
-    more than 64 entries are `ARGUMENT_INVALID` naming `expand`, before the
-    scope is looked at; a value that is no text is refused the same way. A
-    name in the grammar that is no relation (`document`, `tags`, `foo`) is
-    `ARGUMENT_INVALID` naming `expand.<name>`, every such name of the list
-    in the order sent, where the names of `select` are resolved and after
-    them, so a scope the caller does not see answers `NOT_FOUND` first and
-    an unknown name of `select` comes before. No message repeats a value the
-    call sent.
+    twice, an empty, another or a repeated option (`outgoing()`,
+    `outgoing($select=title)`, `outgoing(SELECT=title)`,
+    `outgoing(filter=...)`, `outgoing($levels=2)`,
+    `outgoing(levels=2;levels=3)`, `outgoing(select=title;select=tags)`,
+    `outgoing(levels=2;)`, `outgoing(;levels=2)`), `levels` 0, 5, `max`,
+    `+2` or `02`, a selection outside the form of `select`
+    (`outgoing(select=)`, `outgoing(select=title,)`,
+    `outgoing(select=*,title)`, `outgoing(select=a/b)`,
+    `outgoing(select=ns.a)`, `outgoing(select=title(x))`, more than 64
+    names), a bracket left open, closed without opening or opened inside
+    another, text after the closing bracket, an entry outside the grammar
+    `[a-z_][a-z0-9_]{0,63}` and more than 64 entries are
+    `ARGUMENT_INVALID` naming `expand`, before the scope is looked at; a
+    value that is no text is refused the same way. A name in the grammar
+    that is no relation (`document`, `tags`, `foo`) is `ARGUMENT_INVALID`
+    naming `expand.<name>`, its selection not looked at, and a name of the
+    selection of a relation that is a member of neither kind
+    `ARGUMENT_INVALID` naming `expand.<relation>.select.<name>`; one refusal
+    names every such defect of the list, in the order of the entries sent
+    and, within an entry, of the names of its selection, where the names of
+    `select` are resolved and after them, so a scope the caller does not see
+    answers `NOT_FOUND` first and an unknown name of `select` comes before.
+    No message repeats a value the call sent.
   - **Statements of an expansion**: a relation reads level by level, never
     per object and never per edge; a level without objects reads nothing.
     A level reads, at most, for its documents and for its sections apart,
@@ -703,9 +753,16 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     edges, the order of the bytes (`ucs_basic`), whatever the collation of
     the database; it reads the states of the edges by the one computation of
     `include=refs`, and the documents and the sections at the other ends,
-    each kind by one statement, with the states of their summaries and the
-    sums of the sections of the documents, one statement each. A level whose
-    budget is spent reads the counts alone. No statement reads a body. Every
+    each kind by one statement; and, for each kind, one statement each for
+    the tags, the states of the summaries and, of the documents, the sums of
+    their sections, each only where the selection of the relation chooses
+    that member for that kind. So the standard selection reads the states of
+    both kinds and the sums of the documents, `select=*` the tags besides,
+    as `*` does on a page of that kind, and `select=title` none of them. The
+    number of statements is bounded by the relations, their levels and their
+    selections alone, never by the page size, the number of objects or edges
+    or their states. A level whose budget is spent reads the counts alone.
+    No statement reads a body. Every
     statement is bound to the scope, every join of an edge, a section and a
     document is by identity and scope, the tenant is bound by the ORM and the
     tenant policy, and addresses and their prefixes are bound parameters,
@@ -890,9 +947,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     bound to the scope, the aggregate of the sums among them, a section is
     joined to its document by the identity and the scope of the document,
     and the tenant is bound by the ORM and the tenant policy.
-  - **What this step leaves out**: the options `select` and `filter` per
-    relation of `expand` (the next step of the query surface, refused until
-    then), the relations a folder declares, the
+  - **What this step leaves out**: the option `filter` per relation of
+    `expand` (the next step of the query surface, refused until then), the
+    relations a folder declares, the
     search and every filter on the text of a section, so that `body` is no
     field of the filter; the date functions and the further text functions
     of the standard, which are refused; a filter on the state of the tag
