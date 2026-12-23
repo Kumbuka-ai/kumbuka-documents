@@ -32,17 +32,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The refusals of {@code select} of query, each raised on this verb (C8.8),
- * on every way in and for both targets, against the running service and
- * PostgreSQL under the real roles (C22.3), none repeating a value the call
- * sent: a text outside the form of {@code select} -- empty, blanks alone,
- * U+0000, over 2000 characters, over 64 names, an empty entry, a path, a
- * nested option, a namespace, {@code *} beside a name, a name outside the
- * grammar -- is {@code ARGUMENT_INVALID} naming {@code select}, before the
- * scope's visibility; a name in the grammar that is no member of the target
- * is {@code ARGUMENT_INVALID} naming {@code select.<name>}, where the fields
- * of the filter are resolved: after a scope the caller does not see
- * ({@code NOT_FOUND}), an undeclared folder and a foreign cursor. And
- * {@code expand} stays an argument the call does not take.
+ * against the running service and PostgreSQL under the real roles (C22.3):
+ * a text outside the form of {@code select} -- empty, blanks alone, U+0000,
+ * over 2000 characters, over 64 names, an empty entry, a path, a nested
+ * option, a namespace, {@code *} beside a name, a name outside the grammar
+ * -- is {@code ARGUMENT_INVALID} naming {@code select}, before the scope's
+ * visibility, on every way in and for both targets, and so is a value that
+ * is no text, sent in the body of {@code $query} and on MCP, the two ways
+ * that carry one; none of these refusals repeats the value sent. A name in
+ * the grammar that is no member of the target is {@code ARGUMENT_INVALID}
+ * naming {@code select.<name>} -- the offender names the member path, the
+ * message repeats nothing of it --, where the fields of the filter are
+ * resolved: after a scope the caller does not see ({@code NOT_FOUND}), an
+ * undeclared folder and a foreign cursor. And {@code expand} stays an
+ * argument the call does not take.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -96,6 +99,14 @@ class QuerySelectRefusalIT {
             for (String name : new String[] {"body", "derived", "foo", "totals", "purpose"}) {
                 refusedNaming(way, select(way, SCOPE, "*", "section", name + ",title"), "ARGUMENT_INVALID", 400,
                     "select." + name);
+            }
+            for (String target : new String[] {"document", "section"}) {
+                MoveCalls.Answer unknown = select(way, SCOPE, "default", target, "title," + SENT);
+                MoveCalls.refused(surface(way), unknown, "ARGUMENT_INVALID", 400);
+                assertThat(unknown.body().getList("data.offenders")).as(way + ": " + unknown.raw())
+                    .containsExactly("select." + SENT);
+                assertThat(unknown.body().getString("message")).as(way + ": the message repeats nothing of the "
+                    + "name sent").isNotBlank().doesNotContain(SENT);
             }
         }
     }

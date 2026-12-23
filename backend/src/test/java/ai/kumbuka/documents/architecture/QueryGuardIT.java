@@ -50,11 +50,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  * leaves the document out, and is moved back. And {@code totals}, one
  * aggregate over the sections of the documents of a page, counts no section
  * of another tenant and none of another scope, and equals the totals of the
- * outline throughout: the runtime role reads both sections, so no policy
- * keeps them out of a read. The section of the other tenant hangs on the
- * document read and is kept out by the binding of the tenant alone; moved
- * into the tenant of the call, it comes into the sums. The section of the
- * other scope hangs on a document of that scope -- the foreign key of V3 on
+ * outline throughout. The runtime role, bound to the tenant and the writer,
+ * reads the section of a scope the writer does not see, and bound to the
+ * other tenant the section of that tenant on the document read. The section
+ * of the other tenant is kept out by the binding of the tenant: moved into
+ * the tenant of the call, it comes into the sums. The section of the other
+ * scope hangs on a document of that scope -- the foreign key of V3 on
  * document and scope admits no other --, and the aggregate binds section and
  * document to the scope read and joins them by identity and scope; moved
  * onto the document read, it comes into the sums. Both are moved back.
@@ -168,8 +169,8 @@ class QueryGuardIT {
                 + "read").isEqualTo(1L);
             assertThat(DatabaseResource.asRuntime(OTHER_TENANT, OTHER_MEMBER, "SELECT count(*) FROM section WHERE "
                 + "scope_id = '" + scopeId + "' AND slug = 'foreign'")).as("RED STATE: and bound to the other "
-                + "tenant, the section of that tenant on the document of the scope read; the binding of the tenant "
-                + "alone keeps it out").isEqualTo(1L);
+                + "tenant, the section of that tenant on the document of the scope read, which the binding of the "
+                + "tenant keeps out of the sums").isEqualTo(1L);
             assertThat(totals()).as("the sums count the own section alone")
                 .isEqualTo(Map.of("section_count", 1, "size", 4, "tokens_estimated", 1));
 

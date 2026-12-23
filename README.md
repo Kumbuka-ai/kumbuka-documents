@@ -588,9 +588,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     `totals` or `purpose` -- is `ARGUMENT_INVALID` naming `select.<name>`,
     every such name of the list, where the fields of the filter are
     resolved: after the scope's visibility, the folder and the cursor, so a
-    scope the caller does not see answers `NOT_FOUND` first. No refusal
-    repeats a value the call sent. `expand` is refused with
-    `ARGUMENT_UNKNOWN`.
+    scope the caller does not see answers `NOT_FOUND` first. No message of
+    a refusal repeats a value the call sent; the offender `select.<name>`
+    names the member path, as `filter.<name>` does for the filter. `expand`
+    is refused with `ARGUMENT_UNKNOWN`.
   - **`filter`** is an OData 4.01 `$filter` expression, the option without
     its `$`, as every argument of the service is spelled. It is read by the
     URI and expression parser of [Apache Olingo](https://olingo.apache.org/)
