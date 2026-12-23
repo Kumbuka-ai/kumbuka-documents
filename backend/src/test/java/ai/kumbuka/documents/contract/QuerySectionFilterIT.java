@@ -38,7 +38,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * with {@code include=meta} shows it, but for {@code derived}, the state of its
  * machine summary and its document. The documents and their sections are laid
  * down past every policy in a scope of their own, so that the test chooses
- * every value a filter compares; every expectation is written out here.
+ * every value a filter compares; the sections each filter selects are
+ * written out here, and the object of a section is compared with the answer
+ * of the read, as the order of the step asks.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
