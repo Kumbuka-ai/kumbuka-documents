@@ -15,7 +15,8 @@
 # with the declaration of the service documents by the started container, and
 # a document laid down, read back, edited under the token read and found by a
 # query of its folder -- also filtered by its slug and counted, in the query
-# and in the body of $query --, a section written on it and found by a query of
+# and in the body of $query, and selected to its title with the rest named
+# under omitted --, a section written on it and found by a query of
 # the target section filtered on document/slug, and with its purpose in the
 # catalogue of its scope, whose
 # folders name default, through the started container; a tag the scope declares
@@ -455,6 +456,21 @@ jq -e --arg address "$address" '[.objects[] | select(.address == $address
   and .fields.title == "Start probe, edited" and .fields.version == 2)] | length == 1' <<<"$body" >/dev/null \
   || { echo "::error::the query of the folder does not find the edited document"; exit 1; }
 edited_token="$(jq -r '.result.structuredContent.conflict_token' <<<"$(printf '%s\n' "$edited" | tail -n +2)")"
+
+# The query with a selection (REA-0001 S8): select=title carries the title
+# alone under fields, and the page names what it left out under omitted, the
+# version among it.
+selected="$(ask "/api/$scope/default?target=document&filter=slug%20eq%20%27start-probe%27&select=title" \
+  --header "Authorization: Bearer $token")"
+status="$(printf '%s\n' "$selected" | sed -n 1p)"
+body="$(printf '%s\n' "$selected" | tail -n +2)"
+echo "GET /api/$scope/default?target=document&filter=slug eq 'start-probe'&select=title -> $status $(jq -c '{objects: [.objects[] | {address, fields}], omitted}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] \
+  || { echo "::error::the query with select=title answered $status, not 200"; exit 1; }
+jq -e --arg address "$address" '[.objects[] | .address] == [$address]
+  and .objects[0].fields == {title: "Start probe, edited"}
+  and (.omitted | index("version")) != null' <<<"$body" >/dev/null \
+  || { echo "::error::the query with select=title does not carry the title alone with version under omitted"; exit 1; }
 
 # The query filtered and counted (REA-0001 S8): a filter on the slug of the
 # document laid down, with count, finds exactly it and counts 1, in the query

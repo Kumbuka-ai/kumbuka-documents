@@ -106,12 +106,12 @@ class QuerySummaryStateIT {
     private static void sections(String condition, List<String> slugs) {
         for (Way way : Way.values()) {
             JsonPath page = QueryCalls.page(way, SectionCalls.SCOPE, "default", Map.of("target", "section", "filter",
-                OF_DOCUMENT + "derived_summary_state " + condition));
+                OF_DOCUMENT + "derived_summary_state " + condition, "select", "*"));
             assertThat(QueryCalls.sectionPaths(page)).as(way + ": " + condition)
                 .containsExactlyElementsOf(slugs.stream().map(slug -> "default/" + DOCUMENT + "/" + slug).toList());
             shows(way, page, condition);
             List<Map<String, Object>> fields = page.getList("objects.fields");
-            assertThat(fields).as(way + ": no derived in an object of query")
+            assertThat(fields).as(way + ": no derived in the complete object of query")
                 .allSatisfy(object -> assertThat(object).doesNotContainKey("derived"));
         }
     }

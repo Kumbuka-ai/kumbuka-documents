@@ -197,7 +197,7 @@ are shared codes.
 | trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | tag_attach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `VALUE_WITHDRAWN`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 | tag_detach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
-| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and the model of the target does not hold), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED`; `ARGUMENT_INVALID` names `target`, `filter`, `filter.<field>`, `filter.document.<field>` or `count` (see query) |
+| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and the model of the target does not hold), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED`; `ARGUMENT_INVALID` names `target`, `filter`, `filter.<field>`, `filter.document.<field>`, `select`, `select.<name>` or `count` (see query) |
 | digest | `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED` |
 | derive | `ADDRESS_TRUNCATED` (a scope or folder address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 
@@ -234,13 +234,14 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 - **`tags` under `fields`** is in every answer that shows a document or a
   section: a read with `meta` or `body`, the answers of create, edit, write,
   remove, curate, protect, trash, tag_attach, tag_detach and derive, and of restore
-  and unprotect on the administration surface, the objects of query, the
-  documents of digest, the object `CONFLICT_TOKEN_STALE` carries, and the
+  and unprotect on the administration surface, the objects of query whose
+  selection names `tags` (see query), the documents of digest, the object `CONFLICT_TOKEN_STALE` carries, and the
   document and every row of `outline` and `fulldocument`. It is the list of the tokens attached to the
   object itself, sorted by their bytes, and `[]` where there are none; a tag
   the platform has withdrawn is read like any other. A section's `tags` are
   its own and a document's are its own. The read of the edges, the answer of
-  a former address and the answer of `empty` carry no `tags`. The tags of a
+  a former address and the answer of `empty` carry no `tags`, and neither
+  does an object of query whose selection leaves them out. The tags of a
   page are read with a fixed number of statements, whatever the number of
   its rows.
 - **read on a former address** -- an address a redirect holds, left by a move
@@ -497,21 +498,40 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   scope with the folder `*` (`GET /api/{scope}/*`, `folder` `*` on MCP; every
   other call takes no `*`), or, with the target `section`, the sections of
   those documents. It takes `target` (`document` or `section`, required, no
-  default), `filter`, `count`, `page_size` (1 to 200, default 50), `sort`
-  (`slug`, the default, or `created_at`), `direction` (`asc`, the default, or
-  `desc`) and `after`; both targets take every argument, on every route. It
-  answers one page `{objects, next_cursor}`, with `count` beside them where
-  the call asks for it; `next_cursor` is absent on the last page.
-  - **The object of a document** carries its fields as `read` with
-    `include=meta` shows them, its `tags` among them, no `derived`, which a
-    read shows, and `derived_summary_state`.
-  - **The object of a section** has the form of the answer of `read` with
-    `include=meta` on the section -- `address`, `fields`, `conflict_token` and
-    `next` (the read) -- and its `fields` hold the members of that answer with
-    the same values, with three differences: no `derived`;
+  default), `filter`, `select`, `count`, `page_size` (1 to 200, default 50),
+  `sort` (`slug`, the default, or `created_at`), `direction` (`asc`, the
+  default, or `desc`) and `after`; both targets take every argument, on every
+  route. It answers one page `{objects, next_cursor}`, with `omitted` beside
+  them where the selection leaves out a member, and `count` where the call
+  asks for it; `next_cursor` is absent on the last page. Every object carries
+  `address`, `conflict_token` and `next` (the read) whatever the selection;
+  the selection decides the members under `fields`.
+  - **The complete object of a document**, which `select=*` asks for, holds
+    under `fields`, in this order: `title`, `purpose`, `language`, `summary`
+    (the authored one, where the document has one), `existence`,
+    `trashed_by` and `trashed_at` (where the document lies in the trash),
+    `version`, `created_at`, `updated_at`, `tags`, `derived_summary_state`
+    and `totals`. These are the members `read` with `include=meta` shows,
+    with the same values, with three differences: no `derived`, which a read
+    alone shows; `derived_summary_state`; and `totals`, an object with
+    `section_count`, `size` and `tokens_estimated`, the sums over every
+    section of the document by the rule of `read` with `include=outline` --
+    the same sections, archived, expired and removed ones among them, the
+    same size in bytes counted by the database, and the same estimate, the
+    size divided by 4 and rounded up. `tokens_estimated` is an estimate, not
+    a count of tokens. A document without a section has the sums 0.
+  - **The complete object of a section** holds under `fields`, in this
+    order: `slug`, `title`, `ordinal`, `size`, `tokens_estimated`,
+    `language_effective`, `availability`, `valid_from` and `valid_until`
+    (where set), `protected`, `existence`, `version`, `created_at`,
+    `updated_at`, `tags`, `derived_summary_state` and `document`. These are
+    the members `read` with `include=meta` shows on the section, with the
+    same values, with four differences: no `derived`; `tokens_estimated`, the
+    size divided by 4 and rounded up, the estimate of the outline;
     `derived_summary_state`; and `document`, an object with the `title` and
     the `purpose` of its document. No body is loaded for it: `size` is counted
-    by the database in bytes (`octet_length`), as the outline counts it.
+    by the database in bytes (`octet_length`), as the outline counts it, and
+    `tokens_estimated` is computed from it.
     `availability` is computed as a read computes it (`expired` once an active
     or inactive section has reached its `valid_until`), and `existence` reads
     `trashed` where the document lies in the trash, both against one time of
@@ -524,10 +544,53 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     read marks it `stale`), else `present`. The authored `summary` of a
     document is another field and changes nothing here: a document with an
     authored summary and no machine-maintained one is `absent`. It is a member
-    of every object of query, of both targets, and of no other answer. With a
+    of the complete object of query and of its standard selection, of both
+    targets, and of no other answer. With a
     filter on the document, `derived_summary_state in ('absent', 'stale')`
     finds the sections of a document whose summary is missing or behind
     their text.
+  - **`select`** chooses the members under `fields`, in the form of an
+    OData 4.01 `$select`, the option without its `$`, restricted to two
+    shapes: `*` alone, the complete object, or a list of member names of the
+    target separated by commas (`title,tags,totals`), blanks around the
+    commas allowed, a name named twice counted once. Each object carries
+    exactly the members named, in the fixed order of the complete object
+    whatever the order of the list; a member without a value stays absent,
+    as everywhere. It is read by the service itself against the one table of
+    the members of each target, not by the parser of the filter. Without
+    `select` an object carries the cheap members, a standard selection that
+    is provisional until a measurement confirms it: a document `title`,
+    `purpose`, `summary` (where set), `version`, `derived_summary_state` and
+    `totals`; a section `title`, `size`, `tokens_estimated`, `availability`,
+    `version`, `derived_summary_state` and `document`. The folder of a
+    document stands in its address. The text of the derived summary is read
+    with `read` alone. `select` takes the same checks on `GET` (the parameter
+    `select`), in the body of `$query` (the member `select`) and on MCP (the
+    argument `select`, a text), and gives the same answer.
+  - **`omitted`** stands beside `objects` on every page whose selection
+    leaves out a member of the complete object, once for the page and not
+    per object, since the selection is the same for every object of a page:
+    the names of the members left out, in the order of the complete object.
+    With `*`, or with a list that names every member, it is absent. A member
+    an object lacks only for want of a value (`summary`, `trashed_by`,
+    `valid_until`, ...) is not named there where the selection names it. An
+    empty page carries `omitted` by the same rule.
+  - **Refusals of `select`**: an empty text, a text of blanks alone, a text
+    that holds U+0000 or more than 2000 characters, more than 64 distinct
+    names, an empty entry (`title,,purpose`, a comma at either end), a path
+    (`document/title`), a nested option (`document($select=title)`), a name
+    with a namespace (`ns.*`, `ns.title`), `*` beside another entry and an
+    entry outside the grammar `[a-z_][a-z0-9_]{0,63}` are `ARGUMENT_INVALID`
+    naming `select`, before the scope is looked at; a text that is no text
+    (a number, a list) is refused the same way. A name in the grammar that
+    is no member of the target -- `body`, `derived`, with the target
+    `document` `tokens_estimated` or `document`, with the target `section`
+    `totals` or `purpose` -- is `ARGUMENT_INVALID` naming `select.<name>`,
+    every such name of the list, where the fields of the filter are
+    resolved: after the scope's visibility, the folder and the cursor, so a
+    scope the caller does not see answers `NOT_FOUND` first. No refusal
+    repeats a value the call sent. `expand` is refused with
+    `ARGUMENT_UNKNOWN`.
   - **`filter`** is an OData 4.01 `$filter` expression, the option without
     its `$`, as every argument of the service is spelled. It is read by the
     URI and expression parser of [Apache Olingo](https://olingo.apache.org/)
@@ -649,8 +712,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     trash of the scope, of its documents or of their sections. Another value
     gives an empty result.
   - **`POST /api/{scope}/{folder}/$query`** takes the same arguments as one
-    JSON object in the body -- `target`, `filter`, `count`, `page_size`,
-    `sort`, `direction`, `after` -- with the same checks and the same answer
+    JSON object in the body -- `target`, `filter`, `select`, `count`,
+    `page_size`, `sort`, `direction`, `after` -- with the same checks and the
+    same answer
     as `GET`. A member it does not take and any query parameter beside the
     body are refused with `ARGUMENT_UNKNOWN`, an empty body lacks `target`
     (`ARGUMENT_MISSING`), and every other method on the path answers
@@ -680,23 +744,35 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     statement;
     and so is a text of the form `d1` or `d2` that names the target `section`,
     and one of the form `d3` that names the target `document`. It binds
-    neither the page size nor `count`. A cursor of the form `d1`, from before
+    neither the page size nor `count` nor `select`: a cursor goes on with
+    another selection. A cursor of the form `d1`, from before
     the filter, is read as the cursor of a listing of documents of its folder
     without a filter, so a walk begun before goes on.
   - **Statements**: a page is read with a fixed number of statements for
-    each target, whatever its size, the number of documents its sections
-    belong to and the number of predicates in the filter: the page; the tags
-    of its objects; the states of the machine-maintained summaries of its
-    objects, one statement for the page; and with `count` the count. A page
-    without an object reads neither tags nor summaries. `tags/any` and
+    each target and selection, whatever its size, the number of documents
+    on it or its sections belong to and the number of predicates in the
+    filter: the page; the tags of its objects, where the selection names
+    `tags`; the states of the machine-maintained summaries of its objects,
+    where it names `derived_summary_state`; the sums of the sections of its
+    documents, one aggregate for the page grouped by document, where it
+    names `totals`; and with `count` the count. `tokens_estimated` of a
+    section is computed from the size the page statement counts, and
+    `document` is read by the page statement. So a page of documents takes
+    the page statement alone with `select=title`, two statements more with
+    the standard selection (the states and the sums) and three more with
+    `*`; a page of sections the page statement alone with `select=title`,
+    one more with the standard selection (the states) and two more with
+    `*`. A page without an object reads neither tags, summaries nor sums. A
+    filter on `tags` or `derived_summary_state` is part of the page
+    statement, whether or not the selection names the member. `tags/any` and
     `tags/all` are an `EXISTS` and a `NOT EXISTS` on the tag attachments, and
     `derived_summary_state` an `EXISTS` or a `NOT EXISTS` on the machine
     fields, in the same statement; every statement and every subquery is
-    bound to the scope, a section is joined to its document by the identity
-    and the scope of the document, and the tenant is bound by the ORM and
-    the tenant policy.
-  - **What this step leaves out**: `select` and what a selection leaves out
-    (the next step of the query surface), `expand` (the step after it), the
+    bound to the scope, the aggregate of the sums among them, a section is
+    joined to its document by the identity and the scope of the document,
+    and the tenant is bound by the ORM and the tenant policy.
+  - **What this step leaves out**: `expand` (the next step of the query
+    surface), the
     search and every filter on the text of a section, so that `body` is no
     field of the filter; the date functions and the further text functions
     of the standard, which are refused; a filter on the state of the tag
@@ -798,8 +874,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   the answer of derive alone carry `derived`; every other answer -- those of
   the other writing calls, the outline, the full document, query, digest,
   the edges and the administration surface -- carries none. An object of
-  query carries `derived_summary_state` instead, the state of the derived
-  summary, which a filter of query takes too (see query).
+  query carries `derived_summary_state` instead where its selection names
+  it, the state of the derived summary, which a filter of query takes too
+  (see query).
   **Checks**, in the order of tag_attach: the form of the arguments; the
   scope's visibility (`NOT_FOUND`); the object, resolved as a read resolves
   it (`NOT_FOUND`; a former address passes); the permission

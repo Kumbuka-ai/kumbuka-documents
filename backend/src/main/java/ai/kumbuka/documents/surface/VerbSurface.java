@@ -15,6 +15,7 @@ import ai.kumbuka.documents.domain.DigestRequest;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.DocumentService;
+import ai.kumbuka.documents.domain.DocumentHit;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.domain.EdgeCursor;
@@ -415,19 +416,21 @@ public class VerbSurface {
      * scope ({@code *}), that the filter takes, or, with the target
      * {@code section}, of the sections of their documents, in the check order
      * of C1.3: the form of the arguments -- the target, the grammar and the
-     * bounds of the filter, the type of {@code count}, the form of the cursor
-     * -- is closed by the adapter; a cursor handed out by another listing --
-     * another tenant, scope, folder or {@code *}, target, sort, direction or
-     * filter -- is refused before the scope is looked at, as every refusal of
-     * a paging argument is decided without knowing the scope; a scope the
-     * caller does not see answers {@code NOT_FOUND}, never an empty page; a
-     * folder the scope has not declared is refused as on a create; then the
-     * domain service resolves the fields of the filter against the model of
-     * the target ({@code PREDICATE_UNKNOWN}, the operators, the literal
-     * types), holds {@code count} against the fields that name a person, and
-     * reads. The fields are resolved after the scope's visibility because,
-     * once a folder declares its own (REA-0002), they will depend on the
-     * folder.
+     * bounds of the filter, the type of {@code count}, the form of
+     * {@code select}, the form of the cursor -- is closed by the adapter; a
+     * cursor handed out by another listing -- another tenant, scope, folder or
+     * {@code *}, target, sort, direction or filter, never another selection --
+     * is refused before the scope is looked at, as every refusal of a paging
+     * argument is decided without knowing the scope; a scope the caller does
+     * not see answers {@code NOT_FOUND}, never an empty page; a folder the
+     * scope has not declared is refused as on a create; then the domain
+     * service resolves the fields of the filter against the model of the
+     * target ({@code PREDICATE_UNKNOWN}, the operators, the literal types),
+     * holds {@code count} against the fields that name a person, resolves the
+     * names of {@code select} against the members of the target, and reads.
+     * The fields and the members are resolved after the scope's visibility
+     * because, once a folder declares its own (REA-0002), they will depend on
+     * the folder.
      */
     public Listing query(Arguments arguments, Caller caller) {
         Arguments.Query listed = arguments.listed();
@@ -444,14 +447,14 @@ public class VerbSurface {
             : Optional.of(Folders.requireDeclared(listed.folder()));
         if (listed.target() == QueryModel.Target.SECTION) {
             Selection<SectionHit> found = permitted(() -> documents.querySections(scope.slug(), scope.id(), folder,
-                page, listed.filter(), listed.count()));
+                page, listed.filter(), listed.count(), listed.select()));
             return new Listing(found.page().objects().stream().map(section -> shape.of(section, caller)).toList(),
-                found.page().nextCursor(), found.count());
+                found.page().nextCursor(), found.count(), found.omitted());
         }
-        Selection<DocumentView> found = permitted(() -> documents.query(scope.slug(), scope.id(), folder, page,
-            listed.filter(), listed.count()));
+        Selection<DocumentHit> found = permitted(() -> documents.query(scope.slug(), scope.id(), folder, page,
+            listed.filter(), listed.count(), listed.select()));
         return new Listing(found.page().objects().stream().map(document -> shape.of(document, caller)).toList(),
-            found.page().nextCursor(), found.count());
+            found.page().nextCursor(), found.count(), found.omitted());
     }
 
     /**

@@ -32,8 +32,9 @@ import java.util.UUID;
  * number of statements, whatever the number of objects: one per kind of owner
  * the answer reads, {@link #ofDocuments} for its documents and
  * {@link #ofSections} for its sections, never one per row of a page. A query
- * reads them bound to the scope it reads as well ({@link #ofDocuments(UUID,
- * Collection)}, {@link #ofSections(UUID, Collection)}).
+ * reads them bound to the scope it reads as well, where its selection names
+ * {@code tags} ({@link #ofDocuments(UUID, Collection)},
+ * {@link #ofSections(UUID, Collection)}).
  * The order of the tokens is the domain's ({@link TagAttachment#BYTE_ORDER}),
  * not the collation's, so no statement here sorts.
  */

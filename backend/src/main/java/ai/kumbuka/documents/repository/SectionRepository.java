@@ -21,6 +21,7 @@ import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,10 +37,13 @@ import java.util.UUID;
  * it (C11.1), and only by a call that holds the lock of its document first,
  * so that two calls on one document always take their locks in one order.
  * The outline is read without the bodies: its sums by one aggregate
- * ({@link #totals}), its rows with the size the store counts
+ * ({@link #totals(UUID)}), its rows with the size the store counts
  * ({@link #lines}). A query of the target {@code section} reads a page of the
  * sections its folder and its filter select ({@link #page}), without the
- * bodies too, and, where it asks, counts them ({@link #count}).
+ * bodies too, and, where it asks, counts them ({@link #count}); a query of the
+ * target {@code document} reads the sums of the documents of its page by the
+ * rule of the outline, one aggregate for the page
+ * ({@link #totals(UUID, Collection)}).
  */
 @ApplicationScoped
 @TenantBound
@@ -123,6 +127,31 @@ public class SectionRepository {
             .setParameter(DOCUMENT, documentId).getSingleResult();
         long size = sums[1] == null ? 0 : ((Number) sums[1]).longValue();
         return new OutlineTotals(((Number) sums[0]).longValue(), size);
+    }
+
+    /**
+     * The sums over every section of each of the documents
+     * {@code documentIds} of the scope {@code scopeId}, by document, by the
+     * rule of {@link #totals(UUID)} -- how many sections there are and the
+     * sum of the sizes of their bodies in bytes of UTF-8, counted by the store
+     * --, one aggregate for all of them, grouped by document; no body is
+     * loaded. The statement binds the section and its document to the scope
+     * and joins them by the identity and the scope of the document; the
+     * tenant is bound by the ORM and the tenant policy. A document without a
+     * section is absent from the answer; without a document, nothing is read.
+     */
+    @Transactional
+    public Map<UUID, OutlineTotals> totals(UUID scopeId, Collection<UUID> documentIds) {
+        Map<UUID, OutlineTotals> totals = new HashMap<>();
+        if (documentIds.isEmpty()) {
+            return totals;
+        }
+        entities.createQuery("SELECT d.id, count(s), sum(octet_length(s.body))" + JOINED
+                + "s.scopeId = :scope AND d.scopeId = :scope AND d.id IN :documents GROUP BY d.id", Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter("documents", documentIds).getResultList()
+            .forEach(row -> totals.put((UUID) row[0], new OutlineTotals(((Number) row[1]).longValue(),
+                row[2] == null ? 0 : ((Number) row[2]).longValue())));
+        return totals;
     }
 
     /**

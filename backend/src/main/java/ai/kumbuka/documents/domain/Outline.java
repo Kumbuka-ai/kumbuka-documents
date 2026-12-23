@@ -37,11 +37,7 @@ public record Outline(DocumentView document, List<Map<String, Object>> sections,
     public Map<String, Object> fields() {
         Map<String, Object> fields = new LinkedHashMap<>(document.fields());
         fields.put("sections", sections);
-        Map<String, Object> sums = new LinkedHashMap<>();
-        sums.put("section_count", totals.sectionCount());
-        sums.put("size", totals.size());
-        sums.put("tokens_estimated", totals.tokensEstimated());
-        fields.put("totals", sums);
+        fields.put("totals", totals.fields());
         fields.put("remaining", remaining);
         nextCursor.ifPresent(cursor -> fields.put("next_cursor", cursor));
         return fields;

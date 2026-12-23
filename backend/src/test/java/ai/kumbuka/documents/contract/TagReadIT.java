@@ -148,12 +148,13 @@ class TagReadIT {
     }
 
     @Test
-    void the_objects_of_query_carry_their_tags() {
+    void the_objects_of_query_carry_their_tags_where_the_selection_names_them() {
         SectionCalls.document("read-tags-listed-a");
         SectionCalls.document("read-tags-listed-b");
         tagged("read-tags-listed-b");
         Response page = given().queryParam("target", "document").queryParam("page_size", 5)
-            .queryParam("sort", "created_at").queryParam("direction", "desc").get(SectionCalls.FOLDER);
+            .queryParam("sort", "created_at").queryParam("direction", "desc").queryParam("select", "*")
+            .get(SectionCalls.FOLDER);
         assertThat(page.statusCode()).as(page.asString()).isEqualTo(200);
         JsonPath listed = page.jsonPath();
         assertThat(listed.getList("objects.findAll { it.fields.tags == null }")).as("no object without tags")
@@ -163,7 +164,8 @@ class TagReadIT {
         assertThat(listed.getList("objects.find { it.address == '" + MoveCalls.address("read-tags-listed-b")
             + "' }.fields.tags")).containsExactlyElementsOf(BOTH);
         MoveCalls.Answer tool = MoveCalls.mcp("documents_query", Map.of("scope", SectionCalls.SCOPE, "folder",
-            "default", "target", "document", "page_size", 5, "sort", "created_at", "direction", "desc"));
+            "default", "target", "document", "page_size", 5, "sort", "created_at", "direction", "desc", "select",
+            "tags"));
         assertThat(tool.body().getList("objects.find { it.address == '" + MoveCalls.address("read-tags-listed-b")
             + "' }.fields.tags")).containsExactlyElementsOf(BOTH);
     }

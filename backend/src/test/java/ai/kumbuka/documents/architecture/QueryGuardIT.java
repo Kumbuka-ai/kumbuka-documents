@@ -19,6 +19,7 @@ import io.restassured.response.Response;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static ai.kumbuka.documents.DatabaseResource.OTHER_MEMBER;
 import static ai.kumbuka.documents.DatabaseResource.OTHER_TENANT;
@@ -46,7 +47,17 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code tags/all}, which a single foreign token on a document would turn to
  * false, reads a tag of another tenant on a document of the scope read as
  * absent: the same tag, moved into the tenant of the call for one call,
- * leaves the document out, and is moved back.
+ * leaves the document out, and is moved back. And {@code totals}, one
+ * aggregate over the sections of the documents of a page, counts no section
+ * of another tenant and none of another scope, and equals the totals of the
+ * outline throughout: the runtime role reads both sections, so no policy
+ * keeps them out of a read. The section of the other tenant hangs on the
+ * document read and is kept out by the binding of the tenant alone; moved
+ * into the tenant of the call, it comes into the sums. The section of the
+ * other scope hangs on a document of that scope -- the foreign key of V3 on
+ * document and scope admits no other --, and the aggregate binds section and
+ * document to the scope read and joins them by identity and scope; moved
+ * onto the document read, it comes into the sums. Both are moved back.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -57,6 +68,7 @@ class QueryGuardIT {
     private static final String SCOPE = "guard-query";
     private static final String TAG = "guard:query";
     private static final String FILTER = "tags/any(t: t eq '" + TAG + "')";
+    private static final String TOTALS_SCOPE = "guard-query-totals";
 
     @Test
     void a_filter_over_every_folder_takes_no_document_and_no_tag_of_another_scope_or_tenant_and_counts_none() {
@@ -139,6 +151,93 @@ class QueryGuardIT {
         } finally {
             DatabaseResource.execute("DELETE FROM documents.tag_attachment WHERE token = 'guard:foreign'");
         }
+    }
+
+    @Test
+    void the_totals_of_a_page_count_no_section_of_another_scope_or_tenant() {
+        String scopeId = DatabaseResource.scope(TOTALS_SCOPE);
+        seeded(TENANT, scopeId, "guard-totals-own");
+        seeded(TENANT, PRIVATE_ID, "guard-totals-private");
+        DatabaseResource.execute(section(TENANT, scopeId, "guard-totals-own", "own", 1, "abcd"),
+            section(OTHER_TENANT, scopeId, "guard-totals-own", "foreign", 2, "abcdefgh"),
+            section(TENANT, PRIVATE_ID, "guard-totals-private", "private", 1, "abcdefghijkl"));
+        try {
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, "SELECT count(*) FROM section WHERE scope_id = '"
+                + PRIVATE_ID + "' AND slug = 'private'")).as("RED STATE: the runtime role, bound to the tenant and "
+                + "the writer, reads the section of a scope the writer does not see; no policy keeps it out of a "
+                + "read").isEqualTo(1L);
+            assertThat(DatabaseResource.asRuntime(OTHER_TENANT, OTHER_MEMBER, "SELECT count(*) FROM section WHERE "
+                + "scope_id = '" + scopeId + "' AND slug = 'foreign'")).as("RED STATE: and bound to the other "
+                + "tenant, the section of that tenant on the document of the scope read; the binding of the tenant "
+                + "alone keeps it out").isEqualTo(1L);
+            assertThat(totals()).as("the sums count the own section alone")
+                .isEqualTo(Map.of("section_count", 1, "size", 4, "tokens_estimated", 1));
+
+            DatabaseResource.execute("UPDATE documents.section SET tenant_id = '" + TENANT + "' WHERE scope_id = '"
+                + scopeId + "' AND slug = 'foreign'");
+            try {
+                assertThat(totals()).as("RED STATE: the same section in the tenant of the call is counted")
+                    .isEqualTo(Map.of("section_count", 2, "size", 12, "tokens_estimated", 3));
+            } finally {
+                DatabaseResource.execute("UPDATE documents.section SET tenant_id = '" + OTHER_TENANT
+                    + "' WHERE scope_id = '" + scopeId + "' AND slug = 'foreign'");
+            }
+            DatabaseResource.execute(moveSection(PRIVATE_ID, scopeId, "guard-totals-own", 3));
+            try {
+                assertThat(totals()).as("RED STATE: the section of the other scope, moved onto the document of "
+                    + "the scope read, is counted").isEqualTo(Map.of("section_count", 2, "size", 16,
+                    "tokens_estimated", 4));
+            } finally {
+                DatabaseResource.execute(moveSection(scopeId, PRIVATE_ID, "guard-totals-private", 1));
+            }
+            assertThat(totals()).as("moved back, the sums count the own section alone again")
+                .isEqualTo(Map.of("section_count", 1, "size", 4, "tokens_estimated", 1));
+        } finally {
+            DatabaseResource.execute("DELETE FROM documents.document WHERE slug IN ('guard-totals-own', "
+                + "'guard-totals-private')");
+        }
+    }
+
+    /**
+     * The sums of the one document of the page of {@value #TOTALS_SCOPE} over
+     * every folder, which must answer 200, with the totals of the outline of
+     * that document beside them, which the two must equal.
+     */
+    private static Map<String, Object> totals() {
+        Response answer = given().queryParam("target", "document").queryParam("select", "totals")
+            .get("/api/" + TOTALS_SCOPE + "/*");
+        assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(200);
+        assertThat(slugs(answer.jsonPath())).containsExactly("guard-totals-own");
+        Response outline = given().queryParam("include", "outline")
+            .get("/api/" + TOTALS_SCOPE + "/default/guard-totals-own");
+        assertThat(outline.statusCode()).as(outline.asString()).isEqualTo(200);
+        Map<String, Object> sums = answer.jsonPath().getMap("objects[0].fields.totals");
+        assertThat(sums).as("the rule of the outline").isEqualTo(outline.jsonPath().getMap("fields.totals"));
+        return sums;
+    }
+
+    /**
+     * The statement that lays down, past every policy, the section
+     * {@code slug} with {@code body} at {@code ordinal} on the document
+     * {@code document} of the scope {@code scopeId} in the tenant of the
+     * document, its own row in {@code tenant}.
+     */
+    private static String section(String tenant, String scopeId, String document, String slug, int ordinal,
+                                  String body) {
+        return "INSERT INTO documents.section (id, tenant_id, scope_id, document_id, slug, ordinal, title, body, "
+            + "language_effective, availability, protected, existence, version, conflict_token, created_at, "
+            + "updated_at) SELECT gen_random_uuid(), '" + tenant + "', d.scope_id, d.id, '" + slug + "', " + ordinal
+            + ", 't', '" + body + "', 'en', 'active', false, 'live', 1, now(), now(), now() FROM documents.document d "
+            + "WHERE d.tenant_id = '" + TENANT + "' AND d.scope_id = '" + scopeId + "' AND d.slug = '" + document
+            + "' AND NOT EXISTS (SELECT 1 FROM documents.section x WHERE x.document_id = d.id AND x.slug = '" + slug
+            + "')";
+    }
+
+    /** The statement that moves the section {@code private} from the scope {@code from} onto {@code document}. */
+    private static String moveSection(String from, String to, String document, int ordinal) {
+        return "UPDATE documents.section SET scope_id = '" + to + "', ordinal = " + ordinal + ", document_id = (SELECT "
+            + "d.id FROM documents.document d WHERE d.tenant_id = '" + TENANT + "' AND d.scope_id = '" + to
+            + "' AND d.slug = '" + document + "') WHERE scope_id = '" + from + "' AND slug = 'private'";
     }
 
     /**

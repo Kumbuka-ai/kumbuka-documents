@@ -84,6 +84,9 @@ public interface ArgumentDescriptions {
     String filter(Bound maximum, Bound brackets, Bound comparisons, Bound nesting, Bound list);
 
     @Message
+    String select(Bound maximum, Bound names);
+
+    @Message
     String count();
 
     @Message

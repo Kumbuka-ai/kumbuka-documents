@@ -313,11 +313,11 @@ class DocumentServiceModuleTest {
         List<Document> rows = List.of(laid("a"), laid("b"), laid("c"));
         when(documents.page(SCOPE_ID, Optional.of("default"), request, FilterClause.none())).thenReturn(rows);
 
-        Selection<DocumentView> selection = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
-            Optional.empty(), false);
+        Selection<DocumentHit> selection = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
+            Optional.empty(), false, new Choice.Standard());
 
-        Page<DocumentView> page = selection.page();
-        assertThat(page.objects()).extracting(DocumentView::slug).containsExactly("a", "b");
+        Page<DocumentHit> page = selection.page();
+        assertThat(page.objects()).extracting(DocumentHit::slug).containsExactly("a", "b");
         assertThat(page.nextCursor()).map(PageCursor::read).contains(new PageCursor(TENANT, "probe-documents",
             "default", "document", SortKey.CREATED_AT, false, PageCursor.UNFILTERED, LAID, "default", "b"));
         assertThat(selection.count()).as("no count where the call asks none").isEmpty();
@@ -330,8 +330,8 @@ class DocumentServiceModuleTest {
         when(documents.page(SCOPE_ID, Optional.of("default"), request, FilterClause.none()))
             .thenReturn(List.of(laid("a"), laid("b")));
 
-        Page<DocumentView> page = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
-            Optional.empty(), false).page();
+        Page<DocumentHit> page = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
+            Optional.empty(), false, new Choice.Standard()).page();
 
         assertThat(page.objects()).hasSize(2);
         assertThat(page.nextCursor()).isEmpty();
@@ -345,8 +345,8 @@ class DocumentServiceModuleTest {
             .thenReturn(List.of(laid("a"), laid("b")));
         when(documents.count(eq(SCOPE_ID), eq(Optional.empty()), any(FilterClause.class))).thenReturn(7L);
 
-        Selection<DocumentView> selection = service.query("probe-documents", SCOPE_ID, Optional.empty(), request,
-            Optional.of(filter), true);
+        Selection<DocumentHit> selection = service.query("probe-documents", SCOPE_ID, Optional.empty(), request,
+            Optional.of(filter), true, new Choice.Standard());
 
         assertThat(selection.page().nextCursor()).map(PageCursor::read).contains(new PageCursor(TENANT,
             "probe-documents", "*", "document", SortKey.SLUG, false, filter.fingerprint(), LAID, "default", "a"));
@@ -359,7 +359,7 @@ class DocumentServiceModuleTest {
         for (String text : new String[] {"trashed_by eq 'x'", "title eq 't' or trashed_by eq 'x'",
             "not (trashed_by ne 'x')", "trashed_by eq null"}) {
             assertThatThrownBy(() -> service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
-                    Optional.of((Filter) QueryModel.parse(text)), true))
+                    Optional.of((Filter) QueryModel.parse(text)), true, new Choice.Standard()))
                 .as(text)
                 .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                     assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_INVALID);
@@ -375,7 +375,7 @@ class DocumentServiceModuleTest {
         PageRequest request = new PageRequest(2, SortKey.SLUG, false, Optional.empty());
 
         assertThatThrownBy(() -> service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
-                Optional.of((Filter) QueryModel.parse("creator eq 'x'")), false))
+                Optional.of((Filter) QueryModel.parse("creator eq 'x'")), false, new Choice.Standard()))
             .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.PREDICATE_UNKNOWN);
                 assertThat(refused.offenders()).containsExactly("filter.creator");

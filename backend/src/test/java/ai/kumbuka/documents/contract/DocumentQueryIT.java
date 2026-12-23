@@ -69,7 +69,10 @@ class DocumentQueryIT {
         assertThat(first.statusCode()).as(first.asString()).isEqualTo(200);
         assertThat(first.jsonPath().getList("objects")).hasSize(2);
         assertThat(first.jsonPath().getString("next_cursor")).as("more follows").isNotBlank();
-        assertThat(first.jsonPath().getMap("$").keySet()).containsExactlyInAnyOrder("objects", "next_cursor");
+        assertThat(first.jsonPath().getMap("$").keySet()).as("the standard selection names what it left out")
+            .containsExactlyInAnyOrder("objects", "omitted", "next_cursor");
+        assertThat(page(Map.of("page_size", 2, "select", "*")).jsonPath().getMap("$").keySet())
+            .as("the complete object leaves out nothing").containsExactlyInAnyOrder("objects", "next_cursor");
         assertThat(first.jsonPath().getString("objects[0].address")).startsWith("documents://probe-documents/default/");
         assertThat(first.jsonPath().getString("objects[0].conflict_token")).isNotBlank();
         assertThat(first.jsonPath().getList("objects[0].next.call")).containsExactly("read");
@@ -78,7 +81,9 @@ class DocumentQueryIT {
         assertThat(all.jsonPath().getList("objects").size()).as("this folder holds fewer than 200 documents")
             .isLessThan(200);
         assertThat(all.jsonPath().getString("next_cursor")).as("the last page hands out no cursor").isNull();
-        assertThat(all.jsonPath().getMap("$").keySet()).containsExactly("objects");
+        assertThat(all.jsonPath().getMap("$").keySet()).containsExactlyInAnyOrder("objects", "omitted");
+        assertThat(page(Map.of("page_size", 200, "select", "*")).jsonPath().getMap("$").keySet())
+            .containsExactly("objects");
     }
 
     @Test

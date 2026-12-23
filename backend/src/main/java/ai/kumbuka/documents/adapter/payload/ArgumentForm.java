@@ -10,6 +10,7 @@ package ai.kumbuka.documents.adapter.payload;
 import ai.kumbuka.documents.domain.Availability;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.BodyReferences;
+import ai.kumbuka.documents.domain.Choice;
 import ai.kumbuka.documents.domain.DeclaredTag;
 import ai.kumbuka.documents.domain.Derivation;
 import ai.kumbuka.documents.domain.DigestCursor;
@@ -86,6 +87,7 @@ public final class ArgumentForm {
     private static final String DIRECTION = "direction";
     private static final String FILTER = QueryModel.ARGUMENT;
     private static final String COUNT = "count";
+    private static final String SELECT = Choice.ARGUMENT;
     private static final String AVAILABILITY = "availability";
     private static final String VALID_FROM = "valid_from";
     private static final String VALID_UNTIL = "valid_until";
@@ -591,18 +593,22 @@ public final class ArgumentForm {
      * grammar, the message naming the character at which the parser stopped;
      * a filter that holds U+0000 anywhere is refused with
      * {@code ARGUMENT_INVALID} naming {@code filter} before the parser runs,
-     * its message naming no position; and the cursor readable, else
+     * its message naming no position; {@code select} a text in the form of
+     * {@link Choice#read}, else {@code ARGUMENT_INVALID} naming
+     * {@code select}, the standard selection where the call leaves it out;
+     * and the cursor readable, else
      * {@code CURSOR_MALFORMED}, also where a part of it holds U+0000 or its
      * last time lies outside the years 1 to 9999 in UTC, the range of the
      * service ({@code domain.TimeRange}). A field the
      * model does not know, a literal of the wrong type and a time of the
      * filter outside that range are kept in the filter and refused where its
      * fields are resolved, after the scope's
-     * visibility (C1.3).
+     * visibility (C1.3), and so is a name of {@code select} that is no member
+     * of the target.
      */
     private static Arguments query(Map<String, Object> arguments) {
         required(arguments, SCOPE, FOLDER, TARGET);
-        text(arguments, SCOPE, FOLDER, TARGET, AFTER, SORT, DIRECTION, FILTER);
+        text(arguments, SCOPE, FOLDER, TARGET, AFTER, SORT, DIRECTION, FILTER, SELECT);
         String scope = AddressParser.scope(given(arguments, SCOPE));
         String folder = Folders.EVERY.equals(arguments.get(FOLDER)) ? Folders.EVERY
             : AddressParser.folder(given(arguments, FOLDER));
@@ -620,9 +626,21 @@ public final class ArgumentForm {
         }
         Optional<Filter> filter = Optional.ofNullable((String) arguments.get(FILTER))
             .map(text -> filter(text, target));
+        Choice select = Optional.ofNullable((String) arguments.get(SELECT)).map(ArgumentForm::select)
+            .orElseGet(Choice.Standard::new);
         Optional<PageCursor> after = Optional.ofNullable((String) arguments.get(AFTER)).map(ArgumentForm::cursor);
         return Arguments.query(scope, new Arguments.Query(folder, target, new PageRequest(size, sort,
-            direction.equals(PageRequest.DIRECTION_DESCENDING), after), filter, count));
+            direction.equals(PageRequest.DIRECTION_DESCENDING), after), filter, count, select));
+    }
+
+    /**
+     * The selection {@code text} spells ({@link Choice#read}), or
+     * {@code ARGUMENT_INVALID} naming {@code select}, never the selection:
+     * the message repeats nothing of the text.
+     */
+    private static Choice select(String text) {
+        return Choice.read(text)
+            .orElseThrow(() -> SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(SELECT)));
     }
 
     /**

@@ -200,6 +200,18 @@ public final class QueryModel {
             return value;
         }
 
+        /**
+         * The table of the members of the objects of this target, in the
+         * fixed order of the complete object: what a query shows, selects,
+         * omits and refuses in {@code select} is read from it ({@link Choice}).
+         */
+        public List<QueryMember> members() {
+            return switch (this) {
+                case DOCUMENT -> List.<QueryMember>of(DocumentMember.values());
+                case SECTION -> List.<QueryMember>of(SectionMember.values());
+            };
+        }
+
         /** Every target, as spelled, in the order of the declaration. */
         public static List<String> spellings() {
             return Arrays.stream(values()).map(Target::value).toList();

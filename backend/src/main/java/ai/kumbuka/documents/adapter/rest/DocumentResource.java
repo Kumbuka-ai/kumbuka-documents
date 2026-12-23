@@ -140,8 +140,8 @@ public class DocumentResource {
     private static final String QUERY_SEGMENT = "$query";
     private static final String QUERY_METHOD = "POST";
     /** The arguments of a query a call sends in the query or, on {@code $query}, in the body. */
-    private static final List<String> QUERY_ARGUMENTS = List.of("target", "filter", COUNT, PAGE_SIZE, AFTER, "sort",
-        "direction");
+    private static final List<String> QUERY_ARGUMENTS = List.of("target", "filter", "select", COUNT, PAGE_SIZE, AFTER,
+        "sort", "direction");
 
     private final VerbSurface surface;
     private final SecurityIdentity identity;
