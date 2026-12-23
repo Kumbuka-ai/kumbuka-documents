@@ -272,34 +272,16 @@ public record Expand(List<Entry> entries) {
          * option is empty, unknown, named twice or of a value outside its form.
          */
         private Optional<Entry> options(String name) {
-            Optional<Integer> levels = Optional.empty();
-            Optional<Choice> choice = Optional.empty();
-            Optional<String> filter = Optional.empty();
+            Options options = new Options();
             while (true) {
                 Optional<String> key = key();
-                if (key.isEmpty()) {
-                    return Optional.empty();
-                }
-                boolean expression = key.get().equals(FILTER);
-                Optional<String> value = expression ? expression() : plain();
-                if (value.isEmpty()) {
-                    return Optional.empty();
-                }
-                if (key.get().equals(LEVELS) && levels.isEmpty() && DEPTH.matcher(value.get()).matches()) {
-                    levels = Optional.of(Integer.parseInt(value.get()));
-                } else if (key.get().equals(SELECT) && choice.isEmpty()) {
-                    choice = Choice.read(value.get());
-                    if (choice.isEmpty()) {
-                        return Optional.empty();
-                    }
-                } else if (expression && filter.isEmpty() && !value.get().isEmpty()) {
-                    filter = value;
-                } else {
+                Optional<String> value = key.flatMap(named -> named.equals(FILTER) ? expression() : plain());
+                if (value.isEmpty() || !options.take(key.get(), value.get())) {
                     return Optional.empty();
                 }
                 if (text.charAt(at++) == ')') {
-                    return Optional.of(new Entry(name, levels.orElse(LEVELS_STANDARD),
-                        choice.orElse(new Choice.Standard()), filter));
+                    return Optional.of(new Entry(name, options.levels.orElse(LEVELS_STANDARD),
+                        options.choice.orElse(new Choice.Standard()), options.filter));
                 }
             }
         }
@@ -316,8 +298,7 @@ public record Expand(List<Entry> entries) {
             if (at == text.length()) {
                 return Optional.empty();
             }
-            String key = text.substring(start, at++).strip();
-            return Optional.of(key);
+            return Optional.of(text.substring(start, at++).strip());
         }
 
         /**
@@ -353,17 +334,43 @@ public record Expand(List<Entry> entries) {
                 char character = text.charAt(at);
                 if (character == '\'') {
                     quoted = !quoted;
-                } else if (quoted) {
-                    continue;
-                } else if (character == '(') {
+                } else if (!quoted && character == '(') {
                     depth++;
-                } else if (character == ')' && depth > 0) {
+                } else if (!quoted && character == ')' && depth > 0) {
                     depth--;
-                } else if ((character == ')' || character == ';') && depth == 0) {
+                } else if (!quoted && (character == ')' || character == ';')) {
                     return Optional.of(text.substring(start, at).strip());
                 }
             }
             return Optional.empty();
+        }
+    }
+
+    /** The options of one entry as they are taken, each at most once. */
+    private static final class Options {
+
+        private Optional<Integer> levels = Optional.empty();
+        private Optional<Choice> choice = Optional.empty();
+        private Optional<String> filter = Optional.empty();
+
+        /**
+         * Takes the option {@code key} with {@code value}; false where the
+         * option is unknown, taken already or of a value outside its form.
+         */
+        private boolean take(String key, String value) {
+            if (key.equals(LEVELS) && levels.isEmpty() && DEPTH.matcher(value).matches()) {
+                levels = Optional.of(Integer.parseInt(value));
+                return true;
+            }
+            if (key.equals(SELECT) && choice.isEmpty()) {
+                choice = Choice.read(value);
+                return choice.isPresent();
+            }
+            if (key.equals(FILTER) && filter.isEmpty() && !value.isEmpty()) {
+                filter = Optional.of(value);
+                return true;
+            }
+            return false;
         }
     }
 

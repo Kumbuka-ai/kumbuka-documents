@@ -140,6 +140,7 @@ public class EdgeRepository {
         + " = 0 THEN e.targetAddress ELSE substring(e.targetAddress, 1, " + SLUG_END + " - 1) END";
 
     private static final String OWNERS = "owners";
+    private static final String IN_OWNERS = " IN :" + OWNERS;
     private static final String CUT = "cut";
 
     private final EntityManager entities;
@@ -289,7 +290,7 @@ public class EdgeRepository {
         String owner = documents ? "d.id" : "s.id";
         EdgeCondition.Part part = condition.outgoing();
         TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + ", count(DISTINCT " + LINE + ")" + HELD
-            + owner + " IN :owners" + part.where() + " GROUP BY " + owner, Object[].class).setParameter(SCOPE, scopeId)
+            + owner + IN_OWNERS + part.where() + " GROUP BY " + owner, Object[].class).setParameter(SCOPE, scopeId)
             .setParameter(OWNERS, ids);
         part.bind(query);
         return counted(query);
@@ -311,7 +312,7 @@ public class EdgeRepository {
         String owner = documents ? "d.id" : "s.id";
         EdgeCondition.Part part = condition.outgoing();
         TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + COLUMNS + HELD + owner
-                + " IN :owners" + part.where() + GROUPED + ", " + owner + " ORDER BY " + cut.map(any -> CASE + owner
+                + IN_OWNERS + part.where() + GROUPED + ", " + owner + " ORDER BY " + cut.map(any -> CASE + owner
                 + " = :cut THEN 1 ELSE 0 END, ").orElse("") + IN_BYTES, Object[].class)
             .setParameter(SCOPE, scopeId).setParameter(OWNERS, ids).setMaxResults(limit);
         cut.ifPresent(one -> query.setParameter(CUT, one));
@@ -338,7 +339,7 @@ public class EdgeRepository {
         String owner = documents ? NAMED : "e.targetAddress";
         EdgeCondition.Part part = condition.incoming();
         TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + ", count(DISTINCT " + LINE + ")" + HELD
-                + "d.existence = :live AND " + owner + " IN :owners" + part.where() + " GROUP BY " + owner,
+                + "d.existence = :live AND " + owner + IN_OWNERS + part.where() + " GROUP BY " + owner,
                 Object[].class)
             .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses);
         part.bind(query);
@@ -359,7 +360,7 @@ public class EdgeRepository {
         String owner = documents ? NAMED : "e.targetAddress";
         EdgeCondition.Part part = condition.incoming();
         TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + COLUMNS + HELD
-                + "d.existence = :live AND " + owner + " IN :owners" + part.where() + GROUPED + " ORDER BY " + cut.map(any
+                + "d.existence = :live AND " + owner + IN_OWNERS + part.where() + GROUPED + " ORDER BY " + cut.map(any
                 -> CASE + owner + " = :cut THEN 1 ELSE 0 END, ").orElse("") + IN_BYTES, Object[].class)
             .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses)
             .setMaxResults(limit);

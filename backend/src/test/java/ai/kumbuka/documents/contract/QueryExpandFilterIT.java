@@ -26,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -301,7 +302,7 @@ class QueryExpandFilterIT {
             .isEqualTo(200);
         List<Map<String, Object>> fields = encoded.jsonPath().getList("objects[0].expanded.outgoing.edges.object"
             + ".fields");
-        assertThat(fields.stream().filter(shown -> shown != null).toList()).as("each object in its title alone")
+        assertThat(fields.stream().filter(Objects::nonNull).toList()).as("each object in its title alone")
             .isNotEmpty().allSatisfy(shown -> assertThat(shown.keySet()).containsExactly("title"));
     }
 
