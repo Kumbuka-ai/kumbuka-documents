@@ -321,6 +321,42 @@ class QueryRefusalIT {
         }
     }
 
+    @Test
+    void a_time_before_the_range_of_the_service_is_refused_and_is_no_unexpected_failure() {
+        String before = "-9999-01-01T00:00:00Z";
+        Map<String, String> filters = new LinkedHashMap<>();
+        filters.put("created_at gt " + before, "filter.created_at");
+        filters.put("updated_at in (2026-12-14T06:00:00Z, " + before + ")", "filter.updated_at");
+        UUID tenant = UUID.fromString(DatabaseResource.TENANT);
+        Instant early = Instant.parse(before);
+        Map<String, Map<String, Object>> cursors = new LinkedHashMap<>();
+        cursors.put("d2", Map.of("target", "document", "sort", "created_at", "after", new PageCursor(tenant, SCOPE,
+            "default", "document", SortKey.CREATED_AT, false, PageCursor.UNFILTERED, early, "default", SENT).write()));
+        cursors.put("d3", Map.of("target", "section", "sort", "created_at", "after", new PageCursor(tenant, SCOPE,
+            "default", "section", SortKey.CREATED_AT, false, PageCursor.UNFILTERED, early, "default", "refusal-0",
+            SENT).write()));
+        for (Way way : Way.values()) {
+            for (String target : new String[] {"document", "section"}) {
+                Map<String, String> asked = new LinkedHashMap<>(filters);
+                if (target.equals("section")) {
+                    asked.put("document/created_at lt " + before, "filter.document.created_at");
+                }
+                asked.forEach((filter, offender) -> {
+                    MoveCalls.Answer answer = call(way, SCOPE, "default", Map.of("target", target, "filter", filter));
+                    assertThat(answer.status()).as(way + " " + target + " " + filter + ": no failure of the service")
+                        .isLessThan(500);
+                    refusedNaming(way, answer, "ARGUMENT_INVALID", 400, offender);
+                    assertThat(answer.raw()).as(way + ": the time sent is not repeated").doesNotContain("-9999-01-01");
+                });
+            }
+            cursors.forEach((name, arguments) -> {
+                MoveCalls.Answer answer = call(way, SCOPE, "default", arguments);
+                assertThat(answer.status()).as(way + " " + name + ": no failure of the service").isLessThan(500);
+                refusedNaming(way, answer, "CURSOR_MALFORMED", 400, "after");
+            });
+        }
+    }
+
     /** A query on {@code way} with exactly {@code arguments}, the target among them where the test sends it. */
     private static MoveCalls.Answer call(Way way, String scope, String folder, Map<String, Object> arguments) {
         return switch (way) {

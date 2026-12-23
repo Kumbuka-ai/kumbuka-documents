@@ -612,7 +612,12 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     `ARGUMENT_INVALID` naming `filter`; a filter that holds the character
     U+0000 anywhere, which the database cannot hold, is `ARGUMENT_INVALID`
     naming `filter` before the parser runs and before the scope is looked
-    at, its message naming no position; a field the model of the target does
+    at, its message naming no position; a time outside the years 1 to 9999
+    in UTC (`0001-01-01T00:00:00Z` up to before `+10000-01-01T00:00:00Z`),
+    the range of the service, narrower than that of the database, is
+    `ARGUMENT_INVALID` naming `filter.<field>` or `filter.document.<field>`,
+    after its offset is taken into account, in every comparison and every
+    list after `in`; a field the model of the target does
     not know is `PREDICATE_UNKNOWN` (422) naming `filter.<name>`, and
     `filter.document.<name>` where it follows `document/` -- `creator`,
     `contributor` and `body` among them, with the target `section` the
@@ -669,10 +674,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     cursor bound to another listing, of the other target among them, is
     refused with `CURSOR_FOREIGN`, and a text that is not of its form, the
     cursor of a read or of a digest among them, with `CURSOR_MALFORMED`; so
-    is a text one of whose parts holds U+0000, or whose last time lies after
-    the year 9999, the bound the service sets for the time of a cursor, since
-    the parts of a cursor are bound to the statement and the store holds no
-    U+0000 in a text;
+    is a text one of whose parts holds U+0000, which the store cannot hold
+    in a text, or whose last time lies outside the years 1 to 9999 in UTC,
+    the range of the service, since the parts of a cursor are bound to the
+    statement;
     and so is a text of the form `d1` or `d2` that names the target `section`,
     and one of the form `d3` that names the target `document`. It binds
     neither the page size nor `count`. A cursor of the form `d1`, from before

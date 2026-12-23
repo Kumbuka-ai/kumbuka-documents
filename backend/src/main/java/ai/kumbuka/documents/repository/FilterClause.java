@@ -13,6 +13,7 @@ import ai.kumbuka.documents.domain.Filter;
 import ai.kumbuka.documents.domain.MachineField;
 import ai.kumbuka.documents.domain.QueryModel;
 import ai.kumbuka.documents.domain.SummaryState;
+import ai.kumbuka.documents.domain.TimeRange;
 import jakarta.persistence.Query;
 import org.apache.olingo.commons.api.edm.EdmType;
 import org.apache.olingo.server.api.uri.UriResource;
@@ -50,7 +51,8 @@ import java.util.Set;
  * {@code section}. A field the model does not know is
  * {@code PREDICATE_UNKNOWN} (the parser found it, and the filter holds the
  * refusal), an operator or a function the service does not carry and a
- * literal of the wrong type are {@code ARGUMENT_INVALID}, each naming
+ * literal of the wrong type, and a time outside the years 1 to 9999 in UTC
+ * (the range of the service, {@link TimeRange}), are {@code ARGUMENT_INVALID}, each naming
  * {@code filter.<field>} -- {@code filter.document.<field>} for a field of the
  * document of a section -- where a field is concerned and {@code filter}
  * otherwise, and none repeating a value the caller sent. A refused filter
@@ -589,11 +591,16 @@ public final class FilterClause {
                     if (!typed(literal, "DateTimeOffset")) {
                         throw invalid(reach);
                     }
+                    Instant time;
                     try {
-                        yield OffsetDateTime.parse(literal.getText()).toInstant();
+                        time = OffsetDateTime.parse(literal.getText()).toInstant();
                     } catch (DateTimeParseException unreadable) {
                         throw invalid(reach);
                     }
+                    if (!TimeRange.holds(time)) {
+                        throw invalid(reach);
+                    }
+                    yield time;
                 }
                 case WHOLE -> {
                     EdmType type = literal.getType();

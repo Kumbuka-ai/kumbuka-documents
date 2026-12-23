@@ -345,6 +345,37 @@ class FilterClauseTest {
             .isZero();
     }
 
+    @Test
+    void a_time_outside_the_years_1_to_9999_in_utc_is_refused_naming_its_field_before_it_is_bound() {
+        String before = "-9999-01-01T00:00:00Z";
+        Map<String, String> documents = new java.util.LinkedHashMap<>();
+        documents.put("created_at gt " + before, "filter.created_at");
+        documents.put("updated_at in (" + before + ")", "filter.updated_at");
+        documents.put("updated_at in (2026-12-22T10:00:00Z, " + before + ")", "filter.updated_at");
+        documents.put(before + " lt created_at", "filter.created_at");
+        documents.put("trashed_at eq " + before, "filter.trashed_at");
+        documents.put("created_at ge 0000-12-31T23:59:59.999999Z", "filter.created_at");
+        documents.put("created_at lt 0001-01-01T00:00:00+01:00", "filter.created_at");
+        documents.put("updated_at le 9999-12-31T23:59:59-14:00", "filter.updated_at");
+        documents.put("not (updated_at ne " + before + ")", "filter.updated_at");
+        documents.forEach((text, offender) -> assertThat(FilterClause.of(filter(text)).refusal()).as(text)
+            .contains(new Filter.Refusal(DocumentsException.Reason.ARGUMENT_INVALID, List.of(offender))));
+        Map<String, String> sections = new java.util.LinkedHashMap<>();
+        sections.put("valid_from ge " + before, "filter.valid_from");
+        sections.put("document/created_at lt " + before, "filter.document.created_at");
+        sections.put("document/trashed_at eq " + before, "filter.document.trashed_at");
+        sections.put("created_at in (" + before + ")", "filter.created_at");
+        sections.put("valid_until gt 0000-12-31T23:59:59.999999Z", "filter.valid_until");
+        sections.forEach((text, offender) -> assertThat(FilterClause.ofSections(sectionFilter(text), NOW).refusal())
+            .as(text).contains(new Filter.Refusal(DocumentsException.Reason.ARGUMENT_INVALID, List.of(offender))));
+        assertThat(parameters("created_at ge 0001-01-01T00:00:00Z")).as("the first time of the range")
+            .isEqualTo(Map.of("f0", Instant.parse("0001-01-01T00:00:00Z")));
+        assertThat(parameters("created_at lt 9999-12-31T23:59:59.999999Z")).as("the last time of the range")
+            .isEqualTo(Map.of("f0", Instant.parse("9999-12-31T23:59:59.999999Z")));
+        assertThat(parameters("created_at ge 0001-01-01T00:00:00-01:00")).as("an offset that leads into it")
+            .isEqualTo(Map.of("f0", Instant.parse("0001-01-01T01:00:00Z")));
+    }
+
     private static String sectionClause(String text) {
         FilterClause clause = FilterClause.ofSections(sectionFilter(text), NOW);
         assertThat(clause.refusal()).as(text).isEqualTo(Optional.empty());

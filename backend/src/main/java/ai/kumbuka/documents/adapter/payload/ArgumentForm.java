@@ -593,9 +593,11 @@ public final class ArgumentForm {
      * {@code ARGUMENT_INVALID} naming {@code filter} before the parser runs,
      * its message naming no position; and the cursor readable, else
      * {@code CURSOR_MALFORMED}, also where a part of it holds U+0000 or its
-     * last time lies after the year 9999. A field the
-     * model does not know and a literal of the wrong type are kept in the
-     * filter and refused where its fields are resolved, after the scope's
+     * last time lies outside the years 1 to 9999 in UTC, the range of the
+     * service ({@code domain.TimeRange}). A field the
+     * model does not know, a literal of the wrong type and a time of the
+     * filter outside that range are kept in the filter and refused where its
+     * fields are resolved, after the scope's
      * visibility (C1.3).
      */
     private static Arguments query(Map<String, Object> arguments) {

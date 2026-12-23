@@ -70,12 +70,6 @@ public record PageCursor(UUID tenant, String scope, String folder, String target
     private static final String SECTION = QueryModel.Target.SECTION.value();
     /** The character U+0000, which no text column of PostgreSQL holds. */
     private static final char NUL = '\u0000';
-    /**
-     * The last time a cursor names, at the microsecond: the end of the year
-     * 9999, the bound the service sets, since the time is bound to the
-     * statement and a time past the range of the store fails there.
-     */
-    private static final Instant LATEST = Instant.parse("9999-12-31T23:59:59.999999Z");
 
     /** The cursor of a listing of documents, which carries no slug of a last document. */
     public PageCursor(UUID tenant, String scope, String folder, String target, SortKey sort, boolean descending,
@@ -86,10 +80,11 @@ public record PageCursor(UUID tenant, String scope, String folder, String target
     /**
      * The cursor a text spells: of the form {@code d2} or {@code d3}, or of
      * the former form {@code d1}, read as a listing of its folder without a
-     * filter. A text whose part holds U+0000, or whose last time lies after the
-     * year 9999, the bound the service sets ({@link #LATEST}), is no cursor:
-     * the parts of a cursor are bound to its statement, and the store holds no
-     * U+0000 in a text.
+     * filter. A text whose part holds U+0000 is no cursor, since the store
+     * holds no U+0000 in a text and the parts of a cursor are bound to its
+     * statement; nor is a text whose last time lies outside the years 1 to
+     * 9999 in UTC, the range of the service ({@link TimeRange}), narrower than
+     * that of the database.
      *
      * @throws IllegalArgumentException where the text is no cursor of this service
      */
@@ -179,11 +174,11 @@ public record PageCursor(UUID tenant, String scope, String folder, String target
         return new IllegalArgumentException("the form " + version + " carries no listing of sections");
     }
 
-    /** The time {@code spelled} names; refused after the year 9999 ({@link #LATEST}). */
+    /** The time {@code spelled} names; refused outside the range of the service ({@link TimeRange}). */
     private static Instant time(String spelled) {
         Instant time = Instant.parse(spelled);
-        if (time.isAfter(LATEST)) {
-            throw new IllegalArgumentException("the cursor names a time after the year 9999");
+        if (!TimeRange.holds(time)) {
+            throw new IllegalArgumentException("the cursor names a time outside the years 1 to 9999");
         }
         return time;
     }

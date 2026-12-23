@@ -1,0 +1,35 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.domain;
+
+import java.time.Instant;
+
+/**
+ * The range of the times a caller binds to a statement of {@code query}: the
+ * years 1 to 9999 in UTC, from {@link #EARLIEST}, included, to before
+ * {@link #END}. It is a bound of the service, narrower than the range of the
+ * database, and the one place it is written: a time of a filter and the last
+ * time of a cursor are held against it before they are bound, so that no time
+ * the database cannot hold reaches it.
+ */
+public final class TimeRange {
+
+    /** The first time of the range, included: the beginning of the year 1 in UTC. */
+    public static final Instant EARLIEST = Instant.parse("0001-01-01T00:00:00Z");
+
+    /** The first time after the range, excluded: the beginning of the year 10000 in UTC. */
+    public static final Instant END = Instant.parse("+10000-01-01T00:00:00Z");
+
+    private TimeRange() {
+    }
+
+    /** Whether {@code time} lies in the range: not before {@link #EARLIEST} and before {@link #END}. */
+    public static boolean holds(Instant time) {
+        return !time.isBefore(EARLIEST) && time.isBefore(END);
+    }
+}

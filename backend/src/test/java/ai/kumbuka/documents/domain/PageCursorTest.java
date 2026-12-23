@@ -19,7 +19,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The cursor of a listing (ADR-0049 C12, C13, C16): opaque and versioned, read
- * back as written, bound to the tenant, the scope, the folder or {@code *},
+ * back as written where its last time lies in the range of the service
+ * (the years 1 to 9999 in UTC), bound to the tenant, the scope, the folder or {@code *},
  * the target, the sort, the direction and the fingerprint of the filter, and
  * refused as unreadable for every text it did not write; a cursor of the
  * former form {@code d1} reads as a listing of its folder without a filter.
@@ -170,6 +171,26 @@ class PageCursorTest {
             assertThat(PageCursor.read(encode(form.replace(LAST.toString(), "9999-12-31T23:59:59.999999Z")))
                 .lastCreated()).as("the last time a cursor names").isEqualTo(Instant.parse(
                     "9999-12-31T23:59:59.999999Z"));
+        }
+    }
+
+    @Test
+    void a_last_time_is_read_on_both_bounds_of_the_range_and_refused_beyond_them_in_every_form() {
+        String d1 = String.join("|", "d1", TENANT.toString(), "probe-documents", "default", "document", "slug",
+            "asc", LAST.toString(), "guide");
+        String d2 = new String(Base64.getUrlDecoder().decode(CURSOR.write()), StandardCharsets.UTF_8);
+        String d3 = String.join("|", "d3", TENANT.toString(), "probe-documents", "default", "section", "slug",
+            "asc", FILTER, LAST.toString(), "default", "handbuch", "intro");
+        for (String form : new String[] {d1, d2, d3}) {
+            for (String inside : new String[] {"0001-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z"}) {
+                assertThat(PageCursor.read(encode(form.replace(LAST.toString(), inside))).lastCreated())
+                    .as(form.substring(0, 2) + " " + inside).isEqualTo(Instant.parse(inside));
+            }
+            for (String outside : new String[] {"0000-12-31T23:59:59.999999Z", "-9999-01-01T00:00:00Z",
+                "+10000-01-01T00:00:00Z"}) {
+                assertThatThrownBy(() -> PageCursor.read(encode(form.replace(LAST.toString(), outside))))
+                    .as(form.substring(0, 2) + " " + outside).isInstanceOf(IllegalArgumentException.class);
+            }
         }
     }
 
