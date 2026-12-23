@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -129,7 +130,8 @@ class QuerySummaryStateIT {
     /**
      * That every object of {@code page} shows the state the filter
      * {@code condition} took it by: the value after {@code eq}, none where
-     * that value is no state, and not the value after {@code ne}.
+     * that value is no state, not the value after {@code ne}, and one of the
+     * values after {@code in}.
      */
     private static void shows(Way way, JsonPath page, String condition) {
         List<String> shown = page.getList("objects.fields.derived_summary_state");
@@ -141,6 +143,10 @@ class QuerySummaryStateIT {
             assertThat(shown).as(way + ": the value shown is the value filtered by").isSubsetOf(value);
         } else if (condition.startsWith("ne")) {
             assertThat(shown).as(way + ": the value shown is not the value filtered out").doesNotContain(value);
+        } else if (condition.startsWith("in")) {
+            List<String> listed = Pattern.compile("'([^']*)'").matcher(condition).results()
+                .map(match -> match.group(1)).toList();
+            assertThat(shown).as(way + ": the value shown is one of the values listed").isSubsetOf(listed);
         }
         assertThat(shown).as(way + ": every object shows one of the three").isSubsetOf("absent", "present",
             "stale");

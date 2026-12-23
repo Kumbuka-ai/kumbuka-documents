@@ -33,8 +33,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * build: a page and a count of the target {@code section} over every folder of
  * the scope ({@code *}), with a filter on {@code document/...}, on the tags of
  * the section and of its document and on {@code derived_summary_state}, take
- * no section, no tag and no machine field of another scope or of another
- * tenant. The database keeps none of them out of a read of the runtime role
+ * no section of another scope, and no section, no tag and no machine field of
+ * another tenant. The database keeps none of them out of a read of the runtime role
  * by the scope -- the tenant policies bind the tenant, and the restrictive
  * policies {@code *_scope_visible} hold for writes alone --, so it is the
  * binding of the statement of the page and of the count to the scope read
@@ -65,7 +65,7 @@ class QuerySectionGuardIT {
         + DOCUMENT_TAG + "') and derived_summary_state eq 'present' and document/derived_summary_state eq 'present'";
 
     @Test
-    void a_page_and_a_count_of_sections_take_no_section_tag_or_machine_field_of_another_scope_or_tenant() {
+    void a_page_and_a_count_of_sections_take_no_section_of_another_scope_or_tenant() {
         String scopeId = DatabaseResource.scope(SCOPE);
         seeded(TENANT, scopeId, "guard-sections-own");
         seeded(TENANT, PRIVATE_ID, "guard-sections-private");

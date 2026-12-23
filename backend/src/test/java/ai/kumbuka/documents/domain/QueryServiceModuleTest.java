@@ -130,10 +130,10 @@ class QueryServiceModuleTest {
             "archived");
         assertThat(page).extracting(hit -> hit.fields().get("existence")).containsExactly("live", "live", "trashed");
         assertThat(clause.getValue().namesExistence()).as("the filter names the existence").isTrue();
-        assertThat(FilterClause.ofSections(filter, AT_THE_MICROSECOND).where()).as("the statement compares at the "
-            + "time of the call, at the microsecond").isEqualTo(clause.getValue().where());
-        assertThat(clause.getValue()).usingRecursiveComparison()
-            .isEqualTo(FilterClause.ofSections(filter, AT_THE_MICROSECOND));
+        assertThat(clause.getValue()).as("the statement compares at the time of the call, at the microsecond")
+            .usingRecursiveComparison().isEqualTo(FilterClause.ofSections(filter, AT_THE_MICROSECOND));
+        assertThat(clause.getValue()).as("and at no other time: the clock at the nanosecond is another clause")
+            .usingRecursiveComparison().isNotEqualTo(FilterClause.ofSections(filter, NOW));
     }
 
     @Test
@@ -178,7 +178,7 @@ class QueryServiceModuleTest {
     }
 
     @Test
-    void a_document_of_a_query_carries_the_state_of_its_machine_summary_and_no_other_answer_does() {
+    void a_document_of_a_query_carries_the_state_of_its_machine_summary_and_a_read_of_it_does_not() {
         Document stale = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "stale", "t", "p",
             "en"), LAID);
         Document absent = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "absent", "t", "p",
