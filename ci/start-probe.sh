@@ -15,8 +15,10 @@
 # with the declaration of the service documents by the started container, and
 # a document laid down, read back, edited under the token read and found by a
 # query of its folder -- also filtered by its slug and counted, in the query
-# and in the body of $query, and selected to its title alone, naming what it
-# left out under omitted --, a section written on it and found by a query of
+# and in the body of $query, selected to its title alone, naming what it
+# left out under omitted, and expanded one level along its outgoing edges,
+# with edges and remaining under expanded --, a section written on it and
+# found by a query of
 # the target section filtered on document/slug, and with its purpose in the
 # catalogue of its scope, whose
 # folders name default, through the started container; a tag the scope declares
@@ -474,6 +476,25 @@ jq -e --arg address "$address" '[.objects[] | .address] == [$address]
   and ((.objects[0].omitted // []) | index("title")) == null
   and (keys - ["objects", "next_cursor"]) == []' <<<"$body" >/dev/null \
   || { echo "::error::the query with select=title does not carry the title alone, with version and not title under omitted, on a page of objects and next_cursor"; exit 1; }
+
+# The query with an expansion (REA-0001 S8): expand=outgoing(levels=1) on the
+# document laid down carries expanded beside its fields, with the member
+# outgoing alone, and in it edges, a list, and remaining, a number, on a page
+# of exactly objects and next_cursor (C9.2).
+expanded="$(ask "/api/$scope/default?target=document&filter=slug%20eq%20%27start-probe%27&expand=outgoing%28levels%3D1%29" \
+  --header "Authorization: Bearer $token")"
+status="$(printf '%s\n' "$expanded" | sed -n 1p)"
+body="$(printf '%s\n' "$expanded" | tail -n +2)"
+echo "GET /api/$scope/default?target=document&filter=slug eq 'start-probe'&expand=outgoing(levels=1) -> $status $(jq -c '{objects: [.objects[] | {address, expanded}], members: keys}' <<<"$body" 2>/dev/null || printf '%s' "$body" | head -c 300)"
+[ "$status" = 200 ] \
+  || { echo "::error::the query with expand=outgoing(levels=1) answered $status, not 200"; exit 1; }
+jq -e --arg address "$address" '[.objects[] | .address] == [$address]
+  and (.objects[0].expanded | keys) == ["outgoing"]
+  and (.objects[0].expanded.outgoing | keys) == ["edges", "remaining"]
+  and (.objects[0].expanded.outgoing.edges | type) == "array"
+  and (.objects[0].expanded.outgoing.remaining | type) == "number"
+  and (keys - ["objects", "next_cursor"]) == []' <<<"$body" >/dev/null \
+  || { echo "::error::the query with expand=outgoing(levels=1) does not carry expanded.outgoing with edges and remaining on a page of objects and next_cursor"; exit 1; }
 
 # The query filtered and counted (REA-0001 S8): a filter on the slug of the
 # document laid down, with count, finds exactly it and counts 1, in the query

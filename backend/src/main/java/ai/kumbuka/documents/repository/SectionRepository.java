@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.repository;
 
 import ai.kumbuka.documents.domain.Document;
+import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.ListedSection;
 import ai.kumbuka.documents.domain.OutlineTotals;
 import ai.kumbuka.documents.domain.PageRequest;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * The sections in the store. The access API lives here and nowhere else
@@ -43,7 +45,9 @@ import java.util.UUID;
  * bodies too, and, where it asks, counts them ({@link #count}); a query of the
  * target {@code document} reads the sums of the documents of its page by the
  * rule of the outline, one aggregate for the page
- * ({@link #totals(UUID, Collection)}).
+ * ({@link #totals(UUID, Collection)}). An expansion of a query reads the
+ * sections at the other end of its edges by their paths ({@link #at}), in
+ * the form of a page of sections and without the bodies too.
  */
 @ApplicationScoped
 @TenantBound
@@ -61,6 +65,11 @@ public class SectionRepository {
      */
     private static final String JOINED = " FROM Section s JOIN Document d ON d.id = s.documentId"
         + " AND d.scopeId = s.scopeId WHERE ";
+
+    /** The columns of a section as a query of sections lists it, its size counted by the store and no body. */
+    private static final String LISTED = "SELECT s.id, d.folder, d.slug, d.title, d.purpose, d.existence, s.slug,"
+        + " s.title, s.ordinal, octet_length(s.body), s.languageEffective, s.availability, s.validFrom, s.validUntil,"
+        + " s.guarded, s.existence, s.version, s.createdAt, s.updatedAt, s.conflictToken";
 
     private final EntityManager entities;
 
@@ -195,14 +204,39 @@ public class SectionRepository {
     @Transactional
     public List<ListedSection> page(UUID scopeId, Optional<String> folder, PageRequest request, FilterClause filter) {
         KeysetClause keyset = KeysetClause.ofSections(request, folder.isEmpty());
-        TypedQuery<Object[]> query = entities.createQuery("SELECT s.id, d.folder, d.slug, d.title, d.purpose,"
-                + " d.existence, s.slug, s.title, s.ordinal, octet_length(s.body), s.languageEffective, s.availability,"
-                + " s.validFrom, s.validUntil, s.guarded, s.existence, s.version, s.createdAt, s.updatedAt,"
-                + " s.conflictToken" + JOINED + selected(folder, filter) + keyset.where(FilterClause.DOCUMENT)
-                + keyset.order(FilterClause.DOCUMENT), Object[].class)
+        TypedQuery<Object[]> query = entities.createQuery(LISTED + JOINED + selected(folder, filter)
+                + keyset.where(FilterClause.DOCUMENT) + keyset.order(FilterClause.DOCUMENT), Object[].class)
             .setMaxResults(keyset.fetch());
         bindSelected(query, scopeId, folder, filter);
         keyset.bind(query);
+        return listed(query);
+    }
+
+    /**
+     * The sections of the scope {@code scopeId} that stand at {@code paths},
+     * each path naming a section, whatever their existence and that of their
+     * documents, in the form of {@link #page}: the objects an expansion of a
+     * query shows at the other end of its edges (REA-0001 S8). No body is
+     * loaded. One statement that binds the section and its document to the
+     * scope and joins them by the identity and the scope of the document,
+     * narrowed by the slugs of the sections and compared by the path as a
+     * whole, {@code <folder>/<document>/<section>}, bound as parameters; the
+     * tenant is bound by the ORM and the tenant policy. A path at which no
+     * section stands has none; without a path, nothing is read.
+     */
+    @Transactional
+    public List<ListedSection> at(UUID scopeId, Collection<DocumentPath> paths) {
+        if (paths.isEmpty()) {
+            return List.of();
+        }
+        return listed(entities.createQuery(LISTED + JOINED + "s.scopeId = :scope AND d.scopeId = :scope"
+                + " AND s.slug IN :slugs AND concat(d.folder, '/', d.slug, '/', s.slug) IN :paths", Object[].class)
+            .setParameter(SCOPE, scopeId)
+            .setParameter("slugs", paths.stream().map(path -> path.section().orElseThrow()).collect(Collectors.toSet()))
+            .setParameter("paths", paths.stream().map(DocumentPath::text).collect(Collectors.toSet())));
+    }
+
+    private static List<ListedSection> listed(TypedQuery<Object[]> query) {
         return query.getResultList().stream().map(row -> new ListedSection((UUID) row[0], (String) row[1],
             (String) row[2], (String) row[3], (String) row[4], (String) row[5], (String) row[6], (String) row[7],
             ((Number) row[8]).longValue(), ((Number) row[9]).longValue(), (String) row[10], (String) row[11],

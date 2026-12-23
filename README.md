@@ -197,7 +197,7 @@ are shared codes.
 | trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | tag_attach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `VALUE_WITHDRAWN`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 | tag_detach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
-| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and the model of the target does not hold), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED`; `ARGUMENT_INVALID` names `target`, `filter`, `filter.<field>`, `filter.document.<field>`, `select`, `select.<name>` or `count` (see query) |
+| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and the model of the target does not hold), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED`; `ARGUMENT_INVALID` names `target`, `filter`, `filter.<field>`, `filter.document.<field>`, `select`, `select.<name>`, `expand`, `expand.<name>` or `count` (see query) |
 | digest | `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED` |
 | derive | `ADDRESS_TRUNCATED` (a scope or folder address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 
@@ -500,7 +500,7 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   scope with the folder `*` (`GET /api/{scope}/*`, `folder` `*` on MCP; every
   other call takes no `*`), or, with the target `section`, the sections of
   those documents. It takes `target` (`document` or `section`, required, no
-  default), `filter`, `select`, `count`, `page_size` (1 to 200, default 50),
+  default), `filter`, `select`, `expand`, `count`, `page_size` (1 to 200, default 50),
   `sort` (`slug`, the default, or `created_at`), `direction` (`asc`, the
   default, or `desc`) and `after`; both targets take every argument, on every
   route. It answers one page `{objects, next_cursor}`, with `count` beside
@@ -508,7 +508,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   The page has this form whatever the selection. Every object carries
   `address`, `conflict_token` and `next` (the read) whatever the selection;
   the selection decides the members under `fields`, and `omitted` beside
-  them names the members it left out (see `select`).
+  them names the members it left out (see `select`). With `expand` every
+  object of the page carries `expanded` beside them (see `expand`).
   - **The complete object of a document**, which `select=*` asks for, holds
     under `fields`, in this order: `title`, `purpose`, `language`, `summary`
     (the authored one, where the document has one), `existence`,
@@ -600,8 +601,110 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     resolved: after the scope's visibility, the folder and the cursor, so a
     scope the caller does not see answers `NOT_FOUND` first. No message of
     a refusal repeats a value the call sent; the offender `select.<name>`
-    names the member path, as `filter.<name>` does for the filter. `expand`
-    is refused with `ARGUMENT_UNKNOWN`.
+    names the member path, as `filter.<name>` does for the filter.
+    `as_of`, an argument of the enterprise edition, is refused with
+    `ARGUMENT_UNKNOWN`.
+  - **`expand`** follows the edges of the objects of the page in the same
+    call (REA-0001 S8, A4; the concept of the documents, section 6), in the
+    form of an OData 4.01 `$expand` restricted to a list of relation names
+    separated by commas, each with at most the one option `(levels=n)`, `n` a
+    digit from 1 to 4, 2 where the option is left out
+    (`outgoing`, `outgoing(levels=3),incoming`); blanks around the commas,
+    the brackets and `=` are allowed. The option is `levels` without `$`, as
+    every argument of the service is spelled. It is read by the service
+    itself, not by the parser of the filter, and takes the same checks on
+    `GET` (the parameter `expand`), in the body of `$query` (the member
+    `expand`) and on MCP (the argument `expand`, a text), with the same
+    answer, on both targets. There are two relations, named as the
+    directions of `read` with `include=refs`: `outgoing`, the edges that go
+    out from the object, and `incoming`, the edges that come in to it; which
+    edges belong to an object is the rule of that read -- of a document its
+    own and those of every one of its sections, and those whose target is
+    its address or begins with its address and a slash, the address of one
+    of its sections; of a section its own
+    and those whose target is its address; an incoming edge from the scope
+    read alone and from a live source. The service carries the edges of the
+    prose alone; the relations a folder declares come with the declarations
+    of the folders. `expand` is no part of the bindings of the cursor and
+    changes neither the page, nor its order, nor `count`; `select` chooses the
+    members of the objects of the page alone.
+  - **`expanded`**: with `expand`, every object of the page carries
+    `expanded` beside `fields`, an object with one member per relation asked
+    for, `outgoing` before `incoming` whatever the order sent, each with both
+    `edges` and `remaining`. `edges` is the list of the edges of the object
+    in the relation, in the order of `include=refs`, each with exactly the
+    members of an edge of that read (`direction`, `source`, `target`,
+    `origin`, `state`, `current` where it has one) and, where there is one to
+    show, `object`, the object at its other end: of an outgoing edge the
+    live object at its `target`, or at its `current` address where it is
+    `moved`; of an incoming edge its source. An outgoing edge `trashed`,
+    `unresolved` or `cross-service-unchecked` carries no `object`.
+    `object` has the form of an object of a page of query -- `address`,
+    `fields`, `conflict_token`, `next` and `omitted` -- with the standard
+    selection of its kind, document or section, whatever the target and the
+    `select` of the call, computed at the one time of the call. Below the
+    last level it carries `expanded` itself, with exactly the one relation it
+    was reached by: `levels` repeats a relation, it does not mix them. On the
+    last level it carries none. `remaining` is how many edges of the object
+    in the relation the call does not show, 0 where it shows all. Without
+    `expand` every answer is the one it was before, and the page stays
+    `{objects, next_cursor}`, with `count` where asked.
+  - **Each object once per relation**: within a relation the expansion goes
+    level by level, every edge of the objects of one level before those of
+    the next. An object that stands on the page, or that an earlier edge of
+    the same relation showed already, is not shown again: its edge stands
+    with its state and without `object`. So every cycle ends, and an
+    outgoing edge `resolved` or `moved` without `object`, like an incoming
+    edge without `object` in any state, always means: this object stands in
+    this answer already. The two relations are not held against each other.
+    Where an object vanishes between two statements of a call, an outgoing
+    edge reads the state its missing `object` fits -- `trashed` or
+    `unresolved`, never `resolved` without an object for that reason --, and
+    an incoming edge whose source is gone or in the trash is no longer an
+    incoming edge and is left out; no call fails on it.
+  - **The budget**: 200 edges per call, over every object of the page, both
+    relations and every level together; an edge carries at most one object,
+    so at most 200 objects besides those of the page, which do not count. It
+    is a constant, not an argument. It is spent in a fixed order: level by
+    level; on each level `outgoing` before `incoming`; within a relation the
+    objects in the order they stand in the answer; within an object its
+    edges in their order. Once it is spent, every further edge of every
+    object shown that carries `expanded` is counted in its `remaining`;
+    `expanded` never lacks for the budget. What goes beyond the budget is not
+    delivered but named as left out; there is no cursor into an expansion,
+    and `read` with `include=refs` reads the rest a page at a time. The
+    answer is the same for the same stock.
+  - **Refusals of `expand`**: an empty text, a text of blanks alone, a text
+    that holds U+0000 or more than 2000 characters, an empty entry, `*`, a
+    path (`outgoing/incoming`), a name with a namespace, a relation named
+    twice, an empty or another option (`outgoing()`,
+    `outgoing($select=title)`, `outgoing(filter=...)`, `outgoing($levels=2)`,
+    `outgoing(levels=2;levels=3)`), `levels` 0, 5, `max`, `+2` or `02`, an
+    open bracket, an entry outside the grammar `[a-z_][a-z0-9_]{0,63}` and
+    more than 64 entries are `ARGUMENT_INVALID` naming `expand`, before the
+    scope is looked at; a value that is no text is refused the same way. A
+    name in the grammar that is no relation (`document`, `tags`, `foo`) is
+    `ARGUMENT_INVALID` naming `expand.<name>`, every such name of the list
+    in the order sent, where the names of `select` are resolved and after
+    them, so a scope the caller does not see answers `NOT_FOUND` first and
+    an unknown name of `select` comes before. No message repeats a value the
+    call sent.
+  - **Statements of an expansion**: a relation reads level by level, never
+    per object and never per edge; a level without objects reads nothing.
+    A level reads, at most, for its documents and for its sections apart,
+    the count of their edges -- counted by the database, grouped by object
+    -- and, where the budget admits any, the edges, never more rows than the
+    budget still admits: the database cuts each object in the order of the
+    edges, the order of the bytes (`ucs_basic`), whatever the collation of
+    the database; it reads the states of the edges by the one computation of
+    `include=refs`, and the documents and the sections at the other ends,
+    each kind by one statement, with the states of their summaries and the
+    sums of the sections of the documents, one statement each. A level whose
+    budget is spent reads the counts alone. No statement reads a body. Every
+    statement is bound to the scope, every join of an edge, a section and a
+    document is by identity and scope, the tenant is bound by the ORM and the
+    tenant policy, and addresses and their prefixes are bound parameters,
+    compared by equality and `substring`, never by `LIKE`.
   - **`filter`** is an OData 4.01 `$filter` expression, the option without
     its `$`, as every argument of the service is spelled. It is read by the
     URI and expression parser of [Apache Olingo](https://olingo.apache.org/)
@@ -723,7 +826,7 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     trash of the scope, of its documents or of their sections. Another value
     gives an empty result.
   - **`POST /api/{scope}/{folder}/$query`** takes the same arguments as one
-    JSON object in the body -- `target`, `filter`, `select`, `count`,
+    JSON object in the body -- `target`, `filter`, `select`, `expand`, `count`,
     `page_size`, `sort`, `direction`, `after` -- with the same checks and the
     same answer
     as `GET`. A member it does not take and any query parameter beside the
@@ -755,12 +858,12 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     statement;
     and so is a text of the form `d1` or `d2` that names the target `section`,
     and one of the form `d3` that names the target `document`. It binds
-    neither the page size nor `count` nor `select`: a cursor goes on with
-    another selection. A cursor of the form `d1`, from before
+    neither the page size nor `count` nor `select` nor `expand`: a cursor goes
+    on with another selection and another expansion. A cursor of the form `d1`, from before
     the filter, is read as the cursor of a listing of documents of its folder
     without a filter, so a walk begun before goes on.
-  - **Statements**: a page is read with a fixed number of statements for
-    each target and selection, whatever its size, the number of documents
+  - **Statements**: without `expand`, a page is read with a fixed number of
+    statements for each target and selection, whatever its size, the number of documents
     on it or its sections belong to and the number of predicates in the
     filter: the page; the tags of its objects, where the selection names
     `tags`; the states of the machine-maintained summaries of its objects,
@@ -782,8 +885,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     bound to the scope, the aggregate of the sums among them, a section is
     joined to its document by the identity and the scope of the document,
     and the tenant is bound by the ORM and the tenant policy.
-  - **What this step leaves out**: `expand` (the next step of the query
-    surface), the
+  - **What this step leaves out**: the options `select` and `filter` per
+    relation of `expand` (the next step of the query surface, refused until
+    then), the relations a folder declares, the
     search and every filter on the text of a section, so that `body` is no
     field of the filter; the date functions and the further text functions
     of the standard, which are refused; a filter on the state of the tag

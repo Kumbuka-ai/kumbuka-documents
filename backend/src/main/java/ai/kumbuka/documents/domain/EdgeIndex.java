@@ -27,7 +27,9 @@ import java.util.UUID;
  * every call before it reaches here (REA-0001 S7, S8): what a body names is
  * laid down for its section ({@link #derive}), and the edges of a document or
  * a section are read a page at a time ({@link #page}), each line in the state
- * its target has now. It holds no state but the repositories.
+ * its target has now; the expansion of a query computes the states of the
+ * edges it reads by the same computation ({@link #computed}). It holds no
+ * state but the repositories.
  */
 final class EdgeIndex {
 
@@ -102,7 +104,7 @@ final class EdgeIndex {
      * an address where nothing stands among them. One hop: the current address
      * is not looked up as a former address again.
      */
-    private List<EdgeLine> computed(UUID scopeId, List<EdgeLine> page) {
+    List<EdgeLine> computed(UUID scopeId, List<EdgeLine> page) {
         List<DocumentPath> resolvable = page.stream().filter(EdgeIndex::resolvable)
             .map(line -> DocumentPath.of(line.target())).distinct().toList();
         Set<DocumentPath> standing = edges.standing(scopeId, resolvable);

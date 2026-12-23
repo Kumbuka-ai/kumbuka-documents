@@ -12,6 +12,7 @@ import ai.kumbuka.documents.domain.Document;
 import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.Edge;
 import ai.kumbuka.documents.domain.EdgeLine;
+import ai.kumbuka.documents.domain.OwnedEdge;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
@@ -23,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -47,6 +49,22 @@ import java.util.UUID;
  * of the index: a range over {@code target_address} is no prefix of characters
  * under a collation of the database other than C, and the index is not
  * changed in this step.
+ *
+ * <p>An expansion of a query reads the edges of many objects at once, the
+ * objects of one level of one relation ({@link #countOut}, {@link #readOut},
+ * {@link #countIn}, {@link #readIn}): first how many lines each object has,
+ * counted in the store and grouped by object, then no more lines than the
+ * budget of the call still admits, cut in the store in the order of the lines
+ * ({@link EdgeLine#ORDER}), the order of the bytes, whatever the collation of
+ * the database ({@code ucs_basic}, which orders by code point). Each statement
+ * binds the edge, its section and its document to the scope read and joins
+ * them by identity and scope; the tenant is bound by the ORM and the tenant
+ * policy. The incoming edges of a document are those whose target is its
+ * address or begins with its address and a slash, as in {@link #into}: the
+ * statement takes the address of the document a target names -- the target up
+ * to the slash after its slug, or the whole target where none follows -- by
+ * {@code substring} and {@code locate}, never by {@code LIKE}, and compares it
+ * with the addresses of the objects, bound as parameters.
  */
 @ApplicationScoped
 @TenantBound
@@ -65,6 +83,35 @@ public class EdgeRepository {
     /** The columns of an edge out of a document: the path of the document and the edge. */
     private static final String FROM_DOCUMENT = "SELECT d.folder, d.slug, '', e.targetAddress, e.origin, e.state"
         + " FROM Edge e JOIN Document d ON d.id = e.documentId";
+
+    /**
+     * The edges of an expansion with their source and its document, each in
+     * the scope of the edge and joined by identity and scope: the source a
+     * section, or a document where the edge has no section.
+     */
+    private static final String HELD = " FROM Edge e"
+        + " LEFT JOIN Section s ON s.id = e.sectionId AND s.scopeId = e.scopeId"
+        + " JOIN Document d ON d.id = coalesce(s.documentId, e.documentId) AND d.scopeId = e.scopeId"
+        + " WHERE e.scopeId = :scope AND ";
+
+    /** The path of the source of an edge in the scope, {@code <folder>/<document>[/<section>]}. */
+    private static final String SOURCE = "concat(d.folder, '/', d.slug, CASE WHEN s.slug IS NULL THEN ''"
+        + " ELSE concat('/', s.slug) END)";
+
+    /** One line of the edges, the key {@code include=refs} merges equal edges by: source, origin, target. */
+    private static final String LINE = "concat(" + SOURCE + ", ' ', e.origin, ' ', e.targetAddress)";
+
+    /** The columns of a line read, after its owner, and how equal edges are merged into one line. */
+    private static final String COLUMNS = ", d.folder, d.slug, coalesce(s.slug, ''), e.targetAddress, e.origin,"
+        + " min(e.state)";
+    private static final String GROUPED = " GROUP BY d.folder, d.slug, s.slug, e.targetAddress, e.origin";
+
+    /** The order of the lines of one object in a relation, {@link EdgeLine#ORDER}, by code point. */
+    private static final String IN_BYTES = "collate(" + SOURCE + " as ucs_basic), collate(e.targetAddress as"
+        + " ucs_basic), collate(e.origin as ucs_basic)";
+
+    private static final String OWNERS = "owners";
+    private static final String CUT = "cut";
 
     private final EntityManager entities;
 
@@ -194,6 +241,117 @@ public class EdgeRepository {
             }
         }
         return standing;
+    }
+
+    /**
+     * How many lines go out from each of the objects {@code ids} of the scope
+     * {@code scopeId} -- documents where {@code documents}, else sections --,
+     * by the rule of {@link #outOfDocument} and {@link #outOfSection}, equal
+     * edges one line: one aggregate grouped by object, keyed by the identity
+     * as text; an object without an edge is absent. Without an object,
+     * nothing is read.
+     */
+    @Transactional
+    public Map<String, Long> countOut(UUID scopeId, boolean documents, Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        String owner = documents ? "d.id" : "s.id";
+        return counted(entities.createQuery("SELECT " + owner + ", count(DISTINCT " + LINE + ")" + HELD + owner
+            + " IN :owners GROUP BY " + owner, Object[].class).setParameter(SCOPE, scopeId)
+            .setParameter(OWNERS, ids));
+    }
+
+    /**
+     * At most {@code limit} lines that go out from the objects {@code ids} of
+     * the scope {@code scopeId} -- documents where {@code documents}, else
+     * sections --, equal edges one line, each with the identity of its object
+     * as text: every line of every object but {@code cut}, and of {@code cut}
+     * the first in {@link EdgeLine#ORDER}, cut in the store. The caller
+     * chooses {@code limit} so that it takes every line of the others,
+     * counted before by {@link #countOut}.
+     */
+    @Transactional
+    public List<OwnedEdge> readOut(UUID scopeId, boolean documents, Collection<UUID> ids, Optional<UUID> cut,
+                                   int limit) {
+        String owner = documents ? "d.id" : "s.id";
+        TypedQuery<Object[]> query = entities.createQuery("SELECT " + owner + COLUMNS + HELD + owner
+                + " IN :owners" + GROUPED + ", " + owner + " ORDER BY " + cut.map(any -> "CASE WHEN " + owner
+                + " = :cut THEN 1 ELSE 0 END, ").orElse("") + IN_BYTES, Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter(OWNERS, ids).setMaxResults(limit);
+        cut.ifPresent(one -> query.setParameter(CUT, one));
+        return owned(EdgeLine.OUTGOING, query);
+    }
+
+    /**
+     * How many lines come in to each of the objects of the scope
+     * {@code scopeId} whose complete addresses are {@code addresses} --
+     * documents where {@code documents}, else sections --, by the rule of
+     * {@link #into}: from the scope alone and from a live source, to a
+     * document also through the addresses of its sections; equal edges one
+     * line. One aggregate grouped by object, keyed by its address; an object
+     * without an edge is absent. {@code prefix} is the address of the scope,
+     * {@code <scheme>://<scope>/}, which every address of an object of it
+     * begins with. Without an object, nothing is read.
+     */
+    @Transactional
+    public Map<String, Long> countIn(UUID scopeId, String prefix, boolean documents, Collection<String> addresses) {
+        if (addresses.isEmpty()) {
+            return Map.of();
+        }
+        String owner = documents ? named(prefix) : "e.targetAddress";
+        return counted(entities.createQuery("SELECT " + owner + ", count(DISTINCT " + LINE + ")" + HELD
+                + "d.existence = :live AND " + owner + " IN :owners GROUP BY " + owner, Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses));
+    }
+
+    /**
+     * At most {@code limit} lines that come in to the objects of the scope
+     * {@code scopeId} whose complete addresses are {@code addresses}, by the
+     * rule of {@link #countIn}, each with the address of its object: every
+     * line of every object but the one at {@code cut}, and of that one the
+     * first in {@link EdgeLine#ORDER}, cut in the store.
+     */
+    @Transactional
+    public List<OwnedEdge> readIn(UUID scopeId, String prefix, boolean documents, Collection<String> addresses,
+                                  Optional<String> cut, int limit) {
+        String owner = documents ? named(prefix) : "e.targetAddress";
+        TypedQuery<Object[]> query = entities.createQuery("SELECT " + owner + COLUMNS + HELD
+                + "d.existence = :live AND " + owner + " IN :owners" + GROUPED + " ORDER BY " + cut.map(any
+                -> "CASE WHEN " + owner + " = :cut THEN 1 ELSE 0 END, ").orElse("") + IN_BYTES, Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses)
+            .setMaxResults(limit);
+        cut.ifPresent(one -> query.setParameter(CUT, one));
+        return owned(EdgeLine.INCOMING, query);
+    }
+
+    /**
+     * The address of the document the target of an edge names, where the
+     * target begins with {@code prefix}: the target up to the slash after the
+     * slug of the document, or the whole target where no slash follows the
+     * slug. It equals the address {@code A} of a document exactly where the
+     * target is {@code A} or begins with {@code A} and a slash, the rule of
+     * {@link #into}, since neither a folder nor a slug holds a slash. The
+     * length of the prefix is the one number written into the statement, so
+     * that the expression reads the same where the statement groups by it.
+     */
+    private static String named(String prefix) {
+        String folder = "locate('/', e.targetAddress, " + (prefix.length() + 1) + ")";
+        String slug = "locate('/', e.targetAddress, " + folder + " + 1)";
+        return "CASE WHEN " + folder + " = 0 OR " + slug + " = 0 THEN e.targetAddress"
+            + " ELSE substring(e.targetAddress, 1, " + slug + " - 1) END";
+    }
+
+    private static Map<String, Long> counted(TypedQuery<Object[]> query) {
+        Map<String, Long> counted = new LinkedHashMap<>();
+        query.getResultList().forEach(row -> counted.put(row[0].toString(), ((Number) row[1]).longValue()));
+        return counted;
+    }
+
+    private static List<OwnedEdge> owned(String direction, TypedQuery<Object[]> query) {
+        return query.getResultList().stream().map(row -> new OwnedEdge(row[0].toString(), new EdgeLine(direction,
+            new DocumentPath((String) row[1], (String) row[2], ((String) row[3]).isEmpty() ? Optional.empty()
+                : Optional.of((String) row[3])), (String) row[4], (String) row[5], (String) row[6]))).toList();
     }
 
     private static List<EdgeLine> lines(String direction, TypedQuery<Object[]> query) {

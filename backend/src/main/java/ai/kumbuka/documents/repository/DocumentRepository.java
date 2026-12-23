@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * The documents in the store, and what stands at their addresses. The access
@@ -46,7 +47,8 @@ import java.util.UUID;
  * of the documents its folder and its filter select ({@link #page}) and, where
  * it asks, counts them ({@link #count}). The catalogue of a
  * scope reads a page of its live documents ({@link #catalogue}) and counts
- * those that follow it ({@link #following}).
+ * those that follow it ({@link #following}). An expansion of a query reads
+ * the documents at the other end of its edges by their paths ({@link #at}).
  */
 @ApplicationScoped
 @TenantBound
@@ -228,6 +230,28 @@ public class DocumentRepository {
             .setParameter(SCOPE, scopeId).setParameter(FOLDERS, folders).setParameter("live", Document.LIVE);
         clause.bind(query);
         return query.getSingleResult();
+    }
+
+    /**
+     * The documents of the scope {@code scopeId} that stand at
+     * {@code paths}, live or in the trash, each path naming a document: the
+     * objects an expansion of a query shows at the other end of its edges
+     * (REA-0001 S8). One statement, bound to the scope, narrowed by the slugs
+     * and compared by the path as a whole, {@code <folder>/<slug>}, bound as
+     * parameters; the tenant is bound by the ORM and the tenant policy. A path
+     * at which no document stands has none; without a path, nothing is read.
+     */
+    @Transactional
+    public List<Document> at(UUID scopeId, Collection<DocumentPath> paths) {
+        if (paths.isEmpty()) {
+            return List.of();
+        }
+        return entities.createQuery("SELECT d FROM Document d WHERE d.scopeId = :scope AND d.slug IN :slugs"
+                + " AND concat(d.folder, '/', d.slug) IN :paths", Document.class)
+            .setParameter(SCOPE, scopeId).setParameter("slugs", paths.stream().map(DocumentPath::slug)
+                .collect(Collectors.toSet()))
+            .setParameter("paths", paths.stream().map(DocumentPath::text).collect(Collectors.toSet()))
+            .getResultList();
     }
 
     /** The document {@code id} of the scope {@code scopeId}. */

@@ -13,6 +13,7 @@ import ai.kumbuka.documents.domain.DigestCursor;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.EdgeCursor;
+import ai.kumbuka.documents.domain.Expand;
 import ai.kumbuka.documents.domain.Filter;
 import ai.kumbuka.documents.domain.Folders;
 import ai.kumbuka.documents.domain.OutlineCursor;
@@ -116,9 +117,10 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
      * @param filter the filter, as its form read it for the target; empty where the call sends none
      * @param count  whether the answer counts the objects of every page
      * @param select the selection, as its form read it; {@link Choice.Standard} where the call sends none
+     * @param expand the expansion, as its form read it; {@link Expand#NONE} where the call sends none
      */
     public record Query(String folder, QueryModel.Target target, PageRequest page, Optional<Filter> filter,
-                        boolean count, Choice select) {
+                        boolean count, Choice select, Expand expand) {
 
         /** Whether the query lists every folder of the scope. */
         public boolean everyFolder() {

@@ -151,6 +151,7 @@ public class DocumentService {
     private final DocumentRepository documents;
     private final SectionRepository sections;
     private final EdgeIndex index;
+    private final EdgeExpansion expansion;
     private final IdempotencyRepository keys;
     private final ScopeAccessRepository scopes;
     private final TagAttachmentRepository tags;
@@ -166,6 +167,7 @@ public class DocumentService {
         this.documents = documents;
         this.sections = sections;
         this.index = new EdgeIndex(edges, documents);
+        this.expansion = new EdgeExpansion(edges, documents, sections, tags, machineFields, index);
         this.keys = keys;
         this.scopes = scopes;
         this.tags = tags;
@@ -1150,10 +1152,21 @@ public class DocumentService {
      * refused with {@code ARGUMENT_INVALID} naming {@code count} -- no figure
      * per person (the concept of the documents, section 6) --; then a name of
      * {@code select} that is no member of a document is refused with
-     * {@code ARGUMENT_INVALID} naming {@code select.<name>} ({@link Choice#of}).
+     * {@code ARGUMENT_INVALID} naming {@code select.<name>} ({@link Choice#of});
+     * then a name of {@code expand} that is no relation is refused with
+     * {@code ARGUMENT_INVALID} naming {@code expand.<name>}
+     * ({@link Expand#reaches}).
      *
-     * <p>The statements of a page are fixed in number for a selection,
-     * whatever its size and the number of predicates the filter names: the
+     * <p>With {@code expand}, each head carries what the expansion found from
+     * it ({@link EdgeExpansion}): the edges of each relation asked for, to its
+     * depth, within {@link Expand#BUDGET} edges per call, read by statements
+     * of their own, bounded per relation and level, at the one time of the
+     * call. The expansion changes neither the page, nor its cursor, nor the
+     * count.
+     *
+     * <p>Without {@code expand}, the statements of a page are fixed in number
+     * for a selection, whatever its size and the number of predicates the
+     * filter names: the
      * page; the tags of its heads where the selection chose {@code tags}; the
      * input versions of their machine-maintained summaries where it chose
      * {@value SummaryState#MEMBER}; the sums over their sections, one
@@ -1171,13 +1184,18 @@ public class DocumentService {
      *                the call sends none
      * @param count   whether the answer counts the documents of every page
      * @param choice  the selection of the query, as its form read it
+     * @param expand  the expansion of the query, as its form read it; {@link Expand#NONE} where the call sends none
+     * @param prefix  the address of the scope, {@code <scheme>://<scope>/}, which the address of each of its
+     *                objects begins with
      */
     @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
     public Selection<DocumentHit> query(String scope, UUID scopeId, Optional<String> folder, PageRequest request,
-                                        Optional<Filter> filter, boolean count, Choice choice) {
+                                        Optional<Filter> filter, boolean count, Choice choice, Expand expand,
+                                        String prefix) {
         FilterClause clause = filter.map(FilterClause::of).orElse(FilterClause.none());
         refuseUnresolved(clause, count);
         Choice.Chosen chosen = choice.of(QueryModel.Target.DOCUMENT);
+        List<Expand.Reach> reaches = expand.reaches();
         List<Document> found = documents.page(scopeId, folder, request, clause);
         List<Document> shown = found.stream().limit(request.size()).toList();
         List<UUID> ids = shown.stream().map(Document::id).toList();
@@ -1186,8 +1204,11 @@ public class DocumentService {
             ? Optional.of(machineFields.summariesOfDocuments(scopeId, ids)) : Optional.empty();
         Optional<Map<UUID, OutlineTotals>> sums = chosen.has(DocumentMember.TOTALS)
             ? Optional.of(sections.totals(scopeId, ids)) : Optional.empty();
+        Map<DocumentPath, Expanded> reached = expansion.expand(scope, scopeId, prefix, shown.stream()
+            .map(document -> new EdgeExpansion.Node(new DocumentPath(document.folder(), document.slug(),
+                Optional.empty()), document.id())).toList(), reaches, now());
         List<DocumentHit> page = shown.stream().map(document -> hit(scope, document, attached, summaries, sums,
-            chosen)).toList();
+            chosen)).map(hit -> reached.containsKey(hit.path()) ? hit.with(reached.get(hit.path())) : hit).toList();
         Optional<String> next = Optional.empty();
         if (found.size() > request.size()) {
             DocumentHit last = page.get(page.size() - 1);
@@ -1206,9 +1227,9 @@ public class DocumentService {
      * machine-maintained summary and the sums over its sections, each where
      * the selection chose it; a document without a section has the sums 0.
      */
-    private static DocumentHit hit(String scope, Document document, Map<UUID, List<String>> attached,
-                                   Optional<Map<UUID, Long>> summaries, Optional<Map<UUID, OutlineTotals>> sums,
-                                   Choice.Chosen chosen) {
+    static DocumentHit hit(String scope, Document document, Map<UUID, List<String>> attached,
+                           Optional<Map<UUID, Long>> summaries, Optional<Map<UUID, OutlineTotals>> sums,
+                           Choice.Chosen chosen) {
         DocumentView view = DocumentView.of(scope, document, attached.getOrDefault(document.id(), List.of()));
         DocumentView stated = summaries.map(versions -> view.withSummaryState(SummaryState.of(
             Optional.ofNullable(versions.get(document.id())), document.version()))).orElse(view);
@@ -1243,13 +1264,17 @@ public class DocumentService {
      * read; a filter that touches who moved the document into the trash
      * ({@code document/trashed_by}) refuses {@code count}, and a name of
      * {@code select} that is no member of a section is refused with
-     * {@code ARGUMENT_INVALID} naming {@code select.<name>}. The statements of
+     * {@code ARGUMENT_INVALID} naming {@code select.<name>}, and then a name
+     * of {@code expand} that is no relation with {@code ARGUMENT_INVALID}
+     * naming {@code expand.<name>}. Without {@code expand}, the statements of
      * a page are fixed in number for a selection, whatever its size, the
      * number of documents its sections belong to and the number of predicates
      * the filter names: the page; the tags of its sections where the
      * selection chose {@code tags}; the input versions of their
      * machine-maintained summaries where it chose
-     * {@value SummaryState#MEMBER}; and the count where asked.
+     * {@value SummaryState#MEMBER}; and the count where asked. With
+     * {@code expand}, each section carries what the expansion found from it,
+     * as on a page of documents ({@link #query}).
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
@@ -1259,24 +1284,32 @@ public class DocumentService {
      *                the call sends none
      * @param count   whether the answer counts the sections of every page
      * @param choice  the selection of the query, as its form read it
+     * @param expand  the expansion of the query, as its form read it; {@link Expand#NONE} where the call sends none
+     * @param prefix  the address of the scope, {@code <scheme>://<scope>/}, which the address of each of its
+     *                objects begins with
      */
     @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
     public Selection<SectionHit> querySections(String scope, UUID scopeId, Optional<String> folder,
                                                PageRequest request, Optional<Filter> filter, boolean count,
-                                               Choice choice) {
+                                               Choice choice, Expand expand, String prefix) {
         Instant now = now();
         FilterClause clause = filter.map(read -> FilterClause.ofSections(read, now)).orElse(FilterClause.none());
         refuseUnresolved(clause, count);
         Choice.Chosen chosen = choice.of(QueryModel.Target.SECTION);
+        List<Expand.Reach> reaches = expand.reaches();
         List<ListedSection> found = sections.page(scopeId, folder, request, clause);
         List<ListedSection> shown = found.stream().limit(request.size()).toList();
         List<UUID> ids = shown.stream().map(ListedSection::id).toList();
         Map<UUID, List<String>> attached = chosen.has(SectionMember.TAGS) ? tags.ofSections(scopeId, ids) : Map.of();
         Optional<Map<UUID, Long>> summaries = chosen.has(SectionMember.DERIVED_SUMMARY_STATE)
             ? Optional.of(machineFields.summariesOfSections(scopeId, ids)) : Optional.empty();
+        Map<DocumentPath, Expanded> reached = expansion.expand(scope, scopeId, prefix, shown.stream()
+            .map(row -> new EdgeExpansion.Node(new DocumentPath(row.folder(), row.document(), Optional.of(row.slug())),
+                row.id())).toList(), reaches, now);
         List<SectionHit> page = shown.stream().map(row -> SectionHit.of(scope, row,
             attached.getOrDefault(row.id(), List.of()), summaries.map(versions -> SummaryState.of(
-                Optional.ofNullable(versions.get(row.id())), row.version())), now, chosen)).toList();
+                Optional.ofNullable(versions.get(row.id())), row.version())), now, chosen))
+            .map(hit -> reached.containsKey(hit.path()) ? hit.with(reached.get(hit.path())) : hit).toList();
         Optional<String> next = Optional.empty();
         if (found.size() > request.size()) {
             SectionHit last = page.get(page.size() - 1);

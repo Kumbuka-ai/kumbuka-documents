@@ -36,6 +36,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -55,6 +56,7 @@ class QueryServiceModuleTest {
     private static final Instant AT_THE_MICROSECOND = Instant.parse("2026-12-23T06:00:00.123456Z");
     private static final Instant LAID = Instant.parse("2026-12-14T05:00:00.000001Z");
     private static final UUID SCOPE_ID = UUID.fromString("00000000-0000-4000-8000-000000000010");
+    private static final String PREFIX = "documents://probe-documents/";
     private static final UUID TENANT = UUID.fromString("00000000-0000-4000-8000-000000000001");
 
     private final DocumentRepository documents = mock(DocumentRepository.class);
@@ -81,7 +83,7 @@ class QueryServiceModuleTest {
         when(machineFields.summariesOfSections(SCOPE_ID, List.of(row.id()))).thenReturn(Map.of(row.id(), 2L));
 
         Selection<SectionHit> selection = service.querySections("probe-documents", SCOPE_ID, Optional.of("default"),
-            request, Optional.empty(), false, new Choice.Every());
+            request, Optional.empty(), false, new Choice.Every(), Expand.NONE, PREFIX);
 
         SectionHit hit = selection.page().objects().get(0);
         assertThat(hit.fields()).containsExactly(Map.entry("slug", "intro"), Map.entry("title", "Intro"),
@@ -107,7 +109,7 @@ class QueryServiceModuleTest {
             .thenReturn(Map.of(present.id(), 4L));
 
         List<SectionHit> page = service.querySections("probe-documents", SCOPE_ID, Optional.empty(), request,
-            Optional.empty(), false, new Choice.Standard()).page().objects();
+            Optional.empty(), false, new Choice.Standard(), Expand.NONE, PREFIX).page().objects();
 
         assertThat(page).extracting(hit -> hit.fields().get("derived_summary_state")).containsExactly("absent",
             "present");
@@ -127,7 +129,7 @@ class QueryServiceModuleTest {
             QueryModel.Target.SECTION);
 
         List<SectionHit> page = service.querySections("probe-documents", SCOPE_ID, Optional.empty(), request,
-            Optional.of(filter), false, new Choice.Every()).page().objects();
+            Optional.of(filter), false, new Choice.Every(), Expand.NONE, PREFIX).page().objects();
 
         assertThat(page).extracting(hit -> hit.fields().get("availability")).containsExactly("expired", "active",
             "archived");
@@ -149,7 +151,7 @@ class QueryServiceModuleTest {
         when(sections.count(eq(SCOPE_ID), eq(Optional.empty()), any(FilterClause.class))).thenReturn(9L);
 
         Selection<SectionHit> selection = service.querySections("probe-documents", SCOPE_ID, Optional.empty(),
-            request, Optional.empty(), true, new Choice.Standard());
+            request, Optional.empty(), true, new Choice.Standard(), Expand.NONE, PREFIX);
 
         assertThat(selection.page().objects()).hasSize(1);
         assertThat(selection.page().nextCursor()).map(PageCursor::read).contains(new PageCursor(TENANT,
@@ -165,7 +167,7 @@ class QueryServiceModuleTest {
             "slug eq 'a' or document/trashed_by eq null"}) {
             assertThatThrownBy(() -> service.querySections("probe-documents", SCOPE_ID, Optional.empty(), request,
                     Optional.of((Filter) QueryModel.parse(text, QueryModel.Target.SECTION)), true,
-                    new Choice.Standard()))
+                    new Choice.Standard(), Expand.NONE, PREFIX))
                 .as(text)
                 .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                     assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_INVALID);
@@ -174,7 +176,7 @@ class QueryServiceModuleTest {
         }
         assertThatThrownBy(() -> service.querySections("probe-documents", SCOPE_ID, Optional.empty(), request,
                 Optional.of((Filter) QueryModel.parse("document/creator eq 'x'", QueryModel.Target.SECTION)), false,
-                new Choice.Standard()))
+                new Choice.Standard(), Expand.NONE, PREFIX))
             .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.PREDICATE_UNKNOWN);
                 assertThat(refused.offenders()).containsExactly("filter.document.creator");
@@ -196,7 +198,7 @@ class QueryServiceModuleTest {
             .thenReturn(Map.of(stale.id(), 7L));
 
         List<DocumentHit> page = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
-            Optional.empty(), false, new Choice.Standard()).page().objects();
+            Optional.empty(), false, new Choice.Standard(), Expand.NONE, PREFIX).page().objects();
 
         assertThat(page).extracting(hit -> hit.fields().get("derived_summary_state")).containsExactly("stale",
             "absent");
@@ -217,14 +219,14 @@ class QueryServiceModuleTest {
         when(sections.totals(SCOPE_ID, ids)).thenReturn(Map.of(laid.id(), new OutlineTotals(2, 9)));
 
         Selection<DocumentHit> title = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
-            Optional.empty(), false, new Choice.Named(List.of("title")));
+            Optional.empty(), false, new Choice.Named(List.of("title")), Expand.NONE, PREFIX);
         assertThat(title.page().objects()).extracting(DocumentHit::fields).containsOnly(Map.of("title", "t"));
         verify(tags, never()).ofDocuments(any(), any());
         verify(machineFields, never()).summariesOfDocuments(any(), any());
         verify(sections, never()).totals(any(), any());
 
         Selection<DocumentHit> standard = service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
-            Optional.empty(), false, new Choice.Standard());
+            Optional.empty(), false, new Choice.Standard(), Expand.NONE, PREFIX);
         assertThat(standard.page().objects().get(0).fields()).containsExactly(Map.entry("title", "t"),
             Map.entry("purpose", "p"), Map.entry("version", 1L), Map.entry("derived_summary_state", "absent"),
             Map.entry("totals", Map.of("section_count", 2L, "size", 9L, "tokens_estimated", 3L)));
@@ -235,7 +237,7 @@ class QueryServiceModuleTest {
         verify(sections).totals(SCOPE_ID, ids);
 
         service.query("probe-documents", SCOPE_ID, Optional.of("default"), request, Optional.empty(), false,
-            new Choice.Every());
+            new Choice.Every(), Expand.NONE, PREFIX);
         verify(tags).ofDocuments(SCOPE_ID, ids);
     }
 
@@ -247,7 +249,7 @@ class QueryServiceModuleTest {
             .thenReturn(rows);
 
         Selection<SectionHit> sizes = service.querySections("probe-documents", SCOPE_ID, Optional.empty(), request,
-            Optional.empty(), false, new Choice.Named(List.of("tokens_estimated", "size")));
+            Optional.empty(), false, new Choice.Named(List.of("tokens_estimated", "size")), Expand.NONE, PREFIX);
         assertThat(sizes.page().objects()).extracting(SectionHit::fields).containsExactly(
             Map.of("size", 0L, "tokens_estimated", 0L), Map.of("size", 1L, "tokens_estimated", 1L),
             Map.of("size", 4L, "tokens_estimated", 1L), Map.of("size", 5L, "tokens_estimated", 2L));
@@ -256,7 +258,7 @@ class QueryServiceModuleTest {
         verify(machineFields, never()).summariesOfSections(any(), any());
 
         service.querySections("probe-documents", SCOPE_ID, Optional.empty(), request, Optional.empty(), false,
-            new Choice.Standard());
+            new Choice.Standard(), Expand.NONE, PREFIX);
         verify(tags, never()).ofSections(any(), any());
         verify(machineFields).summariesOfSections(eq(SCOPE_ID), any());
         verify(sections, never()).totals(any(), any());
@@ -266,17 +268,17 @@ class QueryServiceModuleTest {
     void a_name_of_select_that_is_no_member_is_refused_after_the_filter_and_before_anything_is_read() {
         PageRequest request = new PageRequest(2, SortKey.SLUG, false, Optional.empty());
         assertThatThrownBy(() -> service.query("probe-documents", SCOPE_ID, Optional.empty(), request,
-                Optional.empty(), false, new Choice.Named(List.of("body"))))
+                Optional.empty(), false, new Choice.Named(List.of("body")), Expand.NONE, PREFIX))
             .isInstanceOfSatisfying(DocumentsException.class, refused ->
                 assertThat(refused.offenders()).containsExactly("select.body"));
         assertThatThrownBy(() -> service.querySections("probe-documents", SCOPE_ID, Optional.empty(), request,
                 Optional.of((Filter) QueryModel.parse("creator eq 'x'", QueryModel.Target.SECTION)), false,
-                new Choice.Named(List.of("totals"))))
+                new Choice.Named(List.of("totals")), Expand.NONE, PREFIX))
             .as("the filter is resolved first")
             .isInstanceOfSatisfying(DocumentsException.class, refused ->
                 assertThat(refused.offenders()).containsExactly("filter.creator"));
         assertThatThrownBy(() -> service.querySections("probe-documents", SCOPE_ID, Optional.empty(), request,
-                Optional.empty(), false, new Choice.Named(List.of("totals"))))
+                Optional.empty(), false, new Choice.Named(List.of("totals")), Expand.NONE, PREFIX))
             .isInstanceOfSatisfying(DocumentsException.class, refused ->
                 assertThat(refused.offenders()).containsExactly("select.totals"));
         verify(documents, never()).page(any(), any(), any(), any());
@@ -289,6 +291,31 @@ class QueryServiceModuleTest {
         assertThat(SummaryState.of(Optional.of(3L), 3)).isEqualTo("present");
         assertThat(SummaryState.of(Optional.of(2L), 3)).isEqualTo("stale");
         assertThat(SummaryState.of(Optional.of(4L), 3)).isEqualTo("stale");
+    }
+
+    @Test
+    void a_query_without_expand_reads_no_edge_and_one_with_an_unknown_relation_reads_nothing() {
+        EdgeRepository edges = mock(EdgeRepository.class);
+        DocumentService reading = new DocumentService(documents, sections, edges, mock(IdempotencyRepository.class),
+            mock(ScopeAccessRepository.class), tags, machineFields, mock(FolderRepository.class), tenants,
+            Clock.fixed(NOW, ZoneOffset.UTC));
+        Document laid = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "laid", "t", "p", "en"),
+            LAID);
+        PageRequest request = new PageRequest(5, SortKey.SLUG, false, Optional.empty());
+        when(documents.page(SCOPE_ID, Optional.of("default"), request, FilterClause.none())).thenReturn(List.of(laid));
+
+        List<DocumentHit> page = reading.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
+            Optional.empty(), false, new Choice.Standard(), Expand.NONE, PREFIX).page().objects();
+        assertThat(page).extracting(DocumentHit::expanded).containsExactly(Optional.empty());
+        verifyNoInteractions(edges);
+
+        Expand unknown = Expand.read("outgoing,document").orElseThrow();
+        assertThatThrownBy(() -> reading.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
+            Optional.empty(), false, new Choice.Standard(), unknown, PREFIX))
+            .isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.offenders()).containsExactly("expand.document"));
+        verify(documents).page(SCOPE_ID, Optional.of("default"), request, FilterClause.none());
+        verifyNoInteractions(edges);
     }
 
     /** A live, active section of {@code size} bytes of body as the store counted them. */
