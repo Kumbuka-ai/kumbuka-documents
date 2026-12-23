@@ -139,12 +139,21 @@ public final class QueryModel {
     /** The text a refusal path of the filter begins with: {@code filter}, and {@code filter.<field>} for a field. */
     public static final String ARGUMENT = "filter";
 
-    /** The navigation property of a section to its document, and the segment a refusal names a field of it under. */
+    /**
+     * The navigation property of a section to its document, and the segment a
+     * refusal names a field of it under; the target {@code document} is
+     * spelled the same.
+     */
     public static final String DOCUMENT_NAVIGATION = "document";
 
     private static final String NAMESPACE = "documents";
-    private static final FullQualifiedName DOCUMENT = new FullQualifiedName(NAMESPACE, "Document");
-    private static final FullQualifiedName SECTION = new FullQualifiedName(NAMESPACE, "Section");
+    private static final FullQualifiedName DOCUMENT_TYPE = new FullQualifiedName(NAMESPACE, "Document");
+    private static final FullQualifiedName SECTION_TYPE = new FullQualifiedName(NAMESPACE, "Section");
+    private static final String SLUG_MEMBER = "slug";
+    private static final String TITLE_MEMBER = "title";
+    private static final String EXISTENCE_MEMBER = "existence";
+    private static final String VERSION_MEMBER = "version";
+    private static final String TAGS_MEMBER = "tags";
     private static final String CONTAINER = "Container";
     private static final String DOCUMENTS = "Documents";
     private static final String SECTIONS = "Sections";
@@ -174,7 +183,7 @@ public final class QueryModel {
     /** The kind of object a query lists, as {@code target} spells it (REA-0001 S8). */
     public enum Target {
         /** The documents of the folder. */
-        DOCUMENT("document"),
+        DOCUMENT(DOCUMENT_NAVIGATION),
         /** The sections of the documents of the folder. */
         SECTION("section");
 
@@ -231,23 +240,23 @@ public final class QueryModel {
      * with the target {@code section} each under {@code document/<field>}.
      */
     public enum Field implements Property {
-        SLUG("slug", "slug", Kind.TEXT, false, false),
-        TITLE("title", "title", Kind.TEXT, false, false),
+        SLUG(SLUG_MEMBER, SLUG_MEMBER, Kind.TEXT, false, false),
+        TITLE(TITLE_MEMBER, TITLE_MEMBER, Kind.TEXT, false, false),
         PURPOSE("purpose", "purpose", Kind.TEXT, false, false),
         LANGUAGE("language", "language", Kind.TEXT, false, false),
         /** The summary an edit writes, never a derived one. */
         SUMMARY("summary", "summary", Kind.TEXT, true, false),
-        EXISTENCE("existence", "existence", Kind.TEXT, false, false),
+        EXISTENCE(EXISTENCE_MEMBER, EXISTENCE_MEMBER, Kind.TEXT, false, false),
         /** Who moved the document into the trash: the one field of this step that names a person. */
         TRASHED_BY("trashed_by", "trashedBy", Kind.TEXT, true, true),
         TRASHED_AT("trashed_at", "trashedAt", Kind.TIME, true, false),
         CREATED_AT("created_at", "createdAt", Kind.TIME, false, false),
         UPDATED_AT("updated_at", "updatedAt", Kind.TIME, false, false),
-        VERSION("version", "version", Kind.WHOLE, false, false),
+        VERSION(VERSION_MEMBER, VERSION_MEMBER, Kind.WHOLE, false, false),
         /** The folder of the document, of use with the folder {@code *}. */
         FOLDER("folder", "folder", Kind.TEXT, false, false),
         /** The tokens attached to the document, read in the relation of the tags. */
-        TAGS("tags", "tags", Kind.TOKENS, false, false),
+        TAGS(TAGS_MEMBER, TAGS_MEMBER, Kind.TOKENS, false, false),
         /**
          * The state of the machine-maintained summary of the document, read in
          * the relation of the machine fields; never the summary an edit writes.
@@ -317,8 +326,8 @@ public final class QueryModel {
      * (ADR-0054). No field reads the text of the body.
      */
     public enum SectionField implements Property {
-        SLUG("slug", "slug", Kind.TEXT, false),
-        TITLE("title", "title", Kind.TEXT, false),
+        SLUG(SLUG_MEMBER, SLUG_MEMBER, Kind.TEXT, false),
+        TITLE(TITLE_MEMBER, TITLE_MEMBER, Kind.TEXT, false),
         ORDINAL("ordinal", "ordinal", Kind.WHOLE, false),
         /** The size of the body in bytes of UTF-8, counted by the store. */
         SIZE("size", "body", Kind.WHOLE, false),
@@ -329,12 +338,12 @@ public final class QueryModel {
         VALID_UNTIL("valid_until", "validUntil", Kind.TIME, true),
         PROTECTED("protected", "guarded", Kind.TRUTH, false),
         /** The existence a read shows: {@code trashed} where the document lies in the trash, else as stored. */
-        EXISTENCE("existence", "existence", Kind.TEXT, false),
-        VERSION("version", "version", Kind.WHOLE, false),
+        EXISTENCE(EXISTENCE_MEMBER, EXISTENCE_MEMBER, Kind.TEXT, false),
+        VERSION(VERSION_MEMBER, VERSION_MEMBER, Kind.WHOLE, false),
         CREATED_AT("created_at", "createdAt", Kind.TIME, false),
         UPDATED_AT("updated_at", "updatedAt", Kind.TIME, false),
         /** The tokens attached to the section itself, read in the relation of the tags. */
-        TAGS("tags", "tags", Kind.TOKENS, false),
+        TAGS(TAGS_MEMBER, TAGS_MEMBER, Kind.TOKENS, false),
         /** The state of the machine-maintained summary of the section, read in the relation of the machine fields. */
         DERIVED_SUMMARY_STATE(SummaryState.MEMBER, "id", Kind.STATE, false);
 
@@ -427,8 +436,7 @@ public final class QueryModel {
         Expression expression;
         try {
             expression = new FilterParser(edm, OData.newInstance())
-                .parse(tokenizer, edm.getEntityType(target == Target.SECTION ? SECTION : DOCUMENT), null, Map.of())
-                .getExpression();
+                .parse(tokenizer, edm.getEntityType(type(target)), null, Map.of()).getExpression();
             if (tokenizer.exceeded()) {
                 return new Unreadable(0);
             }
@@ -458,6 +466,14 @@ public final class QueryModel {
             return new Unreadable(0);
         }
         return Filter.of(expression, fingerprint(canonical(expression)));
+    }
+
+    /** The entity type a filter of {@code target} is read against. */
+    private static FullQualifiedName type(Target target) {
+        return switch (target) {
+            case DOCUMENT -> DOCUMENT_TYPE;
+            case SECTION -> SECTION_TYPE;
+        };
     }
 
     /**
@@ -865,15 +881,15 @@ public final class QueryModel {
 
         @Override
         public @Nullable CsdlEntityType getEntityType(FullQualifiedName name) {
-            if (DOCUMENT.equals(name)) {
-                return new CsdlEntityType().setName(DOCUMENT.getName()).setProperties(properties(Field.values()))
+            if (DOCUMENT_TYPE.equals(name)) {
+                return new CsdlEntityType().setName(DOCUMENT_TYPE.getName()).setProperties(properties(Field.values()))
                     .setKey(List.of(new CsdlPropertyRef().setName(Field.SLUG.member())));
             }
-            if (SECTION.equals(name)) {
-                return new CsdlEntityType().setName(SECTION.getName())
+            if (SECTION_TYPE.equals(name)) {
+                return new CsdlEntityType().setName(SECTION_TYPE.getName())
                     .setProperties(properties(SectionField.values()))
                     .setNavigationProperties(List.of(new CsdlNavigationProperty().setName(DOCUMENT_NAVIGATION)
-                        .setType(DOCUMENT).setNullable(false)))
+                        .setType(DOCUMENT_TYPE).setNullable(false)))
                     .setKey(List.of(new CsdlPropertyRef().setName(SectionField.SLUG.member())));
             }
             return null;
@@ -897,14 +913,14 @@ public final class QueryModel {
         @Override
         public List<CsdlSchema> getSchemas() {
             return List.of(new CsdlSchema().setNamespace(NAMESPACE)
-                .setEntityTypes(List.of(java.util.Objects.requireNonNull(getEntityType(DOCUMENT), "the document"),
-                    java.util.Objects.requireNonNull(getEntityType(SECTION), "the section")))
+                .setEntityTypes(List.of(java.util.Objects.requireNonNull(getEntityType(DOCUMENT_TYPE), "the document"),
+                    java.util.Objects.requireNonNull(getEntityType(SECTION_TYPE), "the section")))
                 .setEntityContainer(getEntityContainer()));
         }
 
         private static List<CsdlEntitySet> sets() {
-            return List.of(new CsdlEntitySet().setName(DOCUMENTS).setType(DOCUMENT),
-                new CsdlEntitySet().setName(SECTIONS).setType(SECTION));
+            return List.of(new CsdlEntitySet().setName(DOCUMENTS).setType(DOCUMENT_TYPE),
+                new CsdlEntitySet().setName(SECTIONS).setType(SECTION_TYPE));
         }
 
         private static List<CsdlProperty> properties(Property[] fields) {

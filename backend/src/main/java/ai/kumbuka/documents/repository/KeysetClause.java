@@ -191,8 +191,8 @@ public record KeysetClause(QueryModel.Target target, SortKey sort, Optional<Page
             if (after.isEmpty()) {
                 return "";
             }
-            return AND_OPEN + alias + FOLDER_ATTRIBUTE + " > :afterFolder OR (" + alias + FOLDER_ATTRIBUTE
-                + " = :afterFolder AND " + alias + SLUG_ATTRIBUTE + " > :afterSlug))";
+            return AND_OPEN + alias + FOLDER_ATTRIBUTE + " > :" + AFTER_FOLDER + " OR (" + alias + FOLDER_ATTRIBUTE
+                + " = :" + AFTER_FOLDER + " AND " + alias + SLUG_ATTRIBUTE + " > :" + AFTER_SLUG + "))";
         }
 
         /** The order of the page, for the entity named {@code alias}. */
@@ -203,8 +203,8 @@ public record KeysetClause(QueryModel.Target target, SortKey sort, Optional<Page
         /** Binds the parameters of {@link #where} to {@code query}. */
         public void bind(Query query) {
             after.ifPresent(cursor -> {
-                query.setParameter("afterFolder", cursor.lastFolder());
-                query.setParameter("afterSlug", cursor.lastSlug());
+                query.setParameter(AFTER_FOLDER, cursor.lastFolder());
+                query.setParameter(AFTER_SLUG, cursor.lastSlug());
             });
         }
     }

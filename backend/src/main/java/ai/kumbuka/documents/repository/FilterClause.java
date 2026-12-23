@@ -106,6 +106,9 @@ public final class FilterClause {
     private static final Set<String> WHOLE_TYPES = Set.of("SByte", "Byte", "Int16", "Int32", "Int64");
     private static final String NULL = "null";
     private static final String NOTHING = "1 = 0";
+    private static final String AND = " AND ";
+    private static final String EXISTS = "EXISTS (";
+    private static final String NOT = "(NOT ";
 
     private static final FilterClause NONE = new FilterClause("", Map.of(), false, false, Optional.empty());
 
@@ -183,7 +186,7 @@ public final class FilterClause {
 
     /** The condition, to follow the conditions of the statement; empty where the query has no filter. */
     public String where() {
-        return condition.isEmpty() ? "" : " AND " + condition;
+        return condition.isEmpty() ? "" : AND + condition;
     }
 
     /** Binds the values of the filter to {@code query}. */
@@ -257,7 +260,7 @@ public final class FilterClause {
                 case Binary binary when binary.getOperator() == BinaryOperatorKind.AND
                     || binary.getOperator() == BinaryOperatorKind.OR -> "(" + predicate(binary.getLeftOperand())
                     + " " + binary.getOperator().name() + " " + predicate(binary.getRightOperand()) + ")";
-                case Unary unary when unary.getOperator() == UnaryOperatorKind.NOT -> "(NOT "
+                case Unary unary when unary.getOperator() == UnaryOperatorKind.NOT -> NOT
                     + predicate(unary.getOperand()) + ")";
                 case Binary binary when binary.getOperator() == BinaryOperatorKind.IN -> in(binary);
                 case Binary binary -> comparison(binary);
@@ -288,11 +291,7 @@ public final class FilterClause {
             QueryModel.Property field = reach.property();
             boolean equality = operator == Operator.EQ || operator == Operator.NE;
             if (field.kind() == QueryModel.Kind.STATE) {
-                if (!equality || !text(literal)) {
-                    throw invalid(reach);
-                }
-                String state = state(reach, unquoted(literal));
-                return operator == Operator.EQ ? state : "(NOT " + state + ")";
+                return comparedState(reach, operator, literal);
             }
             if (absent(literal)) {
                 if (!field.absent() || !equality) {
@@ -312,6 +311,15 @@ public final class FilterClause {
                 : present(reach, compared);
         }
 
+        /** {@code derived_summary_state eq 'state'} or {@code ne}; every other comparison of it is not carried. */
+        private String comparedState(Reach reach, Operator operator, Literal literal) {
+            if ((operator != Operator.EQ && operator != Operator.NE) || !text(literal)) {
+                throw invalid(reach);
+            }
+            String state = state(reach, unquoted(literal));
+            return operator == Operator.EQ ? state : NOT + state + ")";
+        }
+
         /**
          * {@code field in (literal, ...)}; {@code in} without a list
          * ({@code title in 'a'}) is not carried, nor {@code in} on the tags or
@@ -323,28 +331,41 @@ public final class FilterClause {
             if (kind == QueryModel.Kind.TOKENS || kind == QueryModel.Kind.TRUTH || binary.getExpressions() == null) {
                 throw invalid(reach);
             }
+            if (kind == QueryModel.Kind.STATE) {
+                return inStates(reach, binary.getExpressions());
+            }
             List<Object> values = new ArrayList<>();
             for (Expression item : binary.getExpressions()) {
                 if (!(item instanceof Literal literal) || absent(literal)) {
                     throw invalid(reach);
                 }
-                if (kind == QueryModel.Kind.STATE && !text(literal)) {
-                    throw invalid(reach);
-                }
-                values.add(kind == QueryModel.Kind.STATE ? unquoted(literal) : value(reach, literal));
-            }
-            if (kind == QueryModel.Kind.STATE) {
-                List<String> states = SummaryState.VALUES.stream().filter(values::contains).toList();
-                return states.isEmpty() ? NOTHING : "(" + String.join(" OR ", states.stream()
-                    .map(state -> state(reach, state)).toList()) + ")";
+                values.add(value(reach, literal));
             }
             String compared = path(reach) + " IN " + bound(values);
             return reach.property().absent() ? present(reach, compared) : compared;
         }
 
+        /**
+         * {@code derived_summary_state in ('state', ...)}: one condition per
+         * state the list names, each once; a list that names none is a
+         * condition no object meets.
+         */
+        private String inStates(Reach reach, List<Expression> items) {
+            List<String> values = new ArrayList<>();
+            for (Expression item : items) {
+                if (!(item instanceof Literal literal) || !text(literal)) {
+                    throw invalid(reach);
+                }
+                values.add(unquoted(literal));
+            }
+            List<String> states = SummaryState.VALUES.stream().filter(values::contains).toList();
+            return states.isEmpty() ? NOTHING : "(" + String.join(" OR ", states.stream()
+                .map(state -> state(reach, state)).toList()) + ")";
+        }
+
         /** {@code compared}, and false where the object lacks the field of {@code reach}. */
         private String present(Reach reach, String compared) {
-            return "(" + path(reach) + " IS NOT NULL AND " + compared + ")";
+            return "(" + path(reach) + " IS NOT NULL" + AND + compared + ")";
         }
 
         /** {@code contains}, {@code startswith} or {@code endswith} on a text field and a text literal. */
@@ -390,9 +411,9 @@ public final class FilterClause {
             String bound = "SELECT 1 FROM TagAttachment " + alias + " WHERE " + alias + "." + reach.owner() + " = "
                 + reach.alias() + ".id AND " + alias + ".scopeId = :scope";
             return switch (parts.get(first + 1)) {
-                case UriResourceLambdaAny any when any.getExpression() != null -> "EXISTS (" + bound + " AND "
+                case UriResourceLambdaAny any when any.getExpression() != null -> EXISTS + bound + AND
                     + token(any.getExpression(), any.getLambdaVariable(), alias, reach) + ")";
-                case UriResourceLambdaAll all -> "NOT EXISTS (" + bound + " AND NOT "
+                case UriResourceLambdaAll all -> "NOT " + EXISTS + bound + " AND NOT "
                     + token(all.getExpression(), all.getLambdaVariable(), alias, reach) + ")";
                 default -> throw invalid(reach);
             };
@@ -408,7 +429,7 @@ public final class FilterClause {
                     || binary.getOperator() == BinaryOperatorKind.OR -> "(" + token(binary.getLeftOperand(),
                     variable, alias, reach) + " " + binary.getOperator().name() + " " + token(binary.getRightOperand(),
                     variable, alias, reach) + ")";
-                case Unary unary when unary.getOperator() == UnaryOperatorKind.NOT -> "(NOT " + token(
+                case Unary unary when unary.getOperator() == UnaryOperatorKind.NOT -> NOT + token(
                     unary.getOperand(), variable, alias, reach) + ")";
                 case Binary binary when binary.getOperator() == BinaryOperatorKind.EQ -> {
                     Expression left = binary.getLeftOperand();
@@ -453,13 +474,13 @@ public final class FilterClause {
             }
             String alias = "m" + machines++;
             String bound = "SELECT 1 FROM MachineField " + alias + " WHERE " + alias + "." + reach.owner() + " = "
-                + reach.alias() + ".id AND " + alias + ".scopeId = :scope AND " + alias + ".name = "
+                + reach.alias() + ".id AND " + alias + ".scopeId = :scope" + AND + alias + ".name = "
                 + bound(MachineField.SUMMARY);
             String version = reach.alias() + ".version";
             return switch (value) {
-                case SummaryState.ABSENT -> "NOT EXISTS (" + bound + ")";
-                case SummaryState.PRESENT -> "EXISTS (" + bound + " AND " + alias + ".inputVersion = " + version + ")";
-                default -> "EXISTS (" + bound + " AND " + alias + ".inputVersion <> " + version + ")";
+                case SummaryState.ABSENT -> "NOT " + EXISTS + bound + ")";
+                case SummaryState.PRESENT -> EXISTS + bound + AND + alias + ".inputVersion = " + version + ")";
+                default -> EXISTS + bound + AND + alias + ".inputVersion <> " + version + ")";
             };
         }
 
@@ -544,7 +565,7 @@ public final class FilterClause {
             if (field == QueryModel.SectionField.AVAILABILITY) {
                 String stored = SECTION + "." + field.attribute();
                 return "CASE WHEN " + stored + " IN ('" + Availability.ACTIVE + "', '" + Availability.INACTIVE
-                    + "') AND " + SECTION + ".validUntil IS NOT NULL AND " + SECTION + ".validUntil <= "
+                    + "')" + AND + SECTION + ".validUntil IS NOT NULL" + AND + SECTION + ".validUntil <= "
                     + bound(now.orElseThrow(() -> new IllegalStateException("a filter of sections reads at a time")))
                     + " THEN '" + Availability.EXPIRED + "' ELSE " + stored + " END";
             }
