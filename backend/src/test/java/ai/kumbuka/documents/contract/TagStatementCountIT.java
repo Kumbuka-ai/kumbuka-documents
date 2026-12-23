@@ -32,7 +32,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * The tags of a page are read with a fixed number of statements, never with
  * one per row (ADR-0054 C9), measured and not claimed: the statements the
  * service prepares for one call are counted by Hibernate's statistics, enabled
- * for the call alone, and a page of a query and a page of the outline are
+ * for the call alone, and a page of a query that selects every member
+ * ({@code select=*}, so that it reads the tags) and a page of the outline are
  * read once with two tagged rows and once with ten. The count is the same; a
  * statement per row would add eight. Against the running service and
  * PostgreSQL under the real roles (C22.3).
@@ -61,9 +62,9 @@ class TagStatementCountIT {
                 seeded(scopeId, "counted-" + rows + "-" + i);
             }
             long statements = counted(() -> given().queryParam("target", "document").queryParam("page_size", 50)
-                .get("/api/" + scope + "/default"));
+                .queryParam("select", "*").get("/api/" + scope + "/default"));
             Response page = given().queryParam("target", "document").queryParam("page_size", 50)
-                .get("/api/" + scope + "/default");
+                .queryParam("select", "*").get("/api/" + scope + "/default");
             assertThat(page.jsonPath().getList("objects.findAll { it.fields.tags == ['" + TOKEN + "'] }"))
                 .as("every row of the page carries its tag: " + page.asString()).hasSize(rows);
             if (rows == 2) {

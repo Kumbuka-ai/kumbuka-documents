@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.Availability;
+import ai.kumbuka.documents.domain.Choice;
 import ai.kumbuka.documents.domain.DeclaredTag;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
@@ -176,6 +177,8 @@ public class SurfaceDeclaration {
                 argument(QueryModel.ARGUMENT, false, arguments.filter(Bound.of(QueryModel.TEXT_MAXIMUM),
                     Bound.of(QueryModel.BRACKETS_MAXIMUM), Bound.of(QueryModel.COMPARISONS_MAXIMUM),
                     Bound.of(QueryModel.NESTING_MAXIMUM), Bound.of(QueryModel.LIST_MAXIMUM))),
+                argument(Choice.ARGUMENT, false, arguments.select(Bound.of(Choice.TEXT_MAXIMUM),
+                    Bound.of(Choice.NAMES_MAXIMUM))),
                 count(),
                 pageSize(),
                 argument(ArgumentNames.AFTER, false, arguments.after()),

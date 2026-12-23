@@ -78,7 +78,9 @@ import java.util.stream.Collectors;
  * vocabulary is the platform's, read from its read contract
  * {@code platform.tag_access} and never written. Every answer that shows a
  * document or a section carries the tokens attached to it under
- * {@code fields.tags}, read with a fixed number of statements per answer.
+ * {@code fields.tags}, read with a fixed number of statements per answer,
+ * but for a query, whose objects carry them only where its selection chooses
+ * {@code tags} ({@link Choice}), and which reads them only then.
  *
  * <p>A derive writes the machine-maintained fields of one document or one
  * section (REA-0001 A2; the concept of the documents, section 4): a summary
@@ -89,7 +91,8 @@ import java.util.stream.Collectors;
  * the writer read, read with one statement whatever their number; every other
  * answer reads none, but for a query, which shows the state of the
  * machine-maintained summary of each object of its page
- * ({@link SummaryState}), read with one statement for the page.
+ * ({@link SummaryState}) where its selection chooses it, read with one
+ * statement for the page.
  */
 @ApplicationScoped
 public class DocumentService {
@@ -1132,14 +1135,12 @@ public class DocumentService {
      * {@code *} -- that {@code filter} takes, by keyset on the sort asked for
      * (ADR-0049): at most {@code request.size()} heads, and the cursor of the
      * next page where one more stands, bound to this listing and to the
-     * fingerprint of its filter (C9.1). Without a predicate on
-     * {@code existence} a document in the trash leaves the listing (the
-     * sections concept, section 13), and the pages run over the live
-     * documents; with one, the filter alone decides (the concept of the
-     * documents, section 6). Each head carries the state of its
-     * machine-maintained summary ({@link SummaryState}). The tags and the
-     * input versions of the machine summaries of the heads of the page are
-     * read by one statement each for the page.
+     * fingerprint of its filter (C9.1), not to its selection. Without a
+     * predicate on {@code existence} a document in the trash leaves the
+     * listing (the sections concept, section 13), and the pages run over the
+     * live documents; with one, the filter alone decides (the concept of the
+     * documents, section 6). Each head carries the members {@code choice}
+     * chooses ({@link DocumentHit}).
      *
      * <p>The fields of the filter are resolved here, before anything is read
      * ({@link FilterClause#of}, C1.3): a field the model does not know is
@@ -1147,13 +1148,20 @@ public class DocumentService {
      * service does not carry is {@code ARGUMENT_INVALID}. Where the call asks
      * for {@code count}, a filter that touches a field naming a person is
      * refused with {@code ARGUMENT_INVALID} naming {@code count} -- no figure
-     * per person (the concept of the documents, section 6) --; otherwise the
-     * documents the folder and the filter select over all pages are counted
-     * with one statement more for the page. The statements of a page are
-     * fixed in number, whatever its size and the number of predicates the
-     * filter names: the page, the tags of its heads, the machine summaries of
-     * its heads, and the count where asked; a page without a head reads
-     * neither tags nor summaries.
+     * per person (the concept of the documents, section 6) --; then a name of
+     * {@code select} that is no member of a document is refused with
+     * {@code ARGUMENT_INVALID} naming {@code select.<name>} ({@link Choice#of}).
+     *
+     * <p>The statements of a page are fixed in number for a selection,
+     * whatever its size and the number of predicates the filter names: the
+     * page; the tags of its heads where the selection chose {@code tags}; the
+     * input versions of their machine-maintained summaries where it chose
+     * {@value SummaryState#MEMBER}; the sums over their sections, one
+     * aggregate for the page grouped by document, where it chose
+     * {@code totals}; and the count where asked. A page without a head reads
+     * neither tags, summaries nor sums. A filter on {@code tags} or on
+     * {@value SummaryState#MEMBER} is part of the page statement, whatever
+     * the selection.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
@@ -1162,24 +1170,27 @@ public class DocumentService {
      * @param filter  the filter of the query, as its form read it for the target {@code document}; empty where
      *                the call sends none
      * @param count   whether the answer counts the documents of every page
+     * @param choice  the selection of the query, as its form read it
      */
     @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
-    public Selection<DocumentView> query(String scope, UUID scopeId, Optional<String> folder, PageRequest request,
-                                         Optional<Filter> filter, boolean count) {
+    public Selection<DocumentHit> query(String scope, UUID scopeId, Optional<String> folder, PageRequest request,
+                                        Optional<Filter> filter, boolean count, Choice choice) {
         FilterClause clause = filter.map(FilterClause::of).orElse(FilterClause.none());
         refuseUnresolved(clause, count);
+        Choice.Chosen chosen = choice.of(QueryModel.Target.DOCUMENT);
         List<Document> found = documents.page(scopeId, folder, request, clause);
         List<Document> shown = found.stream().limit(request.size()).toList();
         List<UUID> ids = shown.stream().map(Document::id).toList();
-        Map<UUID, List<String>> attached = tags.ofDocuments(scopeId, ids);
-        Map<UUID, Long> summaries = machineFields.summariesOfDocuments(scopeId, ids);
-        List<DocumentView> page = shown.stream().map(document -> DocumentView.of(scope, document,
-                attached.getOrDefault(document.id(), List.of()))
-            .withSummaryState(SummaryState.of(Optional.ofNullable(summaries.get(document.id())), document.version())))
-            .toList();
+        Map<UUID, List<String>> attached = chosen.has(DocumentMember.TAGS) ? tags.ofDocuments(scopeId, ids) : Map.of();
+        Optional<Map<UUID, Long>> summaries = chosen.has(DocumentMember.DERIVED_SUMMARY_STATE)
+            ? Optional.of(machineFields.summariesOfDocuments(scopeId, ids)) : Optional.empty();
+        Optional<Map<UUID, OutlineTotals>> sums = chosen.has(DocumentMember.TOTALS)
+            ? Optional.of(sections.totals(scopeId, ids)) : Optional.empty();
+        List<DocumentHit> page = shown.stream().map(document -> hit(scope, document, attached, summaries, sums,
+            chosen)).toList();
         Optional<String> next = Optional.empty();
         if (found.size() > request.size()) {
-            DocumentView last = page.get(page.size() - 1);
+            DocumentHit last = page.get(page.size() - 1);
             next = Optional.of(new PageCursor(tenants.current(), scope, folder.orElse(Folders.EVERY),
                 QueryModel.Target.DOCUMENT.value(), request.sort(), request.descending(),
                 filter.map(Filter::fingerprint).orElse(PageCursor.UNFILTERED), last.createdAt(), last.folder(),
@@ -1187,6 +1198,22 @@ public class DocumentService {
         }
         Optional<Long> counted = count ? Optional.of(documents.count(scopeId, folder, clause)) : Optional.empty();
         return new Selection<>(new Page<>(page, next), counted);
+    }
+
+    /**
+     * The head of {@code document} as a query shows it under {@code chosen},
+     * with what the page read for it: its tokens, the input version of its
+     * machine-maintained summary and the sums over its sections, each where
+     * the selection chose it; a document without a section has the sums 0.
+     */
+    private static DocumentHit hit(String scope, Document document, Map<UUID, List<String>> attached,
+                                   Optional<Map<UUID, Long>> summaries, Optional<Map<UUID, OutlineTotals>> sums,
+                                   Choice.Chosen chosen) {
+        DocumentView view = DocumentView.of(scope, document, attached.getOrDefault(document.id(), List.of()));
+        DocumentView stated = summaries.map(versions -> view.withSummaryState(SummaryState.of(
+            Optional.ofNullable(versions.get(document.id())), document.version()))).orElse(view);
+        return DocumentHit.of(stated, sums.map(totals -> totals.getOrDefault(document.id(), OutlineTotals.NONE)),
+            chosen);
     }
 
     /**
@@ -1199,25 +1226,30 @@ public class DocumentService {
      * its document and its own slug (ADR-0049); at most {@code request.size()}
      * sections, and the cursor of the next page where one more stands, of the
      * form of a listing of sections, bound to this listing and to the
-     * fingerprint of its filter (C9.1). Without a predicate on the existence
-     * of a section or of its document, a section of a document in the trash
-     * leaves the listing; with one, the filter alone decides.
+     * fingerprint of its filter (C9.1), not to its selection. Without a
+     * predicate on the existence of a section or of its document, a section
+     * of a document in the trash leaves the listing; with one, the filter
+     * alone decides.
      *
      * <p>The time of the service clock is taken once for the call: the
      * condition of the statement compares the availability at it, and the
      * answer shows the availability computed at it ({@link Availability}), so
      * that a section the filter takes as {@code expired} is shown so. No body
-     * is read: the size is counted by the store. Each section carries its own
-     * tags, the state of its machine-maintained summary and the title and the
-     * purpose of its document ({@link SectionHit}).
+     * is read: the size is counted by the store, and {@code tokens_estimated}
+     * is computed from it. Each section carries the members {@code choice}
+     * chooses ({@link SectionHit}).
      *
      * <p>The refusals are those of {@link #query}, decided before anything is
      * read; a filter that touches who moved the document into the trash
-     * ({@code document/trashed_by}) refuses {@code count}. The statements of
-     * a page are fixed in number, whatever its size, the number of documents
-     * its sections belong to and the number of predicates the filter names:
-     * the page, the tags of its sections, the machine summaries of its
-     * sections, and the count where asked.
+     * ({@code document/trashed_by}) refuses {@code count}, and a name of
+     * {@code select} that is no member of a section is refused with
+     * {@code ARGUMENT_INVALID} naming {@code select.<name>}. The statements of
+     * a page are fixed in number for a selection, whatever its size, the
+     * number of documents its sections belong to and the number of predicates
+     * the filter names: the page; the tags of its sections where the
+     * selection chose {@code tags}; the input versions of their
+     * machine-maintained summaries where it chose
+     * {@value SummaryState#MEMBER}; and the count where asked.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
@@ -1226,21 +1258,25 @@ public class DocumentService {
      * @param filter  the filter of the query, as its form read it for the target {@code section}; empty where
      *                the call sends none
      * @param count   whether the answer counts the sections of every page
+     * @param choice  the selection of the query, as its form read it
      */
     @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
     public Selection<SectionHit> querySections(String scope, UUID scopeId, Optional<String> folder,
-                                               PageRequest request, Optional<Filter> filter, boolean count) {
+                                               PageRequest request, Optional<Filter> filter, boolean count,
+                                               Choice choice) {
         Instant now = now();
         FilterClause clause = filter.map(read -> FilterClause.ofSections(read, now)).orElse(FilterClause.none());
         refuseUnresolved(clause, count);
+        Choice.Chosen chosen = choice.of(QueryModel.Target.SECTION);
         List<ListedSection> found = sections.page(scopeId, folder, request, clause);
         List<ListedSection> shown = found.stream().limit(request.size()).toList();
         List<UUID> ids = shown.stream().map(ListedSection::id).toList();
-        Map<UUID, List<String>> attached = tags.ofSections(scopeId, ids);
-        Map<UUID, Long> summaries = machineFields.summariesOfSections(scopeId, ids);
+        Map<UUID, List<String>> attached = chosen.has(SectionMember.TAGS) ? tags.ofSections(scopeId, ids) : Map.of();
+        Optional<Map<UUID, Long>> summaries = chosen.has(SectionMember.DERIVED_SUMMARY_STATE)
+            ? Optional.of(machineFields.summariesOfSections(scopeId, ids)) : Optional.empty();
         List<SectionHit> page = shown.stream().map(row -> SectionHit.of(scope, row,
-            attached.getOrDefault(row.id(), List.of()),
-            SummaryState.of(Optional.ofNullable(summaries.get(row.id())), row.version()), now)).toList();
+            attached.getOrDefault(row.id(), List.of()), summaries.map(versions -> SummaryState.of(
+                Optional.ofNullable(versions.get(row.id())), row.version())), now, chosen)).toList();
         Optional<String> next = Optional.empty();
         if (found.size() > request.size()) {
             SectionHit last = page.get(page.size() - 1);

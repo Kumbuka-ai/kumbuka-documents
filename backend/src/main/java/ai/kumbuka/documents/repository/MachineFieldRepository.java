@@ -29,8 +29,9 @@ import java.util.UUID;
  * object. The fields of one object are read with one statement, whatever
  * their number, by the unique index of the owner and the name. A query reads
  * the input versions of the machine-maintained summaries of the objects of a
- * page with one statement for the page, bound to the scope it reads
- * ({@link #summariesOfDocuments}, {@link #summariesOfSections}).
+ * page with one statement for the page, bound to the scope it reads, where
+ * its selection names their state ({@link #summariesOfDocuments},
+ * {@link #summariesOfSections}).
  */
 @ApplicationScoped
 @TenantBound

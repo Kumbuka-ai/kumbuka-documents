@@ -171,7 +171,8 @@ class QueryFilterIT {
             assertThat(QueryCalls.paths(QueryCalls.page(way, SCOPE, "*", Map.of("filter",
                 "trashed_by eq '" + DatabaseResource.WRITER + "'")))).as(way + ": a filter on who trashed, live alone")
                 .isEmpty();
-            JsonPath trash = QueryCalls.page(way, SCOPE, "*", Map.of("filter", "existence eq 'trashed'"));
+            JsonPath trash = QueryCalls.page(way, SCOPE, "*", Map.of("filter", "existence eq 'trashed'", "select",
+                "existence,trashed_by"));
             assertThat(QueryCalls.paths(trash)).as(way + ": the trash view of the scope")
                 .containsExactly("default/delta", "reports/foxtrot");
             assertThat(trash.getList("objects.fields.existence")).containsOnly("trashed");
@@ -217,7 +218,7 @@ class QueryFilterIT {
 
     @Test
     void a_filtered_page_answers_in_the_form_of_query() {
-        JsonPath page = QueryCalls.page(Way.GET, SCOPE, DEFAULT, Map.of("filter", "slug eq 'alpha'"));
+        JsonPath page = QueryCalls.page(Way.GET, SCOPE, DEFAULT, Map.of("filter", "slug eq 'alpha'", "select", "*"));
 
         assertThat(page.getMap("$").keySet()).containsExactly("objects");
         assertThat(page.getList("objects[0].fields.tags")).containsExactly(ROUTER, "team:a");

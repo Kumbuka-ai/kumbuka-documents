@@ -16,19 +16,43 @@ import java.util.Optional;
  * address, its fields, its conflict token, and the calls open from it, named
  * on the caller's surface. The answer of a read on a former address is the
  * answer about the redirect (REA-0001 A1): no conflict token, since a redirect
- * has none, and the current address, to which REST answers 308.
+ * has none, and the current address, to which REST answers 308. An object
+ * of a page of query names, beside these, the members its selection left out
+ * of {@code fields} (REA-0001 S8; the concept of the documents, section 7);
+ * no other answer names any.
  *
  * @param address the complete address, accepted unchanged by {@code read} (C6.4)
  * @param fields  the object as the caller reads it, the members without a value absent (C7.2)
  * @param token   its conflict token (C10.1); empty for a redirect
  * @param next    the calls open to the caller
  * @param current the complete current address, where the answer is about a redirect
+ * @param omitted the names of the members the selection of a query left out of {@code fields}, in the order of
+ *                the complete object; empty for every other answer, and where the selection left out none
  */
 public record Answer(String address, Map<String, Object> fields, Optional<String> token, List<Step> next,
-                     Optional<String> current) {
+                     Optional<String> current, List<String> omitted) {
+
+    public Answer {
+        omitted = List.copyOf(omitted);
+    }
 
     /** The answer about a document or a section that stands, under its conflict token. */
     public Answer(String address, Map<String, Object> fields, String token, List<Step> next) {
-        this(address, fields, Optional.of(token), next, Optional.empty());
+        this(address, fields, Optional.of(token), next, Optional.empty(), List.of());
+    }
+
+    /** The answer about a redirect, or about an object without a conflict token, which names nothing omitted. */
+    public Answer(String address, Map<String, Object> fields, Optional<String> token, List<Step> next,
+                  Optional<String> current) {
+        this(address, fields, token, next, current, List.of());
+    }
+
+    /**
+     * The answer about an object of a page of query, under its conflict
+     * token, naming the members its selection left out.
+     */
+    public static Answer listed(String address, Map<String, Object> fields, String token, List<Step> next,
+                                List<String> omitted) {
+        return new Answer(address, fields, Optional.of(token), next, Optional.empty(), omitted);
     }
 }

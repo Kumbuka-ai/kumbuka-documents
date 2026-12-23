@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.Digest;
+import ai.kumbuka.documents.domain.DocumentHit;
 import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.EdgeLine;
@@ -139,15 +140,29 @@ public class AnswerShape {
     }
 
     /**
+     * The answer about a document a query of the target {@code document}
+     * lists (REA-0001 S8): its address, the members its selection chose, its
+     * conflict token, and the names of the members its selection left out;
+     * reading it is the call open from it, as from the answer about a
+     * document that stands.
+     */
+    public Answer of(DocumentHit document, Caller caller) {
+        return Answer.listed(AddressParser.render(document.scope(), document.folder(), document.slug()),
+            document.fields(), document.token(), List.of(new Step(caller.name(Verb.READ), texts.read())),
+            document.omitted());
+    }
+
+    /**
      * The answer about a section a query of the target {@code section} lists
-     * (REA-0001 S8): its address, the fields of the object of a section, its
-     * conflict token; reading it is the call open from it, as from the answer
-     * about a section that stands.
+     * (REA-0001 S8): its address, the members its selection chose, its
+     * conflict token, and the names of the members its selection left out;
+     * reading it is the call open from it, as from the answer about a
+     * section that stands.
      */
     public Answer of(SectionHit section, Caller caller) {
-        return new Answer(AddressParser.render(section.scope(), section.folder(), section.document()) + "/"
+        return Answer.listed(AddressParser.render(section.scope(), section.folder(), section.document()) + "/"
             + section.slug(), section.fields(), section.token(),
-            List.of(new Step(caller.name(Verb.READ), texts.readSection())));
+            List.of(new Step(caller.name(Verb.READ), texts.readSection())), section.omitted());
     }
 
     /**

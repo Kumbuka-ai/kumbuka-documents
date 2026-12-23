@@ -206,7 +206,7 @@ class QuerySectionGuardIT {
 
     private static JsonPath sections(String path, String filter) {
         Response answer = given().queryParam("target", "section").queryParam("filter", filter)
-            .queryParam("count", true).get(path);
+            .queryParam("select", "*").queryParam("count", true).get(path);
         assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(200);
         return answer.jsonPath();
     }

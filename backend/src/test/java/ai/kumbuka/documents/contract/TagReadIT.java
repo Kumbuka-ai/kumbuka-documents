@@ -35,7 +35,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * sorted by their bytes, {@code []} where it carries none, never absent -- on
  * read with {@code include=meta} and {@code include=body}, on the answers of
  * create, edit, write, remove, curate, protect, trash, restore and unprotect,
- * on the objects of query, on the object of {@code CONFLICT_TOKEN_STALE}, and
+ * on the objects of query whose selection names {@code tags} ({@code select=*}
+ * or a list with {@code tags}; another selection names {@code tags} under
+ * {@code omitted} of the object), on the object of {@code CONFLICT_TOKEN_STALE}, and
  * on the document and every row of {@code include=outline} and
  * {@code include=fulldocument}. The read of the edges keeps its fields. The
  * tokens are attached in the reverse of their order, so that the order of the
@@ -148,12 +150,13 @@ class TagReadIT {
     }
 
     @Test
-    void the_objects_of_query_carry_their_tags() {
+    void the_objects_of_query_carry_their_tags_where_the_selection_names_them() {
         SectionCalls.document("read-tags-listed-a");
         SectionCalls.document("read-tags-listed-b");
         tagged("read-tags-listed-b");
         Response page = given().queryParam("target", "document").queryParam("page_size", 5)
-            .queryParam("sort", "created_at").queryParam("direction", "desc").get(SectionCalls.FOLDER);
+            .queryParam("sort", "created_at").queryParam("direction", "desc").queryParam("select", "*")
+            .get(SectionCalls.FOLDER);
         assertThat(page.statusCode()).as(page.asString()).isEqualTo(200);
         JsonPath listed = page.jsonPath();
         assertThat(listed.getList("objects.findAll { it.fields.tags == null }")).as("no object without tags")
@@ -163,7 +166,8 @@ class TagReadIT {
         assertThat(listed.getList("objects.find { it.address == '" + MoveCalls.address("read-tags-listed-b")
             + "' }.fields.tags")).containsExactlyElementsOf(BOTH);
         MoveCalls.Answer tool = MoveCalls.mcp("documents_query", Map.of("scope", SectionCalls.SCOPE, "folder",
-            "default", "target", "document", "page_size", 5, "sort", "created_at", "direction", "desc"));
+            "default", "target", "document", "page_size", 5, "sort", "created_at", "direction", "desc", "select",
+            "tags"));
         assertThat(tool.body().getList("objects.find { it.address == '" + MoveCalls.address("read-tags-listed-b")
             + "' }.fields.tags")).containsExactlyElementsOf(BOTH);
     }

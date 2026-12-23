@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.adapter.payload;
 
+import ai.kumbuka.documents.domain.Choice;
 import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.DocumentsException;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -448,6 +450,59 @@ class ArgumentFormTest {
     }
 
     @Test
+    void a_query_without_select_takes_the_standard_selection_and_reads_a_star_or_a_list_of_names() {
+        assertThat(ArgumentForm.close(Verb.QUERY, query(), ASSISTANT).listed().select())
+            .isEqualTo(new Choice.Standard());
+        Map<String, Choice> read = new LinkedHashMap<>();
+        read.put("*", new Choice.Every());
+        read.put(" * ", new Choice.Every());
+        read.put("title", new Choice.Named(List.of("title")));
+        read.put(" title ,\tpurpose ", new Choice.Named(List.of("title", "purpose")));
+        read.put("purpose,title,purpose", new Choice.Named(List.of("purpose", "title")));
+        read.put("foo,_x9", new Choice.Named(List.of("foo", "_x9")));
+        read.put("a" + "b".repeat(63), new Choice.Named(List.of("a" + "b".repeat(63))));
+        read.put(names(64), new Choice.Named(java.util.Arrays.asList(names(64).split(","))));
+        read.forEach((text, choice) -> {
+            Map<String, Object> sent = query();
+            sent.put("select", text);
+            assertThat(ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed().select()).as(text).isEqualTo(choice);
+        });
+    }
+
+    @Test
+    void a_select_outside_its_form_is_invalid_naming_select_and_repeats_nothing_of_it() {
+        String sent = "sentmarker";
+        for (String text : new String[] {"", " ", "\t", sent + "\u0000", sent + ",title".repeat(400), names(65),
+            sent + ",," + sent, sent + ",", "," + sent, "document/" + sent, "document($select=" + sent + ")",
+            "ns.*", "ns." + sent, "*," + sent, sent + ",*", "*,*", "**", "Title" + sent, "1" + sent,
+            sent + "-x", "a" + "b".repeat(64), sent + " x"}) {
+            Map<String, Object> arguments = query();
+            arguments.put("select", text);
+            assertThatThrownBy(() -> ArgumentForm.close(Verb.QUERY, arguments, ASSISTANT))
+                .as(text.length() > 40 ? text.substring(0, 40) : text)
+                .isInstanceOfSatisfying(SurfaceException.class, refused -> {
+                    assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_INVALID);
+                    assertThat(refused.offenders()).containsExactly("select");
+                    assertThat(String.valueOf(refused.getMessage())).doesNotContain(sent);
+                });
+        }
+        for (Object text : new Object[] {1, true, List.of("title"), Map.of("title", 1)}) {
+            Map<String, Object> arguments = query();
+            arguments.put("select", text);
+            refused(() -> ArgumentForm.close(Verb.QUERY, arguments, ASSISTANT), RefusalCode.ARGUMENT_INVALID,
+                List.of("select"));
+        }
+    }
+
+    @Test
+    void a_name_of_select_that_is_no_member_passes_the_form_for_the_resolution_after_the_scope() {
+        Map<String, Object> sent = query();
+        sent.put("select", "body,derived,totals");
+        assertThat(ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed().select())
+            .isEqualTo(new Choice.Named(List.of("body", "derived", "totals")));
+    }
+
+    @Test
     void the_folder_star_is_taken_by_query_alone() {
         Map<String, Object> sent = new HashMap<>();
         sent.put("scope", "probe-documents");
@@ -465,6 +520,11 @@ class ArgumentFormTest {
         sent.put("fields", fields);
         sent.put("idempotency_key", "edit-1");
         return sent;
+    }
+
+    /** {@code count} distinct names in the grammar of a name, {@code n0} to {@code n<count - 1>}, comma-separated. */
+    private static String names(int count) {
+        return String.join(",", java.util.stream.IntStream.range(0, count).mapToObj(n -> "n" + n).toList());
     }
 
     private static Map<String, Object> query() {

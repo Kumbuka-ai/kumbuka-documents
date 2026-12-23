@@ -35,8 +35,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code document/}, the same on {@code GET}, on {@code POST .../$query} and on
  * the tool; the tags of a section and of its document kept apart; the trash
  * view of sections; and the object of a section member by member as a read
- * with {@code include=meta} shows it, but for {@code derived}, the state of its
- * machine summary and its document. The documents and their sections are laid
+ * with {@code include=meta} shows it, but for {@code derived},
+ * {@code tokens_estimated} after {@code size}, the state of its machine
+ * summary and its document. The documents and their sections are laid
  * down past every policy in a scope of their own, so that the test chooses
  * every value a filter compares; the sections each filter selects are
  * written out here, and the object of a section is compared with the answer
@@ -208,7 +209,9 @@ class QuerySectionFilterIT {
             assertThat(QueryCalls.sectionPaths(QueryCalls.page(way, SCOPE, DEFAULT, sections(
                 "existence ne 'gone'")))).as(way + ": a predicate on the existence decides alone")
                 .containsExactly(ARCHIVE, GUIDE_INTRO, INTRO, OLD_INTRO, REMOVED, SETUP);
-            JsonPath trash = QueryCalls.page(way, SCOPE, DEFAULT, sections("existence eq 'trashed'"));
+            Map<String, Object> trashed = sections("existence eq 'trashed'");
+            trashed.put("select", "existence");
+            JsonPath trash = QueryCalls.page(way, SCOPE, DEFAULT, trashed);
             assertThat(QueryCalls.sectionPaths(trash)).as(way + ": a section reports the trash of its document")
                 .containsExactly(OLD_INTRO);
             assertThat(trash.getList("objects.fields.existence")).containsExactly("trashed");
@@ -224,16 +227,19 @@ class QuerySectionFilterIT {
     }
 
     @Test
-    void the_object_of_a_section_is_the_read_with_meta_but_for_derived_its_summary_state_and_its_document() {
+    void the_whole_object_of_a_section_is_the_read_with_meta_but_for_derived_its_estimate_state_and_document() {
         for (String path : new String[] {"handbuch/setup", "handbuch/intro", "guide/intro"}) {
             JsonPath read = MoveCalls.readIn(Surface.REST, SCOPE, path, "meta", Optional.empty()).body();
             for (Way way : Way.values()) {
-                JsonPath page = QueryCalls.page(way, SCOPE, DEFAULT, sections("document/slug eq '"
-                    + path.substring(0, path.indexOf('/')) + "' and slug eq '" + path.substring(path.indexOf('/') + 1)
-                    + "'"));
+                Map<String, Object> whole = sections("document/slug eq '" + path.substring(0, path.indexOf('/'))
+                    + "' and slug eq '" + path.substring(path.indexOf('/') + 1) + "'");
+                whole.put("select", "*");
+                JsonPath page = QueryCalls.page(way, SCOPE, DEFAULT, whole);
                 assertThat(page.getList("objects")).as(way + " " + path).hasSize(1);
                 Map<String, Object> fields = new LinkedHashMap<>(page.getMap("objects[0].fields"));
                 assertThat(fields.remove("derived_summary_state")).as(way + " " + path).isEqualTo("absent");
+                assertThat(((Number) fields.remove("tokens_estimated")).longValue()).as(way + " " + path
+                    + ": the size divided by four, rounded up").isEqualTo((read.getLong("fields.size") + 3) / 4);
                 assertThat(fields.remove("document")).as(way + " " + path).isEqualTo(path.startsWith("guide")
                     ? Map.of("title", "Guide", "purpose", "Operate") : Map.of("title", "Handbook", "purpose", "Install"));
                 assertThat(fields).as(way + " " + path + ": member by member the read with meta, without body")
