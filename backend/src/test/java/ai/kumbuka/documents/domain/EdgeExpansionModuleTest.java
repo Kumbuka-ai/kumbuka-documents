@@ -169,7 +169,8 @@ class EdgeExpansionModuleTest {
         ArgumentCaptor<EdgeCondition> read = ArgumentCaptor.forClass(EdgeCondition.class);
         verify(edges).countOut(eq(SCOPE_ID), eq(true), anyCollection(), counted.capture());
         verify(edges).readOut(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt(), read.capture());
-        assertThat(counted.getValue()).as("the count carries the filter").isNotEqualTo(EdgeCondition.none());
+        assertThat(counted.getValue()).as("the count carries a condition, not the empty one; what it lets through "
+            + "the integration tests of the filter show against the database").isNotEqualTo(EdgeCondition.none());
         assertThat(read.getValue()).as("the read carries the same").isSameAs(counted.getValue());
         Expanded.Branch branch = found.get(new DocumentPath("default", "page", Optional.empty())).branches().get(0);
         assertThat(branch.edges()).hasSize(1);

@@ -379,7 +379,8 @@ class QueryExpandStatementCountIT {
         for (String base : List.of(filteredEdges, plainEdges)) {
             for (String planted : List.of(base + " and e1_0.target_address ilike ?",
                     base + " and (e1_0.target_address)like(?)", base + " and (d1_0.folder||'/'||d1_0.slug) LIKE ?",
-                    base + " and e1_0.target_address like ? escape '!'")) {
+                    base + " and e1_0.target_address like ? escape '!'", base + " and d1_0.slug like ?",
+                    base + " and r1_0.former_address like ? escape '!'")) {
                 assertThat(likeComparisons(List.of(planted))).as("RED STATE: the check finds the like planted on an "
                     + "address: " + planted).containsExactly(planted);
             }
@@ -496,10 +497,13 @@ class QueryExpandStatementCountIT {
      * or {@code ILIKE} anything but a text field of a filter: every
      * occurrence of either word, in any case and whatever stands around it,
      * that is not the comparison {@code FilterClause} forms for
-     * {@code contains}, {@code startswith} and {@code endswith} -- a column of
-     * a text field of an object, {@code like}, a bound parameter and the
-     * escape character of the service. An address, a part of one or a
-     * concatenation of parts compared with {@code LIKE} is such a statement.
+     * {@code contains}, {@code startswith} and {@code endswith} -- a single
+     * column of a text field of an object, {@code like}, a bound parameter and
+     * the escape character of the service. {@code slug} and {@code folder}
+     * are text fields a filter may name, so their column in exactly that form
+     * is admitted; the target of an edge, a former or current address, a
+     * concatenation of parts of a path, and any column compared with
+     * {@code LIKE} without that escape, {@code slug} among them, are not.
      */
     private static List<String> likeComparisons(List<String> statements) {
         return statements.stream().filter(sql -> LIKE.matcher(FIELD_LIKE.matcher(sql).replaceAll(" ")).find())

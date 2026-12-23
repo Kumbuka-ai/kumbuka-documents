@@ -150,7 +150,8 @@ class QueryExpandFilterIT {
         assertThat(shown.get("outgoing(levels=1;filter=purpose eq 'What red is for.')"))
             .as("a field of a document alone: the document red, no section").isEqualTo(1);
         assertThat(shown.get("incoming(levels=1;filter=purpose eq 'What red is for.')"))
-            .as("an incoming edge comes from a section, which a field of a document alone lets through never")
+            .as("every incoming edge of this scope comes from the prose of a section, and a field of a document "
+                + "alone lets no section through")
             .isZero();
         assertThat(shown.get("outgoing(levels=1;filter=ordinal eq 1)"))
             .as("a field of a section alone: the sections red/one and blue/two, no document").isEqualTo(2);
