@@ -298,8 +298,10 @@ class QueryExpandFilterIT {
             .queryParam("expand", "outgoing(levels=1;select=title)").get("/api/" + SCOPE + "/default");
         assertThat(encoded.statusCode()).as("encoded as %3B, the same call answers: " + encoded.asString())
             .isEqualTo(200);
-        assertThat(encoded.jsonPath().getMap("objects[0].expanded.outgoing.edges[0].object.fields").keySet())
-            .containsExactly("title");
+        List<Map<String, Object>> fields = encoded.jsonPath().getList("objects[0].expanded.outgoing.edges.object"
+            + ".fields");
+        assertThat(fields.stream().filter(shown -> shown != null).toList()).as("each object in its title alone")
+            .isNotEmpty().allSatisfy(shown -> assertThat(shown.keySet()).containsExactly("title"));
     }
 
     /**

@@ -762,7 +762,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     level; on each level `outgoing` before `incoming`; within a relation the
     objects in the order they stand in the answer; within an object its
     edges in their order. Once it is spent, every further edge of every
-    object shown that carries `expanded` is counted in its `remaining`;
+    object shown that carries `expanded` -- under a filter of the relation,
+    every further edge the filter lets through -- is counted in its
+    `remaining`;
     `expanded` never lacks for the budget. What goes beyond the budget is not
     delivered but named as left out; there is no cursor into an expansion,
     and `read` with `include=refs` reads the rest a page at a time. The
