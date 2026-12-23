@@ -80,7 +80,8 @@ class SectionAvailabilityIT {
                     + "d.scope_id, d.id, '" + stored + "-" + window.getKey() + "', " + ordinal + ", 't', 'b', 'en', '"
                     + stored + "', " + window.getValue().map(at -> "'" + at + "'").orElse("NULL") + ", false, 'live', "
                     + "1, now(), now(), now() FROM documents.document d WHERE d.scope_id = '" + scopeId
-                    + "' ON CONFLICT DO NOTHING");
+                    + "' AND NOT EXISTS (SELECT 1 FROM documents.section x WHERE x.document_id = d.id AND x.slug = '"
+                    + stored + "-" + window.getKey() + "')");
             }
         }
     }

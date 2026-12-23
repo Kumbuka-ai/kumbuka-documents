@@ -249,6 +249,10 @@ class FilterClauseTest {
     @Test
     void a_state_that_is_none_of_the_three_matches_nothing_with_eq_and_everything_with_ne() {
         assertThat(sectionClause("derived_summary_state eq 'missing'")).isEqualTo("1 = 0");
+        assertThat(sectionParameters("derived_summary_state eq 'missing'")).as("no parameter the condition lacks")
+            .isEmpty();
+        assertThat(sectionParameters("derived_summary_state in ('missing', 'stale')")).as("one per state named")
+            .isEqualTo(Map.of("f0", "summary"));
         assertThat(sectionClause("derived_summary_state ne 'missing'")).isEqualTo("(NOT 1 = 0)");
         assertThat(sectionClause("derived_summary_state in ('missing', 'Absent')")).isEqualTo("1 = 0");
         assertThat(sectionClause("derived_summary_state in ('stale', 'missing', 'absent', 'stale')"))

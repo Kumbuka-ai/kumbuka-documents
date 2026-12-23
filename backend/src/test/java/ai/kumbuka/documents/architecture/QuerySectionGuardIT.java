@@ -37,15 +37,19 @@ import static org.assertj.core.api.Assertions.assertThat;
  * tenant. The database keeps none of them out of a read of the runtime role
  * by the scope -- the tenant policies bind the tenant, and the restrictive
  * policies {@code *_scope_visible} hold for writes alone --, so it is the
- * binding of each statement, of the join of a section to its document and of
- * every subquery to the scope read that does, and the binding of the tenant by
- * the ORM and the tenant policy. The red state shows both halves: the runtime
- * role reads the section of a scope the writer does not see and, bound to the
- * other tenant, the section of that tenant that names the scope read; the same
- * section laid down in the scope read comes into the page and the count, and
- * is taken out again; and a tag and a machine field of another tenant on a
- * section of the scope read, which change nothing, change the page once they
- * are moved into the tenant of the call, and are moved back.
+ * binding of the statement of the page and of the count to the scope read
+ * that does, and the binding of the tenant by the ORM and the tenant policy.
+ * The red state shows both halves: the runtime role reads the section of a
+ * scope the writer does not see and, bound to the other tenant, the section
+ * of that tenant that names the scope read; the same section laid down in the
+ * scope read comes into the page and the count, and is taken out again; and a
+ * tag and a machine field of another tenant on a section of the scope read,
+ * which change nothing, change the page once they are moved into the tenant
+ * of the call, and are moved back. A tag, a machine field or a section of
+ * another scope cannot hang on an object of the scope read at all: their
+ * foreign keys name the scope of their owner (V3, V6), so the scope bound in
+ * the subqueries and in the join is a second hold no row can test, and this
+ * guard shows no red state for it.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -113,7 +117,8 @@ class QuerySectionGuardIT {
                 + "language_effective, availability, protected, existence, version, conflict_token, created_at, "
                 + "updated_at) SELECT gen_random_uuid(), d.tenant_id, d.scope_id, d.id, 'intro', 1, 't', 'b', 'en', "
                 + "'active', false, 'live', 1, now(), now(), now() FROM documents.document d WHERE d.scope_id = '"
-                + scopeId + "' AND d.slug = 'guard-sections-all' ON CONFLICT DO NOTHING",
+                + scopeId + "' AND d.slug = 'guard-sections-all' AND NOT EXISTS (SELECT 1 FROM documents.section x "
+                + "WHERE x.document_id = d.id)",
             "INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, document_id, section_id, token, "
                 + "created_at) SELECT gen_random_uuid(), '" + OTHER_TENANT + "', s.scope_id, NULL, s.id, "
                 + "'guard:foreign', now() FROM documents.section s WHERE s.scope_id = '" + scopeId + "' ON CONFLICT "
@@ -180,8 +185,9 @@ class QuerySectionGuardIT {
             + "'live', 1, now(), now(), now()) ON CONFLICT DO NOTHING",
             "INSERT INTO documents.section (id, tenant_id, scope_id, document_id, slug, ordinal, title, body, "
                 + "language_effective, availability, protected, existence, version, conflict_token, created_at, "
-                + "updated_at) VALUES (gen_random_uuid(), '" + tenant + "', '" + scopeId + "', " + document
-                + ", 'intro', 1, 't', 'b', 'en', 'active', false, 'live', 1, now(), now(), now()) ON CONFLICT DO NOTHING",
+                + "updated_at) SELECT gen_random_uuid(), '" + tenant + "', '" + scopeId + "', " + document
+                + ", 'intro', 1, 't', 'b', 'en', 'active', false, 'live', 1, now(), now(), now() WHERE NOT EXISTS ("
+                + "SELECT 1 FROM documents.section x WHERE x.document_id = " + document + ")",
             "INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, document_id, section_id, token, created_at) "
                 + "VALUES (gen_random_uuid(), '" + tenant + "', '" + scopeId + "', " + document + ", NULL, '"
                 + DOCUMENT_TAG + "', now()) ON CONFLICT DO NOTHING",

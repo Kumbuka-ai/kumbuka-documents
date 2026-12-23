@@ -199,7 +199,7 @@ class QueryServiceModuleTest {
     }
 
     @Test
-    void the_state_follows_the_rule_of_the_stale_mark() {
+    void the_state_is_absent_without_an_input_version_present_at_the_version_and_stale_at_any_other() {
         assertThat(SummaryState.of(Optional.empty(), 3)).isEqualTo("absent");
         assertThat(SummaryState.of(Optional.of(3L), 3)).isEqualTo("present");
         assertThat(SummaryState.of(Optional.of(2L), 3)).isEqualTo("stale");

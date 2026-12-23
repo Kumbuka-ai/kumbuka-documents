@@ -448,6 +448,9 @@ public final class FilterClause {
          * value that is no state, a condition no object meets.
          */
         private String state(Reach reach, String value) {
+            if (!SummaryState.VALUES.contains(value)) {
+                return NOTHING;
+            }
             String alias = "m" + machines++;
             String bound = "SELECT 1 FROM MachineField " + alias + " WHERE " + alias + "." + reach.owner() + " = "
                 + reach.alias() + ".id AND " + alias + ".scopeId = :scope AND " + alias + ".name = "
@@ -456,8 +459,7 @@ public final class FilterClause {
             return switch (value) {
                 case SummaryState.ABSENT -> "NOT EXISTS (" + bound + ")";
                 case SummaryState.PRESENT -> "EXISTS (" + bound + " AND " + alias + ".inputVersion = " + version + ")";
-                case SummaryState.STALE -> "EXISTS (" + bound + " AND " + alias + ".inputVersion <> " + version + ")";
-                default -> NOTHING;
+                default -> "EXISTS (" + bound + " AND " + alias + ".inputVersion <> " + version + ")";
             };
         }
 

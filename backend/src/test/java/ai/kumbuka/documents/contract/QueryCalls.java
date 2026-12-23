@@ -171,7 +171,8 @@ final class QueryCalls {
      * columns {@code columns} over the defaults of a live, active, unprotected
      * section of version 1 without a validity window, and the tags
      * {@code tags} attached to the section itself; where the document holds a
-     * section of that slug already, nothing.
+     * section of that slug already, no second one (the ordinal is a deferred
+     * constraint, which no {@code ON CONFLICT} can name).
      */
     static void seededSection(String tenant, String scopeId, String folder, String document, String slug,
                               Map<String, String> columns, List<String> tags) {
@@ -192,7 +193,8 @@ final class QueryCalls {
         DatabaseResource.execute("INSERT INTO documents.section (id, tenant_id, scope_id, document_id, slug, ordinal, "
             + String.join(", ", values.keySet()) + ") SELECT gen_random_uuid(), d.tenant_id, d.scope_id, d.id, '" + slug
             + "', (SELECT coalesce(max(o.ordinal), 0) + 1 FROM documents.section o WHERE o.document_id = d.id), "
-            + String.join(", ", values.values()) + owner + " ON CONFLICT DO NOTHING");
+            + String.join(", ", values.values()) + owner + " AND NOT EXISTS (SELECT 1 FROM documents.section x WHERE "
+            + "x.document_id = d.id AND x.slug = '" + slug + "')");
         for (String tag : tags) {
             DatabaseResource.execute("INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, document_id, "
                 + "section_id, token, created_at) SELECT gen_random_uuid(), s.tenant_id, s.scope_id, NULL, s.id, '"

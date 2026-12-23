@@ -43,8 +43,8 @@ public final class SummaryState {
 
     /**
      * The state of an object at {@code version} whose machine-maintained
-     * summary was derived from {@code inputVersion}; empty where it carries
-     * none.
+     * summary was derived from {@code inputVersion}: {@value #ABSENT} where
+     * {@code inputVersion} is empty, because the object carries none.
      */
     public static String of(Optional<Long> inputVersion, long version) {
         if (inputVersion.isEmpty()) {
