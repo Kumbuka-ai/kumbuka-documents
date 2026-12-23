@@ -224,7 +224,7 @@ final class EdgeExpansion {
             if (relation == Relation.OUTGOING) {
                 return edges.countOut(scopeId, documents, kind.stream().map(Holder::id).toList());
             }
-            return edges.countIn(scopeId, prefix, documents, kind.stream().map(this::address).toList());
+            return edges.countIn(scopeId, documents, kind.stream().map(this::address).toList());
         }
 
         /**
@@ -244,7 +244,7 @@ final class EdgeExpansion {
             List<OwnedEdge> owned = relation == Relation.OUTGOING
                 ? edges.readOut(scopeId, documents, kind.stream().map(Holder::id).toList(), cutHere.map(Holder::id),
                     limit)
-                : edges.readIn(scopeId, prefix, documents, kind.stream().map(this::address).toList(),
+                : edges.readIn(scopeId, documents, kind.stream().map(this::address).toList(),
                     cutHere.map(this::address), limit);
             owned.forEach(edge -> read.computeIfAbsent(edge.owner(), any -> new ArrayList<>()).add(edge.line()));
         }

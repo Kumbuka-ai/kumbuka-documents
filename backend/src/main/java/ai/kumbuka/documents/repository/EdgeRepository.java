@@ -110,6 +110,27 @@ public class EdgeRepository {
     private static final String IN_BYTES = "collate(" + SOURCE + " as ucs_basic), collate(e.targetAddress as"
         + " ucs_basic), collate(e.origin as ucs_basic)";
 
+    /** Where the scope of a target address ends: the first slash after its scheme. */
+    private static final String SCOPE_END = "locate('/', e.targetAddress, locate('://', e.targetAddress) + 3)";
+
+    /** Where the folder of a target address ends. */
+    private static final String FOLDER_END = "locate('/', e.targetAddress, " + SCOPE_END + " + 1)";
+
+    /** Where the slug of the document of a target address ends, where a slash follows it. */
+    private static final String SLUG_END = "locate('/', e.targetAddress, " + FOLDER_END + " + 1)";
+
+    /**
+     * The address of the document the target of an edge names: the target up
+     * to the slash after the slug of the document, or the whole target where
+     * no slash follows the slug. It equals the address {@code A} of a document
+     * exactly where the target is {@code A} or begins with {@code A} and a
+     * slash, the rule of {@link #into}, since neither a scope, a folder nor a
+     * slug holds a slash. A text of the statement alone, with no parameter,
+     * so that it reads the same where the statement groups by it.
+     */
+    private static final String NAMED = "CASE WHEN " + SCOPE_END + " = 0 OR " + FOLDER_END + " = 0 OR " + SLUG_END
+        + " = 0 THEN e.targetAddress ELSE substring(e.targetAddress, 1, " + SLUG_END + " - 1) END";
+
     private static final String OWNERS = "owners";
     private static final String CUT = "cut";
 
@@ -290,16 +311,14 @@ public class EdgeRepository {
      * {@link #into}: from the scope alone and from a live source, to a
      * document also through the addresses of its sections; equal edges one
      * line. One aggregate grouped by object, keyed by its address; an object
-     * without an edge is absent. {@code prefix} is the address of the scope,
-     * {@code <scheme>://<scope>/}, which every address of an object of it
-     * begins with. Without an object, nothing is read.
+     * without an edge is absent. Without an object, nothing is read.
      */
     @Transactional
-    public Map<String, Long> countIn(UUID scopeId, String prefix, boolean documents, Collection<String> addresses) {
+    public Map<String, Long> countIn(UUID scopeId, boolean documents, Collection<String> addresses) {
         if (addresses.isEmpty()) {
             return Map.of();
         }
-        String owner = documents ? named(prefix) : "e.targetAddress";
+        String owner = documents ? NAMED : "e.targetAddress";
         return counted(entities.createQuery("SELECT " + owner + ", count(DISTINCT " + LINE + ")" + HELD
                 + "d.existence = :live AND " + owner + " IN :owners GROUP BY " + owner, Object[].class)
             .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses));
@@ -313,9 +332,9 @@ public class EdgeRepository {
      * first in {@link EdgeLine#ORDER}, cut in the store.
      */
     @Transactional
-    public List<OwnedEdge> readIn(UUID scopeId, String prefix, boolean documents, Collection<String> addresses,
+    public List<OwnedEdge> readIn(UUID scopeId, boolean documents, Collection<String> addresses,
                                   Optional<String> cut, int limit) {
-        String owner = documents ? named(prefix) : "e.targetAddress";
+        String owner = documents ? NAMED : "e.targetAddress";
         TypedQuery<Object[]> query = entities.createQuery("SELECT " + owner + COLUMNS + HELD
                 + "d.existence = :live AND " + owner + " IN :owners" + GROUPED + " ORDER BY " + cut.map(any
                 -> "CASE WHEN " + owner + " = :cut THEN 1 ELSE 0 END, ").orElse("") + IN_BYTES, Object[].class)
@@ -323,23 +342,6 @@ public class EdgeRepository {
             .setMaxResults(limit);
         cut.ifPresent(one -> query.setParameter(CUT, one));
         return owned(EdgeLine.INCOMING, query);
-    }
-
-    /**
-     * The address of the document the target of an edge names, where the
-     * target begins with {@code prefix}: the target up to the slash after the
-     * slug of the document, or the whole target where no slash follows the
-     * slug. It equals the address {@code A} of a document exactly where the
-     * target is {@code A} or begins with {@code A} and a slash, the rule of
-     * {@link #into}, since neither a folder nor a slug holds a slash. The
-     * length of the prefix is the one number written into the statement, so
-     * that the expression reads the same where the statement groups by it.
-     */
-    private static String named(String prefix) {
-        String folder = "locate('/', e.targetAddress, " + (prefix.length() + 1) + ")";
-        String slug = "locate('/', e.targetAddress, " + folder + " + 1)";
-        return "CASE WHEN " + folder + " = 0 OR " + slug + " = 0 THEN e.targetAddress"
-            + " ELSE substring(e.targetAddress, 1, " + slug + " - 1) END";
     }
 
     private static Map<String, Long> counted(TypedQuery<Object[]> query) {

@@ -46,7 +46,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * changes from page to page, without a double or a gap, and {@code count}
  * unchanged. Every expectation is a literal of the order or of the test, or
  * the answer of read or of a query without {@code expand}, never a constant of
- * the service.
+ * the service. An edge whose target begins like the address of a document
+ * but names another one is no incoming edge of it.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -75,7 +76,8 @@ class QueryExpandIT {
         }
         ExpandCalls.section(SCOPE, "alpha", "intro", "See " + OWN + "beta and " + OWN + "beta/usage.");
         ExpandCalls.section(SCOPE, "beta", "usage", "Back to " + OWN + "alpha/intro.");
-        ExpandCalls.section(SCOPE, "gamma", "notes", "About " + OWN + "alpha.");
+        ExpandCalls.section(SCOPE, "gamma", "notes", "About " + OWN + "alpha, and not about " + OWN + "alphab/y, "
+            + OWN + "alphab or " + OWN + "alpha-b/y, whose addresses begin like the address of alpha.");
 
         String statesId = DatabaseResource.scope(STATES);
         String own = ExpandCalls.own(STATES);
