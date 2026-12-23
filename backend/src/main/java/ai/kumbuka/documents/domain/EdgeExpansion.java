@@ -53,6 +53,22 @@ import java.util.UUID;
  * kind. {@code address}, {@code conflict_token}, {@code next},
  * {@code expanded} and the edge itself do not depend on the selection.
  *
+ * <p><strong>The filter of a relation.</strong> Where a relation carries the
+ * option {@code filter} ({@link Expand.Reach#filter}), an edge of it is shown
+ * on every level of the relation where the object it would show as
+ * {@code object} meets the filter of its kind -- of an outgoing edge the live
+ * object at its target, or at its current address where it is
+ * {@code moved}; of an incoming edge its live source --, in the scope of the
+ * call. The filter is a condition of the statements that count and read the
+ * edges ({@link EdgeCondition}), so an edge it does not let through is
+ * neither counted, nor read, nor spent from the budget, nor counted in
+ * {@code remaining}; an edge without such an object -- outgoing
+ * {@code trashed}, {@code unresolved}, {@code cross-service-unchecked} -- is
+ * not shown under a filter. Nothing is filtered after a read. An edge whose
+ * object meets the filter and stands in the answer already stands as without
+ * the filter, with its state and without {@code object}. The filter applies
+ * to no other relation and not to the page.
+ *
  * <p><strong>Each object once per relation.</strong> An object that stands on
  * the page, or that an earlier edge of the same relation showed, is not shown
  * again: its edge stands with its state and without {@code object}. So every
@@ -64,7 +80,10 @@ import java.util.UUID;
  * trash reads {@code trashed}, to one found nowhere {@code unresolved}, and an
  * incoming edge whose source is gone or in the trash is no longer an incoming
  * edge and is left out, spent from the budget and counted neither under
- * {@code edges} nor under {@code remaining}; no call fails on it.
+ * {@code edges} nor under {@code remaining}; no call fails on it. Under a
+ * filter, the same holds for an object that met the filter in the statement
+ * that read its edge and is gone at the read of the objects: its outgoing edge
+ * reads {@code trashed} or {@code unresolved} without an object.
  *
  * <p><strong>The budget.</strong> Spent in the order of the walk. The edges of
  * the objects of a level are counted in the store, grouped by object, and only
@@ -76,14 +95,17 @@ import java.util.UUID;
  * <p><strong>The statements.</strong> A level of a relation without objects
  * reads nothing. Every other reads, at most, for its documents and for its
  * sections apart: the count of their edges and, where the budget admits any,
- * the edges; the statements of {@link EdgeIndex#computed} for its edges; the
+ * the edges, both under the filter of the relation where it carries one, in
+ * the same two statements; the statements of {@link EdgeIndex#computed} for
+ * its edges; the
  * documents and the sections at their other ends, by their paths; and, each
  * only where the selection of the relation chooses it for that kind, the
  * members that need a read of their own -- the tags of the documents and of
  * the sections, the states of their summaries, and the sums of the sections
  * of the documents. So the number of statements is bounded by the
- * relations, their levels and their selections alone. None per object or per
- * edge, and no body.
+ * relations, their levels and their selections alone; a filter adds none, and
+ * the number of its predicates does not count. None per object or per edge,
+ * and no body.
  */
 final class EdgeExpansion {
 
@@ -122,7 +144,8 @@ final class EdgeExpansion {
      * @param prefix  the address of the scope, {@code <scheme>://<scope>/}, which the address of each of its
      *                objects begins with
      * @param page    the objects of the page, in their order
-     * @param reaches the relations, in the order of {@link Relation}, each with its depth
+     * @param reaches the relations, in the order of {@link Relation}, each with its depth, its selection and its
+     *                filter
      * @param now     the time of the call, at which a section shows its availability
      */
     Map<DocumentPath, Expanded> expand(String scope, UUID scopeId, String prefix, List<Node> page,
@@ -180,10 +203,10 @@ final class EdgeExpansion {
 
         /**
          * One level of the relation of {@code reach} from {@code holders}:
-         * their edges, within the budget, each with its object where one is
-         * shown, in the members the selection of the relation chooses for its
-         * kind; answers the objects of the next level, which are none where
-         * {@code further} is false.
+         * their edges that the filter of the relation lets through, within the
+         * budget, each with its object where one is shown, in the members the
+         * selection of the relation chooses for its kind; answers the objects
+         * of the next level, which are none where {@code further} is false.
          */
         private List<Holder> stage(Expand.Reach reach, List<Holder> holders, boolean further) {
             if (holders.isEmpty()) {
@@ -429,7 +452,11 @@ final class EdgeExpansion {
         }
     }
 
-    /** An object shown in one relation that carries {@code expanded}, and what the walk found from it. */
+    /**
+     * An object shown in one relation that carries {@code expanded}, and what
+     * the walk found from it: its edges the filter of the relation lets
+     * through, as counted, planned within the budget and taken.
+     */
     private static final class Holder {
 
         private final DocumentPath path;

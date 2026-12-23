@@ -35,17 +35,23 @@ import java.util.Optional;
  * <p>The object at the other end of an outgoing edge is found by the rule
  * {@code include=refs} computes the states of the edges by
  * ({@code domain.EdgeIndex#computed}, {@code domain.Moved}), written into the
- * statement: the path of the target, the target after the slash that ends its
- * scope, names a live document, or a live section of a live document, where
- * one stands there; where no document stands at the path of its document,
- * live or in the trash, or where one stands and no live section of the slug
- * of the target, the redirect whose former address is the path leads to the
- * current address; where no document stands and no such redirect exists, the
- * redirect of its document leads there, followed by the slug of the section.
- * One hop. Every subquery -- the documents, the sections, their documents,
- * the redirects, and the tags and machine fields of the filter -- is bound to
- * the scope read ({@code :scope}) and joins by identity and scope; the tenant
- * is bound by the ORM and the tenant policy. The filter is translated by
+ * statement: the edge must not be {@code cross-service-unchecked} and its
+ * target must begin with the address of the scope read, compared with
+ * {@code =} on the leading characters; the path of the target, the target
+ * after that address, names a live document, or a live section of a live
+ * document, where one stands there; where no document stands at the path of
+ * its document, live or in the trash, or where one stands and no live section
+ * of the slug of the target, the redirect whose former address is the path
+ * leads to the current address; where no document stands and no such
+ * redirect exists, the redirect of its document leads there, followed by the
+ * slug of the section. One hop. Every subquery -- the documents, the
+ * sections, their documents, the redirects, and the tags and machine fields
+ * of the filter -- is bound to the scope read ({@code :scope}) and joins by
+ * identity and scope; the tenant is bound by the ORM and the tenant policy.
+ * The target and the paths are compared with {@code =} alone, never with
+ * {@code LIKE}; a {@code LIKE} stands only where the filter itself names
+ * {@code contains}, {@code startswith} or {@code endswith} on a text field.
+ * The filter is translated by
  * {@link FilterClause}, as on a page, its values bound as parameters and its
  * fields named only by the fixed table of {@link QueryModel}; no text of the
  * caller reaches a statement as text. A filter on {@code existence} is held

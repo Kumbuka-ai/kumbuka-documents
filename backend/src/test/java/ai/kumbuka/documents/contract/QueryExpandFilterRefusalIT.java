@@ -117,7 +117,7 @@ class QueryExpandFilterRefusalIT {
                 invalid.forEach((text, offenders) -> refusedNaming(way, expand(way, SCOPE, target, text),
                     "ARGUMENT_INVALID", 400, offenders));
                 unknown.forEach((text, offenders) -> refusedNaming(way, expand(way, SCOPE, target, text),
-                    "PREDICATE_UNKNOWN", 400, offenders));
+                    "PREDICATE_UNKNOWN", 422, offenders));
             }
         }
     }
@@ -145,7 +145,7 @@ class QueryExpandFilterRefusalIT {
                 refusedNaming(way, expand(way, SCOPE, target, mixed), "ARGUMENT_INVALID", 400, List.of(
                     "expand.incoming.select.zeta", "expand.tags", "expand.outgoing.select.alpha",
                     "expand.outgoing.filter.title"));
-                refusedNaming(way, expand(way, SCOPE, target, unknowns), "PREDICATE_UNKNOWN", 400, List.of(
+                refusedNaming(way, expand(way, SCOPE, target, unknowns), "PREDICATE_UNKNOWN", 422, List.of(
                     "expand.outgoing.filter.foo", "expand.incoming.filter.bar"));
             }
         }
@@ -163,7 +163,7 @@ class QueryExpandFilterRefusalIT {
                 filtered.put("target", target);
                 filtered.put("filter", "unknownfield eq 'x'");
                 filtered.put("expand", "outgoing(filter=title gt null)");
-                refusedNaming(way, QueryCalls.query(way, SCOPE, "default", filtered), "PREDICATE_UNKNOWN", 400,
+                refusedNaming(way, QueryCalls.query(way, SCOPE, "default", filtered), "PREDICATE_UNKNOWN", 422,
                     List.of("filter.unknownfield"));
                 Map<String, Object> selected = new LinkedHashMap<>();
                 selected.put("target", target);

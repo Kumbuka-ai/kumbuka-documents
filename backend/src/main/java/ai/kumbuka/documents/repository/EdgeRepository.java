@@ -64,7 +64,12 @@ import java.util.UUID;
  * statement takes the address of the document a target names -- the target up
  * to the slash after its slug, or the whole target where none follows -- by
  * {@code substring} and {@code locate}, never by {@code LIKE}, and compares it
- * with the addresses of the objects, bound as parameters.
+ * with the addresses of the objects, bound as parameters. Where the relation
+ * carries a filter, both statements carry it as the same condition over the
+ * object at the other end of each edge ({@link EdgeCondition}), every
+ * subquery of it bound to the scope read as well, so that the count and the
+ * cut run over the edges the filter lets through alone; without a filter they
+ * carry no condition and read as before.
  */
 @ApplicationScoped
 @TenantBound
@@ -271,9 +276,9 @@ public class EdgeRepository {
      * How many lines go out from each of the objects {@code ids} of the scope
      * {@code scopeId} -- documents where {@code documents}, else sections --,
      * by the rule of {@link #outOfDocument} and {@link #outOfSection}, equal
-     * edges one line: one aggregate grouped by object, keyed by the identity
-     * as text; an object without an edge is absent. Without an object,
-     * nothing is read.
+     * edges one line, of those {@code condition} lets through: one aggregate
+     * grouped by object, keyed by the identity as text; an object without an
+     * edge is absent. Without an object, nothing is read.
      */
     @Transactional
     public Map<String, Long> countOut(UUID scopeId, boolean documents, Collection<UUID> ids,
@@ -294,10 +299,11 @@ public class EdgeRepository {
      * At most {@code limit} lines that go out from the objects {@code ids} of
      * the scope {@code scopeId} -- documents where {@code documents}, else
      * sections --, equal edges one line, each with the identity of its object
-     * as text: every line of every object but {@code cut}, and of {@code cut}
-     * the first in {@link EdgeLine#ORDER}, cut in the store. The caller
-     * chooses {@code limit} so that it takes every line of the others,
-     * counted before by {@link #countOut}.
+     * as text, of those {@code condition} lets through: every line of every
+     * object but {@code cut}, and of {@code cut} the first in
+     * {@link EdgeLine#ORDER}, cut in the store. The caller chooses
+     * {@code limit} so that it takes every line of the others, counted before
+     * by {@link #countOut} under the same condition.
      */
     @Transactional
     public List<OwnedEdge> readOut(UUID scopeId, boolean documents, Collection<UUID> ids, Optional<UUID> cut,
@@ -319,8 +325,9 @@ public class EdgeRepository {
      * documents where {@code documents}, else sections --, by the rule of
      * {@link #into}: from the scope alone and from a live source, to a
      * document also through the addresses of its sections; equal edges one
-     * line. One aggregate grouped by object, keyed by its address; an object
-     * without an edge is absent. Without an object, nothing is read.
+     * line, of those {@code condition} lets through. One aggregate grouped by
+     * object, keyed by its address; an object without an edge is absent.
+     * Without an object, nothing is read.
      */
     @Transactional
     public Map<String, Long> countIn(UUID scopeId, boolean documents, Collection<String> addresses,
@@ -341,9 +348,10 @@ public class EdgeRepository {
     /**
      * At most {@code limit} lines that come in to the objects of the scope
      * {@code scopeId} whose complete addresses are {@code addresses}, by the
-     * rule of {@link #countIn}, each with the address of its object: every
-     * line of every object but the one at {@code cut}, and of that one the
-     * first in {@link EdgeLine#ORDER}, cut in the store.
+     * rule of {@link #countIn}, each with the address of its object, of those
+     * {@code condition} lets through: every line of every object but the one
+     * at {@code cut}, and of that one the first in {@link EdgeLine#ORDER}, cut
+     * in the store.
      */
     @Transactional
     public List<OwnedEdge> readIn(UUID scopeId, boolean documents, Collection<String> addresses,

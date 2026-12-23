@@ -55,7 +55,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * budget, so that {@code remaining} is positive without it and 0 with it, and
  * a filter that lets more edges through than the budget, whose
  * {@code remaining} counts the edges it lets through alone. And {@code ;}
- * sent raw on {@code GET}, as the service observes it. Every expectation is a
+ * sent raw on {@code GET}: it separates the query parameters, so that the
+ * rest of the entry arrives as an argument of its own and is refused typed,
+ * never with 500, and the same call percent-encoded answers. Every expectation is a
  * literal of the order or of the test, or the answer of a query without
  * {@code expand} or of the same expansion without the option; the one constant
  * of the service read is the scheme of another service, from which an address
@@ -283,14 +285,20 @@ class QueryExpandFilterIT {
     }
 
     @Test
-    void a_semicolon_sent_raw_on_get_is_answered_as_observed_never_with_500() {
+    void a_semicolon_sent_raw_on_get_separates_the_query_parameters_and_is_refused_typed_never_with_500() {
         Response answer = given().urlEncodingEnabled(false).queryParam("target", "document")
             .queryParam("filter", "slug%20eq%20%27hub%27").queryParam("expand", "outgoing(levels=1;select=title)")
             .get("/api/" + SCOPE + "/default");
-        assertThat(answer.statusCode()).as(answer.asString()).isNotEqualTo(500);
-        assertThat(answer.statusCode()).as("observed: " + answer.asString()).isEqualTo(200);
-        assertThat(answer.jsonPath().getMap("objects[0].expanded.outgoing.edges[0].object.fields").keySet())
-            .as("observed: the raw ; separates the options as %3B does, " + answer.asString())
+        assertThat(answer.statusCode()).as(answer.asString()).isNotEqualTo(500).isEqualTo(400);
+        assertThat(answer.jsonPath().getString("reason")).as(answer.asString()).isEqualTo("ARGUMENT_INVALID");
+        assertThat(answer.jsonPath().getList("data.offenders")).as("observed: the raw ; ends the parameter expand, "
+            + "and select=title) arrives as the argument select, outside its form: " + answer.asString())
+            .containsExactly("select");
+        Response encoded = given().queryParam("target", "document").queryParam("filter", "slug eq 'hub'")
+            .queryParam("expand", "outgoing(levels=1;select=title)").get("/api/" + SCOPE + "/default");
+        assertThat(encoded.statusCode()).as("encoded as %3B, the same call answers: " + encoded.asString())
+            .isEqualTo(200);
+        assertThat(encoded.jsonPath().getMap("objects[0].expanded.outgoing.edges[0].object.fields").keySet())
             .containsExactly("title");
     }
 
