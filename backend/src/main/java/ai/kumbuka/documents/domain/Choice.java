@@ -18,8 +18,10 @@ import java.util.regex.Pattern;
 
 /**
  * The selection of a query, its argument {@code select} (REA-0001 S8; the
- * concept of the documents, section 6, "The query surface"): the members
- * each object of a page carries. It has the form of
+ * concept of the documents, section 6, "The query surface", and section 7,
+ * "The answer names the fields it left out"): the members each object of a
+ * page carries, and the members it leaves out, which each object names under
+ * {@code omitted} beside its {@code fields} ({@link Chosen#omitted}). It has the form of
  * an OData {@code $select} restricted to two shapes, read here and not by a
  * parser of OData: {@code *} alone, the complete object, or a list of member
  * names separated by commas, each in the grammar
@@ -115,7 +117,8 @@ public sealed interface Choice {
             case Every every -> table;
             case Named(List<String> names) -> named(table, names);
         };
-        return new Chosen(chosen);
+        return new Chosen(chosen, table.stream().filter(member -> !chosen.contains(member))
+            .map(QueryMember::member).toList());
     }
 
     private static List<QueryMember> named(List<QueryMember> table, List<String> names) {
@@ -129,14 +132,23 @@ public sealed interface Choice {
     }
 
     /**
-     * The members a selection chose for a target, in the order of its table.
+     * The members a selection chose for a target, in the order of its table,
+     * and the names of the members of the table it left out, in that order:
+     * formed once for a query from the one table of the target, the same for
+     * every object of the page, and decided by the table and the selection
+     * alone, never by the values an object carries -- a member chosen without
+     * a value is absent from {@code fields} and not named here, a member left
+     * out is named here whatever its value. Empty where the selection leaves
+     * out none, with {@code *} or a list that names every member.
      *
      * @param members the members chosen, in the order of the table
+     * @param omitted the names of the members of the table not chosen, in the order of the table
      */
-    record Chosen(List<QueryMember> members) {
+    record Chosen(List<QueryMember> members, List<String> omitted) {
 
         public Chosen {
             members = List.copyOf(members);
+            omitted = List.copyOf(omitted);
         }
 
         /** Whether the selection chose {@code member}, so that a page reads what it needs. */

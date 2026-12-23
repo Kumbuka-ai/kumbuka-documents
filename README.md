@@ -505,7 +505,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   them where the call asks for it; `next_cursor` is absent on the last page.
   The page has this form whatever the selection. Every object carries
   `address`, `conflict_token` and `next` (the read) whatever the selection;
-  the selection decides the members under `fields`.
+  the selection decides the members under `fields`, and `omitted` beside
+  them names the members it left out (see `select`).
   - **The complete object of a document**, which `select=*` asks for, holds
     under `fields`, in this order: `title`, `purpose`, `language`, `summary`
     (the authored one, where the document has one), `existence`,
@@ -567,6 +568,21 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     with `read` alone. `select` takes the same checks on `GET` (the parameter
     `select`), in the body of `$query` (the member `select`) and on MCP (the
     argument `select`, a text), and gives the same answer.
+  - **`omitted`**: every object of a page whose selection leaves out a member
+    of the complete object carries `omitted` beside `address`, `fields`,
+    `conflict_token` and `next`: the names of the members left out, in the
+    fixed order of the complete object (the concept of the documents,
+    section 7: the answer names the fields it left out). It follows from the
+    table of the target and the selection alone, so it is the same for every
+    object of a page and says nothing about the values an object carries: a
+    member the selection names and an object lacks a value for (`summary`,
+    `trashed_by`, `valid_until`) is absent from `fields` and not named, a
+    member it leaves out is always named. With `*`, or a list that names
+    every member, it is absent. It stands on the object, never under
+    `fields` and never on the page, which stays `{objects, next_cursor}`
+    (C9.2); an empty page names nothing. It is formed once per call from the
+    one table, with no statement of its own. No other answer carries it:
+    neither `read`, `digest`, the writing calls nor a refusal.
   - **Refusals of `select`**: an empty text, a text of blanks alone, a text
     that holds U+0000 or more than 2000 characters, more than 64 distinct
     names, an empty entry (`title,,purpose`, a comma at either end), a path
@@ -764,14 +780,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     bound to the scope, the aggregate of the sums among them, a section is
     joined to its document by the identity and the scope of the document,
     and the tenant is bound by the ORM and the tenant policy.
-  - **What this step leaves out**: a statement on the page of what a
-    selection leaves out (the concept of the documents, section 6: "Any
-    selection states what it omitted"): the contract fixes a page as
-    `{objects, next_cursor}` (C9.2), and the probe of the conformance kit
-    that holds it refuses a further member such as `omitted`, so a page
-    names none until the contract admits one; the members of the complete
-    object are those listed above; `expand`
-    (the next step of the query surface), the
+  - **What this step leaves out**: `expand` (the next step of the query
+    surface), the
     search and every filter on the text of a section, so that `body` is no
     field of the filter; the date functions and the further text functions
     of the standard, which are refused; a filter on the state of the tag

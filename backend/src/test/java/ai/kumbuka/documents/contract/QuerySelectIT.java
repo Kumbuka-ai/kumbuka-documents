@@ -39,8 +39,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code totals} of a document equal to {@code totals} of its outline, and
  * {@code tokens_estimated} of a section at 0, 1, 4 and 5 bytes; the three ways
  * in alike; a walk over pages with a selection that changes from page to page;
- * and every page, empty ones among them, exactly {@code {objects,
- * next_cursor}} whatever the selection (C9.2). Every expectation is a literal
+ * every object naming under {@code omitted} beside its {@code fields} the
+ * members its selection left out, and no read naming any; and every page,
+ * empty ones among them, exactly {@code {objects, next_cursor}} whatever the
+ * selection (C9.2). Every expectation is a literal
  * of the order or of the test, or the answer of read or of the outline,
  * never a constant of the service.
  */
@@ -130,6 +132,12 @@ class QuerySelectIT {
     void every_member_of_a_document_is_the_read_with_meta_but_for_derived_its_summary_state_and_its_totals() {
         JsonPath read = MoveCalls.readIn(Surface.REST, SCOPE, "alpha", "meta", Optional.empty()).body();
         assertThat(read.getMap("fields")).as("the read shows the derived summary").containsKey("derived");
+        for (Surface surface : Surface.values()) {
+            assertThat(MoveCalls.readIn(surface, SCOPE, "alpha", "meta", Optional.empty()).body().getMap("$"))
+                .as(surface + ": a read names nothing omitted").doesNotContainKey("omitted");
+            assertThat(MoveCalls.readIn(surface, SCOPE, "alpha/intro", "meta", Optional.empty()).body().getMap("$"))
+                .as(surface + ": nor does the read of a section").doesNotContainKey("omitted");
+        }
         for (Way way : Way.values()) {
             JsonPath page = QueryCalls.page(way, SCOPE, DEFAULT, Map.of("filter", "slug eq 'alpha'", "select", "*"));
             assertThat(page.getMap("$").keySet()).as(way + ": the page is objects alone").containsExactly("objects");
@@ -177,6 +185,88 @@ class QuerySelectIT {
                 assertThat(fields).as(way + " " + section + ": member by member the read with meta").isEqualTo(meta);
             }
         }
+    }
+
+    @Test
+    void each_object_names_the_members_its_selection_left_out() {
+        List<String> everyDocumentMember = List.of("title", "purpose", "language", "summary", "existence",
+            "trashed_by", "trashed_at", "version", "created_at", "updated_at", "tags", "derived_summary_state",
+            "totals");
+        List<String> everySectionMember = List.of("slug", "title", "ordinal", "size", "tokens_estimated",
+            "language_effective", "availability", "valid_from", "valid_until", "protected", "existence", "version",
+            "created_at", "updated_at", "tags", "derived_summary_state", "document");
+        Map<String, List<String>> documents = new LinkedHashMap<>();
+        documents.put("", List.of("language", "existence", "trashed_by", "trashed_at", "created_at", "updated_at",
+            "tags"));
+        documents.put("title", List.of("purpose", "language", "summary", "existence", "trashed_by", "trashed_at",
+            "version", "created_at", "updated_at", "tags", "derived_summary_state", "totals"));
+        documents.put("version, title, title", List.of("purpose", "language", "summary", "existence", "trashed_by",
+            "trashed_at", "created_at", "updated_at", "tags", "derived_summary_state", "totals"));
+        documents.put("*", List.of());
+        documents.put(String.join(",", everyDocumentMember), List.of());
+        Map<String, List<String>> sections = new LinkedHashMap<>();
+        sections.put("", List.of("slug", "ordinal", "language_effective", "valid_from", "valid_until", "protected",
+            "existence", "created_at", "updated_at", "tags"));
+        sections.put("title", List.of("slug", "ordinal", "size", "tokens_estimated", "language_effective",
+            "availability", "valid_from", "valid_until", "protected", "existence", "version", "created_at",
+            "updated_at", "tags", "derived_summary_state", "document"));
+        sections.put("version, title, title", List.of("slug", "ordinal", "size", "tokens_estimated",
+            "language_effective", "availability", "valid_from", "valid_until", "protected", "existence",
+            "created_at", "updated_at", "tags", "derived_summary_state", "document"));
+        sections.put("*", List.of());
+        sections.put(String.join(",", everySectionMember), List.of());
+        for (Way way : Way.values()) {
+            documents.forEach((select, omitted) -> namesOmitted(way, documentsOf("slug in ('alpha', 'bravo')",
+                select), omitted, 2));
+            sections.forEach((select, omitted) -> namesOmitted(way, sections("document/slug eq 'alpha'",
+                select.isEmpty() ? null : select), omitted, 3));
+            JsonPath summary = namesOmitted(way, documentsOf("slug eq 'bravo'", "summary"), List.of("title",
+                "purpose", "language", "existence", "trashed_by", "trashed_at", "version", "created_at", "updated_at",
+                "tags", "derived_summary_state", "totals"), 1);
+            assertThat(summary.getMap("objects[0].fields")).as(way + ": a document without an authored summary "
+                + "carries none, and summary, chosen, is not named as omitted").isEmpty();
+        }
+    }
+
+    /**
+     * That every object of the page of {@code arguments} on {@code way}, of
+     * which there are {@code objects}, carries {@code omitted} beside its
+     * {@code fields} as {@code expected}, in this order, and none where
+     * {@code expected} is empty; that no {@code fields} holds it; and that the
+     * page is exactly {@code objects} and, where one follows, {@code next_cursor}.
+     */
+    private static JsonPath namesOmitted(Way way, Map<String, Object> arguments, List<String> expected,
+                                         int objects) {
+        JsonPath page = QueryCalls.page(way, SCOPE, DEFAULT, arguments);
+        String what = way + " " + arguments;
+        assertThat(page.getMap("$").keySet()).as(what + ": the page is objects alone (C9.2)")
+            .containsExactly("objects");
+        assertThat(page.getList("objects")).as(what).hasSize(objects);
+        for (int at = 0; at < objects; at++) {
+            Map<String, Object> object = page.getMap("objects[" + at + "]");
+            assertThat(page.getMap("objects[" + at + "].fields")).as(what + ": fields names nothing omitted")
+                .doesNotContainKey("omitted");
+            if (expected.isEmpty()) {
+                assertThat(object.keySet()).as(what + ": nothing left out, no omitted")
+                    .containsExactlyInAnyOrder("address", "fields", "conflict_token", "next");
+            } else {
+                assertThat(object.keySet()).as(what).containsExactlyInAnyOrder("address", "fields", "conflict_token",
+                    "next", "omitted");
+                assertThat(page.getList("objects[" + at + "].omitted", String.class)).as(what + ": in the order of the "
+                    + "complete object").containsExactlyElementsOf(expected);
+            }
+        }
+        return page;
+    }
+
+    /** The arguments of a query of documents with {@code filter} and {@code select}, none where it is empty. */
+    private static Map<String, Object> documentsOf(String filter, String select) {
+        Map<String, Object> arguments = new LinkedHashMap<>();
+        arguments.put("filter", filter);
+        if (!select.isEmpty()) {
+            arguments.put("select", select);
+        }
+        return arguments;
     }
 
     @Test

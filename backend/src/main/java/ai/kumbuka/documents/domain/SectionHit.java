@@ -26,8 +26,10 @@ import java.util.Optional;
  * {@code derived}; {@code tokens_estimated}, the estimate of its size by the
  * rule of the outline ({@link OutlineTotals#estimate}); the state of its
  * machine-maintained summary under {@value SummaryState#MEMBER}; and
- * {@code document}, the title and the purpose of its document. Its size is
- * the one the store counted; its body is never read.
+ * {@code document}, the title and the purpose of its document --, and the
+ * names of the members its selection left out, which its answer carries
+ * under {@code omitted} beside {@code fields}. Its size is the one the store
+ * counted; its body is never read.
  *
  * @param scope       the slug of the scope its document lies in
  * @param folder      the folder of its document
@@ -36,12 +38,15 @@ import java.util.Optional;
  * @param createdAt   when it was laid down, at the microsecond, which the cursor of the next page carries
  * @param fields      the content of {@code fields}, in its order
  * @param token       its conflict token, as the answer carries it
+ * @param omitted     the names of the members its selection left out, in the order of {@link SectionMember}
+ *                    ({@link Choice.Chosen#omitted}); empty where it left out none
  */
 public record SectionHit(String scope, String folder, String document, String slug, Instant createdAt,
-                         Map<String, Object> fields, String token) {
+                         Map<String, Object> fields, String token, List<String> omitted) {
 
     public SectionHit {
         fields = Collections.unmodifiableMap(new LinkedHashMap<>(fields));
+        omitted = List.copyOf(omitted);
     }
 
     /**
@@ -71,7 +76,7 @@ public record SectionHit(String scope, String folder, String document, String sl
         document.put("purpose", row.documentPurpose());
         complete.put(SectionMember.DOCUMENT.member(), document);
         return new SectionHit(scope, row.folder(), row.document(), row.slug(), micros(row.createdAt()),
-            chosen.shown(complete), view.token());
+            chosen.shown(complete), view.token(), chosen.omitted());
     }
 
     private static Instant micros(Instant instant) {

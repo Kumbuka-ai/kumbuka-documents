@@ -10,6 +10,7 @@ package ai.kumbuka.documents.domain;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -23,7 +24,9 @@ import java.util.Optional;
  * one mapping of {@link DocumentView#fields}, without {@code derived}, with
  * the state of its machine-maintained summary under
  * {@value SummaryState#MEMBER} and the sums over its sections under
- * {@code totals}, by the one rule of the outline ({@link OutlineTotals}).
+ * {@code totals}, by the one rule of the outline ({@link OutlineTotals}) --,
+ * and the names of the members its selection left out, which its answer
+ * carries under {@code omitted} beside {@code fields}.
  *
  * @param scope     the slug of the scope the document lies in
  * @param folder    the folder it lies in
@@ -31,12 +34,15 @@ import java.util.Optional;
  * @param createdAt when it was laid down, at the microsecond, which the cursor of the next page carries
  * @param fields    the content of {@code fields}, in its order
  * @param token     its conflict token, as the answer carries it
+ * @param omitted   the names of the members its selection left out, in the order of {@link DocumentMember}
+ *                  ({@link Choice.Chosen#omitted}); empty where it left out none
  */
 public record DocumentHit(String scope, String folder, String slug, Instant createdAt, Map<String, Object> fields,
-                          String token) {
+                          String token, List<String> omitted) {
 
     public DocumentHit {
         fields = Collections.unmodifiableMap(new LinkedHashMap<>(fields));
+        omitted = List.copyOf(omitted);
     }
 
     /**
@@ -49,6 +55,6 @@ public record DocumentHit(String scope, String folder, String slug, Instant crea
         Map<String, Object> complete = new LinkedHashMap<>(view.fields());
         totals.ifPresent(sums -> complete.put(DocumentMember.TOTALS.member(), sums.fields()));
         return new DocumentHit(view.scope(), view.folder(), view.slug(), view.createdAt(), chosen.shown(complete),
-            view.token());
+            view.token(), chosen.omitted());
     }
 }
