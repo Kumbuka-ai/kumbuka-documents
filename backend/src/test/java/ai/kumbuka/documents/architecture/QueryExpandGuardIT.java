@@ -210,7 +210,7 @@ class QueryExpandGuardIT {
      * {@code s}, both titled {@code title}, whose prose names each of
      * {@code targets}: one edge each.
      */
-    private static void seeded(String tenant, String scopeId, String slug, String title, List<String> targets) {
+    static void seeded(String tenant, String scopeId, String slug, String title, List<String> targets) {
         String document = "(SELECT d.id FROM documents.document d WHERE d.tenant_id = '" + tenant
             + "' AND d.scope_id = '" + scopeId + "' AND d.slug = '" + slug + "')";
         DatabaseResource.execute("INSERT INTO documents.document (id, tenant_id, scope_id, folder, slug, title, "
@@ -230,7 +230,7 @@ class QueryExpandGuardIT {
      * document {@code slug} of the scope {@code scopeId} of {@code tenant} by
      * one edge to each of {@code targets}.
      */
-    private static void edges(String tenant, String scopeId, String slug, List<String> targets) {
+    static void edges(String tenant, String scopeId, String slug, List<String> targets) {
         String section = "(SELECT s.id FROM documents.section s JOIN documents.document d ON d.id = s.document_id"
             + " WHERE d.tenant_id = '" + tenant + "' AND d.scope_id = '" + scopeId + "' AND d.slug = '" + slug + "')";
         DatabaseResource.execute("DELETE FROM documents.edge WHERE section_id = " + section);
@@ -246,7 +246,7 @@ class QueryExpandGuardIT {
      * Moves the document {@code slug} of the scope {@code scopeId}, its
      * sections and their edges into {@code tenant}, past every policy.
      */
-    private static void moveTenant(String scopeId, String slug, String tenant) {
+    static void moveTenant(String scopeId, String slug, String tenant) {
         String document = "(SELECT d.id FROM documents.document d WHERE d.slug = '" + slug + "' AND d.scope_id = '"
             + scopeId + "')";
         DatabaseResource.execute("UPDATE documents.edge SET tenant_id = '" + tenant + "' WHERE section_id IN (SELECT "

@@ -50,7 +50,9 @@ public record Expanded(List<Branch> branches) {
      * incoming edge, its source. An edge without its object either has none to
      * show -- {@code trashed}, {@code unresolved}, {@code cross-service-unchecked}
      * -- or names an object that stands in the answer already, earlier in the
-     * same relation or on the page.
+     * same relation or on the page. The object carries the members the
+     * selection of its relation chooses for its kind ({@link Expand.Reach}),
+     * the standard selection of its kind where the relation names none.
      *
      * @param line   the edge, in the state the call computed for it
      * @param object the object at its other end; empty where the edge carries none

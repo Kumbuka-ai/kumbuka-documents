@@ -39,8 +39,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * edges; the budget spent in the middle of a level, between the relations and
  * before the second level; and the cut of an object in the order of the bytes,
  * where a hyphen and an underscore order otherwise in a linguistic collation.
- * The figures are literals of the order: 200, and the edges each test lays
- * down.
+ * A selection of the relation changes neither the budget nor
+ * {@code remaining}. The figures are literals of the order: 200, and the edges
+ * each test lays down.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -100,6 +101,25 @@ class QueryExpandBudgetIT {
         List<Object> cut = page.getList("objects[1].expanded.outgoing.edges.target");
         assertThat(cut).as("the first 50 of m2 in their order").containsExactlyElementsOf(
             IntStream.range(0, 50).mapToObj(n -> String.format("%sm2-%03d", OWN, n)).toList());
+    }
+
+    @Test
+    void a_selection_of_the_relation_changes_neither_the_budget_nor_remaining() {
+        for (String select : List.of("title", "*", "ordinal")) {
+            JsonPath page = page("document/slug eq 'mid'", "outgoing(levels=1;select=" + select + ")");
+            assertThat(page.getList("objects.expanded.outgoing.edges.collect { it.size() }")).as(select)
+                .containsExactly(150, 50, 0);
+            assertThat(page.getList("objects.expanded.outgoing.remaining")).as(select).containsExactly(0, 50, 10);
+        }
+        JsonPath deep = page("document/slug eq 'deep' and slug eq 'first'", "outgoing(select=title)");
+        assertThat(deep.getList("objects[0].expanded.outgoing.edges")).hasSize(200);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> next = (Map<String, Object>) deep.getList("objects[0].expanded.outgoing.edges.object")
+            .stream().filter(object -> object != null).findFirst().orElseThrow();
+        assertThat(next.get("fields")).as("the object of the relation in its selection")
+            .isEqualTo(Map.of("title", "Title of next"));
+        assertThat(next.get("expanded")).as("the second level as without the selection")
+            .isEqualTo(Map.of("outgoing", Map.of("edges", List.of(), "remaining", 3)));
     }
 
     @Test

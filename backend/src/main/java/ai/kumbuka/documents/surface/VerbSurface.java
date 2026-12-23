@@ -429,8 +429,10 @@ public class VerbSurface {
      * target ({@code PREDICATE_UNKNOWN}, the operators, the literal types),
      * holds {@code count} against the fields that name a person, resolves the
      * names of {@code select} against the members of the target and then the
-     * names of {@code expand} against the relations, and reads. The fields,
-     * the members and the relations are resolved after the scope's visibility
+     * names of {@code expand} against the relations and the names of the
+     * selection of each relation against the members of both targets, and
+     * reads. The fields, the members and the relations are resolved after
+     * the scope's visibility
      * because, once a folder declares its own (REA-0002), they will depend on
      * the folder.
      */
