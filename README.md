@@ -501,9 +501,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   default), `filter`, `select`, `count`, `page_size` (1 to 200, default 50),
   `sort` (`slug`, the default, or `created_at`), `direction` (`asc`, the
   default, or `desc`) and `after`; both targets take every argument, on every
-  route. It answers one page `{objects, next_cursor}`, with `omitted` beside
-  them where the selection leaves out a member, and `count` where the call
-  asks for it; `next_cursor` is absent on the last page. Every object carries
+  route. It answers one page `{objects, next_cursor}`, with `count` beside
+  them where the call asks for it; `next_cursor` is absent on the last page.
+  The page has this form whatever the selection. Every object carries
   `address`, `conflict_token` and `next` (the read) whatever the selection;
   the selection decides the members under `fields`.
   - **The complete object of a document**, which `select=*` asks for, holds
@@ -567,14 +567,6 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     with `read` alone. `select` takes the same checks on `GET` (the parameter
     `select`), in the body of `$query` (the member `select`) and on MCP (the
     argument `select`, a text), and gives the same answer.
-  - **`omitted`** stands beside `objects` on every page whose selection
-    leaves out a member of the complete object, once for the page and not
-    per object, since the selection is the same for every object of a page:
-    the names of the members left out, in the order of the complete object.
-    With `*`, or with a list that names every member, it is absent. A member
-    an object lacks only for want of a value (`summary`, `trashed_by`,
-    `valid_until`, ...) is not named there where the selection names it. An
-    empty page carries `omitted` by the same rule.
   - **Refusals of `select`**: an empty text, a text of blanks alone, a text
     that holds U+0000 or more than 2000 characters, more than 64 distinct
     names, an empty entry (`title,,purpose`, a comma at either end), a path
@@ -772,8 +764,14 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     bound to the scope, the aggregate of the sums among them, a section is
     joined to its document by the identity and the scope of the document,
     and the tenant is bound by the ORM and the tenant policy.
-  - **What this step leaves out**: `expand` (the next step of the query
-    surface), the
+  - **What this step leaves out**: a statement on the page of what a
+    selection leaves out (the concept of the documents, section 6: "Any
+    selection states what it omitted"): the contract fixes a page as
+    `{objects, next_cursor}` (C9.2), and the probe of the conformance kit
+    that holds it refuses a further member such as `omitted`, so a page
+    names none until the contract admits one; the members of the complete
+    object are those listed above; `expand`
+    (the next step of the query surface), the
     search and every filter on the text of a section, so that `body` is no
     field of the filter; the date functions and the further text functions
     of the standard, which are refused; a filter on the state of the tag

@@ -1140,8 +1140,7 @@ public class DocumentService {
      * listing (the sections concept, section 13), and the pages run over the
      * live documents; with one, the filter alone decides (the concept of the
      * documents, section 6). Each head carries the members {@code choice}
-     * chooses ({@link DocumentHit}), and the page names the members it left
-     * out.
+     * chooses ({@link DocumentHit}).
      *
      * <p>The fields of the filter are resolved here, before anything is read
      * ({@link FilterClause#of}, C1.3): a field the model does not know is
@@ -1198,7 +1197,7 @@ public class DocumentService {
                 last.slug()).write());
         }
         Optional<Long> counted = count ? Optional.of(documents.count(scopeId, folder, clause)) : Optional.empty();
-        return new Selection<>(new Page<>(page, next), counted, chosen.omitted());
+        return new Selection<>(new Page<>(page, next), counted);
     }
 
     /**
@@ -1238,8 +1237,7 @@ public class DocumentService {
      * that a section the filter takes as {@code expired} is shown so. No body
      * is read: the size is counted by the store, and {@code tokens_estimated}
      * is computed from it. Each section carries the members {@code choice}
-     * chooses ({@link SectionHit}), and the page names the members it left
-     * out.
+     * chooses ({@link SectionHit}).
      *
      * <p>The refusals are those of {@link #query}, decided before anything is
      * read; a filter that touches who moved the document into the trash
@@ -1288,7 +1286,7 @@ public class DocumentService {
                 last.document(), last.slug()).write());
         }
         Optional<Long> counted = count ? Optional.of(sections.count(scopeId, folder, clause)) : Optional.empty();
-        return new Selection<>(new Page<>(page, next), counted, chosen.omitted());
+        return new Selection<>(new Page<>(page, next), counted);
     }
 
     /**

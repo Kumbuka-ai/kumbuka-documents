@@ -449,12 +449,12 @@ public class VerbSurface {
             Selection<SectionHit> found = permitted(() -> documents.querySections(scope.slug(), scope.id(), folder,
                 page, listed.filter(), listed.count(), listed.select()));
             return new Listing(found.page().objects().stream().map(section -> shape.of(section, caller)).toList(),
-                found.page().nextCursor(), found.count(), found.omitted());
+                found.page().nextCursor(), found.count());
         }
         Selection<DocumentHit> found = permitted(() -> documents.query(scope.slug(), scope.id(), folder, page,
             listed.filter(), listed.count(), listed.select()));
         return new Listing(found.page().objects().stream().map(document -> shape.of(document, caller)).toList(),
-            found.page().nextCursor(), found.count(), found.omitted());
+            found.page().nextCursor(), found.count());
     }
 
     /**

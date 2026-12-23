@@ -202,8 +202,8 @@ public final class QueryModel {
 
         /**
          * The table of the members of the objects of this target, in the
-         * fixed order of the complete object: what a query shows, selects,
-         * omits and refuses in {@code select} is read from it ({@link Choice}).
+         * fixed order of the complete object: what a query shows, selects
+         * and refuses in {@code select} is read from it ({@link Choice}).
          */
         public List<QueryMember> members() {
             return switch (this) {

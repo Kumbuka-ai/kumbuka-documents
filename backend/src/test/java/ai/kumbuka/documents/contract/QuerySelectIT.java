@@ -30,18 +30,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The selection of query (REA-0001 S8; the concept of the documents, section
- * 6, "Any selection states what it omitted", and section 7, "The hit and the
- * answer"), against the running service and PostgreSQL under the real roles
- * (C22.3), on every way in: the standard selection of each target member by
- * member, with {@code omitted} the rest of the complete object; the complete
- * object with {@code select=*}, member by member the read with
+ * 6, "The query surface", and section 7, "The hit and the answer"), against
+ * the running service and PostgreSQL under the real roles (C22.3), on every
+ * way in: the standard selection of each target member by member; the
+ * complete object with {@code select=*}, member by member the read with
  * {@code include=meta} but for the known differences and the new members; a
  * list in another order and with a name twice, in the fixed order;
  * {@code totals} of a document equal to {@code totals} of its outline, and
  * {@code tokens_estimated} of a section at 0, 1, 4 and 5 bytes; the three ways
  * in alike; a walk over pages with a selection that changes from page to page;
- * and {@code omitted} on an empty page. Every expectation is a literal of the
- * order or the answer of read, never a constant of the service.
+ * and every page, empty ones among them, exactly {@code {objects,
+ * next_cursor}} whatever the selection (C9.2). Every expectation is a literal
+ * of the order or the answer of read, never a constant of the service.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -51,14 +51,6 @@ class QuerySelectIT {
 
     private static final String SCOPE = "query-select";
     private static final String DEFAULT = "default";
-
-    /** What the standard selection of a document omits, in the order of the complete object. */
-    private static final List<String> DOCUMENT_OMITTED = List.of("language", "existence", "trashed_by", "trashed_at",
-        "created_at", "updated_at", "tags");
-
-    /** What the standard selection of a section omits, in the order of the complete object. */
-    private static final List<String> SECTION_OMITTED = List.of("slug", "ordinal", "language_effective",
-        "valid_from", "valid_until", "protected", "existence", "created_at", "updated_at", "tags");
 
     @BeforeAll
     static void layDownTheDocuments() {
@@ -87,7 +79,7 @@ class QuerySelectIT {
     }
 
     @Test
-    void the_standard_selection_of_a_document_carries_its_cheap_members_and_names_the_rest_under_omitted() {
+    void the_standard_selection_of_a_document_carries_its_cheap_members_on_a_page_of_the_contract_shape() {
         JsonPath read = MoveCalls.readIn(Surface.REST, SCOPE, "alpha", "meta", Optional.empty()).body();
         JsonPath outline = OutlineCalls.readIn(Surface.REST, SCOPE, DEFAULT, "alpha", "outline", Optional.empty())
             .body();
@@ -95,8 +87,8 @@ class QuerySelectIT {
             JsonPath page = QueryCalls.page(way, SCOPE, DEFAULT, Map.of("filter", "slug eq 'alpha'"));
             assertThat(page.getMap("objects[0].fields").keySet()).as(way + ": the cheap members, in their order")
                 .containsExactly("title", "purpose", "summary", "version", "derived_summary_state", "totals");
-            assertThat(page.getList("omitted", String.class)).as(way + ": the rest of the complete object, once")
-                .containsExactlyElementsOf(DOCUMENT_OMITTED);
+            assertThat(page.getMap("$").keySet()).as(way + ": the page is objects alone (C9.2)")
+                .containsExactly("objects");
             for (String member : new String[] {"title", "purpose", "summary", "version"}) {
                 assertThat(page.getString("objects[0].fields." + member)).as(way + ": " + member + " as read shows it")
                     .isEqualTo(read.getString("fields." + member));
@@ -108,13 +100,11 @@ class QuerySelectIT {
             JsonPath bravo = QueryCalls.page(way, SCOPE, DEFAULT, Map.of("filter", "slug eq 'bravo'"));
             assertThat(bravo.getMap("objects[0].fields").keySet()).as(way + ": a member without a value stays "
                 + "absent").containsExactly("title", "purpose", "version", "derived_summary_state", "totals");
-            assertThat(bravo.getList("omitted", String.class)).as(way + ": and is no member left out")
-                .containsExactlyElementsOf(DOCUMENT_OMITTED);
         }
     }
 
     @Test
-    void the_standard_selection_of_a_section_carries_its_cheap_members_and_names_the_rest_under_omitted() {
+    void the_standard_selection_of_a_section_carries_its_cheap_members_on_a_page_of_the_contract_shape() {
         JsonPath read = MoveCalls.readIn(Surface.REST, SCOPE, "alpha/intro", "meta", Optional.empty()).body();
         for (Way way : Way.values()) {
             JsonPath page = QueryCalls.page(way, SCOPE, DEFAULT, sections("document/slug eq 'alpha' and slug eq "
@@ -122,8 +112,8 @@ class QuerySelectIT {
             assertThat(page.getMap("objects[0].fields").keySet()).as(way + ": the cheap members, in their order")
                 .containsExactly("title", "size", "tokens_estimated", "availability", "version",
                     "derived_summary_state", "document");
-            assertThat(page.getList("omitted", String.class)).as(way + ": the rest of the complete object, once")
-                .containsExactlyElementsOf(SECTION_OMITTED);
+            assertThat(page.getMap("$").keySet()).as(way + ": the page is objects alone (C9.2)")
+                .containsExactly("objects");
             for (String member : new String[] {"title", "size", "availability", "version"}) {
                 assertThat(page.getString("objects[0].fields." + member)).as(way + ": " + member + " as read shows it")
                     .isEqualTo(read.getString("fields." + member));
@@ -141,7 +131,7 @@ class QuerySelectIT {
         assertThat(read.getMap("fields")).as("the read shows the derived summary").containsKey("derived");
         for (Way way : Way.values()) {
             JsonPath page = QueryCalls.page(way, SCOPE, DEFAULT, Map.of("filter", "slug eq 'alpha'", "select", "*"));
-            assertThat(page.getMap("$").keySet()).as(way + ": nothing omitted, no omitted").containsExactly("objects");
+            assertThat(page.getMap("$").keySet()).as(way + ": the page is objects alone").containsExactly("objects");
             Map<String, Object> fields = new LinkedHashMap<>(page.getMap("objects[0].fields"));
             assertThat(fields.keySet()).as(way + ": the complete object in its fixed order").containsExactly("title",
                 "purpose", "language", "summary", "existence", "version", "created_at", "updated_at", "tags",
@@ -164,7 +154,8 @@ class QuerySelectIT {
             for (Way way : Way.values()) {
                 JsonPath page = QueryCalls.page(way, SCOPE, DEFAULT, sections("document/slug eq 'alpha' and slug eq '"
                     + section + "'", "*"));
-                assertThat(page.getMap("$").keySet()).as(way + ": no omitted").containsExactly("objects");
+                assertThat(page.getMap("$").keySet()).as(way + ": the page is objects alone")
+                    .containsExactly("objects");
                 Map<String, Object> fields = new LinkedHashMap<>(page.getMap("objects[0].fields"));
                 List<String> order = new ArrayList<>(List.of("slug", "title", "ordinal", "size", "tokens_estimated",
                     "language_effective", "availability", "protected", "existence", "version", "created_at",
@@ -188,33 +179,29 @@ class QuerySelectIT {
     }
 
     @Test
-    void a_list_in_another_order_and_with_a_name_twice_gives_the_fixed_order_and_names_the_rest() {
+    void a_list_in_another_order_and_with_a_name_twice_gives_the_fixed_order() {
         for (Way way : Way.values()) {
             JsonPath document = QueryCalls.page(way, SCOPE, DEFAULT, Map.of("filter", "slug eq 'alpha'", "select",
                 "totals, tags,title ,tags"));
             assertThat(document.getMap("objects[0].fields").keySet()).as(way.toString())
                 .containsExactly("title", "tags", "totals");
             assertThat(document.getList("objects[0].fields.tags")).containsExactly("select:a", "select:b");
-            assertThat(document.getList("omitted", String.class)).containsExactly("purpose", "language", "summary",
-                "existence", "trashed_by", "trashed_at", "version", "created_at", "updated_at",
-                "derived_summary_state");
+            assertThat(document.getMap("$").keySet()).containsExactly("objects");
 
             JsonPath section = QueryCalls.page(way, SCOPE, DEFAULT, sections("document/slug eq 'alpha' and slug eq "
                 + "'intro'", "document,tags,slug,size,slug"));
             assertThat(section.getMap("objects[0].fields").keySet()).as(way.toString())
                 .containsExactly("slug", "size", "tags", "document");
             assertThat(section.getList("objects[0].fields.tags")).containsExactly("select:s");
-            assertThat(section.getList("omitted", String.class)).containsExactly("title", "ordinal",
-                "tokens_estimated", "language_effective", "availability", "valid_from", "valid_until", "protected",
-                "existence", "version", "created_at", "updated_at", "derived_summary_state");
+            assertThat(section.getMap("$").keySet()).containsExactly("objects");
 
             JsonPath named = QueryCalls.page(way, SCOPE, DEFAULT, Map.of("filter", "slug eq 'bravo'", "select",
                 "totals,derived_summary_state,tags,updated_at,created_at,version,trashed_at,trashed_by,existence,"
                     + "summary,language,purpose,title"));
-            assertThat(named.getMap("$").keySet()).as(way + ": a list of every member omits nothing")
-                .containsExactly("objects");
-            assertThat(named.getMap("objects[0].fields")).as(way + ": the members without a value stay absent")
-                .doesNotContainKeys("summary", "trashed_by", "trashed_at");
+            assertThat(named.getMap("objects[0].fields").keySet()).as(way + ": a list of every member is the "
+                + "complete object, the members without a value absent").containsExactly("title", "purpose",
+                "language", "existence", "version", "created_at", "updated_at", "tags", "derived_summary_state",
+                "totals");
         }
     }
 
@@ -269,7 +256,7 @@ class QuerySelectIT {
                     .isEqualTo(get.getList("objects.address"));
                 assertThat(other.getList("objects.fields")).as(way + " " + arguments)
                     .isEqualTo(get.getList("objects.fields"));
-                assertThat(other.getList("omitted")).as(way + " " + arguments).isEqualTo(get.getList("omitted"));
+                assertThat(other.getMap("$").keySet()).as(way + " " + arguments).isEqualTo(get.getMap("$").keySet());
             }
         }
     }
@@ -321,17 +308,18 @@ class QuerySelectIT {
     }
 
     @Test
-    void an_empty_page_names_what_its_selection_omits_by_the_same_rule() {
+    void an_empty_page_is_objects_alone_whatever_the_selection() {
         for (Way way : Way.values()) {
-            JsonPath standard = QueryCalls.page(way, SCOPE, DEFAULT, Map.of("filter", "slug eq 'none'"));
-            assertThat(standard.getList("objects")).as(way.toString()).isEmpty();
-            assertThat(standard.getList("omitted", String.class)).as(way + ": an empty page names it too")
-                .containsExactlyElementsOf(DOCUMENT_OMITTED);
-            JsonPath every = QueryCalls.page(way, SCOPE, DEFAULT, Map.of("filter", "slug eq 'none'", "select", "*"));
-            assertThat(every.getMap("$").keySet()).as(way + ": and with * no omitted").containsExactly("objects");
-            JsonPath section = QueryCalls.page(way, SCOPE, DEFAULT, sections("slug eq 'none'", null));
-            assertThat(section.getList("omitted", String.class)).as(way.toString())
-                .containsExactlyElementsOf(SECTION_OMITTED);
+            for (String select : new String[] {null, "*", "title,tags"}) {
+                Map<String, Object> documents = new LinkedHashMap<>();
+                documents.put("filter", "slug eq 'none'");
+                Optional.ofNullable(select).ifPresent(value -> documents.put("select", value));
+                JsonPath page = QueryCalls.page(way, SCOPE, DEFAULT, documents);
+                assertThat(page.getList("objects")).as(way + " " + select).isEmpty();
+                assertThat(page.getMap("$").keySet()).as(way + " " + select).containsExactly("objects");
+                JsonPath section = QueryCalls.page(way, SCOPE, DEFAULT, sections("slug eq 'none'", select));
+                assertThat(section.getMap("$").keySet()).as(way + " " + select).containsExactly("objects");
+            }
         }
     }
 

@@ -18,8 +18,8 @@ import java.util.regex.Pattern;
 
 /**
  * The selection of a query, its argument {@code select} (REA-0001 S8; the
- * concept of the documents, section 6, "Any selection states what it
- * omitted"): the members each object of a page carries. It has the form of
+ * concept of the documents, section 6, "The query surface"): the members
+ * each object of a page carries. It has the form of
  * an OData {@code $select} restricted to two shapes, read here and not by a
  * parser of OData: {@code *} alone, the complete object, or a list of member
  * names separated by commas, each in the grammar
@@ -115,8 +115,7 @@ public sealed interface Choice {
             case Every every -> table;
             case Named(List<String> names) -> named(table, names);
         };
-        return new Chosen(chosen, table.stream().filter(member -> !chosen.contains(member)).map(QueryMember::member)
-            .toList());
+        return new Chosen(chosen);
     }
 
     private static List<QueryMember> named(List<QueryMember> table, List<String> names) {
@@ -130,19 +129,14 @@ public sealed interface Choice {
     }
 
     /**
-     * The members a selection chose for a target, in the order of its table,
-     * and the names of the members of the table it left out, in that order,
-     * which a page states once under {@code omitted}; empty where it left out
-     * none.
+     * The members a selection chose for a target, in the order of its table.
      *
      * @param members the members chosen, in the order of the table
-     * @param omitted the names of the members of the table not chosen, in the order of the table
      */
-    record Chosen(List<QueryMember> members, List<String> omitted) {
+    record Chosen(List<QueryMember> members) {
 
         public Chosen {
             members = List.copyOf(members);
-            omitted = List.copyOf(omitted);
         }
 
         /** Whether the selection chose {@code member}, so that a page reads what it needs. */

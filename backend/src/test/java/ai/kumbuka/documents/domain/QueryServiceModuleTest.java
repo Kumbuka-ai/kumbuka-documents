@@ -228,8 +228,6 @@ class QueryServiceModuleTest {
             Map.entry("totals", Map.of("section_count", 2L, "size", 9L, "tokens_estimated", 3L)));
         assertThat(standard.page().objects().get(1).fields().get("totals")).as("a document without a section")
             .isEqualTo(Map.of("section_count", 0L, "size", 0L, "tokens_estimated", 0L));
-        assertThat(standard.omitted()).containsExactly("language", "existence", "trashed_by", "trashed_at",
-            "created_at", "updated_at", "tags");
         verify(tags, never()).ofDocuments(any(), any());
         verify(machineFields).summariesOfDocuments(SCOPE_ID, ids);
         verify(sections).totals(SCOPE_ID, ids);

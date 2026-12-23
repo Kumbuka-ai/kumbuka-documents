@@ -13,8 +13,8 @@ package ai.kumbuka.documents.domain;
  * answer"): of a document ({@link DocumentMember}) or of a section
  * ({@link SectionMember}). Each target has one table of its members, in the
  * fixed order of its complete object ({@link QueryModel.Target#members}); the
- * selection of a query, what it omits and what it refuses are read from that
- * table and from no other list.
+ * selection of a query and what it refuses are read from that table and
+ * from no other list.
  */
 public sealed interface QueryMember permits DocumentMember, SectionMember {
 

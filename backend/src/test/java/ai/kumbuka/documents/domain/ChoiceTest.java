@@ -17,8 +17,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * The selection of a query held against the table of its target (REA-0001
  * S8; the concept of the documents, sections 6 and 7): the complete object of
- * each target in its fixed order, the standard selection, what a selection
- * omits, and the names it refuses. Every expectation is a literal of the
+ * each target in its fixed order, the standard selection, a list in the
+ * fixed order, and the names it refuses. Every expectation is a literal of the
  * order: the members of read with {@code include=meta} in their order, the
  * new members at their fixed place, and the cheap members the order names.
  */
@@ -34,37 +34,30 @@ class ChoiceTest {
         "created_at", "updated_at", "tags", "derived_summary_state", "document");
 
     @Test
-    void every_member_is_the_complete_object_in_its_fixed_order_and_omits_nothing() {
+    void every_member_is_the_complete_object_in_its_fixed_order() {
         Choice.Chosen document = new Choice.Every().of(QueryModel.Target.DOCUMENT);
         assertThat(document.members()).extracting(QueryMember::member).containsExactlyElementsOf(DOCUMENT);
-        assertThat(document.omitted()).isEmpty();
         Choice.Chosen section = new Choice.Every().of(QueryModel.Target.SECTION);
         assertThat(section.members()).extracting(QueryMember::member).containsExactlyElementsOf(SECTION);
-        assertThat(section.omitted()).isEmpty();
     }
 
     @Test
-    void the_standard_selection_carries_the_cheap_members_and_omits_the_rest_in_the_order_of_the_object() {
+    void the_standard_selection_carries_the_cheap_members_in_the_order_of_the_object() {
         Choice.Chosen document = new Choice.Standard().of(QueryModel.Target.DOCUMENT);
         assertThat(document.members()).extracting(QueryMember::member).containsExactly("title", "purpose", "summary",
             "version", "derived_summary_state", "totals");
-        assertThat(document.omitted()).containsExactly("language", "existence", "trashed_by", "trashed_at",
-            "created_at", "updated_at", "tags");
         Choice.Chosen section = new Choice.Standard().of(QueryModel.Target.SECTION);
         assertThat(section.members()).extracting(QueryMember::member).containsExactly("title", "size",
             "tokens_estimated", "availability", "version", "derived_summary_state", "document");
-        assertThat(section.omitted()).containsExactly("slug", "ordinal", "language_effective", "valid_from",
-            "valid_until", "protected", "existence", "created_at", "updated_at", "tags");
     }
 
     @Test
     void a_list_chooses_its_names_in_the_order_of_the_object_whatever_the_order_sent() {
         Choice.Chosen chosen = new Choice.Named(List.of("totals", "tags", "title")).of(QueryModel.Target.DOCUMENT);
         assertThat(chosen.members()).extracting(QueryMember::member).containsExactly("title", "tags", "totals");
-        assertThat(chosen.omitted()).containsExactly("purpose", "language", "summary", "existence", "trashed_by",
-            "trashed_at", "version", "created_at", "updated_at", "derived_summary_state");
-        assertThat(new Choice.Named(DOCUMENT.reversed()).of(QueryModel.Target.DOCUMENT).omitted())
-            .as("a list of every member omits nothing").isEmpty();
+        assertThat(new Choice.Named(DOCUMENT.reversed()).of(QueryModel.Target.DOCUMENT).members())
+            .extracting(QueryMember::member).as("a list of every member in reverse is the complete object")
+            .containsExactlyElementsOf(DOCUMENT);
     }
 
     @Test
@@ -88,13 +81,13 @@ class ChoiceTest {
     }
 
     @Test
-    void a_member_without_a_value_stays_absent_and_is_not_named_as_omitted() {
+    void a_member_without_a_value_stays_absent() {
         Choice.Chosen chosen = new Choice.Named(List.of("summary", "title")).of(QueryModel.Target.DOCUMENT);
         java.util.Map<String, Object> complete = new java.util.LinkedHashMap<>();
         complete.put("version", 3L);
         complete.put("title", "T");
-        assertThat(chosen.shown(complete)).containsExactly(java.util.Map.entry("title", "T"));
-        assertThat(chosen.omitted()).doesNotContain("summary").contains("version");
+        assertThat(chosen.shown(complete)).as("version is no member chosen, summary has no value")
+            .containsExactly(java.util.Map.entry("title", "T"));
     }
 
     @Test
