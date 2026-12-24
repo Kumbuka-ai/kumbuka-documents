@@ -39,10 +39,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  * database keeps none of the foreign rows out of a read of the runtime role
  * by the scope, so the red state first shows that the runtime role reads
  * them, bound to the subject and the tenant, and then that the same document
- * comes into the page once it stands in the scope or the tenant read; each is
- * taken back; the red state of the scope and of the tenant is shown on the
- * page of documents, since a moved document leaves its section behind. The
- * same filter on the scope the caller does not see answers no page but
+ * comes into the page once it stands in the scope or the tenant read, and its
+ * section, laid down again with it there, into the page of sections; each is
+ * taken back. A move takes the section of the document off, as the foreign
+ * key of a section on its document and its scope asks, so the red state of
+ * the page of sections lays the section down anew where the document stands.
+ * The same filter on the scope the caller does not see answers no page but
  * {@code NOT_FOUND}, for documents and for sections. The guard reads on
  * {@code GET}.
  */
@@ -83,6 +85,10 @@ class CreatorFilterGuardIT {
             try {
                 assertThat(documents()).as("RED STATE: the same document in the scope read comes into the page")
                     .containsExactly("guard-creator-own", "guard-creator-private");
+                seeded(TENANT, scopeId, "guard-creator-private");
+                assertThat(sections(FILTER)).as("RED STATE: and its section, laid down again with it in the scope "
+                    + "read, comes into the page of sections")
+                    .containsExactlyInAnyOrder("guard-creator-own/intro", "guard-creator-private/intro");
             } finally {
                 moveDocument("scope_id = '" + scopeId + "'", "scope_id = '" + PRIVATE_ID + "'",
                     "guard-creator-private");
@@ -92,12 +98,18 @@ class CreatorFilterGuardIT {
             try {
                 assertThat(documents()).as("RED STATE: the document of the other tenant, moved into the tenant of "
                     + "the call, comes into the page").containsExactly("guard-creator-own", "guard-creator-tenant");
+                seeded(TENANT, scopeId, "guard-creator-tenant");
+                assertThat(sections(FILTER)).as("RED STATE: and its section, laid down again with it in the tenant "
+                    + "of the call, comes into the page of sections")
+                    .containsExactlyInAnyOrder("guard-creator-own/intro", "guard-creator-tenant/intro");
             } finally {
                 moveDocument("tenant_id = '" + TENANT + "'", "tenant_id = '" + OTHER_TENANT + "'",
                     "guard-creator-tenant");
             }
             assertThat(documents()).as("moved back, the page holds its own document again")
                 .containsExactly("guard-creator-own");
+            assertThat(sections(FILTER)).as("and the page of sections its own section")
+                .containsExactly("guard-creator-own/intro");
             for (String target : List.of("document", "section")) {
                 Response unseen = given().queryParam("target", target).queryParam("filter", FILTER)
                     .get("/api/" + DatabaseResource.PRIVATE + "/*");
@@ -134,7 +146,7 @@ class CreatorFilterGuardIT {
      * Moves the document {@code slug} where {@code from} holds so that
      * {@code to} holds, past every policy. Its section is taken off first, as
      * the foreign key of a section on its document and its scope asks, and is
-     * not laid down again: the red state is shown on the page of documents.
+     * laid down again by the caller where it needs one.
      */
     private static void moveDocument(String from, String to, String slug) {
         DatabaseResource.execute("DELETE FROM documents.section WHERE document_id IN (SELECT id FROM "

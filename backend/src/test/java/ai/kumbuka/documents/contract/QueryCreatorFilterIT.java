@@ -44,9 +44,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * its document under {@code document/}. {@code count=true} with any of them,
  * under {@code or} and {@code not} too, is {@code ARGUMENT_INVALID} naming
  * {@code count}; the filter of a relation of {@code expand} that touches one
- * is {@code ARGUMENT_INVALID} naming {@code expand.<relation>.filter}; and the
- * selection of a relation shows both members of the object at the other end
- * of an edge.
+ * is {@code ARGUMENT_INVALID} naming {@code expand.<relation>.filter}; the
+ * objects of a page show both members where the selection names them, a
+ * section its own and not those of its document; and the selection of a
+ * relation shows both members of the object at the other end of an edge.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -158,6 +159,22 @@ class QueryCreatorFilterIT {
                 "creator,contributor"));
             assertThat(empty.getMap("objects[0].fields")).as(way + ": a member without a value is absent (C7.2)")
                 .isEmpty();
+        }
+    }
+
+    @Test
+    void the_sections_of_a_page_show_their_own_creator_and_contributor_where_the_selection_names_them() {
+        for (Way way : Way.values()) {
+            JsonPath page = QueryCalls.page(way, SCOPE, DEFAULT, Map.of("target", "section", "filter",
+                "slug eq 'part' and document/slug eq 'charlie'", "select", "creator,contributor"));
+            assertThat(page.getMap("objects[0].fields")).as(way + ": the section laid down by probe-writer and "
+                + "changed by probe-second, in a document both laid down and changed by probe-second")
+                .containsExactly(Map.entry("creator", "probe-writer"), Map.entry("contributor", "probe-second"));
+            JsonPath other = QueryCalls.page(way, SCOPE, DEFAULT, Map.of("target", "section", "filter",
+                "slug eq 'part' and document/slug eq 'alpha'", "select", "creator,contributor"));
+            assertThat(other.getMap("objects[0].fields")).as(way + ": the section laid down and changed by "
+                + "probe-second, in a document probe-writer laid down and changed")
+                .containsExactly(Map.entry("creator", "probe-second"), Map.entry("contributor", "probe-second"));
         }
     }
 

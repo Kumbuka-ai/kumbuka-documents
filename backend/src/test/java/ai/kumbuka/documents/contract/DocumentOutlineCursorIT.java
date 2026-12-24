@@ -327,7 +327,8 @@ class DocumentOutlineCursorIT {
         assertThat(refs.body().getLong("fields.remaining")).isZero();
         OutlineCalls.Answer meta = OutlineCalls.read(surface, document, "meta", Optional.empty());
         assertThat(meta.refused()).as(meta.raw()).isFalse();
-        assertThat(meta.body().getMap("fields").keySet()).as("meta reads the document as it did")
+        assertThat(meta.body().getMap("fields").keySet()).as("meta reads the fields of the document, the platform "
+                + "fields creator and contributor among them")
             .containsExactlyInAnyOrder("title", "purpose", "language", "existence", "version", "created_at",
                 "updated_at", "creator", "contributor", "tags");
         OutlineCalls.Answer body = OutlineCalls.readSection(surface, document, "big-0", "body",

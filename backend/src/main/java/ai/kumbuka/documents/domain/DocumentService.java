@@ -65,10 +65,12 @@ import java.util.stream.Collectors;
  * acting subject of the call becomes its {@code contributor}, through the
  * {@link Stamp} the entity takes; a call that lays one down makes the subject
  * its {@code creator} as well, which nothing changes after. Neither is an
- * argument of any call. What moves no time -- a write or a curation without
- * effect, the repetition of an idempotency key, a tag attach or detach, a
- * derive, the new place of a section in the order, which moves the time of
- * its document and not its own -- moves no {@code contributor} either.
+ * argument of any call. What moves no time moves no {@code contributor}
+ * either: a write or a curation without effect, the repetition of an
+ * idempotency key, a tag attach or detach, a derive. An edit that gives a
+ * section a new place in the order moves the time and the
+ * {@code contributor} of its document, and neither the time nor the
+ * {@code contributor} of the section.
  *
  * <p>A restore, an unprotect and an emptying of the trash are calls of the
  * administration surface (REA-0001 S10, S12, D10), reserved for a person
