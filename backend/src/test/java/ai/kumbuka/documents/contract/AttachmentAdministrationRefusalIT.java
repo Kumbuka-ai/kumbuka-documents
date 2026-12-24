@@ -51,8 +51,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * neither the query nor a refused erasure changes the store. The codes of the
  * reserved path are raised in {@code ReservedPathIT}, the permission refusal
  * in the test of the reader here, the unexpected failure in
- * {@code AttachmentStoreDownIT}. A locked or a retired scope is listed and
- * takes no erasure. The segment {@code attachments} is no reserved folder: a
+ * {@code AttachmentStoreDownIT}. A cursor of the query whose key holds
+ * U+0000 is {@code CURSOR_MALFORMED}. A locked or a retired scope is listed
+ * and takes no erasure. The segment {@code attachments} is no reserved folder: a
  * document of a folder of that name named {@code image} is restored and its
  * section, whose slug reads as hexadecimal digits, unprotected, and a path
  * with 64 such digits in place of the section is an unprotect that refuses
@@ -93,6 +94,12 @@ class AttachmentAdministrationRefusalIT {
         answers.add(refusal(unreferenced(scope, Map.of("page_size", 201)), "PAGE_SIZE_REJECTED", 400,
             "unreferenced"));
         answers.add(refusal(unreferenced(scope, Map.of("after", MARK)), "CURSOR_MALFORMED", 400, "unreferenced"));
+        String nul = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(("a2|" + DatabaseResource.TENANT
+            + "|" + scope + "|file/" + MARK + "\u0000").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Response withNul = refusal(unreferenced(scope, Map.of("after", nul)), "CURSOR_MALFORMED", 400,
+            "unreferenced");
+        assertThat(withNul.jsonPath().getList("data.offenders")).containsExactly("after");
+        answers.add(withNul);
         for (String foreign : List.of(otherScope, otherTenant, catalogue)) {
             answers.add(refusal(unreferenced(scope, Map.of("after", foreign)), "CURSOR_FOREIGN", 400,
                 "unreferenced"));

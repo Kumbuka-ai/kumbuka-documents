@@ -45,8 +45,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * read, and the reference of the other tenant is kept out by the binding of
  * the tenant alone --, so the red state first shows that the runtime role
  * reads each, and then that the same reference row, moved into the scope read
- * or into the tenant of the call, makes the object referenced; each move is
- * taken back. The rows of the other scope and of the other tenant are laid
+ * or into the tenant of the call, makes the object referenced, and, moved
+ * into the tenant of the call with its section and its document, refuses its
+ * erasure naming that section; each move is taken back. The rows of the other scope and of the other tenant are laid
  * down past every policy, as the superuser.
  */
 @QuarkusTest
@@ -109,10 +110,26 @@ class UnreferencedGuardIT {
             try {
                 assertThat(listed()).as("RED STATE: the reference of the other tenant, moved into the tenant of the "
                     + "call, makes the object referenced").doesNotContain(path);
+                move("UPDATE documents.document SET tenant_id = '" + TENANT + "' WHERE tenant_id = '" + OTHER_TENANT
+                        + "' AND scope_id = '" + scopeId + "' AND slug = 'guard-other-tenant'",
+                    "UPDATE documents.section SET tenant_id = '" + TENANT + "' WHERE tenant_id = '" + OTHER_TENANT
+                        + "' AND scope_id = '" + scopeId + "'");
+                Response refused = given().post("/api/" + SCOPE + "/admin/attachments/file/" + digest + ":erase");
+                assertThat(refused.statusCode()).as("RED STATE: with its section and its document moved along, the "
+                    + "reference of the other tenant refuses the erasure: " + refused.asString()).isEqualTo(409);
+                assertThat(refused.jsonPath().getString("reason")).isEqualTo("ATTACHMENT_REFERENCED");
+                assertThat(refused.jsonPath().getList("data.addresses"))
+                    .containsExactly("documents://" + SCOPE + "/default/guard-other-tenant/intro");
             } finally {
                 move("UPDATE documents.attachment_reference SET tenant_id = '" + OTHER_TENANT + "' WHERE scope_id = '"
-                    + scopeId + "' AND sha256 = '" + digest + "' AND section_id IN (SELECT id FROM "
-                    + "documents.section WHERE tenant_id = '" + OTHER_TENANT + "')");
+                        + scopeId + "' AND sha256 = '" + digest + "' AND section_id IN (SELECT s.id FROM "
+                        + "documents.section s JOIN documents.document d ON d.id = s.document_id WHERE d.scope_id = '"
+                        + scopeId + "' AND d.slug = 'guard-other-tenant')",
+                    "UPDATE documents.section SET tenant_id = '" + OTHER_TENANT + "' WHERE scope_id = '" + scopeId
+                        + "' AND document_id IN (SELECT id FROM documents.document WHERE scope_id = '" + scopeId
+                        + "' AND slug = 'guard-other-tenant')",
+                    "UPDATE documents.document SET tenant_id = '" + OTHER_TENANT + "' WHERE scope_id = '" + scopeId
+                        + "' AND slug = 'guard-other-tenant'");
             }
             assertThat(listed()).as("moved back, the object is unreferenced again").contains(path);
 
@@ -136,9 +153,9 @@ class UnreferencedGuardIT {
         return page.jsonPath().getList("objects.path");
     }
 
-    /** Runs {@code statement}, which moves a reference row, past every policy. */
-    private static void move(String statement) {
-        DatabaseResource.execute(statement);
+    /** Runs {@code statements}, which move rows from one scope or tenant to another, past every policy. */
+    private static void move(String... statements) {
+        DatabaseResource.execute(statements);
     }
 
     /** The statement that selects the identity of the section intro of the document {@code slug}. */
