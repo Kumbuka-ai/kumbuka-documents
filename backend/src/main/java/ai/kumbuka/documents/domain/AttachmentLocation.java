@@ -31,7 +31,7 @@ public record AttachmentLocation(String bucket, String key) {
     public static final String BUCKET_PREFIX = "scope-";
 
     /** What the key of every object of the archive of an export begins with. */
-    public static final String EXPORT = "export/";
+    public static final String EXPORT_PREFIX = "export/";
 
     /** The form of a digest in a key: 64 lower-case hexadecimal digits. */
     private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
@@ -48,7 +48,7 @@ public record AttachmentLocation(String bucket, String key) {
      * {@code part-<n>.zip} or the manifest {@code manifest.json}.
      */
     public static AttachmentLocation export(UUID scope, UUID job, String name) {
-        return new AttachmentLocation(bucket(scope), EXPORT + job.toString().toLowerCase(Locale.ROOT) + "/" + name);
+        return new AttachmentLocation(bucket(scope), EXPORT_PREFIX + job.toString().toLowerCase(Locale.ROOT) + "/" + name);
     }
 
     /**

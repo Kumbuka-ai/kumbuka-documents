@@ -23,6 +23,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -79,7 +80,7 @@ final class ExportCalls {
             }
             assertThat(Instant.now()).as("the job ends within " + ENDING + ": " + read.asString()).isBefore(until);
             try {
-                Thread.sleep(200);
+                TimeUnit.MILLISECONDS.sleep(200);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException("interrupted while a job runs", interrupted);

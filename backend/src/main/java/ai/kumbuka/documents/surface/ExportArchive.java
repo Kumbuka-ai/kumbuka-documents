@@ -12,11 +12,13 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.BufferedOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -28,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -71,7 +74,11 @@ final class ExportArchive {
     static final String FORMAT = "kumbuka-documents-export/1";
 
     /** The name of the manifest in the archive, stored last. */
-    static final String MANIFEST = "manifest.json";
+    static final String MANIFEST_NAME = "manifest.json";
+
+    /** The permissions of a temporary file of the run: its owner reads and writes it, nobody else. */
+    private static final FileAttribute<Set<PosixFilePermission>> OWNER_ONLY =
+        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
 
     private final long threshold;
     private final FileTime begun;
@@ -97,7 +104,10 @@ final class ExportArchive {
      */
     Optional<Part> add(ExportUnit unit) throws IOException {
         byte[] bytes = canonical(unit);
-        Writing writing = open == null ? begin() : open;
+        Writing writing = open;
+        if (writing == null) {
+            writing = begin();
+        }
         writing.write(unit, bytes, begun);
         if (writing.units < threshold) {
             return Optional.empty();
@@ -132,7 +142,7 @@ final class ExportArchive {
 
     private Writing begin() throws IOException {
         parts++;
-        Path file = Files.createTempFile("kumbuka-export-", ".zip");
+        Path file = temporary(".zip");
         Writing writing = null;
         try {
             writing = new Writing("part-" + parts + ".zip", file);
@@ -143,6 +153,14 @@ final class ExportArchive {
         }
         open = writing;
         return writing;
+    }
+
+    /**
+     * A new temporary file of the run, {@code kumbuka-export-*}, that its
+     * owner alone reads and writes: it holds content of a scope.
+     */
+    static Path temporary(String suffix) throws IOException {
+        return Files.createTempFile("kumbuka-export-", suffix, OWNER_ONLY);
     }
 
     /** The canonical bytes of {@code unit}, in UTF-8: what its entry holds. */
@@ -240,7 +258,7 @@ final class ExportArchive {
 
         private final String name;
         private final Path file;
-        private final MessageDigest hashed;
+        private final DigestOutputStream hashed;
         private final ZipOutputStream zip;
         private final List<Unit> written = new ArrayList<>();
         private long units;
@@ -248,9 +266,8 @@ final class ExportArchive {
         Writing(String name, Path file) throws IOException {
             this.name = name;
             this.file = file;
-            this.hashed = digest();
-            OutputStream out = new DigestOutputStream(new BufferedOutputStream(Files.newOutputStream(file)), hashed);
-            this.zip = new ZipOutputStream(out, StandardCharsets.UTF_8);
+            this.hashed = new DigestOutputStream(new BufferedOutputStream(Files.newOutputStream(file)), digest());
+            this.zip = new ZipOutputStream(hashed, StandardCharsets.UTF_8);
         }
 
         void write(ExportUnit unit, byte[] bytes, FileTime begun) throws IOException {
@@ -265,7 +282,8 @@ final class ExportArchive {
 
         Part close() throws IOException {
             zip.close();
-            return new Part(name, file, Files.size(file), HexFormat.of().formatHex(hashed.digest()), written);
+            return new Part(name, file, Files.size(file), HexFormat.of().formatHex(hashed.getMessageDigest().digest()),
+                written);
         }
     }
 }

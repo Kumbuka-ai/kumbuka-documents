@@ -53,7 +53,7 @@ import java.util.UUID;
  * <p><strong>The selection.</strong> The documents of the scope that the
  * filter of the job takes, read by the filter of query for the target
  * {@code document} over every folder, by keyset in pages of at most
- * {@value #PAGE} heads; without a filter every live document of every folder.
+ * {@value #PAGE_SIZE} heads; without a filter every live document of every folder.
  * A document in the trash is selected only where the filter names
  * {@code existence}, the rule of query ({@link DocumentRepository#page}).
  *
@@ -70,7 +70,7 @@ import java.util.UUID;
 public class ExportRun {
 
     /** The most heads of documents one page of the selection reads. */
-    public static final int PAGE = 50;
+    public static final int PAGE_SIZE = 50;
 
     /** The media type a part of the archive is stored under. */
     public static final String ZIP = "application/zip";
@@ -140,7 +140,7 @@ public class ExportRun {
     /**
      * The next page of the selection of {@code job} after {@code after}, the
      * head the page before ended with; the first page where it is empty. At
-     * most {@value #PAGE} heads, by the slug, then the folder, ascending; an
+     * most {@value #PAGE_SIZE} heads, by the slug, then the folder, ascending; an
      * empty page ends the selection.
      */
     public List<ExportHead> page(UUID tenant, ExportJobView job, Optional<ExportHead> after) {
@@ -150,8 +150,8 @@ public class ExportRun {
         Optional<PageCursor> cursor = after.map(head -> new PageCursor(tenant, job.scopeId().toString(),
             Folders.EVERY, QueryModel.Target.DOCUMENT.value(), SortKey.SLUG, false, fingerprint, head.createdAt(),
             head.folder(), head.slug()));
-        return documents.page(job.scopeId(), Optional.empty(), new PageRequest(PAGE, SortKey.SLUG, false, cursor),
-                clause).stream().limit(PAGE)
+        return documents.page(job.scopeId(), Optional.empty(), new PageRequest(PAGE_SIZE, SortKey.SLUG, false, cursor),
+                clause).stream().limit(PAGE_SIZE)
             .map(document -> new ExportHead(document.id(), document.folder(), document.slug(),
                 document.createdAt()))
             .toList();

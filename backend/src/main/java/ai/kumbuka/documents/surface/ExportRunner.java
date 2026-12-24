@@ -32,6 +32,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Supplier;
 
 /**
  * The run of export jobs in the background (REA-0001 S13): no work of a
@@ -194,7 +195,7 @@ public class ExportRunner {
                 begun));
             return;
         }
-        if (!transactions.inOne(() -> steps.begin(tenant, job, begun))) {
+        if (!changed(() -> steps.begin(tenant, job, begun))) {
             return;
         }
         Instant deadline = begun.plus(ExportJob.LIMIT);
@@ -203,7 +204,7 @@ public class ExportRunner {
         try {
             Optional<String> digest = archived(ticket, job, begun, deadline, laid);
             if (digest.isPresent()) {
-                if (!transactions.inOne(() -> steps.finish(tenant, job, digest.get(), now()))) {
+                if (!changed(() -> steps.finish(tenant, job, digest.get(), now()))) {
                     remove(job, laid);
                 }
                 return;
@@ -226,7 +227,6 @@ public class ExportRunner {
     private Optional<String> archived(ExportTicket ticket, ExportJobView job, Instant begun, Instant deadline,
                                       List<String> laid) throws IOException {
         UUID tenant = ticket.tenant();
-        String prefix = AddressParser.prefix(ticket.scope());
         ExportArchive archive = new ExportArchive(threshold, begun);
         List<ExportArchive.Part> parts = new ArrayList<>();
         try {
@@ -242,16 +242,10 @@ public class ExportRunner {
                 }
                 Optional<ExportHead> last = after;
                 List<ExportHead> page = transactions.inOne(() -> steps.page(tenant, job, last));
-                for (ExportHead head : page) {
-                    Optional<ExportUnit> unit = transactions.inOne(() -> steps.unit(tenant, job, head, prefix));
-                    if (unit.isPresent()) {
-                        Optional<ExportArchive.Part> closed = archive.add(unit.get());
-                        if (closed.isPresent() && !stored(job, closed.get(), deadline, laid, parts)) {
-                            return Optional.empty();
-                        }
-                    }
+                if (!written(new Writing(ticket, job, deadline, archive, laid, parts), page)) {
+                    return Optional.empty();
                 }
-                more = page.size() == ExportRun.PAGE;
+                more = page.size() == ExportRun.PAGE_SIZE;
                 after = page.isEmpty() ? after : Optional.of(page.get(page.size() - 1));
             }
             Optional<ExportArchive.Part> rest = archive.finish();
@@ -264,11 +258,11 @@ public class ExportRunner {
                 return Optional.empty();
             }
             String digest = ExportArchive.sha256(manifest);
-            Path file = Files.createTempFile("kumbuka-export-", ".json");
+            Path file = ExportArchive.temporary(".json");
             try {
                 Files.write(file, manifest);
-                laidDown(steps.put(job, ExportArchive.MANIFEST, file, digest, ExportRun.JSON));
-                laid.add(ExportArchive.MANIFEST);
+                laidDown(steps.put(job, ExportArchive.MANIFEST_NAME, file, digest, ExportRun.JSON));
+                laid.add(ExportArchive.MANIFEST_NAME);
             } finally {
                 Files.deleteIfExists(file);
             }
@@ -276,6 +270,43 @@ public class ExportRunner {
         } finally {
             archive.discard();
         }
+    }
+
+    /**
+     * Writes the unit of every document of {@code page} that still stands into
+     * the archive of {@code writing}, each read in a transaction of its own,
+     * and stores every part that closes; whether the deadline let it store
+     * them all.
+     */
+    private boolean written(Writing writing, List<ExportHead> page) throws IOException {
+        UUID tenant = writing.ticket().tenant();
+        String prefix = AddressParser.prefix(writing.ticket().scope());
+        for (ExportHead head : page) {
+            Optional<ExportUnit> unit = transactions.inOne(() -> steps.unit(tenant, writing.job(), head, prefix));
+            Optional<ExportArchive.Part> closed = unit.isPresent() ? writing.archive().add(unit.get())
+                : Optional.empty();
+            if (closed.isPresent() && !stored(writing.job(), closed.get(), writing.deadline(), writing.laid(),
+                    writing.parts())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether a conditional change of the job, run in a transaction of its
+     * own, found the job in the state it expects.
+     */
+    private boolean changed(Supplier<Boolean> change) {
+        return Boolean.TRUE.equals(transactions.inOne(change));
+    }
+
+    /**
+     * What a run writes the archive with: its ticket and job, its deadline,
+     * the archive, the objects it laid down and the parts it stored.
+     */
+    private record Writing(ExportTicket ticket, ExportJobView job, Instant deadline, ExportArchive archive,
+                           List<String> laid, List<ExportArchive.Part> parts) {
     }
 
     /**

@@ -139,7 +139,7 @@ class ExportRunnerModuleTest {
         List<byte[]> manifests = new ArrayList<>();
         when(steps.put(eq(job), anyString(), any(), anyString(), anyString())).thenAnswer(call -> {
             stored.add(call.getArgument(1));
-            if (ExportArchive.MANIFEST.equals(call.getArgument(1))) {
+            if (ExportArchive.MANIFEST_NAME.equals(call.getArgument(1))) {
                 manifests.add(Files.readAllBytes(call.<Path>getArgument(2)));
             }
             return true;
