@@ -40,8 +40,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * {@code addresses} and never an address. The query of the unreferenced
  * objects of the attachment store takes {@code page_size} and {@code after}
  * from the query alone, the page size from 1 to 200 and 50 where absent, the
- * cursor of its own form, a cursor of another call foreign and any other
- * text malformed; an erasure takes the kind and the digest of its path, a
+ * cursor of its own form, any key under {@code file/} or {@code image/} of at
+ * most 1024 bytes and without U+0000, a cursor of another call foreign and
+ * any other text malformed; an erasure takes the kind and the digest of its path, a
  * kind {@code image} or {@code file} and a digest of 64 lower-case
  * hexadecimal digits, and refuses every other path with
  * {@code ADDRESS_MALFORMED} naming the part. The bounds and forms are written
@@ -181,9 +182,12 @@ class AdministrationFormTest {
         String catalogue = new DigestCursor(TENANT, SCOPE, "default", "guide").write();
         refused(() -> AdministrationForm.unreferenced(SCOPE, Map.of("after", List.of(catalogue))),
             RefusalCode.CURSOR_FOREIGN, "after");
-        for (String text : List.of("not a cursor", encode("a1|" + TENANT + "|" + SCOPE + "|export/x"),
-                encode("a1|" + TENANT + "|" + SCOPE + "|export/" + DIGEST),
-                encode("a1|" + TENANT + "|" + SCOPE + "|file/" + DIGEST.substring(1)))) {
+        for (String text : List.of("not a cursor", encode("a2|" + TENANT + "|" + SCOPE + "|export/x"),
+                encode("a2|" + TENANT + "|" + SCOPE + "|export/" + DIGEST),
+                encode("a2|" + TENANT + "|" + SCOPE + "|files/" + DIGEST),
+                encode("a2|" + TENANT + "|" + SCOPE + "|file/" + "a".repeat(1020)),
+                encode("a2|" + TENANT + "|" + SCOPE + "|file/z\u0000"),
+                encode("a1|" + TENANT + "|" + SCOPE + "|file/" + DIGEST))) {
             refused(() -> AdministrationForm.unreferenced(SCOPE, Map.of("after", List.of(text))),
                 RefusalCode.CURSOR_MALFORMED, "after");
         }

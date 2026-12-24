@@ -1417,6 +1417,9 @@ body is the bytes of the object.
   route of the service, `/mcp` among them, takes a body of at most 10 MiB,
   10 485 760 bytes, with `Content-Length` and without it (chunked): the HTTP
   layer refuses a larger one with a bare `413`, a call without a token too.
+  Only a path that names the upload beyond doubt keeps 26 MiB: the scope
+  segment the name of a scope, never a reserved literal path such as
+  `declaration` or `whoami`, read on the path the HTTP layer normalised.
 - **The bytes** pass through the service and never whole into its memory:
   they are spooled into a temporary file (`java.io.tmpdir`, which must be
   writable and hold 25 MiB per upload in flight), hashed with SHA-256 on the
@@ -1519,9 +1522,10 @@ objects until the trash is emptied.
   (`PAGE_SIZE_REJECTED`), and `after`, the `next_cursor` of the page before;
   any other parameter is `ARGUMENT_UNKNOWN`. The cursor is a form of its
   own, bound to the tenant and the scope; a cursor of another call, scope or
-  tenant is `CURSOR_FOREIGN`, any other text `CURSOR_MALFORMED`, and the key
-  it carries is always a kind and 64 lower-case hexadecimal digits, so that
-  no cursor points into `export/` or anywhere else in the bucket.
+  tenant is `CURSOR_FOREIGN`, any other text `CURSOR_MALFORMED`. The key it
+  carries is always a key under `file/` or `image/`, of at most 1024 bytes in
+  UTF-8 and without U+0000, so that no cursor points into `export/` or
+  anywhere else in the bucket.
 - **What is read.** The keys under `file/` and under `image/`, in this order
   and each in the order of the store, through `ListObjectsV2`, at most 1000
   keys a listing. A key under `export/`, and a key that is not exactly a kind
@@ -1534,13 +1538,12 @@ objects until the trash is emptied.
   read them and its page is not full, it answers the objects it found, none
   among them, and a `next_cursor`: a page may be shorter than `page_size`, or
   empty, and still carry a cursor. `next_cursor` is absent only where the
-  call has read the bucket to its end. The cursor carries the greatest key of
-  an object at or before the last key the call considered; where the ten
-  listings hold nothing but keys outside that form, all of them before the
-  first key an object can have (`file/` followed by a character below `0`),
-  no cursor can be written and the call fails with `UNEXPECTED_FAILURE`. The
-  service writes no such key; only a write into the bucket past it does. A scope without a bucket answers an
-  empty last page; the query lays no bucket down.
+  call has read the bucket to its end. The cursor carries the last key the
+  call considered, whatever its form, and the next call lists strictly after
+  it: every call that reads its ten listings moves on through the bucket, and
+  following the cursors hands out every object once, whatever keys outside
+  the form lie in the bucket. A scope without a bucket answers an empty last
+  page; the query lays no bucket down.
 - **The answer** is exactly `{"objects", "next_cursor"}`, each object
   `{"path", "kind", "sha256", "size", "last_modified"}`: the path a section
   names it by, `/attachments/<scope>/<kind>/<sha256>`, and the size and the

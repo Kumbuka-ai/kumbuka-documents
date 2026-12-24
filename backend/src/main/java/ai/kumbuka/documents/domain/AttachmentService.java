@@ -66,15 +66,16 @@ import java.util.UUID;
  * A call reads at most {@value #LISTINGS} listings: where it has read them
  * and its page is not full, it answers the objects it found, none among them,
  * and a cursor. It answers no cursor only where it has read the bucket to its
- * end; an absent bucket is an empty last page, and is not laid down. The one
- * exception: where its ten listings hold nothing but keys outside the form,
- * all of them before the first key an object can have, no cursor can be
- * written ({@link #floor} finds none) and the call fails; the service writes
- * no such key.
+ * end; an absent bucket is an empty last page, and is not laid down. The
+ * cursor carries the last key the call considered, of whatever form, and the
+ * next call lists strictly after it, so that every call that reads its
+ * listings moves on through the bucket, whatever keys outside the form lie in
+ * it, and following the cursors hands out every object once.
  *
  * <p><strong>The erasure.</strong> After the permission and the reserved
- * path, an erasure decides the lock and the retirement of the scope
- * ({@code SCOPE_LOCKED}), then the object ({@code NOT_FOUND} where the bucket
+ * path, an erasure reads the scope again and decides its lock and its
+ * retirement ({@code SCOPE_LOCKED}) -- a scope of that name that is no longer
+ * the one the call resolved is {@code NOT_FOUND} --, then the object ({@code NOT_FOUND} where the bucket
  * or the object is absent), then the references: the sections of the scope
  * that name the object, read in a transaction of their own right before the
  * object is deleted, refuse the erasure with {@code ATTACHMENT_REFERENCED},
@@ -107,12 +108,6 @@ public class AttachmentService {
 
     /** The kinds in the order of their keys in the store, {@code file/} before {@code image/}. */
     private static final List<AttachmentKind> KEY_ORDER = List.of(AttachmentKind.FILE, AttachmentKind.IMAGE);
-
-    /** The digits of a digest in a key, in their order. */
-    private static final String DIGITS = "0123456789abcdef";
-
-    /** The length of a digest in a key. */
-    private static final int DIGEST_LENGTH = 64;
 
     private final AttachmentRepository objects;
     private final EdgeRepository references;
@@ -284,7 +279,10 @@ public class AttachmentService {
      * Erases the object of {@code kind} and digest {@code sha256} from the
      * bucket of the scope of identity {@code scopeId}, in the order of the
      * class: the reserved path, the lock of the scope, the object, the
-     * references (see the class). Answers the object erased.
+     * references (see the class). The scope is read again for its lock; where
+     * the scope of that name is no longer the one of identity {@code scopeId},
+     * the call resolved, the erasure is {@code NOT_FOUND} and erases nothing.
+     * Answers the object erased.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
@@ -301,7 +299,7 @@ public class AttachmentService {
     public AttachmentObject erase(String scope, UUID scopeId, String caller, AttachmentObject object, String prefix,
                                   Optional<CallFacts> facts) {
         DocumentService.requireDirect(facts);
-        Scope target = scopes.findAs(caller, scope)
+        Scope target = scopes.findAs(caller, scope).filter(read -> read.id().equals(scopeId))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
         if (target.locked() || target.archived()) {
             throw new DocumentsException(DocumentsException.Reason.SCOPE_LOCKED);
@@ -322,67 +320,12 @@ public class AttachmentService {
     }
 
     /**
-     * The cursor that goes on after {@code key}, the last key considered: the
-     * key itself where it names an object, else the greatest key of an object
-     * at or before it ({@link #floor}), so that the cursor never carries a key
-     * outside the form and the next listing hands out no object twice and
-     * loses none.
+     * The cursor that goes on after {@code key}, the last key the call
+     * considered, whatever its form: the next listing starts strictly after
+     * it, so that no key is considered twice and none is skipped.
      */
     private String cursor(String scope, String key) {
-        return new UnreferencedCursor(tenants.current(), scope, floor(key).orElseThrow(() ->
-            new IllegalStateException("the bucket holds more keys before its first object than a call reads")))
-            .write();
-    }
-
-    /**
-     * The greatest key of the form of an object, a kind and 64 digits, that is
-     * at or before {@code key} in the order of the store; empty where none is.
-     * Every key of the store this query reads begins with a kind and a slash.
-     */
-    static Optional<String> floor(String key) {
-        int slash = key.indexOf('/');
-        AttachmentKind kind = AttachmentKind.parse(key.substring(0, slash)).orElseThrow(() ->
-            new IllegalArgumentException("the key lies under no kind"));
-        Optional<String> within = floorDigest(key.substring(slash + 1)).map(digest -> kind.spelled() + "/" + digest);
-        if (within.isPresent() || KEY_ORDER.indexOf(kind) == 0) {
-            return within;
-        }
-        return Optional.of(KEY_ORDER.get(KEY_ORDER.indexOf(kind) - 1).spelled() + "/"
-            + "f".repeat(DIGEST_LENGTH));
-    }
-
-    /** The greatest text of 64 digits that is at or before {@code text} in the order of characters. */
-    private static Optional<String> floorDigest(String text) {
-        int digits = 0;
-        while (digits < Math.min(text.length(), DIGEST_LENGTH) && DIGITS.indexOf(text.charAt(digits)) >= 0) {
-            digits++;
-        }
-        if (digits == DIGEST_LENGTH) {
-            return Optional.of(text.substring(0, DIGEST_LENGTH));
-        }
-        if (digits < text.length()) {
-            Optional<Character> below = below(text.charAt(digits));
-            if (below.isPresent()) {
-                return Optional.of(text.substring(0, digits) + below.get() + "f".repeat(DIGEST_LENGTH - digits - 1));
-            }
-        }
-        for (int at = digits - 1; at >= 0; at--) {
-            Optional<Character> below = below(text.charAt(at));
-            if (below.isPresent()) {
-                return Optional.of(text.substring(0, at) + below.get() + "f".repeat(DIGEST_LENGTH - at - 1));
-            }
-        }
-        return Optional.empty();
-    }
-
-    /** The greatest digit that comes before the character {@code character}; empty where none does. */
-    private static Optional<Character> below(char character) {
-        for (int at = DIGITS.length() - 1; at >= 0; at--) {
-            if (DIGITS.charAt(at) < character) {
-                return Optional.of(DIGITS.charAt(at));
-            }
-        }
-        return Optional.empty();
+        return new UnreferencedCursor(tenants.current(), scope, key).write();
     }
 
     /** The order of two addresses by their code points. */

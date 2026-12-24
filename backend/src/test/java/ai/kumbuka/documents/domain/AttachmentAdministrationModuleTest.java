@@ -81,6 +81,12 @@ class AttachmentAdministrationModuleTest {
     /** The prefixes of the listings made, one entry per listing. */
     private final List<String> listed = new ArrayList<>();
 
+    /** The calls {@link #followed} made. */
+    private int calls;
+
+    /** The keys the cursors {@link #followed} handed on carried, in their order. */
+    private final List<String> cursors = new ArrayList<>();
+
     /** The number of objects each statement of the reference index was asked about, one entry per statement. */
     private final List<Integer> statements = new ArrayList<>();
 
@@ -255,18 +261,31 @@ class AttachmentAdministrationModuleTest {
     }
 
     @Test
-    void a_cursor_carries_the_greatest_key_of_an_object_at_or_before_the_last_key_considered() {
-        String fs = "f".repeat(64);
-        assertThat(AttachmentService.floor("file/" + DIGEST)).contains("file/" + DIGEST);
-        assertThat(AttachmentService.floor("file/" + DIGEST + "/name")).contains("file/" + DIGEST);
-        assertThat(AttachmentService.floor("file/zzz")).contains("file/" + fs);
-        assertThat(AttachmentService.floor("file/00x")).contains("file/00" + "f".repeat(62));
-        assertThat(AttachmentService.floor("file/0:")).contains("file/09" + "f".repeat(62));
-        assertThat(AttachmentService.floor("file/10")).contains("file/0" + "f".repeat(63));
-        assertThat(AttachmentService.floor("image/!")).as("before every image, after every file")
-            .contains("file/" + fs);
-        assertThat(AttachmentService.floor("file/!")).as("before every object of the bucket").isEmpty();
-        assertThat(AttachmentService.floor("file/")).isEmpty();
+    void keys_outside_the_form_after_every_digest_of_file_hold_no_call_back_and_the_image_after_them_is_seen_once() {
+        for (int at = 0; at < 10_500; at++) {
+            keys.add(String.format("file/z%05d", at));
+        }
+        keys.add("image/" + digest(1));
+
+        List<String> shown = followed();
+
+        assertThat(shown).containsExactly("image/" + digest(1));
+        assertThat(calls).as("ten listings of file/z..., then the last 500 and the image").isEqualTo(2);
+        assertThat(cursors).containsExactly("file/z09999");
+    }
+
+    @Test
+    void keys_outside_the_form_before_the_first_object_hold_no_call_back_and_every_object_after_them_is_seen_once() {
+        for (int at = 0; at < 10_500; at++) {
+            keys.add(String.format("file/!%05d", at));
+        }
+        keys.add("file/" + digest(2));
+        keys.add("image/" + digest(3));
+
+        List<String> shown = followed();
+
+        assertThat(shown).containsExactly("file/" + digest(2), "image/" + digest(3));
+        assertThat(cursors).containsExactly("file/!09999");
     }
 
     @Test
@@ -328,6 +347,35 @@ class AttachmentAdministrationModuleTest {
         order.verify(references).naming(SCOPE_ID, new AttachmentObject("file", DIGEST));
         order.verify(objects).delete(location());
         verify(objects, never()).createBucket(anyString());
+    }
+
+    @Test
+    void an_erasure_whose_scope_read_again_is_another_than_the_one_resolved_is_not_found_and_erases_nothing() {
+        when(scope.id()).thenReturn(UUID.fromString("00000000-0000-4000-8000-000000000099"));
+
+        refused(() -> erase(DIRECT), DocumentsException.Reason.NOT_FOUND);
+        verifyNoInteractions(objects, references);
+    }
+
+    /** The keys of the objects the query hands out, following its cursors from the first page to the last. */
+    private List<String> followed() {
+        List<String> shown = new ArrayList<>();
+        Optional<UnreferencedCursor> after = Optional.empty();
+        String last = "";
+        do {
+            Page<UnreferencedObject> page = attachments.unreferenced(SCOPE, SCOPE_ID, request(50, after), DIRECT);
+            page.objects().forEach(object -> shown.add(object.kind().spelled() + "/" + object.sha256()));
+            after = page.nextCursor().map(UnreferencedCursor::read);
+            calls++;
+            if (after.isPresent()) {
+                String key = after.get().lastKey();
+                assertThat(key).as("every cursor lies strictly after the one before").isGreaterThan(last);
+                cursors.add(key);
+                last = key;
+            }
+        } while (after.isPresent() && calls < 20);
+        assertThat(after).as("the cursors reach the end of the bucket").isEmpty();
+        return shown;
     }
 
     private AttachmentObject erase(Optional<CallFacts> facts) {

@@ -19,8 +19,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * The cursor of the query of the unreferenced objects of the attachment store
  * (REA-0001 S11; ADR-0049 C12, C16): opaque and versioned, read back as
- * written, bound to the tenant and the scope alone, carrying a key of the
- * form of an object and no other, and a form of its own, which reads no
+ * written, bound to the tenant and the scope alone, carrying any key under
+ * {@code file/} or {@code image/} of at most 1024 bytes in UTF-8 and without
+ * U+0000, and no other, and a form of its own, which reads no
  * cursor of the catalogue and is read by none of its. The texts are written
  * here by hand, as a caller could send them.
  */
@@ -29,7 +30,7 @@ class UnreferencedCursorTest {
     private static final UUID TENANT = UUID.fromString("00000000-0000-4000-8000-000000000001");
     private static final UUID OTHER_TENANT = UUID.fromString("00000000-0000-4000-8000-000000000002");
     private static final String DIGEST = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-    private static final String HEAD = "a1|00000000-0000-4000-8000-000000000001|probe-documents|";
+    private static final String HEAD = "a2|00000000-0000-4000-8000-000000000001|probe-documents|";
 
     @Test
     void a_written_cursor_reads_back_as_itself_and_shows_no_part_in_clear() {
@@ -56,33 +57,53 @@ class UnreferencedCursorTest {
         for (String text : new String[] {
             "not base64 at all!",
             "",
-            encode("a2|00000000-0000-4000-8000-000000000001|probe-documents|file/" + DIGEST),
+            encode("a1|00000000-0000-4000-8000-000000000001|probe-documents|file/" + DIGEST),
+            encode("a3|00000000-0000-4000-8000-000000000001|probe-documents|file/" + DIGEST),
             encode("g1|00000000-0000-4000-8000-000000000001|probe-documents|file/" + DIGEST),
-            encode(HEAD + "file/" + DIGEST + "|more"),
-            encode("a1|no-uuid|probe-documents|file/" + DIGEST),
-            encode("a1|00000000-0000-4000-8000-000000000001||file/" + DIGEST),
+            encode("a2|no-uuid|probe-documents|file/" + DIGEST),
+            encode("a2|00000000-0000-4000-8000-000000000001||file/" + DIGEST),
+            encode("a2|00000000-0000-4000-8000-000000000001|probe-documents"),
             encode(HEAD),
-            encode("a1|00000000-0000-4000-8000-000000000001|probe\u0000documents|file/" + DIGEST),
-            encode(HEAD + "file/" + DIGEST.substring(0, 63) + "\u0000")}) {
+            encode("a2|00000000-0000-4000-8000-000000000001|probe\u0000documents|file/" + DIGEST),
+            encode(HEAD + "file/" + DIGEST.substring(0, 63) + "\u0000"),
+            encode(HEAD + "file/z\u0000")}) {
             assertThatThrownBy(() -> UnreferencedCursor.read(text)).as(text)
                 .isInstanceOf(IllegalArgumentException.class);
         }
     }
 
     @Test
-    void a_cursor_whose_key_lies_outside_the_objects_of_the_two_kinds_is_no_cursor() {
+    void a_cursor_carries_any_key_under_the_two_kinds_up_to_1024_bytes_a_bar_among_its_characters() {
+        for (String key : new String[] {
+            "file/" + DIGEST.toUpperCase(java.util.Locale.ROOT),
+            "file/" + DIGEST.substring(1),
+            "file/" + DIGEST + "0",
+            "file/" + DIGEST + "/name.txt",
+            "file/z9999",
+            "file/!0000",
+            "file/" + DIGEST + "|more|parts",
+            "image/" + "\u00e9".repeat(509),
+            "file/" + "a".repeat(1019)}) {
+            UnreferencedCursor cursor = new UnreferencedCursor(TENANT, "probe-documents", key);
+            assertThat(UnreferencedCursor.read(cursor.write()).lastKey()).as(key).isEqualTo(key);
+            assertThat(UnreferencedCursor.read(encode(HEAD + key)).lastKey()).as(key).isEqualTo(key);
+        }
+    }
+
+    @Test
+    void a_cursor_whose_key_lies_outside_the_two_kinds_or_beyond_1024_bytes_is_no_cursor() {
         for (String key : new String[] {
             "export/x",
             "export/" + DIGEST,
             "exports/" + DIGEST,
             "files/" + DIGEST,
-            "file/" + DIGEST.toUpperCase(java.util.Locale.ROOT),
-            "file/" + DIGEST.substring(1),
-            "file/" + DIGEST + "0",
-            "file/" + DIGEST + "/name.txt",
-            "file/" + DIGEST.substring(0, 63) + "g",
             "image",
-            DIGEST}) {
+            "file",
+            "",
+            "other/" + DIGEST,
+            DIGEST,
+            "image/" + "\u00e9".repeat(510),
+            "file/" + "a".repeat(1020)}) {
             assertThatThrownBy(() -> UnreferencedCursor.read(encode(HEAD + key))).as(key)
                 .isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(() -> new UnreferencedCursor(TENANT, "probe-documents", key)).as(key)

@@ -8,7 +8,9 @@
 package ai.kumbuka.documents.domain;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -21,18 +23,20 @@ import java.util.UUID;
  * resolved (C1.3) --, and it carries the last key the query considered, the
  * key the next listing of the store starts after.
  *
- * <p>That key is of the form of an object of the store, a kind and 64
- * lower-case hexadecimal digits ({@link AttachmentLocation#object}): a text
- * whose key has any other form -- {@code export/...}, a key outside the two
- * kinds, a digest of another length or case -- is no cursor of this query, so
- * no cursor points into the archives of the export or anywhere else in the
- * bucket. It binds no page size: the page size may change from page to page.
+ * <p>That key is the last key of the bucket the query considered, of
+ * whatever form, so that the next listing starts strictly after it and every
+ * call that reads its listings moves on: a key under {@code file/} or
+ * {@code image/}, of at most {@value #KEY_MAXIMUM} bytes in UTF-8, the most an
+ * S3 key holds, without U+0000. A text whose key lies elsewhere --
+ * {@code export/...}, any key outside the two kinds -- is no cursor of this
+ * query, so no cursor points into the archives of the export. It binds no
+ * page size: the page size may change from page to page.
  *
  * <p>The cursor is opaque, not signed, as the other cursors of the service
- * are: a text of its form -- version {@code a1}, every part in its syntax --
- * reads as a cursor whoever wrote it, and any other text is no cursor of this
- * query. Whether a readable cursor belongs to the call is decided by its
- * bindings ({@code CURSOR_FOREIGN}).
+ * are: a text of its form -- version {@code a2}, every part in its syntax --
+ * reads as a cursor whoever wrote it, and any other text, a cursor of version
+ * {@code a1} among them, is no cursor of this query. Whether a readable cursor
+ * belongs to the call is decided by its bindings ({@code CURSOR_FOREIGN}).
  *
  * @param tenant  the tenant of the scope
  * @param scope   the name of the scope
@@ -40,31 +44,38 @@ import java.util.UUID;
  */
 public record UnreferencedCursor(UUID tenant, String scope, String lastKey) {
 
-    private static final String VERSION = "a1";
+    /** The most bytes in UTF-8 the key of a cursor holds, the most a key of S3 holds. */
+    public static final int KEY_MAXIMUM = 1024;
+
+    private static final String VERSION = "a2";
     private static final int PARTS = 4;
+    private static final List<String> PREFIXES = List.of("file/", "image/");
 
     public UnreferencedCursor {
-        if (AttachmentLocation.object(lastKey).isEmpty()) {
-            throw new IllegalArgumentException("the key of the cursor is no key of an object of the store");
+        if (PREFIXES.stream().noneMatch(lastKey::startsWith) || lastKey.indexOf('\u0000') >= 0
+                || lastKey.getBytes(StandardCharsets.UTF_8).length > KEY_MAXIMUM) {
+            throw new IllegalArgumentException("the key of the cursor lies outside the objects of the two kinds");
         }
     }
 
     /**
      * The cursor a text of this form spells, whoever wrote it; the form is
      * checked, the bindings are not. A text whose part holds U+0000 is not of
-     * this form ({@link CursorText#parts}).
+     * this form ({@link CursorText#parts}); a key that holds {@code |} is read
+     * whole, as the last part.
      *
      * @throws IllegalArgumentException where the text is not of this form
      */
     public static UnreferencedCursor read(String text) {
         String[] parts = CursorText.parts(text);
-        if (parts.length != PARTS || !parts[0].equals(VERSION)) {
+        if (parts.length < PARTS || !parts[0].equals(VERSION)) {
             throw new IllegalArgumentException("the cursor is not of version " + VERSION);
         }
         if (parts[2].isEmpty()) {
             throw new IllegalArgumentException("the cursor lacks a part");
         }
-        return new UnreferencedCursor(UUID.fromString(parts[1]), parts[2], parts[3]);
+        String key = String.join("|", Arrays.asList(parts).subList(PARTS - 1, parts.length));
+        return new UnreferencedCursor(UUID.fromString(parts[1]), parts[2], key);
     }
 
     /** The text a caller carries. */
