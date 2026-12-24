@@ -46,8 +46,8 @@ import java.util.zip.ZipOutputStream;
  * service ({@link #PART_MAXIMUM}); a unit is never split, so a part may end
  * above the threshold by its last unit. The parts are numbered from 1,
  * {@code part-<n>.zip}; the entry of a unit is {@code <folder>/<slug>.json},
- * and every entry carries the one time the archive was begun, so that the
- * bytes of a part follow from its units and that time alone. At most one unit
+ * and every entry carries the one time the archive was begun, not the time it
+ * was written. A part that fails to close deletes its file. At most one unit
  * is held in memory, as its canonical bytes, while it is written.
  *
  * <p><strong>The manifest</strong> is canonical JSON as well:
@@ -279,10 +279,16 @@ final class ExportArchive {
             units += bytes.length;
         }
 
+        /** Closes the part and answers it; a part that fails to close deletes its file before it fails. */
         Part close() throws IOException {
-            zip.close();
-            return new Part(name, file, Files.size(file), HexFormat.of().formatHex(hashed.getMessageDigest().digest()),
-                written);
+            try {
+                zip.close();
+                return new Part(name, file, Files.size(file),
+                    HexFormat.of().formatHex(hashed.getMessageDigest().digest()), written);
+            } catch (IOException unclosed) {
+                Files.deleteIfExists(file);
+                throw unclosed;
+            }
         }
     }
 }

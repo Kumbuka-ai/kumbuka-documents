@@ -32,8 +32,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * answered as every start is, and its run fails, the job {@code failed} with
  * the fixed error {@code UNEXPECTED_FAILURE} and nothing of the exception, the
  * store or its identity in its answer, and no key laid down in the bucket of
- * the scope -- which the test reads in the store the service cannot reach.
- * The scope then takes the next start, which fails alike.
+ * the scope -- which the test reads in the store the service cannot reach, so
+ * that the empty bucket follows from the store being out of reach and says
+ * nothing about the deletion of what a run laid down before it failed, which
+ * {@code ExportRunnerModuleTest} observes. The scope then takes the next
+ * start, which fails alike.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

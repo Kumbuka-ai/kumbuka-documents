@@ -96,7 +96,8 @@ import java.util.function.Supplier;
  * job for a read. A locked or a retired scope is exported. A start opens no
  * transaction of the request: it lays the job down in a transaction of its
  * own, which has committed before the job is handed to its run
- * ({@link ExportRunner}), and writes one log line. A read runs in the
+ * ({@link ExportRunner}); a start that laid a job down writes one log line,
+ * a refused one none. A read runs in the
  * transaction of the call.
  */
 @ApplicationScoped
@@ -239,7 +240,7 @@ public class AdministrationSurface {
      * Starts the export of the scope of {@code exporting} (REA-0001 S13): the
      * job is laid down in a transaction of its own, which has committed
      * before the job is handed to its run ({@link ExportRunner#handOver}), and
-     * answered as it then stands; one log line per start.
+     * answered as it then stands; one log line per job laid down.
      */
     @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public ExportJobView export(Exporting exporting, Caller caller) {

@@ -42,9 +42,10 @@ repository root for the full licence text.
 > [!NOTE]
 > This service is young (latest release `v0.0.1`). This README describes what
 > is on `main` today: documents and their sections, in one folder per scope,
-> with thirteen calls, an administration surface of seven calls reserved for
-> a person acting directly, among them the start of the export of a scope and
-> the read of an export job, and the upload and delivery of attachments.
+> with thirteen calls, an administration surface of eight calls -- seven of
+> them reserved for a person acting directly, among them the start of the
+> export of a scope and the read of an export job, and the upload of
+> attachments --, and the delivery of attachments.
 
 ## What it is
 
@@ -1673,7 +1674,8 @@ while the job of the first waits or runs it is refused with
 - **The answer** is `202` with the job as it stands. The job is handed to its
   run only once the transaction that laid it down has committed; where the
   instance does not take it, the job is failed with `UNEXPECTED_FAILURE` at
-  once and answered so, never left `queued`. Each start writes one log line,
+  once and answered so, never left `queued`. Each start that lays a job down
+  writes one log line (a refused start writes none),
   with the technical address `export_job/<job>` and the identity of the scope.
 
 ### Read

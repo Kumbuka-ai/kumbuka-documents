@@ -57,8 +57,9 @@ import java.util.function.Supplier;
  * the call that started the job. It binds the tenant of the job explicitly
  * ({@link TenantContext#bind}) and releases it in every exit, the binding
  * closed and the thread cleared of every binding; the scope of the job comes
- * from the row of the job. Every step of {@link ExportRun} fails loudly where
- * the tenant bound on the thread is not the tenant of the job.
+ * from the row of the job. Every step of {@link ExportRun} that reads or
+ * writes a table fails loudly where the tenant bound on the thread is not the
+ * tenant of the job.
  *
  * <p><strong>The steps</strong>, each read or change of the store a
  * transaction of its own ({@link Transactions}), and no transaction across a

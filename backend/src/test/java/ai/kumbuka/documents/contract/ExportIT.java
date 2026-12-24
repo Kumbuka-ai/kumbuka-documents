@@ -10,6 +10,9 @@ package ai.kumbuka.documents.contract;
 import ai.kumbuka.documents.DatabaseResource;
 import ai.kumbuka.documents.ObjectStoreResource;
 import ai.kumbuka.documents.WithoutRealm;
+import ai.kumbuka.documents.domain.ExportFailure;
+import ai.kumbuka.documents.domain.ExportJobView;
+import ai.kumbuka.documents.domain.ExportRun;
 import ai.kumbuka.documents.platform.CallerPermissions;
 import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusTest;
@@ -18,6 +21,7 @@ import io.quarkus.test.security.TestSecurity;
 import io.quarkus.test.security.oidc.Claim;
 import io.quarkus.test.security.oidc.OidcSecurity;
 import io.restassured.path.json.JsonPath;
+import jakarta.inject.Inject;
 import io.restassured.response.Response;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -66,8 +70,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * where it names {@code existence}; an empty scope, and a locked and an
  * archived one, are exported; a second start while a job runs is refused with
  * {@code EXPORT_RUNNING}, naming that job; of two starts at the same time one
- * lays a job down; an overdue job of either state frees its scope; and an
- * archive is no object of the attachment store. A job is held running by a
+ * lays a job down; an overdue job of either state frees its scope; a
+ * conditional change of a job found in another state changes no row of the
+ * database; and an archive is no object of the attachment store. A job is held running by a
  * row lock the test takes on a document of its scope, under which the run
  * waits to read its unit.
  */
@@ -80,6 +85,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ExportIT {
 
     private static final String TENANT = DatabaseResource.TENANT;
+
+    @Inject
+    ExportRun run;
     private static final ExecutorService CALLERS = Executors.newFixedThreadPool(2);
 
     /** The members an answer about a job may carry, and nothing else: no number of anything. */
@@ -308,8 +316,9 @@ class ExportIT {
         byte[] pdf = AttachmentCalls.pdf("export neighbour");
         assertThat(AttachmentCalls.uploaded(scope, pdf, "application/pdf").statusCode()).isEqualTo(201);
 
-        for (String path : List.of("/attachments/" + scope + "/export/" + digest,
-                "/attachments/" + scope + "/export/" + job, "/attachments/" + scope + "/export/" + job
+        Response byDigest = given().redirects().follow(false).get("/attachments/" + scope + "/export/" + digest);
+        AttachmentCalls.refused(byDigest, "ADDRESS_MALFORMED", 400, "deliver");
+        for (String path : List.of("/attachments/" + scope + "/export/" + job, "/attachments/" + scope + "/export/" + job
                     + "/manifest.json", "/attachments/" + scope + "/export/" + job + "/part-1.zip")) {
             Response delivered = given().redirects().follow(false).get(path);
             assertThat(delivered.statusCode()).as(path + ": " + delivered.asString()).isIn(400, 404);
@@ -320,6 +329,32 @@ class ExportIT {
         assertThat(AttachmentCalls.paths(unreferenced)).as("the uploaded object alone, no key of the archive")
             .containsExactly("/attachments/" + scope + "/file/" + AttachmentCalls.sha256(pdf));
         assertThat(unreferenced.asString()).doesNotContain("/export/", "\"kind\":\"export\"", job);
+    }
+
+    @Test
+    void a_conditional_change_of_a_job_found_in_another_state_changes_no_row() {
+        UUID tenant = UUID.fromString(TENANT);
+        String running = UUID.randomUUID().toString();
+        ExportCalls.seedJob(TENANT, DatabaseResource.scope("export-conditional-running"), running, "running",
+            ago(2), ago(1));
+        String waiting = UUID.randomUUID().toString();
+        ExportCalls.seedJob(TENANT, DatabaseResource.scope("export-conditional-queued"), waiting, "queued", ago(2),
+            ago(2));
+        ExportJobView runningJob = run.job(tenant, UUID.fromString(running)).orElseThrow();
+        ExportJobView waitingJob = run.job(tenant, UUID.fromString(waiting)).orElseThrow();
+        Instant now = Instant.now();
+
+        assertThat(run.begin(tenant, runningJob, now)).as("a begin on a running job").isFalse();
+        assertThat(run.finish(tenant, waitingJob, "0".repeat(64), now)).as("a finish on a waiting job").isFalse();
+        assertThat(run.fail(tenant, runningJob, "queued", ExportFailure.DEADLINE_EXCEEDED, now))
+            .as("a failure of a waiting job on a running one").isFalse();
+        assertThat(ExportCalls.row(running)).as("no row changed").isEqualTo("running|-|true|false");
+        assertThat(ExportCalls.row(waiting)).isEqualTo("queued|-|false|false");
+
+        assertThat(run.fail(tenant, runningJob, "running", ExportFailure.UNEXPECTED_FAILURE, now)).isTrue();
+        assertThat(ExportCalls.row(running)).isEqualTo("failed|UNEXPECTED_FAILURE|true|true");
+        assertThat(run.finish(tenant, runningJob, "0".repeat(64), now)).as("a finish on a failed job").isFalse();
+        assertThat(ExportCalls.row(running)).isEqualTo("failed|UNEXPECTED_FAILURE|true|true");
     }
 
     /**
