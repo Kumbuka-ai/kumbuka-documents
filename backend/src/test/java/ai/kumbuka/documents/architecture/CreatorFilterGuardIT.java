@@ -40,8 +40,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * by the scope, so the red state first shows that the runtime role reads
  * them, bound to the subject and the tenant, and then that the same document
  * comes into the page once it stands in the scope or the tenant read; each is
- * taken back. The same filter on the scope the caller does not see answers no
- * page but {@code NOT_FOUND}.
+ * taken back; the red state of the scope and of the tenant is shown on the
+ * page of documents, since a moved document leaves its section behind. The
+ * same filter on the scope the caller does not see answers no page but
+ * {@code NOT_FOUND}, for documents and for sections. The guard reads on
+ * {@code GET}.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -95,10 +98,12 @@ class CreatorFilterGuardIT {
             }
             assertThat(documents()).as("moved back, the page holds its own document again")
                 .containsExactly("guard-creator-own");
-            Response unseen = given().queryParam("target", "document").queryParam("filter", FILTER)
-                .get("/api/" + DatabaseResource.PRIVATE + "/*");
-            assertThat(unseen.statusCode()).as("the scope the writer does not see answers no page: "
-                + unseen.asString()).isEqualTo(404);
+            for (String target : List.of("document", "section")) {
+                Response unseen = given().queryParam("target", target).queryParam("filter", FILTER)
+                    .get("/api/" + DatabaseResource.PRIVATE + "/*");
+                assertThat(unseen.statusCode()).as(target + ": the scope the writer does not see answers no page: "
+                    + unseen.asString()).isEqualTo(404);
+            }
         } finally {
             DatabaseResource.execute("DELETE FROM documents.document WHERE slug IN ('guard-creator-private', "
                 + "'guard-creator-tenant')");

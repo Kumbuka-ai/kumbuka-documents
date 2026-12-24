@@ -46,8 +46,9 @@ import static org.mockito.Mockito.when;
  * {@code updated_at} -- an edit, a write, a curate, a protect and an
  * unprotect without effect, the repetition of an
  * idempotency key, derive, tag_attach and tag_detach, the new place of a
- * section in the order -- leaves {@value #A} the {@code contributor}. Each case
- * is asserted on the entity and on {@code fields} of the answer. An object
+ * section in the order -- leaves {@value #A} the {@code contributor}. The
+ * cases are asserted on {@code fields} of the answer and, where the test holds
+ * the object, on the entity as well. An object
  * laid down before V7, its columns empty, takes a {@code contributor} on its
  * next change and keeps no {@code creator}, and its answer lacks the member
  * (C7.2). Every expected subject is a literal; the paths through the store are

@@ -337,13 +337,22 @@ class CreatorContributorIT {
             .doesNotContain("fields.creator", "fields.contributor");
         assertThat(DatabaseResource.asRuntime(DatabaseResource.TENANT, A, "SELECT count(*) FROM document WHERE "
             + "scope_id = '" + scopeId + "' AND slug = 'argued-create'")).as("nothing laid down").isZero();
+        Response createContributor = SectionCalls.json().body(SectionCalls.text(Map.of("slug", "argued-create",
+            "fields", Map.of("title", "T", "purpose", "P", "language", "en", "contributor", B)))).post(FOLDER);
+        MoveCalls.refused(Surface.REST, MoveCalls.rest(createContributor), "ARGUMENT_UNKNOWN", 400);
+        assertThat(DatabaseResource.asRuntime(DatabaseResource.TENANT, A, "SELECT count(*) FROM document WHERE "
+            + "scope_id = '" + scopeId + "' AND slug = 'argued-create'")).as("nothing laid down").isZero();
 
         document("argued");
-        MoveCalls.refused(Surface.REST, MoveCalls.rest(edit("argued", LAID, Map.of("contributor", B))),
-            "ARGUMENT_UNKNOWN", 400);
+        for (String member : List.of("creator", "contributor")) {
+            MoveCalls.refused(Surface.REST, MoveCalls.rest(edit("argued", LAID, Map.of(member, B))),
+                "ARGUMENT_UNKNOWN", 400);
+        }
         section("argued", "intro", BY_A);
-        MoveCalls.refused(Surface.REST, MoveCalls.rest(write("argued/intro", LAID, Map.of("creator", B))),
-            "ARGUMENT_UNKNOWN", 400);
+        for (String member : List.of("creator", "contributor")) {
+            MoveCalls.refused(Surface.REST, MoveCalls.rest(write("argued/intro", LAID, Map.of(member, B))),
+                "ARGUMENT_UNKNOWN", 400);
+        }
         assertThat(documentRow("argued")).isEqualTo(A + "|" + A + "|false");
         assertThat(sectionRow("argued", "intro")).isEqualTo(A + "|" + A + "|false");
     }
