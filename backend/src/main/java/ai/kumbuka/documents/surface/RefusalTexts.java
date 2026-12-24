@@ -68,6 +68,7 @@ public class RefusalTexts {
             case ADDRESS_MOVED -> messages.addressMoved();
             case IDEMPOTENCY_KEY_REUSED -> messages.idempotencyKeyReused();
             case TRANSITION_REFUSED -> messages.transitionRefused();
+            case ATTACHMENT_REFERENCED -> messages.attachmentReferenced();
             case SCOPE_READ_ONLY -> messages.scopeReadOnly();
             case ACTOR_DELEGATED -> messages.actorDelegated();
             case SCOPE_LOCKED -> messages.scopeLocked();
@@ -189,6 +190,7 @@ public class RefusalTexts {
             case ADDRESS_MOVED -> remedies.addressMoved();
             case IDEMPOTENCY_KEY_REUSED -> remedies.idempotencyKeyReused();
             case TRANSITION_REFUSED -> remedies.transitionRefused();
+            case ATTACHMENT_REFERENCED -> remedies.attachmentReferenced();
             case SCOPE_READ_ONLY -> remedies.scopeReadOnly();
             case ACTOR_DELEGATED -> remedies.actorDelegated();
             case SCOPE_LOCKED -> remedies.scopeLocked();

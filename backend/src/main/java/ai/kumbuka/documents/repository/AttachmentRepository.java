@@ -22,11 +22,14 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException;
 import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -46,6 +49,9 @@ import java.util.Optional;
  */
 @ApplicationScoped
 public class AttachmentRepository {
+
+    /** The most keys one listing of a bucket answers, the most S3 answers with one {@code ListObjectsV2}. */
+    public static final int LISTING_MAXIMUM = 1000;
 
     private static final int ABSENT = 404;
     private static final int STANDING = 412;
@@ -145,6 +151,36 @@ public class AttachmentRepository {
         }
     }
 
+    /**
+     * One listing of {@code bucket} ({@code ListObjectsV2}): at most
+     * {@value #LISTING_MAXIMUM} keys that begin with {@code prefix}, in the
+     * order of the store, the order of their bytes in UTF-8, each after
+     * {@code startAfter} where one is given, with the size and the time of the
+     * last change the store lists for each; empty where the bucket is absent,
+     * which is not laid down.
+     */
+    public Optional<Listing> list(String bucket, String prefix, Optional<String> startAfter) {
+        try {
+            ListObjectsV2Response listed = client.listObjectsV2(request -> {
+                request.bucket(bucket).prefix(prefix).maxKeys(LISTING_MAXIMUM);
+                startAfter.ifPresent(request::startAfter);
+            });
+            return Optional.of(new Listing(listed.contents().stream()
+                .map(object -> new Listed(object.key(), object.size(), object.lastModified())).toList(),
+                Boolean.TRUE.equals(listed.isTruncated())));
+        } catch (S3Exception failed) {
+            if (failed.statusCode() == ABSENT) {
+                return Optional.empty();
+            }
+            throw failed;
+        }
+    }
+
+    /** Deletes the object at {@code location} ({@code DeleteObject}); its bucket stays. */
+    public void delete(AttachmentLocation location) {
+        client.deleteObject(request -> request.bucket(location.bucket()).key(location.key()));
+    }
+
     /** Where the read access of the store serves the object at {@code location}: its base URL, the bucket, the key. */
     public URI target(AttachmentLocation location) {
         return URI.create(readUrl + "/" + location.bucket() + "/" + location.key());
@@ -162,5 +198,28 @@ public class AttachmentRepository {
         public Head {
             metadata = Map.copyOf(metadata);
         }
+    }
+
+    /**
+     * One listing of a bucket.
+     *
+     * @param objects   the keys listed, in the order of the store
+     * @param truncated whether the store holds further keys of the prefix after the last one listed
+     */
+    public record Listing(List<Listed> objects, boolean truncated) {
+
+        public Listing {
+            objects = List.copyOf(objects);
+        }
+    }
+
+    /**
+     * A key as a listing names it.
+     *
+     * @param key          the key in the bucket
+     * @param size         the number of bytes of its object
+     * @param lastModified when the store last wrote it
+     */
+    public record Listed(String key, long size, Instant lastModified) {
     }
 }

@@ -25,9 +25,11 @@ import java.util.Optional;
  * refusal of an argument that is decided against what stands -- the fields a
  * new section needs, an order that is no permutation of the sections, a token
  * the vocabulary of the scope does not admit ({@link DeclaredTag}) -- names the
- * arguments under {@code offenders}. {@code surface.RefusalCode}
- * maps every reason to its code by one exhaustive switch (C8.5); the adapters
- * answer it at the edge (C8.2).
+ * arguments under {@code offenders}. The refusal of an erasure of an object of
+ * the attachment store that sections still name carries the complete
+ * addresses of those sections, which it names under {@code addresses}.
+ * {@code surface.RefusalCode} maps every reason to its code by one exhaustive
+ * switch (C8.5); the adapters answer it at the edge (C8.2).
  */
 public class DocumentsException extends RuntimeException {
 
@@ -44,6 +46,7 @@ public class DocumentsException extends RuntimeException {
         CONFLICT_TOKEN_MISSING,
         CONFLICT_TOKEN_STALE,
         TRANSITION_REFUSED,
+        ATTACHMENT_REFERENCED,
         ARGUMENT_MISSING,
         ARGUMENT_INVALID,
         CURSOR_FOREIGN,
@@ -68,18 +71,27 @@ public class DocumentsException extends RuntimeException {
     /** The redirect at the address of the call, where a redirect holds it; absent otherwise. */
     private final transient @Nullable Moved moved;
 
+    /** The complete addresses of the further objects the refusal concerns; empty where it names none. */
+    private final transient List<String> addresses;
+
     public DocumentsException(Reason reason) {
         this(reason, null, null, List.of(), null);
     }
 
     private DocumentsException(Reason reason, @Nullable DocumentView standing, @Nullable SectionView section,
                                List<String> offenders, @Nullable Moved moved) {
+        this(reason, standing, section, offenders, moved, List.of());
+    }
+
+    private DocumentsException(Reason reason, @Nullable DocumentView standing, @Nullable SectionView section,
+                               List<String> offenders, @Nullable Moved moved, List<String> addresses) {
         super(reason.name(), null, false, false);
         this.reason = reason;
         this.standing = standing;
         this.section = section;
         this.offenders = List.copyOf(offenders);
         this.moved = moved;
+        this.addresses = List.copyOf(addresses);
     }
 
     /** The refusal of an occupied address, carrying the document that occupies it. */
@@ -117,6 +129,14 @@ public class DocumentsException extends RuntimeException {
         return new DocumentsException(reason, null, null, offenders, null);
     }
 
+    /**
+     * The refusal of an erasure of an object of the attachment store, carrying
+     * the complete addresses of the sections that name it, in the order given.
+     */
+    public static DocumentsException referenced(List<String> addresses) {
+        return new DocumentsException(Reason.ATTACHMENT_REFERENCED, null, null, List.of(), null, addresses);
+    }
+
     public Reason reason() {
         return reason;
     }
@@ -149,5 +169,10 @@ public class DocumentsException extends RuntimeException {
     /** The arguments the refusal concerns; empty where it names none. */
     public List<String> offenders() {
         return offenders;
+    }
+
+    /** The complete addresses of the sections that name an object whose erasure was refused; empty otherwise. */
+    public List<String> addresses() {
+        return addresses;
     }
 }

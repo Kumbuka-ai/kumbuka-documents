@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.adapter.payload;
 
 import ai.kumbuka.documents.domain.DigestCursor;
+import ai.kumbuka.documents.domain.UnreferencedCursor;
 import ai.kumbuka.documents.domain.EdgeCursor;
 import ai.kumbuka.documents.domain.EdgeKey;
 import ai.kumbuka.documents.domain.OutlineCursor;
@@ -111,6 +112,19 @@ class DigestFormTest {
         }
         assertThat(ArgumentForm.close(Verb.READ, Map.of("address", DOCUMENT, "include", "refs", "after",
             CURSOR.write()), ASSISTANT).refs().flatMap(Arguments.Refs::after)).contains(new Arguments.OtherCursor());
+    }
+
+    @Test
+    void a_cursor_of_the_query_of_unreferenced_objects_is_handed_on_as_foreign_at_a_digest_a_view_and_the_edges() {
+        String unreferenced = new UnreferencedCursor(TENANT, "probe-documents",
+            "file/ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").write();
+
+        assertThat(ArgumentForm.close(Verb.DIGEST, sent("after", unreferenced), ASSISTANT).digested().after())
+            .contains(new Arguments.ForeignCursor());
+        assertThat(ArgumentForm.close(Verb.READ, Map.of("address", DOCUMENT, "include", "outline", "after",
+            unreferenced), ASSISTANT).paged().flatMap(Arguments.Paged::after)).contains(new Arguments.QueryCursor());
+        assertThat(ArgumentForm.close(Verb.READ, Map.of("address", DOCUMENT, "include", "refs", "after",
+            unreferenced), ASSISTANT).refs().flatMap(Arguments.Refs::after)).contains(new Arguments.OtherCursor());
     }
 
     @Test

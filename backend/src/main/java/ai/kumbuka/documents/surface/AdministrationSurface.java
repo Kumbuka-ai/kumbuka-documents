@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.AttachmentObject;
 import ai.kumbuka.documents.domain.AttachmentService;
 import ai.kumbuka.documents.domain.AttachmentUpload;
 import ai.kumbuka.documents.domain.CallFacts;
@@ -15,11 +16,15 @@ import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.domain.Moved;
+import ai.kumbuka.documents.domain.Page;
 import ai.kumbuka.documents.domain.SectionView;
+import ai.kumbuka.documents.domain.UnreferencedObject;
+import ai.kumbuka.documents.domain.UnreferencedRequest;
 import ai.kumbuka.documents.domain.Uploaded;
 import ai.kumbuka.documents.platform.CallFactsSource;
 import ai.kumbuka.documents.platform.ScopeDirectory;
 import ai.kumbuka.documents.tenancy.TenantBound;
+import ai.kumbuka.documents.tenancy.TenantContext;
 import io.quarkus.security.ForbiddenException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.transaction.Transactional;
@@ -31,11 +36,12 @@ import java.util.function.Supplier;
 /**
  * The administration surface of the lifecycle (C1.6, REA-0001 S10, S12, D10):
  * the second entry class beside {@link VerbSurface}, reached by the REST
- * adapter alone and never by the MCP adapter (C3.5, C4.8). Its four calls --
+ * adapter alone and never by the MCP adapter (C3.5, C4.8). Its six calls --
  * restore a document from the trash, lift the protection of a section, empty
  * the trash of a list of documents, upload an object into the attachment
- * store of a scope -- are no verbs, and none of them is declared, listed as a
- * tool or named under {@code next} (C5.7).
+ * store of a scope, list the objects of that store no section names, erase
+ * one of them -- are no verbs, and none of them is declared, listed as a tool
+ * or named under {@code next} (C5.7).
  *
  * <p>It holds the check order of its calls (C1.3) and calls the domain
  * service; it writes nothing itself. The adapter has closed the form of the
@@ -59,6 +65,20 @@ import java.util.function.Supplier;
  * upload). It is no call of the reserved path: a delegated call is admitted.
  * It opens no transaction, so that no database connection is held while the
  * bytes travel to the store; the scope is read in a transaction of its own.
+ *
+ * <p>The query of the unreferenced objects and the erasure of one (REA-0001
+ * S11) are calls of the reserved path and of the class destroy, under
+ * {@code documents.attachment.erase}. The adapter has closed their arguments;
+ * then, in this order: for the query, a cursor of another tenant or scope
+ * ({@code CURSOR_FOREIGN}), decided before the scope is looked at (C1.3); the
+ * scope's visibility ({@code NOT_FOUND}); then the gate of the attachment
+ * store, the permission before its body ({@code SCOPE_READ_ONLY}), and its
+ * body, which holds the reserved path first ({@code ACTOR_DELEGATED}) and the
+ * rules of the store after it. A locked or a retired scope is listed, since
+ * the query only reads, and takes no erasure ({@code SCOPE_LOCKED}). Neither
+ * opens a transaction, as an upload opens none: every read of a table is a
+ * transaction of its own, and none spans a request to the store. An erasure
+ * writes one log line.
  */
 @ApplicationScoped
 @Transactional
@@ -70,14 +90,16 @@ public class AdministrationSurface {
     private final AnswerShape shape;
     private final CallFactsSource facts;
     private final AttachmentService attachments;
+    private final TenantContext tenants;
 
     public AdministrationSurface(DocumentService documents, ScopeDirectory directory, AnswerShape shape,
-                                 CallFactsSource facts, AttachmentService attachments) {
+                                 CallFactsSource facts, AttachmentService attachments, TenantContext tenants) {
         this.documents = documents;
         this.directory = directory;
         this.shape = shape;
         this.facts = facts;
         this.attachments = attachments;
+        this.tenants = tenants;
     }
 
     /**
@@ -152,6 +174,40 @@ public class AdministrationSurface {
                 PlatformLog.ScopeId.of(target));
         }
         return uploaded;
+    }
+
+    /**
+     * One page of the objects of the attachment store of the scope of
+     * {@code unreferencing} that no section of the scope names (REA-0001
+     * S11), and the cursor of the next page where the bucket is not read to
+     * its end.
+     */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
+    public Page<UnreferencedObject> unreferenced(Unreferencing unreferencing, Caller caller) {
+        if (unreferencing.after().filter(cursor -> !cursor.belongsTo(tenants.current(), unreferencing.scope()))
+                .isPresent()) {
+            throw SurfaceException.offenders(RefusalCode.CURSOR_FOREIGN, List.of("after"));
+        }
+        ScopeDirectory.VisibleScope target = visible(unreferencing.scope(), caller);
+        Optional<CallFacts> call = facts.facts();
+        return permitted(() -> attachments.unreferenced(target.slug(), target.id(),
+            new UnreferencedRequest(unreferencing.size(), unreferencing.after()), call));
+    }
+
+    /**
+     * Erases the object of {@code erasure} from the attachment store of its
+     * scope (REA-0001 S11) and answers it; one log line.
+     */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
+    public AttachmentObject erase(Erasure erasure, Caller caller) {
+        ScopeDirectory.VisibleScope target = visible(erasure.scope(), caller);
+        Optional<CallFacts> call = facts.facts();
+        AttachmentObject erased = permitted(() -> attachments.erase(target.slug(), target.id(), caller.subject(),
+            new AttachmentObject(erasure.kind().spelled(), erasure.sha256()), AddressParser.prefix(target.slug()),
+            call));
+        PlatformLog.written(AdministrationCall.ERASE.callName(), PlatformLog.TechnicalAddress.of(erased),
+            PlatformLog.ScopeId.of(target));
+        return erased;
     }
 
     /** The redirect at {@code path}, where it is a former address of the scope. */

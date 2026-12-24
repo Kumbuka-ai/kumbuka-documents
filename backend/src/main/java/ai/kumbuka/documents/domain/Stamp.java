@@ -16,10 +16,11 @@ import java.util.Objects;
  * are laid down and wherever they set {@code updated_at}, so that
  * {@code contributor} and {@code updated_at} are set at the same place and no
  * call of this service moves one without the other (a write of the image
- * before V7 moves {@code updated_at} alone, see {@link Document}); where an object is laid down, {@code by}
- * becomes its {@code creator} as well (the concept of the documents, section
- * 4, "Platform fields"). The subject is the one {@code trashed_by} names, the
- * identity of the call, never an argument of it.
+ * before V7 moves {@code updated_at} alone, see {@link Document}); where an
+ * object is laid down, {@code by} becomes its {@code creator} as well (the
+ * concept of the documents, section 4, "Platform fields"). The subject is the
+ * one {@code trashed_by} names, the identity of the call, never an argument
+ * of it.
  *
  * @param by the acting subject
  * @param at the time of the change; where the change replaces a conflict token, the service passes a time later

@@ -77,7 +77,7 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
     public record EdgesCursor(EdgeCursor cursor) implements RefsAfter {
     }
 
-    /** A cursor of the outline, the full document, a query or a digest. */
+    /** A cursor of the outline, the full document, a query, a digest or the query of the unreferenced objects. */
     public record OtherCursor() implements RefsAfter {
     }
 
@@ -104,7 +104,10 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
     public record OwnCursor(OutlineCursor cursor) implements After {
     }
 
-    /** A cursor a query, a digest or a read of the edges handed out, foreign to every view. */
+    /**
+     * A cursor a query, a digest, a read of the edges or the query of the
+     * unreferenced objects handed out, foreign to every view.
+     */
     public record QueryCursor() implements After {
     }
 
@@ -151,7 +154,10 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
     public record CatalogueCursor(DigestCursor cursor) implements CatalogueAfter {
     }
 
-    /** A cursor of a query, of a view or of the edges, foreign to the catalogue. */
+    /**
+     * A cursor of a query, of a view, of the edges or of the query of the
+     * unreferenced objects, foreign to the catalogue.
+     */
     public record ForeignCursor() implements CatalogueAfter {
     }
 

@@ -214,7 +214,7 @@ public class VerbSurface {
 
     /**
      * Reads one page of the edges of a document or a section (REA-0001 S8).
-     * A cursor of another view, of a query or of a digest, and one handed out for another
+     * A cursor of another view or of another call, and one handed out for another
      * tenant, scope, folder, document address or section, is refused with
      * {@code CURSOR_FOREIGN} before the scope is looked at (C1.3); one handed
      * out for another document at the same address is decided by the domain
@@ -493,7 +493,7 @@ public class VerbSurface {
 
     /**
      * One page of the catalogue of a scope (REA-0001 S8), in the check order
-     * of C1.3: a cursor a query, a view or a read of the edges handed out, or
+     * of C1.3: a cursor another call handed out, or
      * one handed out for another tenant or scope, is refused with
      * {@code CURSOR_FOREIGN} before the scope is looked at; a scope the caller
      * does not see answers {@code NOT_FOUND}; the domain service checks the

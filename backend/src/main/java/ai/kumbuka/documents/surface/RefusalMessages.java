@@ -93,6 +93,9 @@ public interface RefusalMessages {
     String transitionRefused();
 
     @Message
+    String attachmentReferenced();
+
+    @Message
     String scopeReadOnly();
 
     @Message

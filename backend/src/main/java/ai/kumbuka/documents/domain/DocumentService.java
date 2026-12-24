@@ -65,12 +65,14 @@ import java.util.stream.Collectors;
  * acting subject of the call becomes its {@code contributor}, through the
  * {@link Stamp} the entity takes; a call that lays one down makes the subject
  * its {@code creator} as well, which nothing changes after. Neither is an
- * argument of any call. What moves no time -- a write or a curation without
- * effect, the repetition of an idempotency key, a tag attach or detach, a
- * derive, the new place of a section in the order, which moves the time of
- * its document and not its own -- moves no {@code contributor} either.
+ * argument of any call. What moves no time moves no {@code contributor}
+ * either: a write or a curation without effect, the repetition of an
+ * idempotency key, a tag attach or detach, a derive. An edit that gives a
+ * section a new place in the order moves the time and the
+ * {@code contributor} of its document, and neither the time nor the
+ * {@code contributor} of the section.
  *
- * <p>A restore, an unprotect and an emptying of the trash are the calls of the
+ * <p>A restore, an unprotect and an emptying of the trash are calls of the
  * administration surface (REA-0001 S10, S12, D10), reserved for a person
  * acting directly (REA-0001 S9): right after the permission, before every
  * rule of the object and before anything is written, each holds the facts of
@@ -78,6 +80,9 @@ import java.util.stream.Collectors;
  * and refuses every other caller with {@code ACTOR_DELEGATED}, whatever
  * permissions it holds. A restore and an unprotect move the time and the
  * token and not the version, as their counterparts do; the emptying deletes.
+ * The query of the unreferenced objects of the attachment store and the
+ * erasure of one of them ({@link AttachmentService}) are reserved by the same
+ * rule, which they call here.
  *
  * <p>A tag attach and a tag detach write the relation between a token of the
  * scope's vocabulary and one document or one section (ADR-0054), and nothing
@@ -153,6 +158,13 @@ public class DocumentService {
      * scope, on the administration surface; a write (REA-0001 A2, S11).
      */
     public static final String PERMISSION_ATTACHMENT_UPLOAD = "documents.attachment.upload";
+
+    /**
+     * The permission to query the unreferenced objects of the attachment store
+     * of a scope and to erase one of them, on the administration surface; of
+     * the class destroy (REA-0001 A2, S9, S11).
+     */
+    public static final String PERMISSION_ATTACHMENT_ERASE = "documents.attachment.erase";
 
     /** The most addresses an emptying of the trash takes (REA-0001 S12, as the page size bounds a listing). */
     public static final int EMPTY_MAXIMUM = 200;
@@ -1138,9 +1150,10 @@ public class DocumentService {
      * issued to the console. Every other call -- an actor present, another
      * client, no client named, facts that could not be established -- is
      * refused with {@code ACTOR_DELEGATED}. Nothing here has a default that
-     * admits.
+     * admits. Restore, unprotect and empty call it here, the query of the
+     * unreferenced objects and the erasure in {@link AttachmentService}.
      */
-    private static void requireDirect(Optional<CallFacts> facts) {
+    static void requireDirect(Optional<CallFacts> facts) {
         if (facts.filter(fact -> !fact.actor() && fact.console()).isEmpty()) {
             throw new DocumentsException(DocumentsException.Reason.ACTOR_DELEGATED);
         }

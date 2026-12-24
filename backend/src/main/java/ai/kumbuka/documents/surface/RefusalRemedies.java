@@ -69,6 +69,9 @@ public interface RefusalRemedies {
     String transitionRefused();
 
     @Message
+    String attachmentReferenced();
+
+    @Message
     String scopeReadOnly();
 
     @Message

@@ -8,7 +8,9 @@
 package ai.kumbuka.documents.domain;
 
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Where an object of the attachment store lies (REA-0001 S11): the bucket of
@@ -17,7 +19,7 @@ import java.util.UUID;
  * chose: {@code scope-} and the identity in lower case, 42 characters, a valid
  * S3 bucket name. The key is the kind and the digest, {@code image/<sha256>}
  * or {@code file/<sha256>}; the key {@code export/...} of the export is no
- * kind and is never formed here.
+ * kind and is never formed here, and {@link #object} reads it as no object.
  *
  * @param bucket the bucket of the scope
  * @param key    the key of the object in it
@@ -27,9 +29,26 @@ public record AttachmentLocation(String bucket, String key) {
     /** What the name of every bucket of a scope begins with. */
     public static final String BUCKET_PREFIX = "scope-";
 
+    /** The form of a digest in a key: 64 lower-case hexadecimal digits. */
+    private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
+
     /** The location of the object of {@code kind} and digest {@code sha256} in the scope of identity {@code scope}. */
     public static AttachmentLocation of(UUID scope, AttachmentKind kind, String sha256) {
         return new AttachmentLocation(bucket(scope), kind.spelled() + "/" + sha256);
+    }
+
+    /**
+     * The object the key {@code key} names: its kind and its digest, where the
+     * key is exactly a kind, a slash and 64 lower-case hexadecimal digits;
+     * empty for every other key, {@code export/...} among them.
+     */
+    public static Optional<AttachmentObject> object(String key) {
+        int slash = key.indexOf('/');
+        if (slash < 0 || !DIGEST.matcher(key.substring(slash + 1)).matches()) {
+            return Optional.empty();
+        }
+        return AttachmentKind.parse(key.substring(0, slash))
+            .map(kind -> new AttachmentObject(kind.spelled(), key.substring(slash + 1)));
     }
 
     /** The bucket of the scope of identity {@code scope}. */

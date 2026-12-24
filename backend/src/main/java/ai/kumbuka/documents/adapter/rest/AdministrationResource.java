@@ -10,6 +10,8 @@ package ai.kumbuka.documents.adapter.rest;
 import ai.kumbuka.documents.adapter.payload.AdministrationForm;
 import ai.kumbuka.documents.adapter.payload.AttachmentForm;
 import ai.kumbuka.documents.adapter.payload.EmptiedPayload;
+import ai.kumbuka.documents.adapter.payload.ErasedPayload;
+import ai.kumbuka.documents.adapter.payload.UnreferencedPayload;
 import ai.kumbuka.documents.adapter.payload.UploadedPayload;
 import ai.kumbuka.documents.domain.AttachmentUpload;
 import ai.kumbuka.documents.domain.DocumentsException;
@@ -20,8 +22,10 @@ import ai.kumbuka.documents.surface.AdministrationSurface;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.AttachmentCall;
 import ai.kumbuka.documents.surface.Caller;
+import ai.kumbuka.documents.surface.Erasure;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
+import ai.kumbuka.documents.surface.Unreferencing;
 import ai.kumbuka.documents.surface.VerbName;
 import io.quarkus.security.identity.SecurityIdentity;
 import jakarta.ws.rs.Consumes;
@@ -48,38 +52,53 @@ import java.util.Optional;
 
 /**
  * The REST exposition of the administration surface of the lifecycle (C1.6,
- * C3.5; REA-0001 S10, S12, A1, D10), under {@code /api/{scope}/admin/}, the
- * literal segment {@code admin} reserved and never a folder. Four routes, all
- * {@code POST}, each a row of {@code administration-surface.tsv}:
+ * C3.5; REA-0001 S10, S11, S12, A1, D10), under {@code /api/{scope}/admin/},
+ * the literal segment {@code admin} reserved and never a folder. Six routes,
+ * five {@code POST} and one {@code GET}, each a row of
+ * {@code administration-surface.tsv}:
  *
  * <ul>
- *   <li>{@code /api/{scope}/admin/{folder}/{document}:restore} restores a
+ *   <li>{@code POST /api/{scope}/admin/{folder}/{document}:restore} restores a
  *       document from the trash, its conflict token in {@code If-Match} and its
  *       idempotency key in {@code Idempotency-Key}, no member in the body;</li>
- *   <li>{@code /api/{scope}/admin/{folder}/{document}/{section}:unprotect} lifts
- *       the protection of a section, as a restore takes its token and its
- *       key;</li>
- *   <li>{@code /api/{scope}/admin/trash:empty} deletes the documents
+ *   <li>{@code POST /api/{scope}/admin/{folder}/{document}/{section}:unprotect}
+ *       lifts the protection of a section, as a restore takes its token and
+ *       its key;</li>
+ *   <li>{@code POST /api/{scope}/admin/trash:empty} deletes the documents
  *       {@code {"addresses": [...]}} names from the trash; a conflict token or
  *       an idempotency key it is sent is not read;</li>
- *   <li>{@code /api/{scope}/admin/attachments} uploads the bytes of its body
- *       into the attachment store of the scope (REA-0001 S11), with its media
- *       type in {@code Content-Type} and its original file name, where one is
- *       sent, in {@code Content-Disposition: attachment; filename="..."};
+ *   <li>{@code POST /api/{scope}/admin/attachments} uploads the bytes of its
+ *       body into the attachment store of the scope (REA-0001 S11), with its
+ *       media type in {@code Content-Type} and its original file name, where
+ *       one is sent, in {@code Content-Disposition: attachment; filename="..."};
  *       the media type is read as sent, before the framework parses it
  *       ({@link UploadContentTypeFilter}); the bytes are spooled into a
  *       temporary file and hashed on the way
  *       ({@link Spool}), and the file is deleted in every exit once spooled.
  *       It answers {@code 201} where it laid the object down and {@code 200}
  *       where the object stood already, with the same body
- *       ({@link UploadedPayload}).</li>
+ *       ({@link UploadedPayload});</li>
+ *   <li>{@code GET /api/{scope}/admin/attachments:unreferenced} answers a page
+ *       of the objects of the attachment store of the scope that no section of
+ *       it names ({@link UnreferencedPayload}), its page size and its cursor in
+ *       the query as {@code page_size} and {@code after}, both optional;</li>
+ *   <li>{@code POST /api/{scope}/admin/attachments/{kind}/{sha256}:erase}
+ *       erases one object of that store ({@link ErasedPayload}), no argument in
+ *       the query or the body; a conflict token or an idempotency key it is
+ *       sent is not read.</li>
  * </ul>
  *
  * <p>Every other path and every other method under {@code /api/{scope}/admin}
  * is answered here and falls through to no verb: {@code VERB_NOT_CARRIED} with
- * {@code Allow: POST} where the path is the path of one of the three calls --
- * its object and a colon segment on the last segment -- with another method
- * or another colon verb (C3.3), else {@code NOT_FOUND}. The rules of the verb routes hold the same: the
+ * {@code Allow} naming the one method the path carries where the path is the
+ * path of one of the calls a colon segment carries -- its object and a colon
+ * segment on the last segment -- with another method or another colon verb,
+ * or the path of the upload with another method (C3.3), else
+ * {@code NOT_FOUND}. The segment {@code attachments} is no reserved folder:
+ * on a path of three segments under a folder of that name the colon segment
+ * alone decides between an erasure, {@code :erase}, and an unprotect, every
+ * other colon segment; a restore of a document of that folder is a restore.
+ * The rules of the verb routes hold the same: the
  * challenge to an anonymous call (C15.4), then the header
  * {@code Kumbuka-Surface} (C14.5), the route, the form of the arguments
  * ({@code ARGUMENT_UNKNOWN} for a query parameter or a member of the body the
@@ -92,8 +111,14 @@ public class AdministrationResource {
     /** The one segment the path of an emptying names before its colon. */
     private static final String TRASH = "trash";
 
-    /** The one segment of the path of an upload. */
+    /** The one segment of the path of an upload, and the object of the query of the unreferenced objects. */
     private static final String ATTACHMENTS = "attachments";
+
+    /** The path of the query of the unreferenced objects below {@code admin}. */
+    private static final String UNREFERENCED_PATH = ATTACHMENTS + ":unreferenced";
+
+    /** The method every call of this surface but the query of the unreferenced objects is carried on. */
+    private static final String POST = "POST";
 
     private final AdministrationSurface administration;
     private final SecurityIdentity identity;
@@ -160,8 +185,46 @@ public class AdministrationResource {
     }
 
     @GET
+    @Path(ATTACHMENTS + ":unreferenced")
+    public Response unreferenced(@PathParam("scope") String scope, @Context HttpHeaders headers,
+                                 @Context UriInfo uri) {
+        return unreferencing(scope, headers, uri);
+    }
+
+    /**
+     * The query of the unreferenced objects, reached from {@link #unreferenced}
+     * and from {@link #get}: in the integration tests of Quarkus 3.33.4 a
+     * {@code GET} on its path reached the catch-all {@link #get}, which then
+     * answered {@code VERB_NOT_CARRIED}, so the catch-all hands that path
+     * here as well.
+     */
+    private Response unreferencing(String scope, HttpHeaders headers, UriInfo uri) {
+        if (identity.isAnonymous()) {
+            return RestCall.challenge();
+        }
+        Caller caller = caller(headers);
+        call.attempted(AdministrationCall.UNREFERENCED.callName());
+        Unreferencing unreferencing = AdministrationForm.unreferenced(scope, uri.getQueryParameters());
+        return Response.ok(UnreferencedPayload.of(unreferencing.scope(),
+            administration.unreferenced(unreferencing, caller)), MediaType.APPLICATION_JSON).build();
+    }
+
+    @POST
+    @Path(ATTACHMENTS + "/{kind:[^/:]+}/{sha256:[^/:]+}:erase")
+    @Consumes(MediaType.WILDCARD)
+    public Response erase(@PathParam("scope") String scope, @PathParam("kind") String kind,
+                          @PathParam("sha256") String sha256, @Context HttpHeaders headers, @Context UriInfo uri,
+                          @Nullable String body) {
+        return erasing(scope, kind, sha256, headers, uri, body);
+    }
+
+    @GET
     @Path("{path: .*}")
-    public Response get(@PathParam("path") String path, @Context HttpHeaders headers) {
+    public Response get(@PathParam("scope") String scope, @PathParam("path") String path,
+                        @Context HttpHeaders headers, @Context UriInfo uri) {
+        if (path.equals(UNREFERENCED_PATH)) {
+            return unreferencing(scope, headers, uri);
+        }
         return notCarried(path, headers);
     }
 
@@ -179,7 +242,7 @@ public class AdministrationResource {
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
         String last = segments[segments.length - 1];
         int colon = last.indexOf(':');
-        if (!last.substring(colon + 1).equals(carried.spelled())) {
+        if (!carried.method().equals(POST) || !last.substring(colon + 1).equals(carried.spelled())) {
             throw notCarried(carried);
         }
         String object = last.substring(0, colon);
@@ -187,6 +250,8 @@ public class AdministrationResource {
             case RESTORE -> restoring(scope, segments[0], object, headers, uri, body);
             case UNPROTECT -> unprotecting(scope, segments[0], segments[1], object, headers, uri, body);
             case EMPTY -> emptying(scope, headers, uri, body);
+            case ERASE -> erasing(scope, segments[1], object, headers, uri, body);
+            case UNREFERENCED -> throw notCarried(carried);
         };
     }
 
@@ -247,10 +312,11 @@ public class AdministrationResource {
     }
 
     /**
-     * A method other than {@code POST} under {@code /api/{scope}/admin}:
-     * {@code VERB_NOT_CARRIED} with {@code Allow: POST} where the path is the
-     * path of a call, its object and a colon segment (C3.3), else
-     * {@code NOT_FOUND}, before its arguments are read.
+     * A method the routes of a path under {@code /api/{scope}/admin} do not
+     * take: {@code VERB_NOT_CARRIED} with {@code Allow} naming the method of
+     * the call where the path is the path of a call, its object and a colon
+     * segment, or the path of the upload (C3.3), else {@code NOT_FOUND},
+     * before its arguments are read.
      */
     private Response notCarried(String path, HttpHeaders headers) {
         if (identity.isAnonymous()) {
@@ -258,7 +324,7 @@ public class AdministrationResource {
         }
         caller(headers);
         if (path.equals(ATTACHMENTS)) {
-            throw notCarried(AttachmentCall.UPLOAD.callName());
+            throw notCarried(AttachmentCall.UPLOAD.callName(), POST);
         }
         throw notCarried(carried(segments(path))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND)));
@@ -266,12 +332,15 @@ public class AdministrationResource {
 
     /** The refusal of a method or a colon verb the path of {@code carried} does not carry (C3.3). */
     private SurfaceException notCarried(AdministrationCall carried) {
-        return notCarried(carried.callName());
+        return notCarried(carried.callName(), carried.method());
     }
 
-    /** The refusal of a method or a colon verb the path of the call {@code named} does not carry (C3.3). */
-    private SurfaceException notCarried(VerbName named) {
-        call.allow("POST");
+    /**
+     * The refusal of a method or a colon verb the path of the call
+     * {@code named} does not carry (C3.3), {@code method} the one it does.
+     */
+    private SurfaceException notCarried(VerbName named, String method) {
+        call.allow(method);
         return SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED, List.of(named.toString())).beforeTheRoute();
     }
 
@@ -287,9 +356,12 @@ public class AdministrationResource {
     /**
      * The call the object of a path carries, where the path names one with a
      * colon segment on its last segment alone: {@code trash:...} the emptying,
+     * {@code attachments:...} the query of the unreferenced objects,
      * {@code {folder}/{document}:...} the restore,
-     * {@code {folder}/{document}/{section}:...} the unprotect. Whether the
-     * colon segment spells that call is the caller's to decide.
+     * {@code attachments/{kind}/{sha256}:erase} the erasure, and every other
+     * {@code {folder}/{document}/{section}:...} the unprotect, a folder named
+     * {@code attachments} among them. Whether the colon segment spells that
+     * call, and whether the method is its method, is the caller's to decide.
      */
     private static Optional<AdministrationCall> carried(String[] segments) {
         if (segments.length == 0 || segments.length > 3) {
@@ -305,16 +377,34 @@ public class AdministrationResource {
         if (colon < 0) {
             return Optional.empty();
         }
-        return switch (segments.length) {
-            case 1 -> last.substring(0, colon).equals(TRASH) ? Optional.of(AdministrationCall.EMPTY)
-                : Optional.empty();
-            case 2 -> Optional.of(AdministrationCall.RESTORE);
-            default -> Optional.of(AdministrationCall.UNPROTECT);
-        };
+        String object = last.substring(0, colon);
+        if (segments.length == 1) {
+            if (object.equals(TRASH)) {
+                return Optional.of(AdministrationCall.EMPTY);
+            }
+            return object.equals(ATTACHMENTS) ? Optional.of(AdministrationCall.UNREFERENCED) : Optional.empty();
+        }
+        if (segments.length == 2) {
+            return Optional.of(AdministrationCall.RESTORE);
+        }
+        boolean erasure = segments[0].equals(ATTACHMENTS)
+            && last.substring(colon + 1).equals(AdministrationCall.ERASE.spelled());
+        return Optional.of(erasure ? AdministrationCall.ERASE : AdministrationCall.UNPROTECT);
+    }
+
+    private Response erasing(String scope, String kind, String sha256, HttpHeaders headers, UriInfo uri,
+                             @Nullable String body) {
+        if (identity.isAnonymous()) {
+            return RestCall.challenge();
+        }
+        Caller caller = admitted(AdministrationCall.ERASE, headers, uri, body);
+        Erasure erasure = AdministrationForm.erasure(scope, kind, sha256);
+        return Response.ok(ErasedPayload.of(erasure.scope(), administration.erase(erasure, caller)),
+            MediaType.APPLICATION_JSON).build();
     }
 
     /**
-     * The caller of a restore or an unprotect, once the call stands: the header
+     * The caller of a restore, an unprotect or an erasure, once the call stands: the header
      * read, the call named, and neither a query parameter nor a member of the
      * body with a value, since the call takes none (C7.8).
      */

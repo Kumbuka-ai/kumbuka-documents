@@ -21,11 +21,11 @@
 #               carries none
 #   method      the HTTP method
 #   path        the route, exactly as it must be registered
-#   permission  the permission of the call (REA-0001 A2); restore, unprotect
-#               and empty are reserved besides for a person acting directly, a
-#               call from the console without a delegated identity, and any
-#               other is refused with ACTOR_DELEGATED (REA-0001 S9); upload is
-#               a write and admits a delegated call
+#   permission  the permission of the call (REA-0001 A2); restore, unprotect,
+#               empty, unreferenced and erase are reserved besides for a person
+#               acting directly, a call from the console without a delegated
+#               identity, and any other is refused with ACTOR_DELEGATED
+#               (REA-0001 S9); upload is a write and admits a delegated call
 
 call	method	path	permission
 restore	POST	/api/{scope}/admin/{folder}/{document}:restore	documents.document.restore
@@ -34,11 +34,19 @@ empty	POST	/api/{scope}/admin/trash:empty	documents.trash.empty
 # The upload of an object into the attachment store of the scope (REA-0001
 # S11, D10): the bytes in the body, the media type in Content-Type.
 upload	POST	/api/{scope}/admin/attachments	documents.attachment.upload
+# The query of the objects of the attachment store of the scope that no section
+# of the scope names, and the erasure of one of them (REA-0001 S11, A2: class
+# destroy). The segment attachments is no reserved folder: a restore and an
+# unprotect of a folder of that name keep their routes, and on a path of three
+# segments the colon segment alone decides.
+unreferenced	GET	/api/{scope}/admin/attachments:unreferenced	documents.attachment.erase
+erase	POST	/api/{scope}/admin/attachments/{kind}/{sha256}:erase	documents.attachment.erase
 # Every other method and path under the segment admin: VERB_NOT_CARRIED with
-# Allow: POST where the path is the path of one of the three calls with another
-# method or another colon verb, or the path of the upload with another method,
-# else NOT_FOUND (C3.3, C8.4). No path under
-# admin falls through to the verbs.
+# Allow naming the one method of the call where the path is the path of one of
+# the calls a colon segment carries with another method or another colon verb
+# (GET for unreferenced, POST for the others), or the path of the upload with
+# another method (POST), else NOT_FOUND (C3.3, C8.4). No path under admin falls
+# through to the verbs.
 -	GET	/api/{scope}/admin/{path}	-
 -	POST	/api/{scope}/admin/{path}	-
 -	PATCH	/api/{scope}/admin/{path}	-

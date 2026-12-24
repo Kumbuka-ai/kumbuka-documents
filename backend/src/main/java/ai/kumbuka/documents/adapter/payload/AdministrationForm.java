@@ -7,15 +7,20 @@
  */
 package ai.kumbuka.documents.adapter.payload;
 
+import ai.kumbuka.documents.domain.AttachmentKind;
 import ai.kumbuka.documents.domain.DocumentService;
+import ai.kumbuka.documents.domain.UnreferencedCursor;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Emptying;
+import ai.kumbuka.documents.surface.Erasure;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
+import ai.kumbuka.documents.surface.Unreferencing;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,11 +42,28 @@ import java.util.Set;
  * an address named twice are {@code ARGUMENT_INVALID}; an address outside the
  * grammar is {@code ADDRESS_MALFORMED}, as {@link AddressParser#read} refuses
  * it for every verb. Each names {@code addresses}, never the address.
+ *
+ * <p>The query of the unreferenced objects of the attachment store takes
+ * {@code page_size} and {@code after} from the query of its request, both
+ * optional, and nothing else ({@code ARGUMENT_UNKNOWN}, naming the two under
+ * {@code accepts}): the page size by the rule of a query
+ * ({@code PAGE_SIZE_REJECTED}), the cursor in its own form, a cursor of
+ * another call of the service {@code CURSOR_FOREIGN} and any other text
+ * {@code CURSOR_MALFORMED}, as a digest reads its cursor. An erasure takes the
+ * kind and the digest of its path, a kind other than {@code image} and
+ * {@code file} ({@code export} among them) and a digest other than 64
+ * lower-case hexadecimal digits {@code ADDRESS_MALFORMED}, naming the part.
  */
 public final class AdministrationForm {
 
     /** The one argument of an emptying. */
     public static final String ADDRESSES = "addresses";
+
+    private static final String PAGE_SIZE = "page_size";
+    private static final String AFTER = "after";
+
+    /** The arguments of the query of the unreferenced objects, in the query of its request. */
+    public static final List<String> UNREFERENCED_ARGUMENTS = List.of(PAGE_SIZE, AFTER);
 
     private AdministrationForm() {
     }
@@ -105,6 +127,66 @@ public final class AdministrationForm {
             addresses.add(address);
         }
         return new Emptying(target, addresses);
+    }
+
+    /**
+     * The arguments of a query of the unreferenced objects of the attachment
+     * store of {@code scope}, from the parameters of the query of its request,
+     * each named once; the first value of a parameter named twice is read, as
+     * for a query of documents.
+     */
+    public static Unreferencing unreferenced(String scope, Map<String, List<String>> parameters) {
+        Map<String, Object> arguments = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> parameter : parameters.entrySet()) {
+            if (!UNREFERENCED_ARGUMENTS.contains(parameter.getKey())) {
+                throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, UNREFERENCED_ARGUMENTS);
+            }
+            String value = parameter.getValue().get(0);
+            arguments.put(parameter.getKey(), parameter.getKey().equals(AFTER) ? value : number(value));
+        }
+        String target = AddressParser.scope(scope);
+        int size = ArgumentForm.pageSize(arguments);
+        Optional<UnreferencedCursor> after = Optional.ofNullable((String) arguments.get(AFTER))
+            .map(AdministrationForm::unreferencedCursor);
+        return new Unreferencing(target, size, after);
+    }
+
+    /** The arguments of an erasure of the object of {@code kind} and {@code sha256} from the store of {@code scope}. */
+    public static Erasure erasure(String scope, String kind, String sha256) {
+        String target = AddressParser.scope(scope);
+        AttachmentKind parsed = AttachmentKind.parse(kind).orElseThrow(() -> malformed("kind"));
+        if (!AttachmentForm.DIGEST.matcher(sha256).matches()) {
+            throw malformed("sha256");
+        }
+        return new Erasure(target, parsed, sha256);
+    }
+
+    /**
+     * The cursor of the query of the unreferenced objects {@code text}
+     * spells; {@code CURSOR_FOREIGN} where it spells a cursor of another call
+     * of the service, else {@code CURSOR_MALFORMED}, each naming
+     * {@code after}, never the cursor.
+     */
+    private static UnreferencedCursor unreferencedCursor(String text) {
+        try {
+            return UnreferencedCursor.read(text);
+        } catch (IllegalArgumentException notOfThisQuery) {
+            ArgumentForm.requireReadable(text);
+            throw SurfaceException.offenders(RefusalCode.CURSOR_FOREIGN, List.of(AFTER));
+        }
+    }
+
+    /** A page size in the query as a number where it reads as one, else the text, for the form to refuse. */
+    private static Object number(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException notANumber) {
+            return value;
+        }
+    }
+
+    private static SurfaceException malformed(String part) {
+        return SurfaceException.offenders(RefusalCode.ADDRESS_MALFORMED, List.of(part));
     }
 
     private static SurfaceException missing() {

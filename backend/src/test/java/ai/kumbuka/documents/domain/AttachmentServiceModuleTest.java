@@ -8,6 +8,9 @@
 package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.AttachmentRepository;
+import ai.kumbuka.documents.repository.EdgeRepository;
+import ai.kumbuka.documents.repository.ScopeAccessRepository;
+import ai.kumbuka.documents.tenancy.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -63,7 +66,8 @@ class AttachmentServiceModuleTest {
     void setUp() {
         objects = mock(AttachmentRepository.class);
         when(objects.target(LOCATION)).thenReturn(TARGET);
-        attachments = new AttachmentService(objects, Clock.fixed(NOW, ZoneOffset.UTC));
+        attachments = new AttachmentService(objects, mock(EdgeRepository.class), mock(ScopeAccessRepository.class),
+            mock(TenantContext.class), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test

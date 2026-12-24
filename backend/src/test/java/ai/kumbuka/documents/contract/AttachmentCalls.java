@@ -18,15 +18,18 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The calls on the attachment store the contract tests make -- the upload on
- * the administration surface and the delivery outside {@code /api} -- and the
- * bytes they send. The media type travels as it is written here, without a
- * charset added by the client. It holds no test.
+ * The calls on the attachment store the contract tests make -- the upload, the
+ * query of the unreferenced objects and the erasure on the administration
+ * surface, and the delivery outside {@code /api} -- and the bytes they send.
+ * The media type travels as it is written here, without a charset added by
+ * the client. It holds no test.
  */
 final class AttachmentCalls {
 
@@ -45,6 +48,37 @@ final class AttachmentCalls {
     /** The path of the upload into {@code scope}. */
     static String upload(String scope) {
         return "/api/" + scope + "/admin/attachments";
+    }
+
+    /** The path of the query of the unreferenced objects of {@code scope}. */
+    static String unreferencedPath(String scope) {
+        return "/api/" + scope + "/admin/attachments:unreferenced";
+    }
+
+    /** The answer of a query of the unreferenced objects of {@code scope} with {@code parameters} in its query. */
+    static Response unreferenced(String scope, Map<String, ?> parameters) {
+        return given().queryParams(parameters).get(unreferencedPath(scope));
+    }
+
+    /** The path of the erasure of the object of {@code kind} and {@code sha256} from the store of {@code scope}. */
+    static String erasePath(String scope, String kind, String sha256) {
+        return "/api/" + scope + "/admin/attachments/" + kind + "/" + sha256 + ":erase";
+    }
+
+    /** The answer of an erasure of the object of {@code kind} and {@code sha256} from the store of {@code scope}. */
+    static Response erased(String scope, String kind, String sha256) {
+        return given().post(erasePath(scope, kind, sha256));
+    }
+
+    /** The answer of a delivery of the object of {@code kind} and {@code sha256} of {@code scope}. */
+    static Response delivered(String scope, String kind, String sha256) {
+        return given().get("/attachments/" + scope + "/" + kind + "/" + sha256);
+    }
+
+    /** The paths of the objects of one page of a query of the unreferenced objects, which must answer 200. */
+    static List<String> paths(Response page) {
+        assertThat(page.statusCode()).as(page.asString()).isEqualTo(200);
+        return page.jsonPath().getList("objects.path");
     }
 
     /** A request that sends {@code bytes} as {@code contentType}, the type as it is written. */

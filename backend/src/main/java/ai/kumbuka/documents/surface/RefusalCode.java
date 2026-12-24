@@ -12,14 +12,16 @@ import ai.kumbuka.documents.domain.DocumentsException;
 /**
  * The catalogue of the codes the service answers with, each with its HTTP
  * status (C8.5): the rows of the shared table of C8.7 whose condition the
- * service has, and the five codes of its own beside the table, declared by the
+ * service has, and the six codes of its own beside the table, declared by the
  * service (C8.7): {@code BODY_OVERSIZE}, {@code BODY_MALFORMED} and
  * {@code REFERENCE_MALFORMED}, the refusals of a section body,
  * {@code ADDRESS_MOVED}, the refusal of a change on a former address
- * (REA-0001 A1, A3), and {@code VALUE_WITHDRAWN}, the refusal of a
+ * (REA-0001 A1, A3), {@code VALUE_WITHDRAWN}, the refusal of a
  * {@code tag_attach} of a tag the platform has withdrawn (ADR-0054 C11 to
  * C13), 422 as the decisions against the vocabulary of a visible scope are
- * (C8.7). {@code VALUE_UNDECLARED} is the row of the shared table a token
+ * (C8.7), and {@code ATTACHMENT_REFERENCED}, the refusal of an erasure of an
+ * object of the attachment store that sections still name, 409 (REA-0001
+ * A3). {@code VALUE_UNDECLARED} is the row of the shared table a token
  * the scope does not declare answers. {@code ACTOR_DELEGATED} is the row of the shared table
  * the reserved path of the administration surface answers (REA-0001 S9,
  * C8.7). {@code PREDICATE_UNKNOWN} is the row of the shared table a filter of
@@ -44,6 +46,7 @@ public enum RefusalCode {
     ADDRESS_MOVED,
     IDEMPOTENCY_KEY_REUSED,
     TRANSITION_REFUSED,
+    ATTACHMENT_REFERENCED,
     SCOPE_READ_ONLY,
     ACTOR_DELEGATED,
     SCOPE_LOCKED,
@@ -70,7 +73,8 @@ public enum RefusalCode {
             case NOT_FOUND -> 404;
             case SELECTOR_UNDECLARED, VALUE_UNDECLARED, VALUE_WITHDRAWN, PREDICATE_UNKNOWN -> 422;
             case ADDRESS_TRUNCATED, VERB_NOT_CARRIED -> 405;
-            case ADDRESS_OCCUPIED, ADDRESS_MOVED, IDEMPOTENCY_KEY_REUSED, TRANSITION_REFUSED, SCOPE_LOCKED -> 409;
+            case ADDRESS_OCCUPIED, ADDRESS_MOVED, IDEMPOTENCY_KEY_REUSED, TRANSITION_REFUSED, ATTACHMENT_REFERENCED,
+                SCOPE_LOCKED -> 409;
             case CONFLICT_TOKEN_STALE -> 412;
             case CONFLICT_TOKEN_MISSING -> 428;
             case UNEXPECTED_FAILURE -> 500;
@@ -89,6 +93,7 @@ public enum RefusalCode {
             case CONFLICT_TOKEN_MISSING -> CONFLICT_TOKEN_MISSING;
             case CONFLICT_TOKEN_STALE -> CONFLICT_TOKEN_STALE;
             case TRANSITION_REFUSED -> TRANSITION_REFUSED;
+            case ATTACHMENT_REFERENCED -> ATTACHMENT_REFERENCED;
             case ARGUMENT_MISSING -> ARGUMENT_MISSING;
             case ARGUMENT_INVALID -> ARGUMENT_INVALID;
             case CURSOR_FOREIGN -> CURSOR_FOREIGN;

@@ -116,18 +116,29 @@ final class AdministrationCalls {
      * down, and for the scopes no call of the caller reaches.
      */
     static void seeded(String tenant, String scopeId, String slug, String token) {
+        seededIn(tenant, scopeId, "default", slug, token, "intro");
+    }
+
+    /**
+     * Lays down, past every policy, the document {@code slug} of the folder
+     * {@code folder} in the trash of the scope {@code scopeId} of
+     * {@code tenant}, with the protected section {@code section}, both under
+     * the token {@code token}; nothing where the document stands already.
+     */
+    static void seededIn(String tenant, String scopeId, String folder, String slug, String token, String section) {
         DatabaseResource.execute("INSERT INTO documents.document (id, tenant_id, scope_id, folder, slug, title, "
             + "purpose, language, existence, trashed_by, trashed_at, version, conflict_token, created_at, updated_at) "
-            + "SELECT gen_random_uuid(), '" + tenant + "', '" + scopeId + "', 'default', '" + slug + "', 't', 'p', "
-            + "'en', 'trashed', '" + DatabaseResource.WRITER + "', '" + token + "', 1, '" + token + "', '" + token
-            + "', '" + token + "' WHERE NOT EXISTS (SELECT 1 FROM documents.document WHERE scope_id = '" + scopeId
-            + "' AND slug = '" + slug + "')");
+            + "SELECT gen_random_uuid(), '" + tenant + "', '" + scopeId + "', '" + folder + "', '" + slug + "', 't', "
+            + "'p', 'en', 'trashed', '" + DatabaseResource.WRITER + "', '" + token + "', 1, '" + token + "', '"
+            + token + "', '" + token + "' WHERE NOT EXISTS (SELECT 1 FROM documents.document WHERE scope_id = '"
+            + scopeId + "' AND folder = '" + folder + "' AND slug = '" + slug + "')");
         DatabaseResource.execute("INSERT INTO documents.section (id, tenant_id, scope_id, document_id, slug, "
             + "ordinal, title, body, language_effective, availability, protected, existence, version, "
-            + "conflict_token, created_at, updated_at) SELECT gen_random_uuid(), d.tenant_id, d.scope_id, d.id, "
-            + "'intro', 1, 't', 'b', 'en', 'active', true, 'live', 1, '" + token + "', '" + token + "', '" + token
-            + "' FROM documents.document d WHERE d.scope_id = '" + scopeId + "' AND d.slug = '" + slug
-            + "' AND NOT EXISTS (SELECT 1 FROM documents.section s WHERE s.document_id = d.id)");
+            + "conflict_token, created_at, updated_at) SELECT gen_random_uuid(), d.tenant_id, d.scope_id, d.id, '"
+            + section + "', 1, 't', 'b', 'en', 'active', true, 'live', 1, '" + token + "', '" + token + "', '"
+            + token + "' FROM documents.document d WHERE d.scope_id = '" + scopeId + "' AND d.folder = '" + folder
+            + "' AND d.slug = '" + slug + "' AND NOT EXISTS (SELECT 1 FROM documents.section s WHERE "
+            + "s.document_id = d.id)");
     }
 
     private static RequestSpecification headers(String token, String key) {

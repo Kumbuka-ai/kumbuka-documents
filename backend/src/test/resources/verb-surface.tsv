@@ -12,8 +12,8 @@
 #
 # None of its routes lies under /api/{scope}/admin, which is the
 # administration surface's (C3.5). The verbs of the content surface are the
-# thirteen of the declaration and of tools/list; restore, unprotect and empty are
-# none of them. The path of one segment, the scope, carries the digest alone
+# thirteen of the declaration and of tools/list; restore, unprotect, empty,
+# upload, unreferenced and erase are none of them. The path of one segment, the scope, carries the digest alone
 # (REA-0001 S8). query is one verb on three routes: GET on a folder, GET on
 # the folder * for every folder of the scope, and POST on $query below a folder
 # with its arguments in the body (REA-0001 A1).

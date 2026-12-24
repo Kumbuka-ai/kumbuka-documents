@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.repository;
 
+import ai.kumbuka.documents.domain.AttachmentObject;
 import ai.kumbuka.documents.domain.AttachmentReference;
 import ai.kumbuka.documents.domain.Document;
 import ai.kumbuka.documents.domain.DocumentPath;
@@ -39,6 +40,15 @@ import java.util.UUID;
  * of a section are replaced as a set by deleting the old rows and inserting
  * the new ones in one batch ({@link #replace}), and the state of an edge is
  * computed on read, from {@link #standing}.
+ *
+ * <p>The attachment references are read here by the query of the
+ * unreferenced objects and by the erasure ({@link #referenced},
+ * {@link #naming}), each read
+ * bound to one scope by its identity, the tenant bound by the ORM and the
+ * tenant policy, through {@code idx_attachment_reference_object} (scope, kind,
+ * digest). A reference counts whatever the state of its document: a section of
+ * a document in the trash names its objects as a live one does, until an
+ * emptying of the trash deletes the section and its references with it.
  *
  * <p>The incoming edges of an object are those of its scope whose target is
  * its address, read through {@code idx_edge_scope_target} (scope, target);
@@ -175,6 +185,48 @@ public class EdgeRepository {
         } finally {
             session.setJdbcBatchSize(before);
         }
+    }
+
+    /**
+     * Those of {@code objects} that a section of the scope {@code scopeId}
+     * names: one statement whatever their number, bound to the scope, the
+     * kinds and the digests of {@code objects}, and none where there are no
+     * objects.
+     */
+    @Transactional
+    public Set<AttachmentObject> referenced(UUID scopeId, Collection<AttachmentObject> objects) {
+        if (objects.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> kinds = new HashSet<>();
+        Set<String> digests = new HashSet<>();
+        objects.forEach(object -> {
+            kinds.add(object.kind());
+            digests.add(object.sha256());
+        });
+        Set<AttachmentObject> named = new HashSet<>();
+        entities.createQuery("SELECT DISTINCT r.kind, r.sha256 FROM AttachmentReference r WHERE r.scopeId = :scope"
+                + " AND r.kind IN :kinds AND r.sha256 IN :digests", Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter("kinds", kinds).setParameter("digests", digests)
+            .getResultList().forEach(row -> named.add(new AttachmentObject((String) row[0], (String) row[1])));
+        named.retainAll(new HashSet<>(objects));
+        return named;
+    }
+
+    /**
+     * The paths of the sections of the scope {@code scopeId} that name
+     * {@code object}, {@code <folder>/<document>/<section>}, each once, in no
+     * order: one statement, the section and its document joined by identity
+     * and scope, whatever the state of the document.
+     */
+    @Transactional
+    public List<String> naming(UUID scopeId, AttachmentObject object) {
+        return entities.createQuery("SELECT DISTINCT d.folder, d.slug, s.slug FROM AttachmentReference r"
+                + " JOIN Section s ON s.id = r.sectionId AND s.scopeId = r.scopeId"
+                + " JOIN Document d ON d.id = s.documentId AND d.scopeId = r.scopeId"
+                + " WHERE r.scopeId = :scope AND r.kind = :kind AND r.sha256 = :digest", Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter("kind", object.kind()).setParameter("digest", object.sha256())
+            .getResultList().stream().map(row -> row[0] + "/" + row[1] + "/" + row[2]).toList();
     }
 
     /** The edges that go out from the section {@code sectionId}, as the store holds them. */

@@ -8,14 +8,20 @@
 package ai.kumbuka.documents.contract;
 
 import ai.kumbuka.documents.DatabaseResource;
+import ai.kumbuka.documents.WithoutRealm;
 import ai.kumbuka.documents.WithoutStore;
 import ai.kumbuka.documents.platform.CallerPermissions;
 import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import io.quarkus.test.security.TestSecurity;
+import io.quarkus.test.security.oidc.Claim;
+import io.quarkus.test.security.oidc.OidcSecurity;
 import io.restassured.response.Response;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
 
 import static ai.kumbuka.documents.contract.AttachmentCalls.REDIRECT;
 import static ai.kumbuka.documents.contract.AttachmentCalls.png;
@@ -29,7 +35,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * readiness of the service, so {@code /q/health/ready} stays ready, and the
  * calls on the store alone fail, with the answer of a failure nobody foresaw,
  * its reference and nothing of the object, the store or its identity, and
- * the upload leaves no spool file behind.
+ * the upload leaves no spool file behind. The query of the unreferenced
+ * objects and the erasure, called from the console, fail alike once they
+ * reach the store.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -52,6 +60,22 @@ class AttachmentStoreDownIT {
             assertThat(failed.asString()).doesNotContain(SECRET_PLACEHOLDER, WithoutStore.NOWHERE, "127.0.0.1",
                 "down.png", "scope-");
             assertThat(failed.header(REDIRECT)).isNull();
+        }
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
+    void the_query_and_the_erasure_fail_as_unexpected_once_they_reach_the_store() {
+        Response listed = AttachmentCalls.unreferenced(DatabaseResource.VISIBLE, Map.of());
+        Response erased = AttachmentCalls.erased(DatabaseResource.VISIBLE, "file", "0".repeat(64));
+
+        refused(listed, "UNEXPECTED_FAILURE", 500, "unreferenced");
+        refused(erased, "UNEXPECTED_FAILURE", 500, "erase");
+        for (Response failed : List.of(listed, erased)) {
+            assertThat(failed.jsonPath().getString("data.reference")).as(failed.asString()).isNotBlank();
+            assertThat(failed.asString()).doesNotContain(SECRET_PLACEHOLDER, WithoutStore.NOWHERE, "127.0.0.1",
+                "scope-");
         }
     }
 

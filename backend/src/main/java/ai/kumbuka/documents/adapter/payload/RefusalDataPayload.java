@@ -27,6 +27,8 @@ import java.util.Optional;
  * @param service       the service of that document; absent otherwise
  * @param next          the calls open on the document at an occupied address, or on the document of a stale
  *                      conflict token; absent otherwise
+ * @param addresses     the complete addresses of the sections that name an object of the attachment store whose
+ *                      erasure was refused ({@code ATTACHMENT_REFERENCED}); absent otherwise
  * @param reference     the reference of an unexpected failure; absent otherwise
  */
 public record RefusalDataPayload(@JsonProperty("attempted") Optional<String> attempted,
@@ -37,12 +39,13 @@ public record RefusalDataPayload(@JsonProperty("attempted") Optional<String> att
                                  @JsonProperty("fields") Optional<Map<String, Object>> fields,
                                  @JsonProperty("service") Optional<String> service,
                                  @JsonProperty("next") Optional<List<StepPayload>> next,
+                                 @JsonProperty("addresses") Optional<List<String>> addresses,
                                  @JsonProperty("reference") Optional<String> reference) {
 
     /** Whether no member carries a value. */
     boolean empty() {
         return attempted.isEmpty() && offenders.isEmpty() && accepts.isEmpty() && address.isEmpty()
             && conflictToken.isEmpty() && fields.isEmpty() && service.isEmpty() && next.isEmpty()
-            && reference.isEmpty();
+            && addresses.isEmpty() && reference.isEmpty();
     }
 }
