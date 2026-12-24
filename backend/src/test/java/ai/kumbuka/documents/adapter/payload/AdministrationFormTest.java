@@ -46,7 +46,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * kind {@code image} or {@code file} and a digest of 64 lower-case
  * hexadecimal digits, and refuses every other path with
  * {@code ADDRESS_MALFORMED} naming the part. The bounds and forms are written
- * here from the order that builds the two calls.
+ * here from the order that builds the two calls; the form of the key of the
+ * cursor from the first review of that order, which widened it from the key
+ * of an object to any key under the two kinds so that every call moves on.
  */
 class AdministrationFormTest {
 
