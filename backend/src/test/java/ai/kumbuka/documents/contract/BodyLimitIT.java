@@ -39,7 +39,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * route of the administration surface and {@code /mcp}, each sent once with
  * {@code Content-Length} and once without it (chunked); a body of 10 MiB
  * exactly passes the HTTP layer there and is answered by the service; a call
- * without a token is bound as well, its body read before the challenge; and an
+ * without a token is bound as well, its body read before the challenge; the
+ * literal paths {@code declaration} and {@code whoami} take 10 MiB also below
+ * {@code /admin/attachments}, written plainly, percent-encoded or behind a dot
+ * segment, which the router normalises; and an
  * upload of 25 MiB is taken, sent either way. The bounds are written here in
  * bytes: 10 485 760 and 26 214 400.
  */
@@ -74,6 +77,19 @@ class BodyLimitIT {
                     + brief(answer)).isEqualTo(413);
                 assertThat(answer.body()).as("the refusal of the HTTP layer, without the envelope")
                     .doesNotContain("\"reason\"");
+            }
+        }
+    }
+
+    @Test
+    void the_literal_paths_below_api_take_ten_mib_also_where_their_path_reads_like_the_upload() throws Exception {
+        byte[] over = filled(TEN_MIB + 1);
+        for (String path : List.of("/api/declaration/admin/attachments", "/api/whoami/admin/attachments",
+                "/api/%64eclaration/admin/attachments", "/api/probe-documents/../whoami/admin/attachments")) {
+            for (boolean chunked : new boolean[] {false, true}) {
+                HttpResponse<String> answer = sent("POST " + path, over, chunked);
+                assertThat(answer.statusCode()).as(path + (chunked ? " chunked" : " with Content-Length")
+                    + ", without a token: " + brief(answer)).isEqualTo(413);
             }
         }
     }

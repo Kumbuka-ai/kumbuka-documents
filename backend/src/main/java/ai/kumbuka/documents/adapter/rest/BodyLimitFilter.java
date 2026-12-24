@@ -7,14 +7,13 @@
  */
 package ai.kumbuka.documents.adapter.rest;
 
+import ai.kumbuka.documents.surface.AddressParser;
 import io.quarkus.vertx.http.runtime.VertxHttpRecorder;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
-
-import java.util.regex.Pattern;
 
 /**
  * The bound of the body of every route but the upload into the attachment
@@ -31,10 +30,18 @@ import java.util.regex.Pattern;
  * the body, with {@code Content-Length} and without it (chunked). Past the
  * bound it answers {@code 413} itself, without the envelope of the service,
  * and ends the read of the body with a failure (as read in
- * {@code VertxInputStream} of resteasy-reactive-vertx 3.33.4). This route of the router runs after the route
- * of Quarkus (order -2) that sets the bound of 26 MiB for a body without
+ * {@code VertxInputStream} of resteasy-reactive-vertx 3.33.4). This route of
+ * the router runs after the route of Quarkus (order -2) that sets the bound of 26 MiB for a body without
  * {@code Content-Length} and refuses a {@code Content-Length} beyond it, so
  * that the bound set here is the one the body is read under.
+ *
+ * <p>The exception holds only where the path names the upload beyond doubt,
+ * read on the path the router normalised: {@code /api}, a segment that is the
+ * name of a scope -- in its grammar and none of the reserved literal paths
+ * {@code declaration} and {@code whoami} ({@link AddressParser#isScope}) --,
+ * {@code admin} and {@code attachments}, and nothing else. A path such as
+ * {@code /api/declaration/admin/attachments}, which a literal path of the
+ * service answers, takes 10 MiB.
  */
 @ApplicationScoped
 public class BodyLimitFilter {
@@ -45,8 +52,11 @@ public class BodyLimitFilter {
     /** The order of the route among the routes of the router: after the bound of Quarkus (-2), before the rest. */
     private static final int ORDER = -1;
 
-    /** The path of the upload, which keeps the bound of the configuration. */
-    private static final Pattern UPLOAD = Pattern.compile("/api/[^/]+/admin/attachments");
+    /** The segments of the path of the upload, the name of the scope in place of the empty one. */
+    private static final String[] UPLOAD = {"", "api", "", "admin", "attachments"};
+
+    /** Where the name of the scope stands among the segments of the path of the upload. */
+    private static final int SCOPE = 2;
 
     void bound(@Observes Router router) {
         router.route().order(ORDER).handler(this::bound);
@@ -60,8 +70,24 @@ public class BodyLimitFilter {
         context.next();
     }
 
-    /** Whether {@code method} on {@code path} is the upload into the attachment store. */
+    /**
+     * Whether {@code method} on the normalised {@code path} is the upload into
+     * the attachment store: {@code POST} on {@code /api/<scope>/admin/attachments},
+     * {@code <scope>} the name of a scope.
+     */
     static boolean isUpload(HttpMethod method, String path) {
-        return HttpMethod.POST.equals(method) && UPLOAD.matcher(path).matches();
+        if (!HttpMethod.POST.equals(method)) {
+            return false;
+        }
+        String[] segments = path.split("/", -1);
+        if (segments.length != UPLOAD.length || !AddressParser.isScope(segments[SCOPE])) {
+            return false;
+        }
+        for (int at = 0; at < UPLOAD.length; at++) {
+            if (at != SCOPE && !UPLOAD[at].equals(segments[at])) {
+                return false;
+            }
+        }
+        return true;
     }
 }

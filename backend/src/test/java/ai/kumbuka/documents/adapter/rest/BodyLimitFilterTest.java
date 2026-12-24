@@ -14,9 +14,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Which request keeps the bound of the configuration: {@code POST} on the
- * path of the upload into the attachment store and nothing else, another
- * method on that path, another path below it and every other route among
- * the rest, which take 10 MiB. The paths are written here.
+ * path of the upload into the attachment store, its scope segment the name
+ * of a scope, and nothing else -- another method on that path, another path
+ * below it, a reserved literal path or a name outside the grammar in place of
+ * the scope, and every other route among the rest, which take 10 MiB. The
+ * paths are written here.
  */
 class BodyLimitFilterTest {
 
@@ -33,6 +35,14 @@ class BodyLimitFilterTest {
         assertThat(BodyLimitFilter.isUpload(HttpMethod.POST, "/api/probe-documents/attachments")).isFalse();
         assertThat(BodyLimitFilter.isUpload(HttpMethod.POST, "/mcp")).isFalse();
         assertThat(BodyLimitFilter.isUpload(HttpMethod.POST, "/api/a/b/admin/attachments")).isFalse();
+        assertThat(BodyLimitFilter.isUpload(HttpMethod.POST, "/api/declaration/admin/attachments"))
+            .as("a reserved literal path is no scope").isFalse();
+        assertThat(BodyLimitFilter.isUpload(HttpMethod.POST, "/api/whoami/admin/attachments")).isFalse();
+        assertThat(BodyLimitFilter.isUpload(HttpMethod.POST, "/api/Probe/admin/attachments"))
+            .as("a name outside the grammar of a scope").isFalse();
+        assertThat(BodyLimitFilter.isUpload(HttpMethod.POST, "/api//admin/attachments")).isFalse();
+        assertThat(BodyLimitFilter.isUpload(HttpMethod.POST, "/api/probe-documents/admin/attachments/")).isFalse();
+        assertThat(BodyLimitFilter.isUpload(HttpMethod.POST, "api/probe-documents/admin/attachments")).isFalse();
     }
 
     @Test
