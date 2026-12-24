@@ -37,13 +37,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The upload into the attachment store (REA-0001 S11, A2, A4, D10), against
  * the running service, PostgreSQL under the runtime role and SeaweedFS behind
- * its S3 API with one identity: the same bytes twice into one scope under one
+ * its S3 API with the service's identity: the same bytes twice into one scope under one
  * type are one object, answered {@code 201} and then {@code 200} with the
  * metadata of the first upload, read in the store; the same bytes under two
  * types of different kinds are two objects, an image and a file; the same
- * bytes into two scopes are two objects in two buckets; no exit after the
- * spooling -- {@code 201}, {@code 200}, {@code BODY_OVERSIZE},
- * {@code SCOPE_LOCKED} -- leaves its spool file behind; the path of the answer is taken by a section of the
+ * bytes into two scopes are two objects in two buckets; the exits after the
+ * spooling {@code 201}, {@code 200}, {@code BODY_OVERSIZE} and
+ * {@code SCOPE_LOCKED} (decided by the surface after the adapter has spooled
+ * the body) leave no spool file behind, a planted spool file showing that the
+ * count sees them; the path of the answer is taken by a section of the
  * scope; and every code the route raises -- the permission refusal in the
  * test of the reader, the unexpected failure in {@code AttachmentStoreDownIT}
  * --, each but {@code VERB_NOT_CARRIED} with the marked value {@link #MARK}
@@ -144,7 +146,14 @@ class AttachmentUploadIT {
 
     @Test
     @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
-    void no_exit_after_the_spooling_leaves_the_spool_file_behind() {
+    void the_exits_201_200_body_oversize_and_scope_locked_leave_no_spool_file_behind() throws Exception {
+        java.nio.file.Path planted = java.nio.file.Files.createTempFile("documents-attachment-", ".part");
+        try {
+            assertThat(AttachmentCalls.spoolFiles()).as("the count sees a spool file where one lies")
+                .contains(planted.getFileName().toString());
+        } finally {
+            java.nio.file.Files.delete(planted);
+        }
         byte[] bytes = png("spool");
         byte[] oversize = new byte[25 * 1024 * 1024 + 1];
         System.arraycopy(AttachmentCalls.PNG_SIGNATURE, 0, oversize, 0, AttachmentCalls.PNG_SIGNATURE.length);

@@ -33,9 +33,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * The identity of operation (REA-0001 S11): an identity that reads, writes and
  * lists the buckets of the scopes and holds no administration right writes
- * through the service's repository into a bucket that stands -- the question
- * whether it stands answers yes, so nothing is laid down, the object is
- * written with its checksum and read back with one {@code HEAD}. The same
+ * through the service's repository into a bucket that stands: the call that
+ * lays a bucket down where it is absent passes without a failure, the object
+ * is written with its checksum and read back with one {@code HEAD}. The same
  * identity is refused where a bucket would have to be laid down, which shows
  * that it holds no {@code Admin}. Against SeaweedFS; the digest of {@code abc}
  * and its Base64 are those of FIPS 180-2, appendix B.1, written here.
@@ -50,7 +50,7 @@ class StoreIdentityIT {
     private static final String ABC_BASE64 = "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=";
 
     @Test
-    void an_identity_without_admin_writes_into_a_bucket_that_stands_and_lays_none_down() throws IOException {
+    void an_identity_without_admin_writes_into_a_bucket_that_stands_and_cannot_lay_one_down() throws IOException {
         String bucket = "scope-" + UUID.randomUUID();
         ObjectStoreResource.lay(bucket, "file/seed", "seed".getBytes(StandardCharsets.US_ASCII), "text/plain");
         AttachmentRepository plain = new AttachmentRepository(plainSettings());
