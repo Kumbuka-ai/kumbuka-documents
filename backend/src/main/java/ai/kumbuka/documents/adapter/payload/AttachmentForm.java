@@ -77,7 +77,8 @@ public final class AttachmentForm {
 
     private static final String ATTACHMENT = "attachment";
     private static final String FILENAME = "filename";
-    private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
+    /** The form of a digest in a path: 64 lower-case hexadecimal digits. */
+    static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
     private static final int SEGMENTS = 3;
     private static final int SEGMENTS_WITH_NAME = 4;
 

@@ -42,7 +42,7 @@ repository root for the full licence text.
 > [!NOTE]
 > This service is young (latest release `v0.0.1`). This README describes what
 > is on `main` today: documents and their sections, in one folder per scope,
-> with thirteen calls, an administration surface of three calls reserved for
+> with thirteen calls, an administration surface of five calls reserved for
 > a person acting directly, and the upload and delivery of attachments.
 
 ## What it is
@@ -144,8 +144,8 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 
 | Role | Grants | Effect |
 |---|---|---|
-| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.derived.write`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty`, `documents.attachment.upload` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; writes the machine-maintained fields of documents and sections (`derive`); on the administration surface, from the console alone, restores documents, lifts protections and empties the trash, and, from any client, uploads attachments. |
-| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope, the machine-maintained fields of an object and their provenance among what it reads; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty or upload in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent (and, for an upload, where the scope is locked or archived: `SCOPE_LOCKED`): an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach, tag_detach or derive of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
+| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.derived.write`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty`, `documents.attachment.upload`, `documents.attachment.erase` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; writes the machine-maintained fields of documents and sections (`derive`); on the administration surface, from the console alone, restores documents, lifts protections, empties the trash, lists the attachments no section names and erases one of them, and, from any client, uploads attachments. |
+| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope, the machine-maintained fields of an object and their provenance among what it reads; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty, upload, unreferenced or erase in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent (and, for an upload, where the scope is locked or archived: `SCOPE_LOCKED`): an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach, tag_detach or derive of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
@@ -1252,9 +1252,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 
 ## The administration surface
 
-Three calls change the lifecycle the other way round, and a fourth uploads
-an attachment; none of them is a verb: they are not in the declaration, not
-in `tools/list`, and no answer or refusal names one under `next`. They stand
+Three calls change the lifecycle the other way round, a fourth uploads an
+attachment, and two more list the attachments no section names and erase one
+of them; none of them is a verb: they are not in the declaration, not in
+`tools/list`, and no answer or refusal names one under `next`. They stand
 under `/api/{scope}/admin`, on REST alone; the MCP surface never reaches them.
 
 | Call | REST | Permission |
@@ -1263,8 +1264,10 @@ under `/api/{scope}/admin`, on REST alone; the MCP surface never reaches them.
 | unprotect | `POST /api/{scope}/admin/{folder}/{document}/{section}:unprotect` | `documents.section.unprotect` |
 | empty | `POST /api/{scope}/admin/trash:empty` | `documents.trash.empty` |
 | upload | `POST /api/{scope}/admin/attachments` | `documents.attachment.upload` |
+| unreferenced | `GET /api/{scope}/admin/attachments:unreferenced` | `documents.attachment.erase` |
+| erase | `POST /api/{scope}/admin/attachments/{kind}/{sha256}:erase` | `documents.attachment.erase` |
 
-**Who may call restore, unprotect and empty.** A person acting directly, and nobody else: the call
+**Who may call restore, unprotect, empty, unreferenced and erase.** A person acting directly, and nobody else: the call
 must come from the console's client, without a delegated identity. The
 service reads both facts from the verified token: the claim `azp` must equal
 `DOCUMENTS_CONSOLE_CLIENT_ID`, and the name `act` must be absent from the
@@ -1281,7 +1284,10 @@ authentication.
 
 The upload is no call of this reserved path: it is a write like the verbs of
 the content surface, and a delegated call is admitted
-([Attachments](#attachments)).
+([Attachments](#attachments)). The query of the unreferenced attachments and
+the erasure are of the class destroy, under `documents.attachment.erase`, and
+both take the reserved path, the query too, though it only reads
+([Unreferenced objects](#unreferenced-objects), [Erasure](#erasure)).
 
 **The order of the checks of restore, unprotect and empty.** The challenge to a call without a token, the
 header `Kumbuka-Surface`, the route, the form of the arguments; a scope the
@@ -1292,11 +1298,16 @@ lock of the scope (`SCOPE_LOCKED`); the conflict token (`CONFLICT_TOKEN_MISSING`
 and the idempotency key; the object under its lock (`NOT_FOUND`,
 `ADDRESS_MOVED`); its state (`TRANSITION_REFUSED`); the token
 (`CONFLICT_TOKEN_STALE`). Every other method or colon verb on the path of one
-of the three calls, and `GET`, `PUT`, `PATCH` and `DELETE` on the path of
-the upload, are refused with `VERB_NOT_CARRIED` and `Allow: POST`; every other path under
-`/api/{scope}/admin` is `NOT_FOUND`. A query
-parameter, and a member of the body a call does not take, is refused with
-`ARGUMENT_UNKNOWN`.
+of the calls a colon segment carries, and `GET`, `PUT`, `PATCH` and `DELETE`
+on the path of the upload, are refused with `VERB_NOT_CARRIED` and `Allow`
+naming the one method of the call -- `GET` on `attachments:...`, `POST` on
+every other --; every other path under `/api/{scope}/admin` is `NOT_FOUND`. A
+query parameter, and a member of the body a call does not take, is refused
+with `ARGUMENT_UNKNOWN`. The segment `attachments` is no reserved folder: a
+document of a folder of that name is restored at
+`attachments/{document}:restore` and its sections unprotected at
+`attachments/{document}/{section}:unprotect`; on a path of three segments
+the colon segment alone decides, and only `:erase` makes it an erasure.
 
 - **restore** takes the document's conflict token in `If-Match`, an optional
   `Idempotency-Key`, and no member in the body. The document's `existence`
@@ -1330,8 +1341,9 @@ parameter, and a member of the body a call does not take, is refused with
   the refusal names no address. Each document is deleted with its sections,
   tag attachments, machine-maintained fields, edges and attachment
   references; the redirects stay, the
-  objects of the attachment store are not touched, and no tombstone and no
-  record is kept. Its address is free for a create afterwards, and an edge
+  objects of the attachment store are not touched -- an object no section
+  names any more is listed by unreferenced and erased by erase --, and no
+  tombstone and no record is kept. Its address is free for a create afterwards, and an edge
   that names it reads `unresolved`. A document moved into the trash after the
   list was drawn up is deleted only where the list names it, and a repeated
   emptying is `NOT_FOUND`. The answer is `{"addresses": [...]}`, the deleted
@@ -1359,7 +1371,7 @@ service keeps no table of attachments. A section names an object by its path,
 and the reference index `attachment_reference` holds which section names
 which object. The store is no part of the readiness of the service:
 `/q/health/ready` does not ask it, and a store that cannot be reached fails
-the two routes below alone, with `UNEXPECTED_FAILURE` and its reference;
+the four routes below alone, with `UNEXPECTED_FAILURE` and its reference;
 the answer names nothing of the object, the store or its identity, and the
 service's log line of the failure names the classes of its causes alone.
 
@@ -1490,6 +1502,87 @@ service, and it alone reaches the read access of the store, which no browser
 reaches. Both are set up by the delivery of this service together with its
 deployment, not by this repository.
 
+### Unreferenced objects
+
+`GET /api/{scope}/admin/attachments:unreferenced` on the administration
+surface, under `documents.attachment.erase`, on the reserved path
+([The administration surface](#the-administration-surface)). It answers a
+page of the objects of the bucket of the scope that no section of the scope
+names, the reference index of the scope read, whatever the state of the
+naming section's document: a section of a document in the trash names its
+objects until the trash is emptied.
+
+- **Arguments**, in the query alone: `page_size`, 1 to 200, 50 where absent
+  (`PAGE_SIZE_REJECTED`), and `after`, the `next_cursor` of the page before;
+  any other parameter is `ARGUMENT_UNKNOWN`. The cursor is a form of its
+  own, bound to the tenant and the scope; a cursor of another call, scope or
+  tenant is `CURSOR_FOREIGN`, any other text `CURSOR_MALFORMED`, and the key
+  it carries is always a kind and 64 lower-case hexadecimal digits, so that
+  no cursor points into `export/` or anywhere else in the bucket.
+- **What is read.** The keys under `file/` and under `image/`, in this order
+  and each in the order of the store, through `ListObjectsV2`, at most 1000
+  keys a listing. A key under `export/`, and a key that is not exactly a kind
+  and a digest, never appears. For each listing that holds an object the
+  reference index is asked once, with the scope, the kinds and the digests of
+  the listing -- one statement per listing, never one per object --, and no
+  metadata request is made per object, so the page carries neither the media
+  type nor the original file name of an object.
+- **The bound of a call.** A call reads at most ten listings. Where it has
+  read them and its page is not full, it answers the objects it found, none
+  among them, and a `next_cursor`: a page may be shorter than `page_size`, or
+  empty, and still carry a cursor. `next_cursor` is absent only where the
+  call has read the bucket to its end. A scope without a bucket answers an
+  empty last page; the query lays no bucket down.
+- **The answer** is exactly `{"objects", "next_cursor"}`, each object
+  `{"path", "kind", "sha256", "size", "last_modified"}`: the path a section
+  names it by, `/attachments/<scope>/<kind>/<sha256>`, and the size and the
+  time of the last write as the listing of the store names them,
+  `last_modified` as an ISO 8601 instant in UTC.
+
+The order of the checks: the challenge, `Kumbuka-Surface`, the route, the
+arguments (`ARGUMENT_UNKNOWN`, `ADDRESS_MALFORMED` for the scope,
+`PAGE_SIZE_REJECTED`, `CURSOR_MALFORMED`, `CURSOR_FOREIGN`), a scope the caller
+does not see (`NOT_FOUND`), the permission (`SCOPE_READ_ONLY`), the reserved
+path (`ACTOR_DELEGATED`). A locked or archived scope is answered: the query
+only reads. No database connection is held while the store is asked.
+
+### Erasure
+
+`POST /api/{scope}/admin/attachments/{kind}/{sha256}:erase` on the
+administration surface, under `documents.attachment.erase`, on the reserved
+path, one object per call. It takes no argument, in the query or in the body
+(`ARGUMENT_UNKNOWN`); a conflict token in `If-Match` and an `Idempotency-Key`
+sent along are not read.
+
+The order of the checks: the challenge, `Kumbuka-Surface`, the route, the
+arguments, the form of the path (`ADDRESS_MALFORMED` for a scope outside its
+grammar, a kind other than `image` and `file`, `export` among them, and a
+digest other than 64 lower-case hexadecimal digits, each naming its part),
+a scope the caller does not see (`NOT_FOUND`), the permission
+(`SCOPE_READ_ONLY`), the reserved path (`ACTOR_DELEGATED`), a locked or
+archived scope (`SCOPE_LOCKED`), an absent bucket or object (`NOT_FOUND`,
+one `HEAD`), the references, then `DeleteObject`.
+
+- **`ATTACHMENT_REFERENCED`** (409) refuses the erasure of an object that a
+  section of the scope names, a section of a document in the trash among
+  them. `data.addresses` lists the complete address of every such section,
+  each once, in the order of their code points, without a cut; no other
+  refusal carries `addresses`. The message names no address and says that
+  the references are removed first: remove them from the sections, then
+  erase the object.
+- **Concurrency.** The references are read right before the object is
+  deleted, in a short transaction of their own that ends before the store is
+  asked; no lock holds a write of a section back meanwhile. A reference that
+  is committed when they are read refuses the erasure; a reference committed
+  after that read names an absent object, as a reference written after the
+  erasure would, which the sections concept admits.
+- **The answer** is `200` with `{"path", "kind", "sha256"}` of the erased
+  object. Afterwards its delivery is `NOT_FOUND`, and the same bytes upload
+  anew with `201` and new metadata. The bucket stays, empty or not. Each
+  erasure is logged once, by its technical address
+  `attachment/<kind>/<sha256>` and the identity of the scope; the community
+  edition keeps no record, no reason and no tombstone of it.
+
 ## Quick start
 
 The image is published on GHCR. It needs:
@@ -1504,7 +1597,7 @@ The image is published on GHCR. It needs:
   the realm roles above;
 - for attachments, an **S3-compatible store** (SeaweedFS) and its one
   identity (`DOCUMENTS_STORE_*`); without it the service starts and is ready,
-  and the upload and the delivery of attachments alone fail.
+  and the calls on attachments alone fail.
 
 ```bash
 docker run --rm -p 8080:8080 \
@@ -1550,7 +1643,7 @@ another client and admitted to the console's, trash again, empty and read.
 | `DOCUMENTS_MIGRATOR_PASSWORD` | `change-me-documents-migrator` | The migrating role's password. |
 | `DOCUMENTS_OIDC_ISSUER` | none, **required** | The issuer whose tokens are accepted. |
 | `DOCUMENTS_OIDC_AUDIENCE` | none, **required** | The audience a token must carry. |
-| `DOCUMENTS_CONSOLE_CLIENT_ID` | none, **required** | The client the console's tokens are issued to (claim `azp`); restore, unprotect and empty admit a call from this client without `act` alone. The service does not start without it. |
+| `DOCUMENTS_CONSOLE_CLIENT_ID` | none, **required** | The client the console's tokens are issued to (claim `azp`); restore, unprotect, empty, unreferenced and erase admit a call from this client without `act` alone. The service does not start without it. |
 | `DOCUMENTS_STORE_ENDPOINT` | `http://localhost:8333` | The S3 API of the attachment store, addressed path-style. |
 | `DOCUMENTS_STORE_REGION` | `us-east-1` | The region the requests to the store are signed for. |
 | `DOCUMENTS_STORE_ACCESS_KEY` | `documents` | The access key of the service's one identity at the store. |

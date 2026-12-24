@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.contract;
 
 import ai.kumbuka.documents.DatabaseResource;
+import ai.kumbuka.documents.ObjectStoreResource;
 import ai.kumbuka.documents.WithoutRealm;
 import ai.kumbuka.documents.contract.OutlineCalls.Surface;
 import ai.kumbuka.documents.platform.CallerPermissions;
@@ -18,10 +19,13 @@ import io.quarkus.test.security.TestSecurity;
 import io.quarkus.test.security.oidc.Claim;
 import io.quarkus.test.security.oidc.ClaimType;
 import io.quarkus.test.security.oidc.OidcSecurity;
+import io.restassured.response.Response;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 import static ai.kumbuka.documents.contract.AdministrationCalls.empty;
 import static ai.kumbuka.documents.contract.AdministrationCalls.restore;
@@ -32,17 +36,19 @@ import static ai.kumbuka.documents.contract.LifecycleCalls.sectionRow;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The reserved path of the three calls of the administration surface
- * (REA-0001 S9; DEC-0053 C1 to C3; ADR-0050 C14, C21; ADR-0053 C5, C6, C10),
- * against the running service, the claims of the caller's token handed on by
- * the bearer path as a verified token's are: a token with {@code act} from
- * the console, a token of another client without {@code act}, and a token
- * without {@code azp} are each refused with {@code ACTOR_DELEGATED} on
- * restore, unprotect and empty, though the caller holds {@code owner}, and
- * nothing is written; a token of the console without {@code act} is admitted;
- * the reader from the console is refused with {@code SCOPE_READ_ONLY}, the
- * permission before the reserved path. A content verb is not touched by it:
- * the same token without {@code azp} moves a document into the trash.
+ * The reserved path of the five calls of the administration surface that take
+ * it (REA-0001 S9; DEC-0053 C1 to C3; ADR-0050 C14, C21; ADR-0053 C5, C6,
+ * C10), against the running service and SeaweedFS, the claims of the caller's
+ * token handed on by the bearer path as a verified token's are: a token with
+ * {@code act} from the console, a token of another client without
+ * {@code act}, and a token without {@code azp} are each refused with
+ * {@code ACTOR_DELEGATED} on restore, unprotect, empty, the query of the
+ * unreferenced objects of the attachment store and the erasure of one,
+ * though the caller holds {@code owner}, and nothing is written or erased; a
+ * token of the console without {@code act} is admitted; the reader from the
+ * console is refused with {@code SCOPE_READ_ONLY}, the permission before the
+ * reserved path. A content verb is not touched by it: the same token without
+ * {@code azp} moves a document into the trash.
  *
  * <p>The objects of each case are laid down past every policy, as the
  * superuser, in the trash and protected, so that the cases do not depend on
@@ -50,6 +56,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
+@WithTestResource(ObjectStoreResource.class)
 @TestProfile(WithoutRealm.class)
 class ReservedPathIT {
 
@@ -112,6 +119,13 @@ class ReservedPathIT {
         MoveCalls.Answer emptied = empty(List.of(document));
         assertThat(emptied.status()).as(emptied.raw()).isEqualTo(200);
         assertThat(SectionCalls.count("SELECT count(*) FROM document WHERE slug = '" + document + "'")).isZero();
+
+        String key = laid("console");
+        Response listed = AttachmentCalls.unreferenced(DatabaseResource.VISIBLE, Map.of("page_size", 200));
+        assertThat(listed.statusCode()).as(listed.asString()).isEqualTo(200);
+        Response erased = AttachmentCalls.erased(DatabaseResource.VISIBLE, "file", key.substring("file/".length()));
+        assertThat(erased.statusCode()).as(erased.asString()).isEqualTo(200);
+        assertThat(ObjectStoreResource.keys(AttachmentCalls.visibleBucket())).doesNotContain(key);
     }
 
     @Test
@@ -126,6 +140,12 @@ class ReservedPathIT {
             "unprotect");
         AdministrationCalls.refused(empty(List.of(document)), "SCOPE_READ_ONLY", 403, "empty");
         assertThat(rows(document)).as("nothing is written").isEqualTo(rows);
+        String key = laid("reader");
+        AttachmentCalls.refused(AttachmentCalls.unreferenced(DatabaseResource.VISIBLE, Map.of()), "SCOPE_READ_ONLY",
+            403, "unreferenced");
+        AttachmentCalls.refused(AttachmentCalls.erased(DatabaseResource.VISIBLE, "file",
+            key.substring("file/".length())), "SCOPE_READ_ONLY", 403, "erase");
+        assertThat(ObjectStoreResource.keys(AttachmentCalls.visibleBucket())).as("nothing is erased").contains(key);
     }
 
     /** That restore, unprotect and empty of {@code document} are each refused ACTOR_DELEGATED, with no data. */
@@ -139,6 +159,25 @@ class ReservedPathIT {
                 "attempted");
         }
         assertThat(rows(document)).as("nothing is written, though the caller holds owner").isEqualTo(rows);
+
+        String key = laid(document);
+        Response listed = AttachmentCalls.unreferenced(DatabaseResource.VISIBLE, Map.of());
+        Response erased = AttachmentCalls.erased(DatabaseResource.VISIBLE, "file", key.substring("file/".length()));
+        AttachmentCalls.refused(listed, "ACTOR_DELEGATED", 403, "unreferenced");
+        AttachmentCalls.refused(erased, "ACTOR_DELEGATED", 403, "erase");
+        for (Response refused : List.of(listed, erased)) {
+            assertThat(refused.jsonPath().getMap("data")).as("no data beyond attempted (C8.7)")
+                .containsOnlyKeys("attempted");
+        }
+        assertThat(ObjectStoreResource.keys(AttachmentCalls.visibleBucket())).as("nothing is erased").contains(key);
+    }
+
+    /** Lays down, past the service, an object of its own in the bucket of the scope every member sees; its key. */
+    private static String laid(String unique) {
+        byte[] bytes = ("reserved path " + unique).getBytes(StandardCharsets.US_ASCII);
+        String key = "file/" + AttachmentCalls.sha256(bytes);
+        ObjectStoreResource.lay(AttachmentCalls.visibleBucket(), key, bytes, "text/plain");
+        return key;
     }
 
     /** The document, its section and what hangs on it, as the store holds them. */

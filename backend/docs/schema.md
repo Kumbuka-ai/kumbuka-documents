@@ -411,7 +411,7 @@ of the body leaves them -- and deleted with the section.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | write, whose `DELETE` names the section in its condition; later the query of unreferenced objects and the check `ATTACHMENT_REFERENCED` before an object is deleted |
+| `SELECT` | write, whose `DELETE` names the section in its condition; the query of unreferenced objects (`unreferenced`) and the check `ATTACHMENT_REFERENCED` before an object is erased (`erase`) |
 | `INSERT` | write, where it lays a section down or changes its body: it lays down one reference per object of the attachment store the body names, in the same batch and transaction as the edges |
 | `DELETE` | write, where it lays a section down or changes its body: it deletes the old references of the section first; a remove deletes the references of its section by the cascade of `fk_attachment_reference_section_scope` |
 

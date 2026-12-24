@@ -17,9 +17,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * A counter-probe of the catalogue: the codes the service answers with and
- * their statuses, written here from the contract (C8.7) and, for the five codes
- * of the service's own, from REA-0001 A1 and A3 and, for VALUE_WITHDRAWN, from
- * the class of the vocabulary refusals of C8.7 (422), and compared by name,
+ * their statuses, written here from the contract (C8.7) and, for the six codes
+ * of the service's own, from REA-0001 A1 and A3, for VALUE_WITHDRAWN from the
+ * class of the vocabulary refusals of C8.7 (422) and for ATTACHMENT_REFERENCED
+ * from the order that builds the erasure (409), and compared by name,
  * so that the expectation does not come from the class it checks.
  */
 @CounterProbe
@@ -30,7 +31,8 @@ class RefusalCatalogueTest {
         "BODY_OVERSIZE=400", "BODY_MALFORMED=400", "REFERENCE_MALFORMED=400",
         "HEADER_INVALID=400", "SELECTOR_UNDECLARED=422",
         "VERB_NOT_CARRIED=405", "CONFLICT_TOKEN_MISSING=428", "CONFLICT_TOKEN_STALE=412", "ADDRESS_OCCUPIED=409",
-        "ADDRESS_MOVED=409", "IDEMPOTENCY_KEY_REUSED=409", "TRANSITION_REFUSED=409", "SCOPE_READ_ONLY=403",
+        "ADDRESS_MOVED=409", "IDEMPOTENCY_KEY_REUSED=409", "TRANSITION_REFUSED=409", "ATTACHMENT_REFERENCED=409",
+        "SCOPE_READ_ONLY=403",
         "ACTOR_DELEGATED=403", "SCOPE_LOCKED=409", "VALUE_UNDECLARED=422", "VALUE_WITHDRAWN=422",
         "PREDICATE_UNKNOWN=422",
         "PAGE_SIZE_REJECTED=400",

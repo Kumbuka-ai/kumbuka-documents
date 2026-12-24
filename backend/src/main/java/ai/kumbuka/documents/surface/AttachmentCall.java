@@ -8,13 +8,15 @@
 package ai.kumbuka.documents.surface;
 
 /**
- * The two calls on the attachment store (REA-0001 S11, D10), neither of them
- * a verb: none stands in {@link Verb}, in the declaration or in the tool list
- * (C4.8, C5.7). The upload is a call of the administration surface, under
- * {@code /api/{scope}/admin/attachments}; the delivery is the route
- * {@code /attachments/{scope}/{kind}/{sha256}[/{file-name}]} outside
- * {@code /api}. Each has one name, as a refusal names it under
- * {@code attempted} and a log line names it.
+ * The upload into the attachment store and the delivery out of it (REA-0001
+ * S11, D10), neither of them a verb: none stands in {@link Verb}, in the
+ * declaration or in the tool list (C4.8, C5.7). The upload is a call of the
+ * administration surface, under {@code /api/{scope}/admin/attachments}; the
+ * delivery is the route {@code /attachments/{scope}/{kind}/{sha256}[/{file-name}]}
+ * outside {@code /api}. Each has one name, as a refusal names it under
+ * {@code attempted} and a log line names it. The query of the unreferenced
+ * objects and the erasure, which a colon segment carries, are
+ * {@link AdministrationCall}s.
  */
 public enum AttachmentCall {
 

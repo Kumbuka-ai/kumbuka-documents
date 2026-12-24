@@ -80,6 +80,17 @@ public class ScopeAccessRepository {
     }
 
     /**
+     * The scope named {@code slug}, as {@code subject} sees it, the subject
+     * bound and the view read in one transaction, for a caller that holds none
+     * of its own; empty where the subject sees no scope of that name.
+     */
+    @Transactional
+    public Optional<Scope> findAs(String subject, String slug) {
+        bindSubject(subject);
+        return find(slug);
+    }
+
+    /**
      * The tag {@code token} of the scope {@code scopeId}, of either status, as
      * the bound subject sees it; empty where the scope declares no tag of that
      * token, or the subject does not see the scope. Read by the scope and the

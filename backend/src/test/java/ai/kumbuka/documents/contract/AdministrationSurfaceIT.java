@@ -27,16 +27,18 @@ import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The administration surface around its three calls, against the running
- * service (C1.6, C3.3, C3.5, C4.8, C5.7; REA-0001 D10): under
+ * The administration surface around its calls of the lifecycle, against the
+ * running service (C1.6, C3.3, C3.5, C4.8, C5.7; REA-0001 D10): under
  * {@code /api/{scope}/admin} a method or a colon verb a call's path does not
  * carry answers {@code VERB_NOT_CARRIED} with {@code Allow: POST}, every other
  * path {@code NOT_FOUND}, and none falls through to the verbs; the rules of the
  * adapter hold as on the verb routes -- the challenge to an anonymous call,
  * the header {@code Kumbuka-Surface}, an unknown query parameter or member of
  * the body, an idempotency key outside its form. Neither the declaration nor
- * the tool list names a call of the surface, and a call of one by a tool name
- * over MCP is answered as an unknown tool.
+ * the tool list names a call of the surface, the query of the unreferenced
+ * objects of the attachment store and the erasure among them, and a call of
+ * one by a tool name over MCP is answered as an unknown tool. The routes of
+ * those two calls are held in {@code AttachmentAdministrationRefusalIT}.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -123,18 +125,20 @@ class AdministrationSurfaceIT {
         assertThat(declaration.statusCode()).as(declaration.asString()).isEqualTo(200);
         assertThat(declaration.jsonPath().getList("calls.identity")).containsExactlyElementsOf(TOOLS);
         assertThat(declaration.asString()).doesNotContain("documents_restore", "documents_unprotect",
-            "documents_empty", "/admin");
+            "documents_empty", "documents_unreferenced", "documents_erase", "unreferenced", "/admin");
 
         Response tools = SectionCalls.json().body("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
             .post("/mcp");
         assertThat(tools.jsonPath().getList("result.tools.name")).containsExactlyElementsOf(TOOLS);
-        assertThat(tools.asString()).doesNotContain("documents_restore", "documents_unprotect", "documents_empty");
+        assertThat(tools.asString()).doesNotContain("documents_restore", "documents_unprotect", "documents_empty",
+            "documents_unreferenced", "documents_erase", "unreferenced");
 
         String document = "admin-mcp";
         String token = AdministrationCalls.trashed(document);
         String row = LifecycleCalls.documentRow(document);
         Response unknown = SectionCalls.mcp("documents_nothing", Map.of());
-        for (String tool : List.of("documents_restore", "documents_unprotect", "documents_empty")) {
+        for (String tool : List.of("documents_restore", "documents_unprotect", "documents_empty",
+                "documents_unreferenced", "documents_erase")) {
             Response called = SectionCalls.mcp(tool, Map.of("address", MoveCalls.address(document),
                 "conflict_token", token, "addresses", List.of(MoveCalls.address(document))));
             assertThat(called.jsonPath().getInt("error.code")).as(tool + " is an unknown tool: " + called.asString())

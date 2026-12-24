@@ -176,6 +176,19 @@ public class ObjectStoreResource implements QuarkusTestResourceLifecycleManager 
         }
     }
 
+    /** Whether {@code bucket} stands, asked with one HEAD on the bucket. */
+    public static boolean stands(String bucket) {
+        try {
+            client.headBucket(request -> request.bucket(bucket));
+            return true;
+        } catch (S3Exception absent) {
+            if (absent.statusCode() == 404) {
+                return false;
+            }
+            throw absent;
+        }
+    }
+
     /** The object at {@code key} in {@code bucket} as the store keeps it, read with HEAD; empty where it is absent. */
     public static Optional<HeadObjectResponse> head(String bucket, String key) {
         try {

@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.contract;
 
 import ai.kumbuka.documents.DatabaseResource;
+import ai.kumbuka.documents.ObjectStoreResource;
 import ai.kumbuka.documents.WithoutRealm;
 import ai.kumbuka.documents.domain.DigestCursor;
 import ai.kumbuka.documents.domain.PageCursor;
@@ -18,6 +19,8 @@ import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import io.quarkus.test.security.TestSecurity;
+import io.quarkus.test.security.oidc.Claim;
+import io.quarkus.test.security.oidc.OidcSecurity;
 import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
 import org.junit.jupiter.api.Test;
@@ -51,10 +54,15 @@ import static org.assertj.core.api.Assertions.assertThat;
  * its query, its path and its cursor, and a filtered query raises
  * {@code PREDICATE_UNKNOWN} and the refusals of its filter, its count, its
  * body and its cursor with the marked value in the filter, in a member of the
- * body and in the cursor.
+ * body and in the cursor. The erasure of an object of the attachment store
+ * that a section names, called from the console, raises
+ * {@code ATTACHMENT_REFERENCED} with the marked value in the headers it sends
+ * and does not read; its answer names the section, whose address does not
+ * carry the value.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
+@WithTestResource(ObjectStoreResource.class)
 @TestProfile(WithoutRealm.class)
 class RefusalMarkIT {
 
@@ -200,6 +208,22 @@ class RefusalMarkIT {
             .get(folder));
         refused(RefusalCode.NOT_FOUND, given().queryParam("target", "document")
             .queryParam("filter", "author eq '" + MARK + "'").get("/api/" + MARK + "/*"));
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
+    void no_refusal_of_an_erasure_gives_the_marked_value_back() {
+        byte[] bytes = AttachmentCalls.pdf("mark erasure");
+        String digest = AttachmentCalls.sha256(bytes);
+        Response uploaded = AttachmentCalls.uploaded(DatabaseResource.VISIBLE, bytes, "application/pdf");
+        assertThat(uploaded.statusCode()).as(uploaded.asString()).isEqualTo(201);
+        ExpandCalls.document(DatabaseResource.VISIBLE, "mark-attachment");
+        ExpandCalls.section(DatabaseResource.VISIBLE, "mark-attachment", "intro", "See ![it](/attachments/"
+            + DatabaseResource.VISIBLE + "/file/" + digest + ").");
+
+        refused(RefusalCode.ATTACHMENT_REFERENCED, json().header("If-Match", "\"" + MARK + "\"")
+            .header("Idempotency-Key", MARK).post(AttachmentCalls.erasePath(DatabaseResource.VISIBLE, "file", digest)));
     }
 
     /** Lays down a document as the caller, and answers its REST path. */

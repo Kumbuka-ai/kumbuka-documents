@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,9 +36,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * lists the buckets of the scopes and holds no administration right writes
  * through the service's repository into a bucket that stands: the call that
  * lays a bucket down where it is absent passes without a failure, the object
- * is written with its checksum and read back with one {@code HEAD}. The same
- * identity is refused where a bucket would have to be laid down, which shows
- * that it holds no {@code Admin}. Against SeaweedFS; the digest of {@code abc}
+ * is written with its checksum and read back with one {@code HEAD}, listed
+ * as the query of the unreferenced objects lists a bucket, and deleted as an
+ * erasure deletes an object, the bucket standing on. The same identity is
+ * refused where a bucket would have to be laid down, which shows that it
+ * holds no {@code Admin}. Against SeaweedFS; the digest of {@code abc}
  * and its Base64 are those of FIPS 180-2, appendix B.1, written here.
  */
 @QuarkusTest
@@ -67,6 +70,18 @@ class StoreIdentityIT {
                 assertThat(head.metadata()).containsEntry("size", "3");
             });
             assertThat(ObjectStoreResource.bytes(bucket, location.key())).containsExactly('a', 'b', 'c');
+            assertThat(plain.list(bucket, "file/", Optional.empty())).hasValueSatisfying(listing -> {
+                assertThat(listing.objects()).extracting(AttachmentRepository.Listed::key)
+                    .containsExactly(location.key(), "file/seed");
+                assertThat(listing.truncated()).isFalse();
+            });
+            assertThat(plain.list(bucket, "file/", Optional.of(location.key()))).hasValueSatisfying(listing ->
+                assertThat(listing.objects()).extracting(AttachmentRepository.Listed::key)
+                    .as("the listing goes on after a key").containsExactly("file/seed"));
+            plain.delete(location);
+            assertThat(ObjectStoreResource.keys(bucket)).as("the object is erased, its bucket stands on")
+                .containsExactly("file/seed");
+            assertThat(ObjectStoreResource.stands(bucket)).isTrue();
 
             String absent = "scope-" + UUID.randomUUID();
             assertThatThrownBy(() -> plain.createBucket(absent)).as("the identity holds no Admin")

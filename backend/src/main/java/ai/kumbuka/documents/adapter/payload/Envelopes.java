@@ -37,7 +37,9 @@ import java.util.Optional;
  * stands; a malformed body is answered with the message of its violation, a
  * malformed reference in a body with the message that names its position, a
  * refused upload into the attachment store with the message of what is wrong
- * with it; an
+ * with it; a refused erasure of an object of the attachment store that
+ * sections still name carries their complete addresses under
+ * {@code addresses}, every other refusal no such member; an
  * object rule on an argument names it under {@code offenders}; an unexpected
  * failure is reported by
  * {@code UnexpectedFailures}, which mints its reference (C8.3).
@@ -58,7 +60,7 @@ public class Envelopes {
         Optional<String> named = refused.isBeforeTheRoute() ? Optional.empty() : attempted.map(VerbName::toString);
         RefusalDataPayload data = new RefusalDataPayload(named, emptyAsAbsent(refused.offenders()),
             emptyAsAbsent(refused.accepts()), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-            Optional.empty(), Optional.empty());
+            Optional.empty(), Optional.empty(), Optional.empty());
         return envelope(refused.code(), refused.violation().map(texts::message)
             .or(() -> refused.position().map(texts::message))
             .or(() -> refused.stop().map(texts::message))
@@ -80,7 +82,7 @@ public class Envelopes {
             return envelope(code, texts.message(code), new RefusalDataPayload(named, Optional.empty(),
                 Optional.empty(), Optional.of(standing.address()), standing.token(),
                 Optional.of(standing.fields()), Optional.of(SurfaceDeclaration.SERVICE),
-                Optional.of(steps(standing)), Optional.empty()));
+                Optional.of(steps(standing)), Optional.empty(), Optional.empty()));
         }
         Optional<List<StepPayload>> next = refused.occupant().map(occupant -> steps(shape.of(occupant, caller)))
             .or(() -> refused.occupyingRedirect().map(redirect -> shape.occupiedBy(caller).stream()
@@ -88,7 +90,7 @@ public class Envelopes {
             .or(() -> refused.redirect().map(redirect -> steps(shape.of(redirect, caller))));
         return envelope(code, texts.message(code), new RefusalDataPayload(named, emptyAsAbsent(refused.offenders()),
             Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), next,
-            Optional.empty()));
+            emptyAsAbsent(refused.addresses()), Optional.empty()));
     }
 
     /** The envelope of {@code NOT_FOUND}: the same for an absent, an invisible and an unroutable address. */
@@ -104,7 +106,8 @@ public class Envelopes {
         return new RefusalPayload(RefusalCode.UNEXPECTED_FAILURE.name(),
             texts.message(RefusalCode.UNEXPECTED_FAILURE), Optional.of(new RefusalDataPayload(
                 attempted.map(VerbName::toString), Optional.empty(), Optional.empty(), Optional.empty(),
-                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(reference))));
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.of(reference))));
     }
 
     private static RefusalPayload envelope(RefusalCode code, String message, RefusalDataPayload data) {

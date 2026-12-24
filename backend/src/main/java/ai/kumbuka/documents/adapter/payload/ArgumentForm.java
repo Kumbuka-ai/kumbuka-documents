@@ -30,6 +30,7 @@ import ai.kumbuka.documents.domain.SectionWrite;
 import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.domain.TagAttachment;
 import ai.kumbuka.documents.domain.TimeRange;
+import ai.kumbuka.documents.domain.UnreferencedCursor;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Caller;
@@ -112,9 +113,13 @@ public final class ArgumentForm {
     private static final Pattern KEY = Pattern.compile("[\\x20-\\x7E]{1,255}");
     private static final Pattern LANGUAGE = Pattern.compile("[a-z]{2,3}+(?:-[A-Za-z0-9]{1,8}+)*+");
     private static final int LANGUAGE_MAXIMUM = 35;
-    /** The forms of the cursors the service hands out: of a query, a view, the edges and a digest. */
+    /**
+     * The forms of the cursors the service hands out: of a query, a view, the
+     * edges, a digest and the query of the unreferenced objects of the
+     * attachment store.
+     */
     private static final List<Function<String, ?>> CURSOR_FORMS = List.of(PageCursor::read, OutlineCursor::read,
-        EdgeCursor::read, DigestCursor::read);
+        EdgeCursor::read, DigestCursor::read, UnreferencedCursor::read);
 
     private ArgumentForm() {
     }
@@ -169,11 +174,11 @@ public final class ArgumentForm {
      * cursor {@code after} goes with {@code outline}, {@code fulldocument} and
      * {@code refs} alone, else it is refused with {@code ARGUMENT_INVALID}
      * naming {@code after}. With a view it is read as the cursor of a view,
-     * else as the cursor of a query, a digest or the edges, which the verb
-     * surface refuses as foreign, else it is {@code CURSOR_MALFORMED}. With
-     * {@code refs} it is read as the cursor of the edges, else as the cursor of
-     * a view, a query or a digest, each of which the verb surface refuses as
-     * foreign, else it is {@code CURSOR_MALFORMED}.
+     * else as the cursor of another call of the service ({@link #requireReadable}),
+     * which the verb surface refuses as foreign, else it is
+     * {@code CURSOR_MALFORMED}. With {@code refs} it is read as the cursor of
+     * the edges, else as the cursor of another call of the service, which the
+     * verb surface refuses as foreign, else it is {@code CURSOR_MALFORMED}.
      */
     private static Arguments read(Map<String, Object> arguments, Caller caller) {
         required(arguments, ADDRESS, INCLUDE);
@@ -204,10 +209,9 @@ public final class ArgumentForm {
     }
 
     /**
-     * The cursor of a view {@code text} spells; a cursor of a query, of a
-     * digest or of the edges where it spells one, for the verb surface to
-     * refuse as foreign; else {@code CURSOR_MALFORMED} naming {@code after},
-     * never the cursor.
+     * The cursor of a view {@code text} spells; a cursor of another call of the
+     * service where it spells one, for the verb surface to refuse as foreign;
+     * else {@code CURSOR_MALFORMED} naming {@code after}, never the cursor.
      */
     private static Arguments.After viewCursor(String text) {
         try {
@@ -219,9 +223,9 @@ public final class ArgumentForm {
     }
 
     /**
-     * The cursor of the edges {@code text} spells; a cursor of a view, of a
-     * query or of a digest where it spells one, for the verb surface to refuse
-     * as foreign; else {@code CURSOR_MALFORMED} naming {@code after}, never the
+     * The cursor of the edges {@code text} spells; a cursor of another call of
+     * the service where it spells one, for the verb surface to refuse as
+     * foreign; else {@code CURSOR_MALFORMED} naming {@code after}, never the
      * cursor.
      */
     private static Arguments.RefsAfter edgeCursor(String text) {
@@ -234,9 +238,9 @@ public final class ArgumentForm {
     }
 
     /**
-     * The cursor of the catalogue {@code text} spells; a cursor of a query, of
-     * a view or of the edges where it spells one, for the verb surface to
-     * refuse as foreign; else {@code CURSOR_MALFORMED} naming {@code after},
+     * The cursor of the catalogue {@code text} spells; a cursor of another call
+     * of the service where it spells one, for the verb surface to refuse as
+     * foreign; else {@code CURSOR_MALFORMED} naming {@code after},
      * never the cursor.
      */
     private static Arguments.CatalogueAfter digestCursor(String text) {
@@ -251,9 +255,9 @@ public final class ArgumentForm {
     /**
      * Refuses {@code text} with {@code CURSOR_MALFORMED} naming {@code after}
      * where it spells no cursor of this service: of a query, a view, the
-     * edges or a digest.
+     * edges, a digest or the query of the unreferenced objects.
      */
-    private static void requireReadable(String text) {
+    static void requireReadable(String text) {
         for (Function<String, ?> form : CURSOR_FORMS) {
             try {
                 form.apply(text);
@@ -708,12 +712,13 @@ public final class ArgumentForm {
     }
 
     /**
-     * The page size of a query and of a digest, the one rule of both
+     * The page size of a query, of a digest and of the query of the
+     * unreferenced objects of the attachment store, the one rule of all
      * (ADR-0049 C3, C4): a whole number from 1 to 200, 50 where the call
      * leaves it out; anything else -- a text, a fraction, a number out of the
      * bounds -- is refused with {@code PAGE_SIZE_REJECTED} and never capped.
      */
-    private static int pageSize(Map<String, Object> arguments) {
+    static int pageSize(Map<String, Object> arguments) {
         Object size = arguments.getOrDefault(PAGE_SIZE, PageRequest.DEFAULT_SIZE);
         if (!(size instanceof Integer number) || number < 1 || number > PageRequest.MAXIMUM_SIZE) {
             throw SurfaceException.offenders(RefusalCode.PAGE_SIZE_REJECTED, List.of(PAGE_SIZE));
