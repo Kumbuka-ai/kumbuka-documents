@@ -13,7 +13,8 @@ import java.util.Optional;
 /**
  * A reader of the value of an HTTP header, from left to right, in the grammar
  * of RFC 9110 section 5.6: tokens, quoted strings with their quoted-pairs
- * and without a control character of ASCII, and optional white space. Each step answers
+ * and without a control character of ASCII other than the tab, which they
+ * take as it stands and as a quoted-pair, and optional white space. Each step answers
  * whether it found what it was asked for and moves past it only then; a value
  * is read whole where {@link #atEnd} holds after the last step.
  */

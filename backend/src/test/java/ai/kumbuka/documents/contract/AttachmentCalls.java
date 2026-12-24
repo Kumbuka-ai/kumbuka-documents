@@ -111,7 +111,8 @@ final class AttachmentCalls {
 
     /**
      * The spool files of uploads that lie in {@code java.io.tmpdir}, by the
-     * name the README gives them, {@code documents-attachment-*.part}: the
+     * name {@code adapter.rest.Spool} gives them when it creates them,
+     * {@code documents-attachment-*.part}: the
      * service runs in the JVM of the test, so its temporary directory is this.
      */
     static java.util.Set<String> spoolFiles() {
