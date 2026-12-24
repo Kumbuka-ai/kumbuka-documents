@@ -114,6 +114,9 @@ public class AdministrationResource {
     /** The one segment of the path of an upload, and the object of the query of the unreferenced objects. */
     private static final String ATTACHMENTS = "attachments";
 
+    /** The path of the query of the unreferenced objects below {@code admin}. */
+    private static final String UNREFERENCED_PATH = ATTACHMENTS + ":unreferenced";
+
     /** The method every call of this surface but the query of the unreferenced objects is carried on. */
     private static final String POST = "POST";
 
@@ -185,6 +188,16 @@ public class AdministrationResource {
     @Path(ATTACHMENTS + ":unreferenced")
     public Response unreferenced(@PathParam("scope") String scope, @Context HttpHeaders headers,
                                  @Context UriInfo uri) {
+        return unreferencing(scope, headers, uri);
+    }
+
+    /**
+     * The query of the unreferenced objects. Quarkus REST hands a
+     * {@code GET} on its path to {@link #get} rather than to
+     * {@link #unreferenced} (measured in the checks of the pull request that
+     * built it), so both lead here.
+     */
+    private Response unreferencing(String scope, HttpHeaders headers, UriInfo uri) {
         if (identity.isAnonymous()) {
             return RestCall.challenge();
         }
@@ -206,7 +219,11 @@ public class AdministrationResource {
 
     @GET
     @Path("{path: .*}")
-    public Response get(@PathParam("path") String path, @Context HttpHeaders headers) {
+    public Response get(@PathParam("scope") String scope, @PathParam("path") String path,
+                        @Context HttpHeaders headers, @Context UriInfo uri) {
+        if (path.equals(UNREFERENCED_PATH)) {
+            return unreferencing(scope, headers, uri);
+        }
         return notCarried(path, headers);
     }
 
