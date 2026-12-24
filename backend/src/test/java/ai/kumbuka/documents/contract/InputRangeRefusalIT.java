@@ -40,7 +40,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * limit, and a curate with the first time of the range succeeds and sets
  * the limit; a cursor of a view, of the edges or of the catalogue whose part
  * holds U+0000, and a cursor of a view whose token lies outside that range,
- * is {@code CURSOR_MALFORMED} naming {@code after}. No call ends as {@code UNEXPECTED_FAILURE}. Every cursor here
+ * is {@code CURSOR_MALFORMED} naming {@code after}. A text field with U+0000
+ * and a limit outside the range are refused so in a scope the caller does
+ * not see and on an object that does not stand, before either is looked at
+ * (C1.3). No call ends as {@code UNEXPECTED_FAILURE}. Every cursor here
  * is built from one the service handed out: decoded, one part replaced, encoded
  * again.
  */
@@ -66,6 +69,18 @@ class InputRangeRefusalIT {
                 assertThat(SectionCalls.count("SELECT count(*) FROM document WHERE slug = '" + slug + "'"))
                     .as(surface + ": no document " + slug).isZero();
             }
+        }
+    }
+
+    @Test
+    void u0000_in_a_field_is_refused_before_the_scope_and_the_stock_are_looked_at() {
+        for (Surface surface : Surface.values()) {
+            invalid(surface, createIn(surface, DatabaseResource.PRIVATE, "nul-unseen-" + name(surface),
+                Map.of("title", NUL, "purpose", "A guide to begin with.", "language", "en")), "fields.title");
+            invalid(surface, MoveCalls.edit(surface, "nul-nowhere-" + name(surface), "2026-12-24T00:00:00Z",
+                Map.of("title", NUL)), "fields.title");
+            invalid(surface, LifecycleCalls.curate(surface, "nul-nowhere-" + name(surface) + "/intro",
+                "2026-12-24T00:00:00Z", Map.of("valid_from", "-9999-01-01T00:00:00Z")), "fields.valid_from");
         }
     }
 
@@ -201,12 +216,17 @@ class InputRangeRefusalIT {
 
     /** A create of the document {@code slug} in the folder default of the scope every member sees. */
     private static MoveCalls.Answer create(Surface surface, String slug, Map<String, Object> fields) {
+        return createIn(surface, SectionCalls.SCOPE, slug, fields);
+    }
+
+    /** A create of the document {@code slug} in the folder default of {@code scope}. */
+    private static MoveCalls.Answer createIn(Surface surface, String scope, String slug, Map<String, Object> fields) {
         if (surface == Surface.REST) {
             return MoveCalls.rest(SectionCalls.json().redirects().follow(false)
-                .body(SectionCalls.text(Map.of("slug", slug, "fields", fields))).post(SectionCalls.FOLDER));
+                .body(SectionCalls.text(Map.of("slug", slug, "fields", fields))).post("/api/" + scope + "/default"));
         }
-        return MoveCalls.mcp("documents_create", Map.of("scope", SectionCalls.SCOPE, "folder", "default", "slug",
-            slug, "fields", fields));
+        return MoveCalls.mcp("documents_create", Map.of("scope", scope, "folder", "default", "slug", slug, "fields",
+            fields));
     }
 
     /** That {@code answer} is {@code ARGUMENT_INVALID} naming {@code offender} alone, and repeats no U+0000. */
