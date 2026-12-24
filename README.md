@@ -1413,7 +1413,10 @@ body is the bytes of the object.
   larger body is refused with `BODY_OVERSIZE`, whose message names the bound,
   before anything is stored; the HTTP layer refuses a body whose
   `Content-Length` exceeds 26 MiB (`quarkus.http.limits.max-body-size`)
-  itself, with a bare `413`. An empty body is `ARGUMENT_INVALID`.
+  itself, with a bare `413`. An empty body is `ARGUMENT_INVALID`. Every other
+  route of the service, `/mcp` among them, takes a body of at most 10 MiB,
+  10 485 760 bytes, with `Content-Length` and without it (chunked): the HTTP
+  layer refuses a larger one with a bare `413` and closes the connection.
 - **The bytes** pass through the service and never whole into its memory:
   they are spooled into a temporary file (`java.io.tmpdir`, which must be
   writable and hold 25 MiB per upload in flight), hashed with SHA-256 on the
