@@ -173,6 +173,18 @@ class ExpandTest {
     }
 
     @Test
+    void a_semicolon_inside_a_bracket_of_the_expression_separates_no_options() {
+        assertThat(Expand.read("outgoing(filter=(title eq 'a';levels=1)")).as("the bracket of the entry stays open")
+            .isEmpty();
+        assertThat(Expand.read("outgoing(filter=(title eq 'a';levels=1))")).as("the ; belongs to the expression")
+            .contains(new Expand(List.of(new Expand.Entry("outgoing", 2, new Choice.Standard(),
+                Optional.of("(title eq 'a';levels=1)")))));
+        assertThat(Expand.read("outgoing(filter=(title eq 'a');levels=1)")).as("a ; at depth 0 separates options")
+            .contains(new Expand(List.of(new Expand.Entry("outgoing", 1, new Choice.Standard(),
+                Optional.of("(title eq 'a')")))));
+    }
+
+    @Test
     void a_filter_is_resolved_against_both_kinds_and_lets_through_no_object_of_a_kind_it_does_not_resolve_against() {
         Expand.Reach both = only("outgoing(filter=title eq 'a')");
         assertThat(both.filter()).get().satisfies(filter -> {

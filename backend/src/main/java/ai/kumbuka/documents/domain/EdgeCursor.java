@@ -51,12 +51,14 @@ public record EdgeCursor(UUID tenant, String scope, String folder, String slug, 
 
     /**
      * The cursor a text of this form spells, whoever wrote it; the form is
-     * checked, the bindings are not.
+     * checked, the bindings are not. A text whose part holds U+0000 is not of
+     * this form ({@link CursorText#parts}); the key of the last edge carries
+     * no time.
      *
      * @throws IllegalArgumentException where the text is not of this form
      */
     public static EdgeCursor read(String text) {
-        String[] parts = new String(Base64.getUrlDecoder().decode(text), StandardCharsets.UTF_8).split("\\|", -1);
+        String[] parts = CursorText.parts(text);
         if (parts.length != PARTS || !parts[0].equals(VERSION)) {
             throw new IllegalArgumentException("the cursor is not of version " + VERSION);
         }

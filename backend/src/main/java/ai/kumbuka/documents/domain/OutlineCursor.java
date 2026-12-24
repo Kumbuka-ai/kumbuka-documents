@@ -64,14 +64,16 @@ public record OutlineCursor(UUID tenant, String scope, String folder, String slu
 
     /**
      * The cursor a text of this form spells, whoever wrote it; the form is
-     * checked, the bindings are not.
+     * checked, the bindings are not. A text whose part holds U+0000 is not of
+     * this form ({@link CursorText#parts}), nor is one whose token lies
+     * outside the years 1 to 9999 in UTC, the range of the service
+     * ({@link TimeRange}).
      *
      * @throws IllegalArgumentException where the text is not of this form
      */
     public static OutlineCursor read(String text) {
         try {
-            String[] parts = new String(Base64.getUrlDecoder().decode(text), StandardCharsets.UTF_8)
-                .split("\\|", -1);
+            String[] parts = CursorText.parts(text);
             if (parts.length != PARTS || !parts[0].equals(VERSION)) {
                 throw new IllegalArgumentException("the cursor is not of version " + VERSION);
             }
@@ -85,10 +87,19 @@ public record OutlineCursor(UUID tenant, String scope, String folder, String slu
                 throw new IllegalArgumentException("the cursor names no place in an outline");
             }
             return new OutlineCursor(UUID.fromString(parts[1]), parts[2], parts[3], parts[4],
-                UUID.fromString(parts[5]), projection, Instant.parse(parts[7]), ordinal, parts[9]);
+                UUID.fromString(parts[5]), projection, token(parts[7]), ordinal, parts[9]);
         } catch (DateTimeParseException unreadable) {
             throw new IllegalArgumentException("the cursor names no time", unreadable);
         }
+    }
+
+    /** The token {@code spelled} names; refused outside the range of the service ({@link TimeRange}). */
+    private static Instant token(String spelled) {
+        Instant token = Instant.parse(spelled);
+        if (!TimeRange.holds(token)) {
+            throw new IllegalArgumentException("the cursor names a time outside the years 1 to 9999");
+        }
+        return token;
     }
 
     /** The text a caller carries. */

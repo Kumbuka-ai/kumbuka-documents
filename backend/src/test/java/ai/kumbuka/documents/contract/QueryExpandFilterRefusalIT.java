@@ -78,7 +78,8 @@ class QueryExpandFilterRefusalIT {
             "outgoing(FILTER=title eq '" + SENT + "')", "outgoing(filter=title eq '" + SENT + ")",
             "outgoing(filter=contains(title,'" + SENT + "')", "outgoing(filter=title eq '" + SENT + "'))",
             "outgoing(filter=title eq '" + SENT + "')y", "outgoing(filter=title eq '" + SENT + "';)",
-            "outgoing(Filter=title eq '" + SENT + "')", "outgoing(filter=(title eq '" + SENT + "')");
+            "outgoing(Filter=title eq '" + SENT + "')", "outgoing(filter=(title eq '" + SENT + "')",
+            "outgoing(filter=(title eq '" + SENT + "';levels=1)");
         for (Way way : Way.values()) {
             for (String target : TARGETS) {
                 for (String text : texts) {

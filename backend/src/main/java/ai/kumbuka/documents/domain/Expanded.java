@@ -53,8 +53,11 @@ public record Expanded(List<Branch> branches) {
      * show -- {@code trashed}, {@code unresolved}, {@code cross-service-unchecked}
      * -- or names an object that stands in the answer already, earlier in the
      * same relation or on the page. Under a filter of the relation, an edge
-     * stands only where its object meets the filter, so an edge that has none
-     * to show does not stand at all. The object carries the members the
+     * stands only where its object meets the filter: an edge to an object that
+     * stands in the answer already stands, without {@code object}, where that
+     * object meets the filter, and an edge that has no object to show --
+     * {@code trashed}, {@code unresolved}, {@code cross-service-unchecked} --
+     * does not stand at all. The object carries the members the
      * selection of its relation chooses for its kind ({@link Expand.Reach}),
      * the standard selection of its kind where the relation names none.
      *

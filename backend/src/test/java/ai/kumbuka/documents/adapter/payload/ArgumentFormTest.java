@@ -586,6 +586,111 @@ class ArgumentFormTest {
         return sent;
     }
 
+    @Test
+    void a_text_field_of_create_edit_write_or_derive_that_holds_u0000_anywhere_is_invalid_naming_the_field() {
+        for (String text : List.of("\u0000title", "ti\u0000tle", "title\u0000")) {
+            for (String field : List.of("title", "purpose")) {
+                Map<String, Object> fields = new HashMap<>(Map.of("title", "The guide", "purpose", "How to begin",
+                    "language", "en"));
+                fields.put(field, text);
+                Map<String, Object> sent = create();
+                sent.put("fields", fields);
+                refusedWithoutValue(() -> ArgumentForm.close(Verb.CREATE, sent, ASSISTANT), "fields." + field);
+            }
+            for (String field : List.of("title", "purpose", "summary")) {
+                refusedWithoutValue(() -> ArgumentForm.close(Verb.EDIT, edit(Map.of(field, text)), ASSISTANT),
+                    "fields." + field);
+            }
+            refusedWithoutValue(() -> ArgumentForm.close(Verb.WRITE, write(Map.of("title", text)), ASSISTANT),
+                "fields.title");
+            refusedWithoutValue(() -> ArgumentForm.close(Verb.DERIVE, derive(Map.of("summary", text), Map.of()),
+                ASSISTANT), "fields.summary");
+            refusedWithoutValue(() -> ArgumentForm.close(Verb.DERIVE, derive(Map.of("summary", "A summary."),
+                Map.of("model", text)), ASSISTANT), "model");
+            refusedWithoutValue(() -> ArgumentForm.close(Verb.DERIVE, derive(Map.of("summary", "A summary."),
+                Map.of("node", text)), ASSISTANT), "node");
+        }
+    }
+
+    @Test
+    void a_language_that_holds_u0000_is_invalid_naming_the_field() {
+        for (String text : List.of("\u0000en", "e\u0000n", "en\u0000")) {
+            Map<String, Object> sent = create();
+            sent.put("fields", Map.of("title", "The guide", "purpose", "How to begin", "language", text));
+            refusedWithoutValue(() -> ArgumentForm.close(Verb.CREATE, sent, ASSISTANT), "fields.language");
+        }
+    }
+
+    @Test
+    void a_text_field_keeps_every_character_but_u0000() {
+        String controls = "a\u0001b\u001Fc\u007Fd\tE\u00E9\uD83D\uDE00";
+        Map<String, Object> sent = create();
+        sent.put("fields", Map.of("title", controls, "purpose", controls, "language", "en"));
+        assertThat(ArgumentForm.close(Verb.CREATE, sent, ASSISTANT).laid().title()).isEqualTo(controls);
+        assertThat(ArgumentForm.close(Verb.EDIT, edit(Map.of("summary", controls)), ASSISTANT).changed().summary())
+            .contains(controls);
+        assertThat(ArgumentForm.close(Verb.WRITE, write(Map.of("title", controls)), ASSISTANT).written().title())
+            .contains(controls);
+        assertThat(ArgumentForm.close(Verb.DERIVE, derive(Map.of("summary", controls), Map.of("model", controls,
+            "node", controls)), ASSISTANT).derived().model()).isEqualTo(controls);
+    }
+
+    @Test
+    void a_limit_of_curate_outside_the_years_1_to_9999_in_utc_is_invalid_naming_the_field() {
+        for (String field : List.of("valid_from", "valid_until")) {
+            for (String time : List.of("-9999-01-01T00:00:00Z", "0000-12-31T23:59:59Z", "+10000-01-01T00:00:00Z")) {
+                refused(() -> ArgumentForm.close(Verb.CURATE, curate(Map.of(field, time)), ASSISTANT),
+                    RefusalCode.ARGUMENT_INVALID, List.of("fields." + field));
+            }
+        }
+    }
+
+    @Test
+    void a_limit_of_curate_at_either_end_of_the_years_1_to_9999_in_utc_is_taken() {
+        for (String field : List.of("valid_from", "valid_until")) {
+            for (String time : List.of("0001-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z")) {
+                Optional<Instant> taken = (field.equals("valid_from")
+                    ? ArgumentForm.close(Verb.CURATE, curate(Map.of(field, time)), ASSISTANT).curated().validFrom()
+                    : ArgumentForm.close(Verb.CURATE, curate(Map.of(field, time)), ASSISTANT).curated().validUntil())
+                    .flatMap(limit -> limit.at());
+                assertThat(taken).as(field + " " + time).contains(Instant.parse(time));
+            }
+        }
+    }
+
+    /** {@code ARGUMENT_INVALID} naming {@code offender} alone, the message holding no U+0000 of the text sent. */
+    private static void refusedWithoutValue(ThrowableAssert.ThrowingCallable call, String offender) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(SurfaceException.class, refused -> {
+            assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_INVALID);
+            assertThat(refused.offenders()).isEqualTo(List.of(offender));
+            assertThat(String.valueOf(refused.getMessage())).doesNotContain("\u0000");
+        });
+    }
+
+    private static Map<String, Object> write(Map<String, Object> fields) {
+        Map<String, Object> sent = new HashMap<>();
+        sent.put("address", "documents://probe-documents/default/guide/intro");
+        sent.put("fields", fields);
+        return sent;
+    }
+
+    private static Map<String, Object> curate(Map<String, Object> fields) {
+        Map<String, Object> sent = new HashMap<>();
+        sent.put("address", "documents://probe-documents/default/guide/intro");
+        sent.put("fields", fields);
+        return sent;
+    }
+
+    private static Map<String, Object> derive(Map<String, Object> fields, Map<String, Object> provenance) {
+        Map<String, Object> sent = new HashMap<>();
+        sent.put("address", "documents://probe-documents/default/guide");
+        sent.put("fields", fields);
+        sent.put("model", "probe-model");
+        sent.put("input_version", 1);
+        sent.putAll(provenance);
+        return sent;
+    }
+
     /** {@code count} distinct names in the grammar of a name, {@code n0} to {@code n<count - 1>}, comma-separated. */
     private static String names(int count) {
         return String.join(",", java.util.stream.IntStream.range(0, count).mapToObj(n -> "n" + n).toList());

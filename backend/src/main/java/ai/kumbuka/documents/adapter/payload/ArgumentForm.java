@@ -29,6 +29,7 @@ import ai.kumbuka.documents.domain.SectionCuration;
 import ai.kumbuka.documents.domain.SectionWrite;
 import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.domain.TagAttachment;
+import ai.kumbuka.documents.domain.TimeRange;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Caller;
@@ -98,6 +99,8 @@ public final class ArgumentForm {
     private static final String NODE = "node";
     private static final String INPUT_VERSION = "input_version";
     private static final int NANOS_PER_MICRO = 1_000;
+    /** The character U+0000, which no text column of PostgreSQL holds. */
+    private static final char NUL = '\u0000';
     /** The calls a document address carries, as a refusal on it names them. */
     private static final List<Verb> DOCUMENT_VERBS = List.of(Verb.READ, Verb.EDIT, Verb.TRASH, Verb.TAG_ATTACH,
         Verb.TAG_DETACH, Verb.DERIVE);
@@ -266,11 +269,11 @@ public final class ArgumentForm {
      * The arguments of an edit. At least one of its fields is sent: an edit
      * without one, or with every one {@code null} (C7.4), is missing its
      * {@code fields}, refused with {@code ARGUMENT_MISSING} naming
-     * {@code fields}. A field it sends holds its bound and is not blank, since
-     * a blank value would remove what stands, and removing is no form of this
-     * step (C7.7). The conflict token is not required here: a missing token is
-     * the object rule {@code CONFLICT_TOKEN_MISSING}, decided once the
-     * document is resolved (C8.7). An order is a list of slugs; that it names
+     * {@code fields}. A field it sends holds its bound, holds no U+0000 and is
+     * not blank, since a blank value would remove what stands, and removing is
+     * no form of this step (C7.7). The conflict token is not required here: a
+     * missing token is the object rule {@code CONFLICT_TOKEN_MISSING}, decided
+     * once the document is resolved (C8.7). An order is a list of slugs; that it names
      * every section once is decided against the sections that stand. A
      * section address carries no edit: it is refused with
      * {@code VERB_NOT_CARRIED}, naming the calls it carries, as on REST.
@@ -297,11 +300,11 @@ public final class ArgumentForm {
     /**
      * The arguments of a write. At least one of its fields is sent, as for an
      * edit; that a write on a free address sends both is decided once the
-     * section is looked for (REA-0001 D7). A title holds its bound and is not
-     * blank. A body is held, in this order, against its bound of 65536 bytes
-     * in UTF-8 ({@code BODY_OVERSIZE}), never cut and never split, and against
-     * the Markdown a section takes ({@code BODY_MALFORMED}, naming the
-     * violation); the guidance of 32 KB refuses nothing. The address names a
+     * section is looked for (REA-0001 D7). A title holds its bound, holds no
+     * U+0000 and is not blank. A body is held, in this order, against its
+     * bound of 65536 bytes in UTF-8 ({@code BODY_OVERSIZE}), never cut and
+     * never split, and against the Markdown a section takes
+     * ({@code BODY_MALFORMED}, naming the violation); the guidance of 32 KB refuses nothing. The address names a
      * section: a document address is truncated for a write, as an address
      * that names a scope or a folder is for every call on an object. Then the
      * references the body names are found and checked against the scope of
@@ -344,11 +347,12 @@ public final class ArgumentForm {
      * limit of the window clears it. The availability is one of the values a
      * section stores -- {@code expired}, which a read computes, is none of
      * them --, a limit a time in UTC as the service writes times, at most to
-     * the microsecond; anything else is {@code ARGUMENT_INVALID} naming the
-     * field. Where the call sends both limits with a time, the start lies
-     * before the end, else {@code ARGUMENT_INVALID} naming both; the window a
-     * limit sent alone leaves is decided against the one that stands, by the
-     * domain service. The address names a section, as for a write.
+     * the microsecond, within the years 1 to 9999 in UTC ({@link TimeRange});
+     * anything else is {@code ARGUMENT_INVALID} naming the field. Where the
+     * call sends both limits with a time, the start lies before the end, else
+     * {@code ARGUMENT_INVALID} naming both; the window a limit sent alone
+     * leaves is decided against the one that stands, by the domain service.
+     * The address names a section, as for a write.
      */
     private static Arguments curate(Map<String, Object> arguments, Map<String, Object> fields, Caller caller) {
         required(arguments, ADDRESS);
@@ -423,8 +427,10 @@ public final class ArgumentForm {
      * is {@code ARGUMENT_INVALID} naming the field. The model and the node are
      * texts of 1 to 200 characters, not blank, the input version a whole
      * number from 1; anything else is {@code ARGUMENT_INVALID} naming the
-     * argument. The vocabulary of the scope is not read: a suggestion is a
-     * finding and may name a token the scope does not declare. An address that
+     * argument. A summary, a model and a node that hold U+0000 anywhere are
+     * refused the same way ({@link #holds}), the message naming no position.
+     * The vocabulary of the scope is not read: a suggestion is a finding and
+     * may name a token the scope does not declare. An address that
      * names a scope or a folder is truncated, as for every call on an object.
      */
     private static Arguments derive(Map<String, Object> arguments, Map<String, Object> fields, Caller caller) {
@@ -467,10 +473,13 @@ public final class ArgumentForm {
         return TagAttachment.inByteOrder(new LinkedHashSet<>(tokens.stream().map(String.class::cast).toList()));
     }
 
-    /** The model or the node of a derive: a text of 1 to 200 characters, not blank, else refused naming it. */
+    /**
+     * The model or the node of a derive: a text of 1 to 200 characters, not
+     * blank and without U+0000 ({@link #holds}), else refused naming it.
+     */
     private static String provenance(Map<String, Object> arguments, String name) {
         String text = given(arguments, name);
-        if (text.isBlank() || text.length() > MachineField.PROVENANCE_MAXIMUM) {
+        if (!holds(text, MachineField.PROVENANCE_MAXIMUM)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(name));
         }
         return text;
@@ -487,7 +496,9 @@ public final class ArgumentForm {
     /**
      * The limit {@code name} of the window where the call sends it: {@code null}
      * clears it, a text is a time in UTC, written with {@code Z}, at most to
-     * the microsecond; anything else is refused naming the field.
+     * the microsecond, within the years 1 to 9999 in UTC, the range of the
+     * service ({@link TimeRange}) as for a time of the filter of a query;
+     * anything else is refused naming the field.
      */
     private static Optional<SectionCuration.Limit> limit(Map<String, Object> fields, String name) {
         if (!fields.containsKey(name)) {
@@ -500,7 +511,7 @@ public final class ArgumentForm {
         if (sent instanceof String text && text.endsWith("Z")) {
             try {
                 Instant at = Instant.parse(text);
-                if (at.getNano() % NANOS_PER_MICRO == 0) {
+                if (at.getNano() % NANOS_PER_MICRO == 0 && TimeRange.holds(at)) {
                     return Optional.of(new SectionCuration.Limit(Optional.of(at)));
                 }
             } catch (DateTimeParseException unreadable) {
@@ -783,12 +794,29 @@ public final class ArgumentForm {
         }
     }
 
-    /** The text of the field {@code name}: present, a text, not blank, and at most {@code maximum} characters. */
+    /**
+     * The text of the field {@code name}: present, a text, and held as
+     * {@link #holds} holds it, else {@code ARGUMENT_INVALID} naming
+     * {@code fields.<name>}, never the text.
+     */
     private static String bounded(Map<String, Object> fields, String name, int maximum) {
-        if (!(fields.get(name) instanceof String text) || text.isBlank() || text.length() > maximum) {
+        if (!(fields.get(name) instanceof String text) || !holds(text, maximum)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FIELD + name));
         }
         return text;
+    }
+
+    /**
+     * Whether {@code text} is not blank, at most {@code maximum} characters
+     * long and free of U+0000, which no text column of the store holds: the
+     * check of the fields {@link #bounded} reads -- the title, the purpose and
+     * the language of a create, the title, the purpose and the summary of an
+     * edit, the title of a write, the summary of a derive -- and of the model
+     * and the node of a derive ({@link #provenance}). Every other character
+     * passes.
+     */
+    private static boolean holds(String text, int maximum) {
+        return !text.isBlank() && text.length() <= maximum && text.indexOf(NUL) < 0;
     }
 
     /** The text of the field {@code name} where the call sends it, held as {@link #bounded} holds it. */
