@@ -9,11 +9,15 @@ package ai.kumbuka.documents.adapter.payload;
 
 import ai.kumbuka.documents.domain.AttachmentKind;
 import ai.kumbuka.documents.domain.DocumentService;
+import ai.kumbuka.documents.domain.ExportSelection;
+import ai.kumbuka.documents.domain.QueryModel;
 import ai.kumbuka.documents.domain.UnreferencedCursor;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Emptying;
 import ai.kumbuka.documents.surface.Erasure;
+import ai.kumbuka.documents.surface.ExportReading;
+import ai.kumbuka.documents.surface.Exporting;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.Unreferencing;
@@ -25,6 +29,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * The form checks of the calls of the administration surface (C1.2, C1.3),
@@ -53,6 +59,13 @@ import java.util.Set;
  * kind and the digest of its path, a kind other than {@code image} and
  * {@code file} ({@code export} among them) and a digest other than 64
  * lower-case hexadecimal digits {@code ADDRESS_MALFORMED}, naming the part.
+ *
+ * <p>The start of an export takes {@code filter} alone, a member of its body,
+ * optional, read by the parser of query for the target {@code document}; a
+ * parameter in the query of its request is {@code ARGUMENT_UNKNOWN}. The read
+ * of an export job takes the job from its path, a UUID in lower case with its
+ * hyphens, else {@code ADDRESS_MALFORMED} naming {@code job}, and no
+ * parameter in the query.
  */
 public final class AdministrationForm {
 
@@ -61,6 +74,12 @@ public final class AdministrationForm {
 
     private static final String PAGE_SIZE = "page_size";
     private static final String AFTER = "after";
+
+    /** The one argument of the start of an export, a member of its body (REA-0001 S13). */
+    public static final String FILTER = "filter";
+
+    /** The form of the identity of an export job in its path: a UUID in lower case with its hyphens. */
+    private static final Pattern JOB = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
     /** The arguments of the query of the unreferenced objects, in the query of its request. */
     public static final List<String> UNREFERENCED_ARGUMENTS = List.of(PAGE_SIZE, AFTER);
@@ -159,6 +178,57 @@ public final class AdministrationForm {
             throw malformed("sha256");
         }
         return new Erasure(target, parsed, sha256);
+    }
+
+    /**
+     * The arguments of the start of an export of {@code scope} (REA-0001
+     * S13): no parameter in the query of the request ({@code ARGUMENT_UNKNOWN}),
+     * the scope in its grammar, and of the members of the body {@code filter}
+     * alone, a text, which the parser of query reads for the target
+     * {@code document} ({@link ArgumentForm#filter}): the same bounds and the
+     * same refusals, a field the model does not know kept in the filter and
+     * refused where its fields are resolved. Every other member that carries a
+     * value is refused with {@code ARGUMENT_UNKNOWN} (C7.8); {@code null} is an
+     * absent member (C7.4); a filter that is no text is refused with
+     * {@code ARGUMENT_INVALID} naming {@code filter}.
+     */
+    public static Exporting export(String scope, Map<String, List<String>> parameters, Map<String, Object> members) {
+        if (!parameters.isEmpty()) {
+            throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, List.of(FILTER));
+        }
+        String target = AddressParser.scope(scope);
+        for (Map.Entry<String, Object> member : members.entrySet()) {
+            if (!member.getKey().equals(FILTER) && member.getValue() != null) {
+                throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, List.of(FILTER));
+            }
+        }
+        Object sent = members.get(FILTER);
+        if (sent == null) {
+            return new Exporting(target, Optional.empty());
+        }
+        if (!(sent instanceof String text)) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FILTER));
+        }
+        return new Exporting(target, Optional.of(new ExportSelection(text,
+            ArgumentForm.filter(text, QueryModel.Target.DOCUMENT))));
+    }
+
+    /**
+     * The arguments of the read of the export job {@code job} of
+     * {@code scope} (REA-0001 S13): no parameter in the query of the request
+     * ({@code ARGUMENT_UNKNOWN}), the scope in its grammar, and the job a UUID
+     * in lower case with its hyphens, else {@code ADDRESS_MALFORMED} naming
+     * {@code job}.
+     */
+    public static ExportReading exportRead(String scope, String job, Map<String, List<String>> parameters) {
+        if (!parameters.isEmpty()) {
+            throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, List.of());
+        }
+        String target = AddressParser.scope(scope);
+        if (!JOB.matcher(job).matches()) {
+            throw malformed("job");
+        }
+        return new ExportReading(target, UUID.fromString(job));
     }
 
     /**

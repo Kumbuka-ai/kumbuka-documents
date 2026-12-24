@@ -11,6 +11,7 @@ import ai.kumbuka.documents.adapter.payload.AdministrationForm;
 import ai.kumbuka.documents.adapter.payload.AttachmentForm;
 import ai.kumbuka.documents.adapter.payload.EmptiedPayload;
 import ai.kumbuka.documents.adapter.payload.ErasedPayload;
+import ai.kumbuka.documents.adapter.payload.ExportPayload;
 import ai.kumbuka.documents.adapter.payload.UnreferencedPayload;
 import ai.kumbuka.documents.adapter.payload.UploadedPayload;
 import ai.kumbuka.documents.domain.AttachmentUpload;
@@ -23,6 +24,9 @@ import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.AttachmentCall;
 import ai.kumbuka.documents.surface.Caller;
 import ai.kumbuka.documents.surface.Erasure;
+import ai.kumbuka.documents.surface.ExportCall;
+import ai.kumbuka.documents.surface.ExportReading;
+import ai.kumbuka.documents.surface.Exporting;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.Unreferencing;
@@ -52,9 +56,9 @@ import java.util.Optional;
 
 /**
  * The REST exposition of the administration surface of the lifecycle (C1.6,
- * C3.5; REA-0001 S10, S11, S12, A1, D10), under {@code /api/{scope}/admin/},
- * the literal segment {@code admin} reserved and never a folder. Six routes,
- * five {@code POST} and one {@code GET}, each a row of
+ * C3.5; REA-0001 S10, S11, S12, S13, A1, D10), under {@code /api/{scope}/admin/},
+ * the literal segment {@code admin} reserved and never a folder. Eight routes,
+ * six {@code POST} and two {@code GET}, each a row of
  * {@code administration-surface.tsv}:
  *
  * <ul>
@@ -85,7 +89,14 @@ import java.util.Optional;
  *   <li>{@code POST /api/{scope}/admin/attachments/{kind}/{sha256}:erase}
  *       erases one object of that store ({@link ErasedPayload}), no argument in
  *       the query or the body; a conflict token or an idempotency key it is
- *       sent is not read.</li>
+ *       sent is not read;</li>
+ *   <li>{@code POST /api/{scope}/admin/exports} starts the export of the scope
+ *       (REA-0001 S13), its body empty, {@code {}} or {@code {"filter": "..."}},
+ *       no argument in the query; a conflict token or an idempotency key it is
+ *       sent is not read. It answers {@code 202} and the job as it stands
+ *       ({@link ExportPayload});</li>
+ *   <li>{@code GET /api/{scope}/admin/exports/{job}} reads an export job of the
+ *       scope ({@link ExportPayload}), no argument in the query.</li>
  * </ul>
  *
  * <p>Every other path and every other method under {@code /api/{scope}/admin}
@@ -93,11 +104,16 @@ import java.util.Optional;
  * {@code Allow} naming the one method the path carries where the path is the
  * path of one of the calls a colon segment carries -- its object and a colon
  * segment on the last segment -- with another method or another colon verb,
- * or the path of the upload with another method (C3.3), else
- * {@code NOT_FOUND}. The segment {@code attachments} is no reserved folder:
+ * the path of the upload or of the start of an export with another method,
+ * or the path of the read of an export job with another method, {@code GET}
+ * the one it carries (C3.3), else {@code NOT_FOUND}. The segment
+ * {@code attachments} is no reserved folder:
  * on a path of three segments under a folder of that name the colon segment
  * alone decides between an erasure, {@code :erase}, and an unprotect, every
  * other colon segment; a restore of a document of that folder is a restore.
+ * Nor is the segment {@code exports}: only a path of two segments without a
+ * colon, {@code exports/{job}}, is the read of an export job, and a restore and
+ * an unprotect under a folder of that name keep their routes.
  * The rules of the verb routes hold the same: the
  * challenge to an anonymous call (C15.4), then the header
  * {@code Kumbuka-Surface} (C14.5), the route, the form of the arguments
@@ -119,6 +135,9 @@ public class AdministrationResource {
 
     /** The method every call of this surface but the query of the unreferenced objects is carried on. */
     private static final String POST = "POST";
+
+    /** The one segment of the path of the start of an export, and the first of the path of the read of a job. */
+    private static final String EXPORTS = ExportCall.SEGMENT;
 
     private final AdministrationSurface administration;
     private final SecurityIdentity identity;
@@ -218,6 +237,21 @@ public class AdministrationResource {
         return erasing(scope, kind, sha256, headers, uri, body);
     }
 
+    @POST
+    @Path(EXPORTS)
+    @Consumes(MediaType.WILDCARD)
+    public Response export(@PathParam("scope") String scope, @Context HttpHeaders headers, @Context UriInfo uri,
+                           @Nullable String body) {
+        return exporting(scope, headers, uri, body);
+    }
+
+    @GET
+    @Path(EXPORTS + "/{job:[^/:]+}")
+    public Response exported(@PathParam("scope") String scope, @PathParam("job") String job,
+                             @Context HttpHeaders headers, @Context UriInfo uri) {
+        return reading(scope, job, headers, uri);
+    }
+
     @GET
     @Path("{path: .*}")
     public Response get(@PathParam("scope") String scope, @PathParam("path") String path,
@@ -225,7 +259,51 @@ public class AdministrationResource {
         if (path.equals(UNREFERENCED_PATH)) {
             return unreferencing(scope, headers, uri);
         }
+        String[] segments = segments(path);
+        if (exportJob(segments)) {
+            return reading(scope, segments[1], headers, uri);
+        }
         return notCarried(path, headers);
+    }
+
+    /**
+     * The start of an export, reached from {@link #export} and from
+     * {@link #post}, as the query of the unreferenced objects is reached from
+     * the catch-all of its method too: it answers the job as it stands,
+     * {@code 202}, its run handed over (REA-0001 S13).
+     */
+    private Response exporting(String scope, HttpHeaders headers, UriInfo uri, @Nullable String body) {
+        if (identity.isAnonymous()) {
+            return RestCall.challenge();
+        }
+        Caller caller = caller(headers);
+        call.attempted(ExportCall.START.callName());
+        Map<String, Object> members = uri.getQueryParameters().isEmpty() ? RestCall.members(body) : Map.of();
+        Exporting exporting = AdministrationForm.export(scope, uri.getQueryParameters(), members);
+        return Response.status(Response.Status.ACCEPTED)
+            .entity(ExportPayload.of(exporting.scope(), administration.export(exporting, caller)))
+            .type(MediaType.APPLICATION_JSON).build();
+    }
+
+    /**
+     * The read of an export job, reached from {@link #exported} and from
+     * {@link #get}: it answers the job as it stands, {@code 200}.
+     */
+    private Response reading(String scope, String job, HttpHeaders headers, UriInfo uri) {
+        if (identity.isAnonymous()) {
+            return RestCall.challenge();
+        }
+        Caller caller = caller(headers);
+        call.attempted(ExportCall.READ.callName());
+        ExportReading reading = AdministrationForm.exportRead(scope, job, uri.getQueryParameters());
+        return Response.ok(ExportPayload.of(reading.scope(), administration.exported(reading, caller)),
+            MediaType.APPLICATION_JSON).build();
+    }
+
+    /** Whether {@code segments} is the path of the read of an export job: {@code exports/{job}}, no colon in it. */
+    private static boolean exportJob(String[] segments) {
+        return segments.length == 2 && segments[0].equals(EXPORTS) && !segments[1].isEmpty()
+            && !segments[1].contains(":");
     }
 
     @POST
@@ -236,8 +314,14 @@ public class AdministrationResource {
         if (identity.isAnonymous()) {
             return RestCall.challenge();
         }
+        if (path.equals(EXPORTS)) {
+            return exporting(scope, headers, uri, body);
+        }
         caller(headers);
         String[] segments = segments(path);
+        if (exportJob(segments)) {
+            throw notCarried(ExportCall.READ.callName(), ExportCall.READ.method());
+        }
         AdministrationCall carried = carried(segments)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
         String last = segments[segments.length - 1];
@@ -325,6 +409,12 @@ public class AdministrationResource {
         caller(headers);
         if (path.equals(ATTACHMENTS)) {
             throw notCarried(AttachmentCall.UPLOAD.callName(), POST);
+        }
+        if (path.equals(EXPORTS)) {
+            throw notCarried(ExportCall.START.callName(), ExportCall.START.method());
+        }
+        if (exportJob(segments(path))) {
+            throw notCarried(ExportCall.READ.callName(), ExportCall.READ.method());
         }
         throw notCarried(carried(segments(path))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND)));

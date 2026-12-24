@@ -451,8 +451,13 @@ scope is `scope_id`.
 ### `export_job` (V4)
 
 The export of a scope or of a filtered selection of it. `selection` is the
-filter in the form of the query filter, `NULL` for the whole scope.
-`requested_by` is the subject, as `idempotency_key.caller` is.
+filter in the form of the query filter, exactly as the start was sent it,
+`NULL` for the whole scope. `requested_by` is the subject, as
+`idempotency_key.caller` is. The entity `domain.ExportJob` maps the table;
+the start lays a job down `queued`, and every later change of its state is
+a conditional `UPDATE` on the state it expects (`repository.ExportJobRepository`).
+`error` holds `DEADLINE_EXCEEDED` or `UNEXPECTED_FAILURE` alone, and
+`archive_digest` the SHA-256 of the manifest of the archive.
 
 | Column | Type | Null |
 |---|---|---|
@@ -471,7 +476,10 @@ filter in the form of the query filter, `NULL` for the whole scope.
 - Keys: `export_job_pkey` (`id`); the partial unique index `uq_export_job_one_running`
   (`tenant_id, scope_id`) `WHERE state IN ('queued', 'running')`, one waiting or running job per scope.
   Of two starts at the same time the index refuses the second: its insert waits for the first
-  transaction and is refused once that commits.
+  transaction and is refused once that commits. The start does not rely on it: it takes a
+  transaction-bound advisory lock over the scope before it looks for the waiting or running job, so
+  the second start finds the job of the first and is refused with `EXPORT_RUNNING`; the index stays
+  the last wall.
 - Checks: `ck_export_job_state`, `state IN ('queued', 'running', 'done', 'failed')`;
   `ck_export_job_started`, `(started_at IS NULL) = (state = 'queued')`; `ck_export_job_finished`,
   `(finished_at IS NOT NULL) = (state IN ('done', 'failed'))`; `ck_export_job_error`,
@@ -485,10 +493,10 @@ filter in the form of the query filter, `NULL` for the whole scope.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | the read of the job |
-| `INSERT` | the start of an export |
-| `UPDATE` | the progress of the job |
-| `DELETE` | the deletion of the job with its archive |
+| `SELECT` | export, which looks for the waiting or running job of the scope; export_read, which reads the job; the run of a job, which reads its row first |
+| `INSERT` | export, which lays the job down `queued` |
+| `UPDATE` | the run of a job, which moves it from `queued` to `running` and to `done` or `failed`; export and export_read, which fail an overdue job with `DEADLINE_EXCEEDED` before anything else; export, which fails a job the instance did not take for its run with `UNEXPECTED_FAILURE` |
+| `DELETE` | no verb yet: the deletion of the job with its archive |
 
 ### `machine_field` (V6)
 
@@ -844,8 +852,9 @@ table carry no rule for them.
   `UPDATE` grants on `folder`. The relation of field definitions brings the composite foreign key of
   `edge.field_definition_id` with it; `ck_edge_one_origin` already admits an edge with origin `field`.
 - **The verbs on sections, tags, edges, redirects and exports.** Write with the derivation of edges and
-  attachment references, tag_attach and tag_detach, move, the start of an export and the upload use the
-  grants V3 and V4 already give. Emptying the trash has its `DELETE` on `document` from V5, bound to the scopes the subject sees by
+  attachment references, tag_attach and tag_detach, move, the start and the read of an export, the run
+  of an export job and the upload use the grants V3 and V4 already give; the deletion of an export job
+  with its archive will use the `DELETE` on `export_job` V4 gives. Emptying the trash has its `DELETE` on `document` from V5, bound to the scopes the subject sees by
   `document_scope_visible_delete`; the cascades of V3 and V4 take sections,
   tag attachments, edges and attachment references with the document.
 - **Declared machine fields and embeddings.** The machine fields a folder declares are rows of

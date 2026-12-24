@@ -39,7 +39,9 @@ import java.util.Optional;
  * refused upload into the attachment store with the message of what is wrong
  * with it; a refused erasure of an object of the attachment store that
  * sections still name carries their complete addresses under
- * {@code addresses}, every other refusal no such member; an
+ * {@code addresses}, every other refusal no such member; a refused start of
+ * an export names the read of the job that waits or runs in the scope under
+ * {@code next}, its one call; an
  * object rule on an argument names it under {@code offenders}; an unexpected
  * failure is reported by
  * {@code UnexpectedFailures}, which mints its reference (C8.3).
@@ -87,7 +89,8 @@ public class Envelopes {
         Optional<List<StepPayload>> next = refused.occupant().map(occupant -> steps(shape.of(occupant, caller)))
             .or(() -> refused.occupyingRedirect().map(redirect -> shape.occupiedBy(caller).stream()
                 .map(StepPayload::of).toList()))
-            .or(() -> refused.redirect().map(redirect -> steps(shape.of(redirect, caller))));
+            .or(() -> refused.redirect().map(redirect -> steps(shape.of(redirect, caller))))
+            .or(() -> refused.runningJob().map(running -> List.of(StepPayload.of(shape.exportRead(running)))));
         return envelope(code, texts.message(code), new RefusalDataPayload(named, emptyAsAbsent(refused.offenders()),
             Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), next,
             emptyAsAbsent(refused.addresses()), Optional.empty()));

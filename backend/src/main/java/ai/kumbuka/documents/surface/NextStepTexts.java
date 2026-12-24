@@ -25,4 +25,7 @@ public interface NextStepTexts {
 
     @Message
     String readRedirect();
+
+    @Message
+    String readExport();
 }

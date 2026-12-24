@@ -54,7 +54,8 @@ public class DocumentsException extends RuntimeException {
         ACTOR_DELEGATED,
         VALUE_UNDECLARED,
         VALUE_WITHDRAWN,
-        PREDICATE_UNKNOWN
+        PREDICATE_UNKNOWN,
+        EXPORT_RUNNING
     }
 
     private final Reason reason;
@@ -74,6 +75,9 @@ public class DocumentsException extends RuntimeException {
     /** The complete addresses of the further objects the refusal concerns; empty where it names none. */
     private final transient List<String> addresses;
 
+    /** The export job that waits or runs in the scope, where a start found one; absent otherwise. */
+    private final transient @Nullable RunningExport job;
+
     public DocumentsException(Reason reason) {
         this(reason, null, null, List.of(), null);
     }
@@ -85,6 +89,12 @@ public class DocumentsException extends RuntimeException {
 
     private DocumentsException(Reason reason, @Nullable DocumentView standing, @Nullable SectionView section,
                                List<String> offenders, @Nullable Moved moved, List<String> addresses) {
+        this(reason, standing, section, offenders, moved, addresses, null);
+    }
+
+    private DocumentsException(Reason reason, @Nullable DocumentView standing, @Nullable SectionView section,
+                               List<String> offenders, @Nullable Moved moved, List<String> addresses,
+                               @Nullable RunningExport job) {
         super(reason.name(), null, false, false);
         this.reason = reason;
         this.standing = standing;
@@ -92,6 +102,7 @@ public class DocumentsException extends RuntimeException {
         this.offenders = List.copyOf(offenders);
         this.moved = moved;
         this.addresses = List.copyOf(addresses);
+        this.job = job;
     }
 
     /** The refusal of an occupied address, carrying the document that occupies it. */
@@ -137,6 +148,16 @@ public class DocumentsException extends RuntimeException {
         return new DocumentsException(Reason.ATTACHMENT_REFERENCED, null, null, List.of(), null, addresses);
     }
 
+    /**
+     * The refusal of the start of an export in a scope where a job waits or
+     * runs (REA-0001 S13), carrying that job, which the refusal names the
+     * read of.
+     */
+    public static DocumentsException running(String scope, ExportJobView standing) {
+        return new DocumentsException(Reason.EXPORT_RUNNING, null, null, List.of(), null, List.of(),
+            new RunningExport(scope, standing.id()));
+    }
+
     public Reason reason() {
         return reason;
     }
@@ -169,6 +190,11 @@ public class DocumentsException extends RuntimeException {
     /** The arguments the refusal concerns; empty where it names none. */
     public List<String> offenders() {
         return offenders;
+    }
+
+    /** The export job that waits or runs in the scope, where a start was refused for it. */
+    public Optional<RunningExport> runningJob() {
+        return reason == Reason.EXPORT_RUNNING ? Optional.ofNullable(job) : Optional.empty();
     }
 
     /** The complete addresses of the sections that name an object whose erasure was refused; empty otherwise. */

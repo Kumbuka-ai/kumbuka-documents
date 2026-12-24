@@ -96,6 +96,9 @@ public interface RefusalMessages {
     String attachmentReferenced();
 
     @Message
+    String exportRunning();
+
+    @Message
     String scopeReadOnly();
 
     @Message

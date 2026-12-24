@@ -81,7 +81,8 @@ import java.util.stream.Collectors;
  * permissions it holds. A restore and an unprotect move the time and the
  * token and not the version, as their counterparts do; the emptying deletes.
  * The query of the unreferenced objects of the attachment store and the
- * erasure of one of them ({@link AttachmentService}) are reserved by the same
+ * erasure of one of them ({@link AttachmentService}), and the start and the
+ * read of an export job ({@link ExportService}), are reserved by the same
  * rule, which they call here.
  *
  * <p>A tag attach and a tag detach write the relation between a token of the
@@ -165,6 +166,13 @@ public class DocumentService {
      * the class destroy (REA-0001 A2, S9, S11).
      */
     public static final String PERMISSION_ATTACHMENT_ERASE = "documents.attachment.erase";
+
+    /**
+     * The permission to start the export of a scope and to read the state of
+     * its export jobs, on the administration surface; of the class export
+     * (REA-0001 S9, S13).
+     */
+    public static final String PERMISSION_SCOPE_EXPORT = "documents.scope.export";
 
     /** The most addresses an emptying of the trash takes (REA-0001 S12, as the page size bounds a listing). */
     public static final int EMPTY_MAXIMUM = 200;
@@ -1151,7 +1159,8 @@ public class DocumentService {
      * client, no client named, facts that could not be established -- is
      * refused with {@code ACTOR_DELEGATED}. Nothing here has a default that
      * admits. Restore, unprotect and empty call it here, the query of the
-     * unreferenced objects and the erasure in {@link AttachmentService}.
+     * unreferenced objects and the erasure in {@link AttachmentService}, the
+     * start and the read of an export job in {@link ExportService}.
      */
     static void requireDirect(Optional<CallFacts> facts) {
         if (facts.filter(fact -> !fact.actor() && fact.console()).isEmpty()) {
@@ -1368,7 +1377,7 @@ public class DocumentService {
      * {@code count} over a filter that touches a field naming a person with
      * {@code ARGUMENT_INVALID} naming {@code count}.
      */
-    private static void refuseUnresolved(FilterClause clause, boolean count) {
+    static void refuseUnresolved(FilterClause clause, boolean count) {
         if (clause.refusal().isPresent()) {
             throw clause.refusal().get().raised();
         }

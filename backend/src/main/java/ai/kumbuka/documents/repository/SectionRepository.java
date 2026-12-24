@@ -83,6 +83,19 @@ public class SectionRepository {
         return bySlug(documentId, slug).getResultStream().findFirst();
     }
 
+    /**
+     * Every section of the document {@code documentId} of the scope
+     * {@code scopeId}, with its body, in the order of the outline: the
+     * sections of one unit of an export, read in the transaction that holds
+     * the shared lock of their document.
+     */
+    @Transactional
+    public List<Section> ofDocument(UUID scopeId, UUID documentId) {
+        return entities.createQuery("SELECT s FROM Section s WHERE s.scopeId = :scope AND s.documentId = :document"
+                + " ORDER BY s.ordinal", Section.class)
+            .setParameter("scope", scopeId).setParameter("document", documentId).getResultList();
+    }
+
     /** The section {@code id}. */
     @Transactional
     public Optional<Section> find(UUID id) {

@@ -1,0 +1,102 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.domain;
+
+import ai.kumbuka.documents.repository.AttachmentRepository;
+import ai.kumbuka.documents.repository.DocumentRepository;
+import ai.kumbuka.documents.repository.ExportJobRepository;
+import ai.kumbuka.documents.repository.MachineFieldRepository;
+import ai.kumbuka.documents.repository.SectionRepository;
+import ai.kumbuka.documents.repository.TagAttachmentRepository;
+import ai.kumbuka.documents.tenancy.TenantContext;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/**
+ * The steps of the run of an export job (REA-0001 S13) against a mocked
+ * store: no step reads or writes a table where the tenant bound on the thread
+ * is not the tenant of the job, and each fails loudly instead; each
+ * conditional change of the job answers whether it found the job in the state
+ * it expects, a change that finds no row answering false; and a document gone
+ * since its page was read is no unit.
+ */
+class ExportRunModuleTest {
+
+    private static final UUID TENANT = UUID.fromString("00000000-0000-4000-8000-000000000001");
+    private static final UUID OTHER_TENANT = UUID.fromString("00000000-0000-4000-8000-000000000002");
+    private static final UUID SCOPE_ID = UUID.fromString("00000000-0000-4000-8000-000000000010");
+    private static final UUID JOB = UUID.fromString("0b1c2d3e-4f50-4617-8899-aabbccddeeff");
+    private static final Instant NOW = Instant.parse("2026-12-24T12:00:00Z");
+    private static final ExportJobView QUEUED = new ExportJobView(JOB, SCOPE_ID, "queued", Optional.empty(),
+        "probe-writer", NOW, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+    private static final ExportHead HEAD = new ExportHead(UUID.fromString("00000000-0000-4000-8000-0000000000d1"),
+        "default", "a", NOW);
+
+    private final ExportJobRepository jobs = mock(ExportJobRepository.class);
+    private final DocumentRepository documents = mock(DocumentRepository.class);
+    private final SectionRepository sections = mock(SectionRepository.class);
+    private final TagAttachmentRepository tags = mock(TagAttachmentRepository.class);
+    private final MachineFieldRepository machineFields = mock(MachineFieldRepository.class);
+    private final TenantContext tenants = mock(TenantContext.class);
+    private final ExportRun run = new ExportRun(jobs, documents, sections, tags, machineFields,
+        mock(AttachmentRepository.class), tenants);
+
+    @Test
+    void no_step_reads_without_the_tenant_of_the_job_bound_and_each_fails_loudly() {
+        when(tenants.current()).thenReturn(OTHER_TENANT);
+
+        List<Runnable> steps = List.of(() -> run.job(TENANT, JOB), () -> run.begin(TENANT, QUEUED, NOW),
+            () -> run.finish(TENANT, QUEUED, "0".repeat(64), NOW),
+            () -> run.fail(TENANT, QUEUED, "running", ExportFailure.UNEXPECTED_FAILURE, NOW),
+            () -> run.page(TENANT, QUEUED, Optional.empty()), () -> run.unit(TENANT, QUEUED, HEAD, "documents://p/"));
+        for (Runnable step : steps) {
+            assertThatThrownBy(step::run).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("tenant of the export job");
+        }
+        verifyNoInteractions(jobs, documents, sections, tags, machineFields);
+    }
+
+    @Test
+    void each_conditional_change_answers_whether_it_found_the_job_in_the_state_it_expects() {
+        when(tenants.current()).thenReturn(TENANT);
+        when(jobs.begin(SCOPE_ID, JOB, NOW)).thenReturn(false);
+        when(jobs.finish(SCOPE_ID, JOB, "0".repeat(64), NOW)).thenReturn(false);
+        when(jobs.fail(SCOPE_ID, JOB, "running", "DEADLINE_EXCEEDED", NOW)).thenReturn(false);
+        when(jobs.fail(SCOPE_ID, JOB, "queued", "UNEXPECTED_FAILURE", NOW)).thenReturn(true);
+
+        assertThat(run.begin(TENANT, QUEUED, NOW)).as("a begin that finds no waiting job").isFalse();
+        assertThat(run.finish(TENANT, QUEUED, "0".repeat(64), NOW)).as("a finish that finds no running job").isFalse();
+        assertThat(run.fail(TENANT, QUEUED, "running", ExportFailure.DEADLINE_EXCEEDED, NOW))
+            .as("a failure that finds no running job").isFalse();
+        assertThat(run.fail(TENANT, QUEUED, "queued", ExportFailure.UNEXPECTED_FAILURE, NOW))
+            .as("a failure that finds the waiting job").isTrue();
+    }
+
+    @Test
+    void a_document_gone_since_its_page_was_read_is_no_unit_and_nothing_more_of_it_is_read() {
+        when(tenants.current()).thenReturn(TENANT);
+        when(documents.shareById(SCOPE_ID, HEAD.id())).thenReturn(Optional.empty());
+
+        assertThat(run.unit(TENANT, QUEUED, HEAD, "documents://p/")).isEmpty();
+        verify(sections, never()).ofDocument(any(), any());
+        verifyNoInteractions(tags, machineFields);
+    }
+}

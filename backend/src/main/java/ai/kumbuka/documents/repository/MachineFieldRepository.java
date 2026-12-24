@@ -11,6 +11,7 @@ import ai.kumbuka.documents.domain.MachineField;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
 import java.util.Collection;
@@ -43,6 +44,23 @@ public class MachineFieldRepository {
 
     public MachineFieldRepository(EntityManager entities) {
         this.entities = entities;
+    }
+
+    /**
+     * The fields of the document {@code documentId} of the scope
+     * {@code scopeId}, and those of the sections {@code sectionIds} of that
+     * scope, with one statement: the machine fields of one unit of an export.
+     */
+    @Transactional
+    public List<MachineField> ofUnit(UUID scopeId, UUID documentId, Collection<UUID> sectionIds) {
+        String sections = sectionIds.isEmpty() ? "" : " OR f.sectionId IN :sections";
+        TypedQuery<MachineField> query = entities.createQuery("SELECT f FROM MachineField f WHERE f.scopeId = :scope"
+                + " AND (f.documentId = :document" + sections + ")", MachineField.class)
+            .setParameter("scope", scopeId).setParameter("document", documentId);
+        if (!sectionIds.isEmpty()) {
+            query.setParameter("sections", sectionIds);
+        }
+        return query.getResultList();
     }
 
     /** The fields of the document {@code documentId}; empty where it carries none. */
