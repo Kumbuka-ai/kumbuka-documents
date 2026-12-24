@@ -377,14 +377,18 @@ public class AdministrationResource {
             return Optional.empty();
         }
         String object = last.substring(0, colon);
-        return switch (segments.length) {
-            case 1 -> object.equals(TRASH) ? Optional.of(AdministrationCall.EMPTY)
-                : object.equals(ATTACHMENTS) ? Optional.of(AdministrationCall.UNREFERENCED) : Optional.empty();
-            case 2 -> Optional.of(AdministrationCall.RESTORE);
-            default -> segments[0].equals(ATTACHMENTS)
-                && last.substring(colon + 1).equals(AdministrationCall.ERASE.spelled())
-                ? Optional.of(AdministrationCall.ERASE) : Optional.of(AdministrationCall.UNPROTECT);
-        };
+        if (segments.length == 1) {
+            if (object.equals(TRASH)) {
+                return Optional.of(AdministrationCall.EMPTY);
+            }
+            return object.equals(ATTACHMENTS) ? Optional.of(AdministrationCall.UNREFERENCED) : Optional.empty();
+        }
+        if (segments.length == 2) {
+            return Optional.of(AdministrationCall.RESTORE);
+        }
+        boolean erasure = segments[0].equals(ATTACHMENTS)
+            && last.substring(colon + 1).equals(AdministrationCall.ERASE.spelled());
+        return Optional.of(erasure ? AdministrationCall.ERASE : AdministrationCall.UNPROTECT);
     }
 
     private Response erasing(String scope, String kind, String sha256, HttpHeaders headers, UriInfo uri,

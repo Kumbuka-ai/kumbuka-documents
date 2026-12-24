@@ -59,10 +59,11 @@ public final class AdministrationForm {
     /** The one argument of an emptying. */
     public static final String ADDRESSES = "addresses";
 
-    /** The arguments of the query of the unreferenced objects, in the query of its request. */
-    public static final List<String> UNREFERENCED_ARGUMENTS = List.of("page_size", "after");
-
+    private static final String PAGE_SIZE = "page_size";
     private static final String AFTER = "after";
+
+    /** The arguments of the query of the unreferenced objects, in the query of its request. */
+    public static final List<String> UNREFERENCED_ARGUMENTS = List.of(PAGE_SIZE, AFTER);
 
     private AdministrationForm() {
     }

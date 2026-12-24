@@ -186,52 +186,98 @@ public class AttachmentService {
     public Page<UnreferencedObject> unreferenced(String scope, UUID scopeId, UnreferencedRequest request,
                                                  Optional<CallFacts> facts) {
         DocumentService.requireDirect(facts);
-        String bucket = AttachmentLocation.bucket(scopeId);
-        Optional<String> position = request.after().map(UnreferencedCursor::lastKey);
-        List<UnreferencedObject> found = new ArrayList<>();
-        int listings = 0;
+        Walk walk = new Walk(scope, scopeId, request);
         for (AttachmentKind kind : KEY_ORDER) {
+            Optional<Page<UnreferencedObject>> answered = walk.through(kind);
+            if (answered.isPresent()) {
+                return answered.get();
+            }
+        }
+        return new Page<>(walk.found, Optional.empty());
+    }
+
+    /**
+     * One query of the unreferenced objects on its way through the bucket:
+     * the last key it considered, the objects it found and the listings it
+     * read so far.
+     */
+    private final class Walk {
+
+        private final String scope;
+        private final UUID scopeId;
+        private final String bucket;
+        private final UnreferencedRequest request;
+        private final List<UnreferencedObject> found = new ArrayList<>();
+        private Optional<String> position;
+        private int listings;
+
+        Walk(String scope, UUID scopeId, UnreferencedRequest request) {
+            this.scope = scope;
+            this.scopeId = scopeId;
+            this.bucket = AttachmentLocation.bucket(scopeId);
+            this.request = request;
+            this.position = request.after().map(UnreferencedCursor::lastKey);
+        }
+
+        /**
+         * Reads the keys of {@code kind} after the position, listing by
+         * listing; answers the page where the call ends within them, empty
+         * where it goes on with the next kind.
+         */
+        Optional<Page<UnreferencedObject>> through(AttachmentKind kind) {
             String prefix = kind.spelled() + "/";
             if (position.filter(key -> !key.startsWith(prefix) && key.compareTo(prefix) > 0).isPresent()) {
-                continue;
+                return Optional.empty();
             }
             Optional<String> after = position.filter(key -> key.startsWith(prefix));
             boolean more = true;
             while (more) {
                 if (listings == LISTINGS) {
-                    return new Page<>(found, Optional.of(cursor(scope, position.orElseThrow())));
+                    return Optional.of(new Page<>(found, Optional.of(cursor(scope, position.orElseThrow()))));
                 }
                 listings++;
                 Optional<AttachmentRepository.Listing> listing = objects.list(bucket, prefix, after);
                 if (listing.isEmpty()) {
-                    return new Page<>(found, Optional.empty());
+                    return Optional.of(new Page<>(found, Optional.empty()));
                 }
-                List<AttachmentRepository.Listed> keys = listing.get().objects();
-                List<AttachmentObject> listed = keys.stream()
-                    .flatMap(key -> AttachmentLocation.object(key.key()).stream()).toList();
-                Set<AttachmentObject> named = listed.isEmpty() ? Set.of() : references.referenced(scopeId, listed);
-                for (int at = 0; at < keys.size(); at++) {
-                    AttachmentRepository.Listed considered = keys.get(at);
-                    position = Optional.of(considered.key());
-                    Optional<AttachmentObject> object = AttachmentLocation.object(considered.key())
-                        .filter(standing -> !named.contains(standing));
-                    if (object.isEmpty()) {
-                        continue;
-                    }
-                    found.add(new UnreferencedObject(kind, object.get().sha256(), considered.size(),
-                        considered.lastModified()));
-                    if (found.size() == request.size()) {
-                        boolean end = at == keys.size() - 1 && !listing.get().truncated()
-                            && kind == KEY_ORDER.get(KEY_ORDER.size() - 1);
-                        return new Page<>(found, end ? Optional.empty()
-                            : Optional.of(cursor(scope, considered.key())));
-                    }
+                Optional<Page<UnreferencedObject>> full = considered(kind, listing.get());
+                if (full.isPresent()) {
+                    return full;
                 }
-                more = listing.get().truncated() && !keys.isEmpty();
+                more = listing.get().truncated() && !listing.get().objects().isEmpty();
                 after = position;
             }
+            return Optional.empty();
         }
-        return new Page<>(found, Optional.empty());
+
+        /**
+         * Considers the keys of {@code listing} in their order, matched
+         * against the reference index with one statement; answers the page
+         * where it fills, with the cursor where the bucket goes on.
+         */
+        private Optional<Page<UnreferencedObject>> considered(AttachmentKind kind,
+                                                              AttachmentRepository.Listing listing) {
+            List<AttachmentRepository.Listed> keys = listing.objects();
+            List<AttachmentObject> listed = keys.stream()
+                .flatMap(key -> AttachmentLocation.object(key.key()).stream()).toList();
+            Set<AttachmentObject> named = listed.isEmpty() ? Set.of() : references.referenced(scopeId, listed);
+            for (int at = 0; at < keys.size(); at++) {
+                AttachmentRepository.Listed key = keys.get(at);
+                position = Optional.of(key.key());
+                Optional<AttachmentObject> object = AttachmentLocation.object(key.key())
+                    .filter(standing -> !named.contains(standing));
+                if (object.isPresent()) {
+                    found.add(new UnreferencedObject(kind, object.get().sha256(), key.size(), key.lastModified()));
+                }
+                if (object.isPresent() && found.size() == request.size()) {
+                    boolean end = at == keys.size() - 1 && !listing.truncated()
+                        && kind == KEY_ORDER.get(KEY_ORDER.size() - 1);
+                    return Optional.of(new Page<>(found, end ? Optional.empty()
+                        : Optional.of(cursor(scope, key.key()))));
+                }
+            }
+            return Optional.empty();
+        }
     }
 
     /**
