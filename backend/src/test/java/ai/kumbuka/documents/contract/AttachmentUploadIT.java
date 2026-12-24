@@ -41,9 +41,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * object, answered {@code 201} and then {@code 200} with the metadata of the
  * first upload, read in the store; the same bytes into two scopes are two
  * objects in two buckets; the path of the answer is taken by a section of the
- * scope; and every code the route raises, each with what the store holds
- * afterwards, by the marked value {@link #MARK} where the call sends one of
- * its own and no answer gives back (C8.8, DEC-0043 R18).
+ * scope; and every code the route raises -- the permission refusal in the
+ * test of the reader, the unexpected failure in {@code AttachmentStoreDownIT}
+ * --, each but {@code VERB_NOT_CARRIED} with the marked value {@link #MARK}
+ * in what the call sends (the scope, a header, a query parameter, the file
+ * name or the body) and given back by none of the answers, in their body or
+ * their headers, and with what the store holds afterwards (C8.8, DEC-0043
+ * R18).
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -150,8 +154,9 @@ class AttachmentUploadIT {
     void a_reader_is_refused_in_a_scope_it_sees_and_a_locked_scope_answers_its_lock_first() {
         String locked = ObjectStoreResource.keys(bucket(DatabaseResource.LOCKED_ID)).toString();
 
-        refused(uploaded(DatabaseResource.VISIBLE, png("reader"), "image/png", MARK + ".png"), "SCOPE_READ_ONLY",
-            403, "upload");
+        Response readOnly = uploaded(DatabaseResource.VISIBLE, png("reader"), "image/png", MARK + ".png");
+        refused(readOnly, "SCOPE_READ_ONLY", 403, "upload");
+        assertThat(readOnly.asString()).doesNotContain(MARK);
         refused(uploaded(DatabaseResource.LOCKED, png("reader"), "image/png"), "SCOPE_LOCKED", 409, "upload");
         assertThat(ObjectStoreResource.keys(visibleBucket())).doesNotContain("image/" + sha256(png("reader")));
         assertThat(ObjectStoreResource.keys(bucket(DatabaseResource.LOCKED_ID)).toString()).isEqualTo(locked);
@@ -162,29 +167,35 @@ class AttachmentUploadIT {
     void the_upload_raises_each_of_its_codes_on_the_wire_and_writes_nothing() {
         byte[] bytes = png("refused");
         String key = "image/" + sha256(bytes);
+        List<Response> answers = new java.util.ArrayList<>();
 
-        refused(uploaded(DatabaseResource.PRIVATE, bytes, "image/png", MARK + ".png"), "NOT_FOUND", 404, null);
-        refused(uploaded(MARK, bytes, "image/png"), "NOT_FOUND", 404, null);
-        refused(uploaded(DatabaseResource.OTHER, bytes, "image/png"), "NOT_FOUND", 404, null);
-        refused(uploaded(DatabaseResource.LOCKED, bytes, "image/png"), "SCOPE_LOCKED", 409, "upload");
-        refused(uploaded(DatabaseResource.ARCHIVED, bytes, "image/png"), "SCOPE_LOCKED", 409, "upload");
-        refused(uploaded("Upper-" + MARK, bytes, "image/png"), "ADDRESS_MALFORMED", 400, "upload");
-        refused(AttachmentCalls.sending(bytes, "image/png").queryParam(MARK, "1")
-            .post(AttachmentCalls.upload(DatabaseResource.VISIBLE)), "ARGUMENT_UNKNOWN", 400, "upload");
-        refused(AttachmentCalls.sending(bytes, "image/png").header("Kumbuka-Surface", MARK)
-            .post(AttachmentCalls.upload(DatabaseResource.VISIBLE)), "HEADER_INVALID", 400, null);
-        Response type = uploaded(DatabaseResource.VISIBLE, bytes, "image/png/" + MARK);
-        refused(type, "HEADER_INVALID", 400, "upload");
+        answers.add(refusal(uploaded(DatabaseResource.PRIVATE, bytes, "image/png", MARK + ".png"), "NOT_FOUND", 404,
+            null));
+        answers.add(refusal(uploaded(MARK, bytes, "image/png"), "NOT_FOUND", 404, null));
+        answers.add(refusal(uploaded(DatabaseResource.OTHER, bytes, "image/png", MARK + ".png"), "NOT_FOUND", 404,
+            null));
+        answers.add(refusal(uploaded(DatabaseResource.LOCKED, bytes, "image/png", MARK + ".png"), "SCOPE_LOCKED",
+            409, "upload"));
+        answers.add(refusal(uploaded(DatabaseResource.ARCHIVED, bytes, "image/png", MARK + ".png"), "SCOPE_LOCKED",
+            409, "upload"));
+        answers.add(refusal(uploaded("Upper-" + MARK, bytes, "image/png"), "ADDRESS_MALFORMED", 400, "upload"));
+        answers.add(refusal(AttachmentCalls.sending(bytes, "image/png").queryParam(MARK, MARK)
+            .post(AttachmentCalls.upload(DatabaseResource.VISIBLE)), "ARGUMENT_UNKNOWN", 400, "upload"));
+        answers.add(refusal(AttachmentCalls.sending(bytes, "image/png").header("Kumbuka-Surface", MARK)
+            .post(AttachmentCalls.upload(DatabaseResource.VISIBLE)), "HEADER_INVALID", 400, null));
+        Response type = refusal(uploaded(DatabaseResource.VISIBLE, bytes, "image/png/" + MARK), "HEADER_INVALID",
+            400, "upload");
         assertThat(type.jsonPath().getString("message")).contains("Content-Type");
-        Response name = uploaded(DatabaseResource.VISIBLE, bytes, "image/png", "../" + MARK);
-        refused(name, "HEADER_INVALID", 400, "upload");
+        Response name = refusal(uploaded(DatabaseResource.VISIBLE, bytes, "image/png", "../" + MARK),
+            "HEADER_INVALID", 400, "upload");
         assertThat(name.jsonPath().getString("message")).contains("Content-Disposition");
-        Response empty = uploaded(DatabaseResource.VISIBLE, new byte[0], "image/png", MARK + ".png");
-        refused(empty, "ARGUMENT_INVALID", 400, "upload");
+        Response empty = refusal(uploaded(DatabaseResource.VISIBLE, new byte[0], "image/png", MARK + ".png"),
+            "ARGUMENT_INVALID", 400, "upload");
         assertThat(empty.jsonPath().getList("data.offenders")).containsExactly("body");
-        Response signature = uploaded(DatabaseResource.VISIBLE, AttachmentCalls.pdf(MARK), "image/png");
-        refused(signature, "ARGUMENT_INVALID", 400, "upload");
+        Response signature = refusal(uploaded(DatabaseResource.VISIBLE, AttachmentCalls.pdf(MARK), "image/png",
+            MARK + ".png"), "ARGUMENT_INVALID", 400, "upload");
         assertThat(signature.jsonPath().getString("message")).contains("signature");
+        answers.addAll(List.of(type, name, empty, signature));
         for (Response method : List.of(given().get(AttachmentCalls.upload(DatabaseResource.VISIBLE)),
                 given().body("{}").put(AttachmentCalls.upload(DatabaseResource.VISIBLE)),
                 given().body("{}").patch(AttachmentCalls.upload(DatabaseResource.VISIBLE)),
@@ -194,14 +205,19 @@ class AttachmentUploadIT {
             assertThat(method.jsonPath().getList("data.accepts")).containsExactly("upload");
         }
 
-        for (Response answer : List.of(uploaded(DatabaseResource.PRIVATE, bytes, "image/png", MARK + ".png"),
-                uploaded(DatabaseResource.VISIBLE, new byte[0], "image/png", MARK + ".png"),
-                uploaded(DatabaseResource.VISIBLE, AttachmentCalls.pdf(MARK), "image/png"))) {
+        for (Response answer : answers) {
             assertThat(answer.asString()).as("no refusal gives the marked value back").doesNotContain(MARK);
+            assertThat(answer.headers().toString()).as("nor a header of it").doesNotContain(MARK);
         }
         assertThat(ObjectStoreResource.keys(visibleBucket())).doesNotContain(key, "image/" + sha256(
             AttachmentCalls.pdf(MARK)), "file/" + sha256(AttachmentCalls.pdf(MARK)));
         assertThat(ObjectStoreResource.keys(bucket(DatabaseResource.PRIVATE_ID))).isEmpty();
+    }
+
+    /** That {@code answer} is the refusal {@code reason}, as {@link AttachmentCalls#refused} holds it; answers it. */
+    private static Response refusal(Response answer, String reason, int status, String call) {
+        refused(answer, reason, status, call);
+        return answer;
     }
 
     @Test

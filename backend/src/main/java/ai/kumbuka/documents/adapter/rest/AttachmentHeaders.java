@@ -18,8 +18,10 @@ import java.util.Optional;
 
 /**
  * The headers of a delivery from the attachment store (the sections concept,
- * section 21), each computed from the object as the store keeps it and never
- * from what a request sent.
+ * section 21), each computed from the object the lookup found -- its digest,
+ * which is its key in the store, its media type and its file name from the
+ * store's metadata, or the file name of the path -- and none copied from a
+ * header of the request.
  */
 final class AttachmentHeaders {
 

@@ -41,7 +41,9 @@ import java.util.TreeSet;
  * {@code documents.content.read} alone: it reads, lists and reads the
  * catalogue of a scope, and a write it
  * attempts in a scope it sees is refused with {@code SCOPE_READ_ONLY}
- * (REA-0001 S9, C8.7) -- an upload into the attachment store among them --,
+ * (REA-0001 S9, C8.7) -- an upload into the attachment store among them,
+ * which decides the lock of the scope first and so answers a locked or
+ * archived scope with {@code SCOPE_LOCKED} --,
  * except where the target of the write is absent: the
  * target is resolved before the permission, so an edit, a write or a trash of
  * an absent document, a remove, a curate or a protect of an absent section and

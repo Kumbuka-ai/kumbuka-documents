@@ -38,9 +38,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * exactly the uploaded bytes, and with every header of the content and the
  * cache at its value; an SVG is an attachment, a PNG and a PDF inline; a
  * matching {@code If-None-Match} answers {@code 304} without the redirect
- * header; a scope the caller does not see, a caller without
- * {@code documents.content.read} and an absent object answer {@code NOT_FOUND}
- * without the redirect header; a kind other than {@code image} and
+ * header; a scope the caller does not see, a caller without any permission of
+ * the service, an absent bucket and an absent object answer {@code NOT_FOUND}
+ * without the redirect header (the gate's refusal of the read permission in a
+ * scope the caller sees, which no role of the community edition reaches, is
+ * shown in {@code surface.AttachmentSurfaceModuleTest}); a kind other than {@code image} and
  * {@code file} is {@code ADDRESS_MALFORMED}; and a request header of the name
  * of the redirect header appears in no answer.
  */
@@ -156,7 +158,7 @@ class AttachmentDeliveryIT {
     @Test
     @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.FOREIGN_ROLE,
         augmentors = CallerPermissions.class)
-    void a_caller_without_the_read_permission_is_not_found_and_gets_no_redirect_header() {
+    void a_caller_without_any_permission_of_the_service_sees_no_scope_and_gets_no_redirect_header() {
         byte[] bytes = png("foreign role");
         ObjectStoreResource.lay(visibleBucket(), "image/" + sha256(bytes), bytes, "image/png");
 
