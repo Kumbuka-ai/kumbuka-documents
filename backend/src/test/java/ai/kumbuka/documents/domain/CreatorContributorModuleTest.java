@@ -34,25 +34,51 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * Who laid a document or a section down and who changed it last, against
- * mocked repositories with the clock standing still (the concept of the
- * documents, section 4, "Platform fields"): with two subjects of one tenant,
- * {@value #A} laying the object down and {@value #B} calling the verb after,
- * every call that moves {@code updated_at} -- create, an edit with effect or
- * a new order on the document, a write that lays a section down, a write in
- * place of the body or of the title alone, remove, curate, protect, trash,
- * restore and unprotect -- makes {@value #B} the {@code contributor} and
- * leaves {@value #A} the {@code creator}; every call that moves no
- * {@code updated_at} -- an edit, a write, a curate, a protect and an
- * unprotect without effect, the repetition of an
- * idempotency key, derive, tag_attach and tag_detach, the new place of a
- * section in the order -- leaves {@value #A} the {@code contributor}. The
- * cases are asserted on {@code fields} of the answer and, where the test holds
- * the object, on the entity as well. An object
- * laid down before V7, its columns empty, takes a {@code contributor} on its
- * next change and keeps no {@code creator}, and its answer lacks the member
- * (C7.2). Every expected subject is a literal; the paths through the store are
- * the integration tests'.
+ * Who laid a document or a section down and who changed it last through this
+ * service, against mocked repositories with the clock standing still (the
+ * concept of the documents, section 4, "Platform fields"), with two subjects
+ * of one tenant, {@value #A} and {@value #B}. Every expected subject is a
+ * literal; the paths through the store are the integration tests'.
+ *
+ * <p>Laying down. A create by {@value #A} makes {@value #A} the
+ * {@code creator} and the {@code contributor} of the document, on the view
+ * and on its {@code fields}, the two members right after {@code updated_at}.
+ * A write by {@value #B} that lays a section down on the document of
+ * {@value #A} makes {@value #B} the {@code creator} and the
+ * {@code contributor} of the new section, on its {@code fields}, and
+ * {@value #B} the {@code contributor} of the document, whose {@code creator}
+ * stays {@value #A} and whose {@code updated_at} moves, on the entity.
+ *
+ * <p>Changes with effect. On the objects {@value #A} laid down, these calls
+ * of {@value #B} make {@value #B} the {@code contributor}, leave {@value #A}
+ * the {@code creator} and move {@code updated_at}, each asserted on the entity
+ * and on {@code fields} of the answer: on the document an edit with effect, a
+ * new order, a remove, a trash (whose answer names {@value #B} under
+ * {@code trashed_by} as well) and a restore; on the section a write in place of the body or of the
+ * title alone (the title alone moves no version), a curate with effect, a
+ * protect and an unprotect of a protected section. A write in place leaves
+ * {@code contributor} and {@code updated_at} of the document as they stand,
+ * and a new order those of the sections, each asserted on the entity.
+ *
+ * <p>Calls without effect. These calls of {@value #B} leave {@value #A} the
+ * {@code contributor} and {@code updated_at} as they stand, asserted on the
+ * entity and on {@code fields} of the answer: an edit, a write and a curate
+ * without effect, an unprotect of a section that is not protected, and the
+ * repetition of an idempotency key of {@value #B} on create, which answers the
+ * document of {@value #A}. Derive, tag_attach and tag_detach by {@value #B},
+ * each on the document and on the section, leave them so as well, asserted on
+ * the entities after all six calls and on the answers of tag_detach. A
+ * protect by {@value #A} of a section {@value #B} has protected leaves
+ * {@value #B} the {@code contributor} and {@code updated_at} as the protect of
+ * {@value #B} set them, asserted on {@code fields} of the answer.
+ *
+ * <p>Before V7. A document and a section whose {@code creator} and
+ * {@code contributor} are empty, as rows laid down before V7 are, show
+ * neither member in {@code fields} of the document; after a write in place
+ * and an edit with effect by {@value #B}, both carry {@value #B} as
+ * {@code contributor} and no {@code creator}, on the entities and on
+ * {@code fields} of the answers, which lack the member {@code creator}
+ * (C7.2).
  */
 class CreatorContributorModuleTest {
 
