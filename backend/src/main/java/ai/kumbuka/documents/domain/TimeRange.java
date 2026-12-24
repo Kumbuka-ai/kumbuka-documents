@@ -10,14 +10,17 @@ package ai.kumbuka.documents.domain;
 import java.time.Instant;
 
 /**
- * The range of the times a caller binds to a statement of {@code query}: the
- * years 1 to 9999 in UTC, from {@link #EARLIEST}, included, to before
- * {@link #END}. It is a bound of the service, narrower than the range of the
- * database, and the one place it is written: a time of a filter and the last
- * time of a cursor, the times a caller sends, are held against it before
- * they are bound, so that no time a caller sent and the database cannot hold
- * reaches it. The time of the service clock a statement compares at is not
- * a caller's and is not held against it.
+ * The range of the times a caller binds to a statement: the years 1 to 9999
+ * in UTC, from {@link #EARLIEST}, included, to before {@link #END}. It is a
+ * bound of the service, narrower than the range of the database, and the one
+ * place it is written. These times a caller sends are held against it before
+ * they are bound: a time of the filter of a query, the last time of the
+ * cursor of a query ({@link PageCursor}), the conflict token of the cursor of
+ * an outline ({@link OutlineCursor}) and a limit of the window of a curate.
+ * The conflict token a changing call sends is not among them, since it is
+ * compared as text with the token that stands and bound as no time; nor is
+ * the time of the service clock a statement compares at, which is not a
+ * caller's.
  */
 public final class TimeRange {
 

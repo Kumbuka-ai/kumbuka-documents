@@ -67,15 +67,24 @@ public record RelationFilter(Optional<Filter> documents, Optional<Filter> sectio
         Side document = side(text, QueryModel.Target.DOCUMENT);
         Side section = side(text, QueryModel.Target.SECTION);
         if (document.filter().isEmpty() && section.filter().isEmpty()) {
-            Filter.Refusal against = document.refusal().orElseThrow();
-            Filter.Refusal other = section.refusal().orElseThrow();
-            boolean invalid = against.reason() == DocumentsException.Reason.ARGUMENT_INVALID;
-            return refused(invalid || other.reason() != DocumentsException.Reason.ARGUMENT_INVALID ? against : other);
+            return refused(chosen(document.refusal().orElseThrow(), section.refusal().orElseThrow()));
         }
         if (document.actor() || section.actor()) {
             return refused(Filter.Refusal.invalid(OPTION));
         }
         return new Resolution(Optional.of(new RelationFilter(document.filter(), section.filter())), Optional.empty());
+    }
+
+    /**
+     * The refusal of an expression that resolves against neither type, of
+     * {@code against} the refusal against the type of a document and of
+     * {@code other} that against the type of a section: the one with
+     * {@code ARGUMENT_INVALID} where either is so, {@code against} where both
+     * are so or neither is, whatever paths each names.
+     */
+    static Filter.Refusal chosen(Filter.Refusal against, Filter.Refusal other) {
+        boolean invalid = against.reason() == DocumentsException.Reason.ARGUMENT_INVALID;
+        return invalid || other.reason() != DocumentsException.Reason.ARGUMENT_INVALID ? against : other;
     }
 
     private static Resolution refused(Filter.Refusal refusal) {

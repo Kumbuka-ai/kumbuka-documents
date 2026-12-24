@@ -92,6 +92,48 @@ class OutlineCursorTest {
             + "binding refuses it").isEqualTo(OTHER_TENANT);
     }
 
+    @Test
+    void a_text_whose_part_holds_u0000_is_unreadable() {
+        String[] parts = new String(Base64.getUrlDecoder().decode(CURSOR.write()), StandardCharsets.UTF_8)
+            .split("\\|", -1);
+        for (int text : new int[] {2, 3, 4, 9}) {
+            for (String nul : new String[] {"\u0000" + parts[text], parts[text].charAt(0) + "\u0000"
+                    + parts[text].substring(1), parts[text] + "\u0000"}) {
+                String[] changed = parts.clone();
+                changed[text] = nul;
+                String spelled = encode(String.join("|", changed));
+                assertThatThrownBy(() -> OutlineCursor.read(spelled)).as("part " + text)
+                    .isInstanceOf(IllegalArgumentException.class);
+            }
+        }
+    }
+
+    @Test
+    void a_token_outside_the_years_1_to_9999_in_utc_is_unreadable_and_one_at_either_end_reads() {
+        String written = new String(Base64.getUrlDecoder().decode(CURSOR.write()), StandardCharsets.UTF_8);
+        for (String token : new String[] {"-9999-01-01T00:00:00Z", "0000-12-31T23:59:59Z",
+                "+10000-01-01T00:00:00Z"}) {
+            String spelled = encode(written.replace(TOKEN.toString(), token));
+            assertThatThrownBy(() -> OutlineCursor.read(spelled)).as(token)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        for (String token : new String[] {"0001-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z"}) {
+            assertThat(OutlineCursor.read(encode(written.replace(TOKEN.toString(), token))).token()).as(token)
+                .isEqualTo(Instant.parse(token));
+        }
+    }
+
+    @Test
+    void a_cursor_valid_before_the_checks_reads_as_before_byte_for_byte() {
+        String today = encode("o1|00000000-0000-4000-8000-000000000001|probe-documents|default|guide|"
+            + "00000000-0000-4000-8000-0000000000d1|fulldocument|2026-12-14T06:00:00.123456Z|100|part_2-b");
+
+        assertThat(OutlineCursor.read(today)).isEqualTo(new OutlineCursor(TENANT, "probe-documents", "default",
+            "guide", DOCUMENT, Projection.FULLDOCUMENT, Instant.parse("2026-12-14T06:00:00.123456Z"), 100,
+            "part_2-b"));
+        assertThat(OutlineCursor.read(today).write()).isEqualTo(today);
+    }
+
     private static String encode(String text) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(text.getBytes(StandardCharsets.UTF_8));
     }

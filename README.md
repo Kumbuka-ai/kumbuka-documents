@@ -214,7 +214,11 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   create on an occupied address is refused with `ADDRESS_OCCUPIED`, naming
   the read of the address under `next`. An address is occupied by a document
   that stands there, live or in the trash, and by a redirect whose former
-  address it is; its read leads on to the current address.
+  address it is; its read leads on to the current address. A `title`,
+  `purpose` or `language` that holds the character U+0000 anywhere, which the
+  database cannot hold, is refused with `ARGUMENT_INVALID` naming
+  `fields.<name>`, before the scope is looked at, its message naming no
+  position; every other character is taken as before.
 - **read** takes `include`, which is required. On a document address it is
   `meta`, `outline`, `fulldocument` or `refs`; on a section address it is
   `meta`, `body` or `refs`. `meta` of a
@@ -283,7 +287,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   `after` with `meta` or `body`, or with `outline` or `fulldocument` on a
   section address, is refused with `ARGUMENT_INVALID`. The cursor is opaque
   and not signed: a text that is not of its form is refused with
-  `CURSOR_MALFORMED`, and a cursor of its form that is bound to another
+  `CURSOR_MALFORMED` naming `after`, never the cursor; so is a text one of
+  whose parts holds U+0000, or whose token lies outside the years 1 to 9999
+  in UTC, the same range as for the times of query; and a cursor of its form that is bound to another
   tenant, scope, folder or document, to the other `include`, or a cursor of a
   query, of a digest or of the edges, with `CURSOR_FOREIGN`. The cursor binds the document's conflict token of the
   first page: a section laid down or removed, a new order or an edit that
@@ -335,8 +341,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   the folder, the document and its identity, and the section or its absence,
   and not to a conflict token: incoming edges change with writes on other
   objects. So no edge comes twice and none that stands throughout the walk is
-  missed. A text that is not of its form is refused with `CURSOR_MALFORMED`;
-  a cursor of another object, of the outline, the full document, a query or a
+  missed. A text that is not of its form, or one of whose parts holds
+  U+0000, is refused with `CURSOR_MALFORMED` naming `after`; a cursor of
+  another object, of the outline, the full document, a query or a
   digest, with `CURSOR_FOREIGN`.
 - **edit** takes `fields` (`title`, `purpose`, `summary`, `order`, at least
   one) in the body and the conflict token in `If-Match` (`conflict_token` on
@@ -351,7 +358,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   a list that names a section twice, leaves one out or names an unknown one is
   refused with `ARGUMENT_INVALID`. A new order is a change of the document
   under the rule above; the order that stands is no change; and no section
-  moves its version, its time or its token with its place.
+  moves its version, its time or its token with its place. A `title`,
+  `purpose` or `summary` that holds U+0000 anywhere is refused with
+  `ARGUMENT_INVALID` naming `fields.<name>`, before the scope is looked at,
+  and nothing is written.
 - **write** takes `fields` (`title`, `body`) in the body, the section's
   conflict token in `If-Match` (`conflict_token` on MCP) and an optional
   idempotency key. Its address names a section; a document address is refused
@@ -369,7 +379,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   by a write in place. A write that lays a section down or changes its body
   derives the section's references from the body anew, in its own
   transaction (see the next item); a write that leaves the body as it stands
-  leaves them as they are.
+  leaves them as they are. A `title` that holds U+0000 anywhere is refused
+  with `ARGUMENT_INVALID` naming `fields.title`, before the scope is looked
+  at, and nothing is written; the body keeps its own rule (next item).
 - **The body of a section** is held, in this order, against its bound: more
   than 65536 bytes in UTF-8 is refused with `BODY_OVERSIZE`, never cut and
   never split (32 KiB is guidance, which refuses nothing); and against its
@@ -414,7 +426,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   the call, `valid_from` lies before `valid_until`, else the curate is
   refused with `ARGUMENT_INVALID` naming both and nothing is written.
   `expired`, any other availability and a time outside that form are
-  refused with `ARGUMENT_INVALID`; a curate without a member, or with
+  refused with `ARGUMENT_INVALID`, and so is a time outside the years 1 to
+  9999 in UTC (`0001-01-01T00:00:00Z` up to before
+  `+10000-01-01T00:00:00Z`), the same range as for the times of query, each
+  naming `fields.valid_from` or `fields.valid_until`; a curate without a member, or with
   `availability: null` alone, with `ARGUMENT_MISSING`. A curate that changes
   something moves `updated_at` and the token of the section and not its
   version, which counts the content; one that changes nothing moves nothing.
@@ -1074,7 +1089,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   and is bound to the tenant and the scope, and to neither the page size nor
   a conflict token. So a document laid down during a walk comes where it lies
   after the cursor, and no document comes twice. A text that is not of a
-  cursor's form is refused with `CURSOR_MALFORMED`; a cursor of another
+  cursor's form, or one of whose parts holds U+0000, is refused with
+  `CURSOR_MALFORMED` naming `after`; a cursor of another
   scope or tenant, or of query, the outline, the full document or the edges,
   with `CURSOR_FOREIGN`, before the scope is looked at. The rest is counted
   in the database under the condition the page is read with, and never
@@ -1106,7 +1122,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   a token outside the form is refused with `ARGUMENT_MISSING`,
   `ARGUMENT_UNKNOWN` or `ARGUMENT_INVALID` naming `fields` or
   `fields.<name>`; `model` and `node` are texts of 1 to 200 characters, and
-  `input_version` a whole number from 1, each else `ARGUMENT_INVALID`. All
+  `input_version` a whole number from 1, each else `ARGUMENT_INVALID`. A
+  `summary`, `model` or `node` that holds U+0000 anywhere is refused with
+  `ARGUMENT_INVALID` naming `fields.summary`, `model` or `node`, its message
+  naming no position. All
   of this is decided before the scope is looked at.
   **Provenance.** Each field written records `written_by`, the subject of the
   caller, as `trashed_by` names it; `model` and `node` as sent; `witnessed`,

@@ -80,6 +80,31 @@ class DigestCursorTest {
         assertThatThrownBy(() -> EdgeCursor.read(own)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void a_text_whose_part_holds_u0000_is_unreadable() {
+        String[] parts = new String(Base64.getUrlDecoder().decode(CURSOR.write()), StandardCharsets.UTF_8)
+            .split("\\|", -1);
+        for (int text : new int[] {2, 3, 4}) {
+            for (String nul : new String[] {"\u0000" + parts[text], parts[text].charAt(0) + "\u0000"
+                    + parts[text].substring(1), parts[text] + "\u0000"}) {
+                String[] changed = parts.clone();
+                changed[text] = nul;
+                String spelled = encode(String.join("|", changed));
+                assertThatThrownBy(() -> DigestCursor.read(spelled)).as("part " + text)
+                    .isInstanceOf(IllegalArgumentException.class);
+            }
+        }
+    }
+
+    @Test
+    void a_cursor_valid_before_the_check_of_u0000_reads_as_before_byte_for_byte() {
+        String today = encode("g1|00000000-0000-4000-8000-000000000001|probe-documents|default|guide_2-b");
+
+        assertThat(DigestCursor.read(today)).isEqualTo(new DigestCursor(TENANT, "probe-documents", "default",
+            "guide_2-b"));
+        assertThat(DigestCursor.read(today).write()).isEqualTo(today);
+    }
+
     private static String encode(String text) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(text.getBytes(StandardCharsets.UTF_8));
     }

@@ -320,11 +320,12 @@ public record Expand(List<Entry> entries) {
         /**
          * The expression of {@code filter} that begins here, without blanks,
          * up to the {@code ;} or the closing bracket after it outside its
-         * literals and its own brackets, which stays: a quote opens a literal
-         * and the next one closes it, so that a doubled quote inside a literal
-         * keeps it one; empty where the text ends inside a literal or inside a
-         * bracket of the expression, or before the closing bracket of the
-         * entry.
+         * literals and outside every bracket of its own (depth 0), which
+         * stays, so that a {@code ;} inside a bracket of the expression
+         * separates no options: a quote opens a literal and the next one
+         * closes it, so that a doubled quote inside a literal keeps it one;
+         * empty where the text ends inside a literal or inside a bracket of
+         * the expression, or before the closing bracket of the entry.
          */
         private Optional<String> expression() {
             int start = at;
@@ -338,7 +339,7 @@ public record Expand(List<Entry> entries) {
                     depth++;
                 } else if (!quoted && character == ')' && depth > 0) {
                     depth--;
-                } else if (!quoted && (character == ')' || character == ';')) {
+                } else if (!quoted && depth == 0 && (character == ')' || character == ';')) {
                     return Optional.of(text.substring(start, at).strip());
                 }
             }

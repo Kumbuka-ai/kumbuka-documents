@@ -118,6 +118,34 @@ class EdgeCursorTest {
             new EdgeKey(EdgeLine.INCOMING, "a/b", "documents://s/a/b", "prose"));
     }
 
+    @Test
+    void a_text_whose_part_holds_u0000_is_unreadable() {
+        String[] parts = new String(Base64.getUrlDecoder().decode(ON_SECTION.write()), StandardCharsets.UTF_8)
+            .split("\\|", -1);
+        for (int text : new int[] {2, 3, 4, 6, 8, 9, 10}) {
+            for (String nul : new String[] {"\u0000" + parts[text], parts[text].charAt(0) + "\u0000"
+                    + parts[text].substring(1), parts[text] + "\u0000"}) {
+                String[] changed = parts.clone();
+                changed[text] = nul;
+                String spelled = encoded(String.join("|", changed));
+                assertThatThrownBy(() -> EdgeCursor.read(spelled)).as("part " + text)
+                    .isInstanceOf(IllegalArgumentException.class);
+            }
+        }
+    }
+
+    @Test
+    void a_cursor_valid_before_the_check_of_u0000_reads_as_before_byte_for_byte() {
+        String today = encoded("e1|00000000-0000-4000-8000-000000000001|probe-documents|default|guide|"
+            + "00000000-0000-4000-8000-0000000000d1|intro|outgoing|default/guide/intro|"
+            + "documents://probe-documents/default/other|prose");
+
+        assertThat(EdgeCursor.read(today)).isEqualTo(new EdgeCursor(TENANT, "probe-documents", "default", "guide",
+            DOCUMENT, Optional.of("intro"), new EdgeKey(EdgeLine.OUTGOING, "default/guide/intro",
+            "documents://probe-documents/default/other", "prose")));
+        assertThat(EdgeCursor.read(today).write()).isEqualTo(today);
+    }
+
     private static String encoded(String text) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(text.getBytes(StandardCharsets.UTF_8));
     }
