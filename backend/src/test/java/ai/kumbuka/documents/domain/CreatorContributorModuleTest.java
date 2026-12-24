@@ -54,9 +54,9 @@ import static org.mockito.Mockito.when;
  * the {@code creator} and move {@code updated_at}, each asserted on the entity
  * and on {@code fields} of the answer: on the document an edit with effect, a
  * new order, a remove, a trash (whose answer names {@value #B} under
- * {@code trashed_by} as well) and a restore; on the section a write in place of the body or of the
- * title alone (the title alone moves no version), a curate with effect, a
- * protect and an unprotect of a protected section. A write in place leaves
+ * {@code trashed_by} as well) and a restore; on the section a write in place
+ * of the body or of the title alone (the title alone moves no version), a
+ * curate with effect, a protect and an unprotect of a protected section. A write in place leaves
  * {@code contributor} and {@code updated_at} of the document as they stand,
  * and a new order those of the sections, each asserted on the entity.
  *
@@ -73,9 +73,9 @@ import static org.mockito.Mockito.when;
  * {@value #B} set them, asserted on {@code fields} of the answer.
  *
  * <p>Before V7. A document and a section whose {@code creator} and
- * {@code contributor} are empty, as rows laid down before V7 are, show
- * neither member in {@code fields} of the document; after a write in place
- * and an edit with effect by {@value #B}, both carry {@value #B} as
+ * {@code contributor} are empty, as rows laid down before V7 are: the
+ * document shows neither member in its {@code fields}; after a write in place
+ * of the body and an edit with effect by {@value #B}, both carry {@value #B} as
  * {@code contributor} and no {@code creator}, on the entities and on
  * {@code fields} of the answers, which lack the member {@code creator}
  * (C7.2).
