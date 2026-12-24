@@ -40,18 +40,40 @@ import static org.assertj.core.api.Assertions.assertThat;
  * its section, their tags and machine fields, and the redirects --, every
  * subquery bound to the scope read and the tenant by the ORM and the tenant
  * policy. The database keeps none of the foreign rows out of a read of the
- * runtime role by the scope, so the red state shows: the runtime role reads
- * them; an edge of another scope and one of another tenant whose source meets
- * the filter, laid down in the scope read or moved into the tenant of the
- * call, come into {@code edges}; a document and a section of another scope or
- * tenant that meet the filter at the paths edges name come in as their
- * objects once they stand in the scope and the tenant read; a tag and a
- * machine field of another tenant on the objects at the other end make them
- * meet a filter on the tags and on the state of the summary, and a section of
- * another tenant comes into their sums, once moved into the tenant of the
- * call; and five objects of another scope and tenant that meet the filter,
- * behind 200 of the scope read, are counted in {@code remaining} once they
- * stand in the scope and the tenant read. Each is taken out again.
+ * runtime role by the scope, so each red state first shows that the runtime
+ * role reads them, and then that they come in once they stand in the scope
+ * and the tenant read; each is taken out again.
+ *
+ * <p>Edges and objects. Of another scope: an edge whose source meets the
+ * filter, laid down in the scope read, comes into {@code edges}; a document
+ * and its section meeting the filter at the paths edges name come in as
+ * their objects once laid into the scope read. Of another tenant: an edge
+ * moved into the tenant of the call comes in, and so does a document meeting
+ * the filter at the path an edge names.
+ *
+ * <p>Tags, states of the summary and sums. Of another tenant, on the objects
+ * of the scope read at the other end of the edges: a tag makes them meet a
+ * filter on the tags, a machine field a filter on
+ * {@code derived_summary_state}, and a section comes into their
+ * {@code totals}, each once moved into the tenant of the call. Of another
+ * scope: the foreign keys of V3 and V6 on owner and scope admit no tag, no
+ * machine field and no section of another scope on an object of the scope
+ * read, so the case that can be built is an object of another scope with
+ * its own tag, summary and section
+ * at the path an edge names. A document of the scope the writer does not see
+ * and its section, each with a tag and a machine summary, the document with
+ * two sections, meet neither the filter on the tags nor the one on the state
+ * of the summary, and a filter the document meets with {@code select=totals}
+ * shows no edge either; laid into the scope read, both meet both filters and
+ * {@code totals} counts the two sections. That half rests on the binding of
+ * the statements of the edges to the scope, and on the binding of the reads
+ * of the tags and the sums to the scope, which the guards of the filter and
+ * of the totals of a page show red as well ({@link QueryGuardIT},
+ * {@link QuerySectionGuardIT}).
+ *
+ * <p>{@code remaining}. Five objects of another scope and tenant that meet
+ * the filter, behind 200 of the scope read, are counted in {@code remaining}
+ * once they stand in the scope and the tenant read.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -63,6 +85,9 @@ class QueryExpandFilterGuardIT {
     private static final String OWN = "documents://" + SCOPE + "/default/";
     private static final String MEMBERS = "guard-query-expand-filter-members";
     private static final String MEMBERS_OWN = "documents://" + MEMBERS + "/default/";
+    private static final String SCOPES = "guard-query-expand-filter-scopes";
+    private static final String SCOPES_OWN = "documents://" + SCOPES + "/default/";
+    private static final String FAR_TAG = "guard:far";
     private static final String BUDGET = "guard-query-expand-filter-budget";
     private static final String BUDGET_OWN = "documents://" + BUDGET + "/default/";
     private static final String FOREIGN_TAG = "guard:foreign";
@@ -191,6 +216,55 @@ class QueryExpandFilterGuardIT {
     }
 
     @Test
+    void a_filter_of_a_relation_meets_no_tag_no_state_and_no_sum_of_another_scope() {
+        String scopeId = DatabaseResource.scope(SCOPES);
+        QueryExpandGuardIT.seeded(TENANT, scopeId, "gfs-from", "own", List.of(SCOPES_OWN + "gfs-far",
+            SCOPES_OWN + "gfs-far/s"));
+        far(PRIVATE_ID);
+        String tagged = "tags/any(t: t eq '" + FAR_TAG + "')";
+        String summarised = "derived_summary_state ne 'absent'";
+        String sums = "title eq 'far' and slug eq 'gfs-far';select=totals";
+        try {
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, "SELECT count(*) FROM tag_attachment WHERE scope_id = '"
+                + PRIVATE_ID + "' AND token = '" + FAR_TAG + "'")).as("RED STATE: the runtime role, bound to the tenant "
+                + "and the writer, reads the two tags of the document and its section of a scope the writer does not "
+                + "see").isEqualTo(2L);
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, "SELECT count(*) FROM machine_field m JOIN document d "
+                + "ON d.scope_id = m.scope_id AND (m.document_id = d.id OR m.section_id IN (SELECT s.id FROM section s "
+                + "WHERE s.document_id = d.id)) WHERE d.scope_id = '" + PRIVATE_ID + "' AND d.slug = 'gfs-far'"))
+                .as("RED STATE: and their two machine summaries").isEqualTo(2L);
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, "SELECT count(*) FROM section s JOIN document d ON "
+                + "d.id = s.document_id WHERE d.scope_id = '" + PRIVATE_ID + "' AND d.slug = 'gfs-far'"))
+                .as("RED STATE: and the two sections of the document").isEqualTo(2L);
+            assertThat(farReached(tagged)).as("no tag of the other scope meets the filter").isEmpty();
+            assertThat(farReached(summarised)).as("no summary of the other scope meets the filter").isEmpty();
+            assertThat(farReached(sums)).as("no document of the other scope is shown with its sums").isEmpty();
+
+            DatabaseResource.execute("DELETE FROM documents.document WHERE scope_id = '" + PRIVATE_ID
+                + "' AND slug = 'gfs-far'");
+            far(scopeId);
+            try {
+                assertThat(farReached(tagged)).as("RED STATE: laid into the scope read, the document and its section "
+                    + "meet the filter on the tags").containsExactly(SCOPES_OWN + "gfs-far", SCOPES_OWN + "gfs-far/s");
+                assertThat(farReached(summarised)).as("RED STATE: and the filter on the state of the summary")
+                    .containsExactly(SCOPES_OWN + "gfs-far", SCOPES_OWN + "gfs-far/s");
+                assertThat(farSums(sums)).as("RED STATE: and the document is shown with the sums of its two sections")
+                    .containsExactly(SCOPES_OWN + "gfs-far sections=2");
+            } finally {
+                DatabaseResource.execute("DELETE FROM documents.document WHERE scope_id = '" + scopeId
+                    + "' AND slug = 'gfs-far'");
+                far(PRIVATE_ID);
+            }
+            assertThat(farReached(tagged)).as("taken out again, no edge").isEmpty();
+            assertThat(farReached(summarised)).isEmpty();
+            assertThat(farReached(sums)).isEmpty();
+        } finally {
+            DatabaseResource.execute("DELETE FROM documents.document WHERE slug IN ('gfs-from', 'gfs-far') AND "
+                + "scope_id IN ('" + scopeId + "', '" + PRIVATE_ID + "')");
+        }
+    }
+
+    @Test
     void a_filter_of_a_relation_makes_no_object_of_another_scope_or_tenant_countable_through_remaining() {
         String scopeId = DatabaseResource.scope(BUDGET);
         QueryExpandGuardIT.seeded(TENANT, scopeId, "gfb-from", "own", List.of());
@@ -272,6 +346,55 @@ class QueryExpandFilterGuardIT {
     private static List<String> sums() {
         JsonPath page = call(MEMBERS, "gfm-from", "outgoing(levels=1;filter=title eq 'own' and slug eq "
             + "'gfm-target';select=totals)");
+        List<Map<String, Object>> objects = page.getList("objects[0].expanded.outgoing.edges.object");
+        return objects.stream().map(object -> object.get("address") + " sections="
+            + ((Map<?, ?>) ((Map<?, ?>) object.get("fields")).get("totals")).get("section_count")).toList();
+    }
+
+    /**
+     * Lays down, past every policy, in the scope {@code scopeId} of the
+     * tenant read, the document gfs-far titled far with its sections s and
+     * t, a tag and a machine summary on the document and on the section s.
+     */
+    private static void far(String scopeId) {
+        QueryExpandGuardIT.seeded(TENANT, scopeId, "gfs-far", "far", List.of());
+        String document = "(SELECT d.id FROM documents.document d WHERE d.tenant_id = '" + TENANT
+            + "' AND d.scope_id = '" + scopeId + "' AND d.slug = 'gfs-far')";
+        String section = "(SELECT s.id FROM documents.section s WHERE s.document_id = " + document
+            + " AND s.slug = 's')";
+        DatabaseResource.execute(
+            "INSERT INTO documents.section (id, tenant_id, scope_id, document_id, slug, ordinal, title, body, "
+                + "language_effective, availability, protected, existence, version, conflict_token, created_at, "
+                + "updated_at) VALUES (gen_random_uuid(), '" + TENANT + "', '" + scopeId + "', " + document
+                + ", 't', 2, 'far', 'bbbb', 'en', 'active', false, 'live', 1, now(), now(), now())",
+            "INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, document_id, section_id, token, created_at) "
+                + "VALUES (gen_random_uuid(), '" + TENANT + "', '" + scopeId + "', " + document + ", NULL, '"
+                + FAR_TAG + "', now())",
+            "INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, document_id, section_id, token, created_at) "
+                + "VALUES (gen_random_uuid(), '" + TENANT + "', '" + scopeId + "', NULL, " + section + ", '"
+                + FAR_TAG + "', now())",
+            summary(scopeId, document + ", NULL"),
+            summary(scopeId, "NULL, " + section));
+    }
+
+    /** The statement that lays down, past every policy, a machine summary of the tenant read on {@code owners}. */
+    private static String summary(String scopeId, String owners) {
+        return "INSERT INTO documents.machine_field (id, tenant_id, scope_id, document_id, section_id, name, value, "
+            + "written_by, model, node, witnessed, input_version, written_at) VALUES (gen_random_uuid(), '"
+            + TENANT + "', '" + scopeId + "', " + owners + ", 'summary', '\"far\"'::jsonb, 'writer', 'm', "
+            + "NULL, false, 1, now())";
+    }
+
+    /** The addresses of the objects at the outgoing edges of gfs-from under {@code options}, nothing beyond them. */
+    private static List<String> farReached(String options) {
+        JsonPath page = call(SCOPES, "gfs-from", "outgoing(levels=1;filter=" + options + ")");
+        assertThat(page.getLong("objects[0].expanded.outgoing.remaining")).as("nothing counted beyond them").isZero();
+        return page.getList("objects[0].expanded.outgoing.edges.object.address");
+    }
+
+    /** The documents at the outgoing edges of gfs-from under {@code options}, with their sums. */
+    private static List<String> farSums(String options) {
+        JsonPath page = call(SCOPES, "gfs-from", "outgoing(levels=1;filter=" + options + ")");
         List<Map<String, Object>> objects = page.getList("objects[0].expanded.outgoing.edges.object");
         return objects.stream().map(object -> object.get("address") + " sections="
             + ((Map<?, ?>) ((Map<?, ?>) object.get("fields")).get("totals")).get("section_count")).toList();
