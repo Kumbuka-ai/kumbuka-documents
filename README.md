@@ -1416,7 +1416,7 @@ body is the bytes of the object.
   itself, with a bare `413`. An empty body is `ARGUMENT_INVALID`. Every other
   route of the service, `/mcp` among them, takes a body of at most 10 MiB,
   10 485 760 bytes, with `Content-Length` and without it (chunked): the HTTP
-  layer refuses a larger one with a bare `413` and closes the connection.
+  layer refuses a larger one with a bare `413`, a call without a token too.
 - **The bytes** pass through the service and never whole into its memory:
   they are spooled into a temporary file (`java.io.tmpdir`, which must be
   writable and hold 25 MiB per upload in flight), hashed with SHA-256 on the
@@ -1534,7 +1534,12 @@ objects until the trash is emptied.
   read them and its page is not full, it answers the objects it found, none
   among them, and a `next_cursor`: a page may be shorter than `page_size`, or
   empty, and still carry a cursor. `next_cursor` is absent only where the
-  call has read the bucket to its end. A scope without a bucket answers an
+  call has read the bucket to its end. The cursor carries the greatest key of
+  an object at or before the last key the call considered; where the ten
+  listings hold nothing but keys outside that form, all of them before the
+  first key an object can have (`file/` followed by a character below `0`),
+  no cursor can be written and the call fails with `UNEXPECTED_FAILURE`. The
+  service writes no such key; only a write into the bucket past it does. A scope without a bucket answers an
   empty last page; the query lays no bucket down.
 - **The answer** is exactly `{"objects", "next_cursor"}`, each object
   `{"path", "kind", "sha256", "size", "last_modified"}`: the path a section

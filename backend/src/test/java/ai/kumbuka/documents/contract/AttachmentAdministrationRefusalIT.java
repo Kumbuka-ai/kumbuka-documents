@@ -77,6 +77,7 @@ class AttachmentAdministrationRefusalIT {
     @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
     void the_query_raises_each_of_its_codes_on_its_route() {
         String scope = DatabaseResource.VISIBLE;
+        List<String> stored = ObjectStoreResource.keys(bucket(DatabaseResource.VISIBLE_ID));
         List<Response> answers = new ArrayList<>();
         String otherScope = new UnreferencedCursor(UUID.fromString(DatabaseResource.TENANT), MARK, "file/" + DIGEST)
             .write();
@@ -115,6 +116,8 @@ class AttachmentAdministrationRefusalIT {
 
         unmarked(answers);
         assertThat(ObjectStoreResource.stands(bucket(DatabaseResource.PRIVATE_ID))).isFalse();
+        assertThat(ObjectStoreResource.keys(bucket(DatabaseResource.VISIBLE_ID))).as("the query changes no object")
+            .containsExactlyElementsOf(stored);
     }
 
     @Test

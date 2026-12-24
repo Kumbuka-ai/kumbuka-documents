@@ -66,7 +66,11 @@ import java.util.UUID;
  * A call reads at most {@value #LISTINGS} listings: where it has read them
  * and its page is not full, it answers the objects it found, none among them,
  * and a cursor. It answers no cursor only where it has read the bucket to its
- * end; an absent bucket is an empty last page, and is not laid down.
+ * end; an absent bucket is an empty last page, and is not laid down. The one
+ * exception: where its ten listings hold nothing but keys outside the form,
+ * all of them before the first key an object can have, no cursor can be
+ * written ({@link #floor} finds none) and the call fails; the service writes
+ * no such key.
  *
  * <p><strong>The erasure.</strong> After the permission and the reserved
  * path, an erasure decides the lock and the retirement of the scope

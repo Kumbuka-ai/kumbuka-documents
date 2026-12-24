@@ -29,8 +29,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The administration surface around its calls of the lifecycle, against the
  * running service (C1.6, C3.3, C3.5, C4.8, C5.7; REA-0001 D10): under
- * {@code /api/{scope}/admin} a method or a colon verb a call's path does not
- * carry answers {@code VERB_NOT_CARRIED} with {@code Allow: POST}, every other
+ * {@code /api/{scope}/admin} a method or a colon verb the path of restore,
+ * unprotect or empty does not carry answers {@code VERB_NOT_CARRIED} with
+ * {@code Allow: POST}, every other
  * path {@code NOT_FOUND}, and none falls through to the verbs; the rules of the
  * adapter hold as on the verb routes -- the challenge to an anonymous call,
  * the header {@code Kumbuka-Surface}, an unknown query parameter or member of
