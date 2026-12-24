@@ -601,7 +601,7 @@ class ArgumentFormTest {
                 refusedWithoutValue(() -> ArgumentForm.close(Verb.EDIT, edit(Map.of(field, text)), ASSISTANT),
                     "fields." + field);
             }
-            refusedWithoutValue(() -> ArgumentForm.close(Verb.WRITE, write(Map.of("title", text)), ASSISTANT),
+            refusedWithoutValue(() -> ArgumentForm.close(Verb.WRITE, onSection(Map.of("title", text)), ASSISTANT),
                 "fields.title");
             refusedWithoutValue(() -> ArgumentForm.close(Verb.DERIVE, derive(Map.of("summary", text), Map.of()),
                 ASSISTANT), "fields.summary");
@@ -629,7 +629,7 @@ class ArgumentFormTest {
         assertThat(ArgumentForm.close(Verb.CREATE, sent, ASSISTANT).laid().title()).isEqualTo(controls);
         assertThat(ArgumentForm.close(Verb.EDIT, edit(Map.of("summary", controls)), ASSISTANT).changed().summary())
             .contains(controls);
-        assertThat(ArgumentForm.close(Verb.WRITE, write(Map.of("title", controls)), ASSISTANT).written().title())
+        assertThat(ArgumentForm.close(Verb.WRITE, onSection(Map.of("title", controls)), ASSISTANT).written().title())
             .contains(controls);
         assertThat(ArgumentForm.close(Verb.DERIVE, derive(Map.of("summary", controls), Map.of("model", controls,
             "node", controls)), ASSISTANT).derived().model()).isEqualTo(controls);
@@ -639,7 +639,7 @@ class ArgumentFormTest {
     void a_limit_of_curate_outside_the_years_1_to_9999_in_utc_is_invalid_naming_the_field() {
         for (String field : List.of("valid_from", "valid_until")) {
             for (String time : List.of("-9999-01-01T00:00:00Z", "0000-12-31T23:59:59Z", "+10000-01-01T00:00:00Z")) {
-                refused(() -> ArgumentForm.close(Verb.CURATE, curate(Map.of(field, time)), ASSISTANT),
+                refused(() -> ArgumentForm.close(Verb.CURATE, onSection(Map.of(field, time)), ASSISTANT),
                     RefusalCode.ARGUMENT_INVALID, List.of("fields." + field));
             }
         }
@@ -650,8 +650,8 @@ class ArgumentFormTest {
         for (String field : List.of("valid_from", "valid_until")) {
             for (String time : List.of("0001-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z")) {
                 Optional<Instant> taken = (field.equals("valid_from")
-                    ? ArgumentForm.close(Verb.CURATE, curate(Map.of(field, time)), ASSISTANT).curated().validFrom()
-                    : ArgumentForm.close(Verb.CURATE, curate(Map.of(field, time)), ASSISTANT).curated().validUntil())
+                    ? ArgumentForm.close(Verb.CURATE, onSection(Map.of(field, time)), ASSISTANT).curated().validFrom()
+                    : ArgumentForm.close(Verb.CURATE, onSection(Map.of(field, time)), ASSISTANT).curated().validUntil())
                     .flatMap(limit -> limit.at());
                 assertThat(taken).as(field + " " + time).contains(Instant.parse(time));
             }
@@ -667,14 +667,8 @@ class ArgumentFormTest {
         });
     }
 
-    private static Map<String, Object> write(Map<String, Object> fields) {
-        Map<String, Object> sent = new HashMap<>();
-        sent.put("address", "documents://probe-documents/default/guide/intro");
-        sent.put("fields", fields);
-        return sent;
-    }
-
-    private static Map<String, Object> curate(Map<String, Object> fields) {
+    /** The arguments of a write or a curate of the section intro with {@code fields}. */
+    private static Map<String, Object> onSection(Map<String, Object> fields) {
         Map<String, Object> sent = new HashMap<>();
         sent.put("address", "documents://probe-documents/default/guide/intro");
         sent.put("fields", fields);
