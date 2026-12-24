@@ -35,6 +35,10 @@ import java.util.UUID;
  * @param version       its version
  * @param createdAt     when it was laid down
  * @param updatedAt     when it last changed
+ * @param creator       who laid it down; empty where it was laid down before V7
+ * @param contributor   who made the last change of this service that set {@code updatedAt}, which a
+ *                      write of the image before V7 leaves standing ({@link Document}, {@link Section});
+ *                      empty where no change since V7 set it
  * @param conflictToken the moment its conflict token names
  * @param tags          the tokens attached to the document itself, by {@link TagAttachment#BYTE_ORDER}
  * @param derived       its machine-maintained fields, where the answer reads them: a read with
@@ -45,7 +49,8 @@ import java.util.UUID;
 public record DocumentView(String scope, String folder, String slug, UUID id, String title, String purpose,
                            String language, Optional<String> summary, String existence,
                            Optional<String> trashedBy, Optional<Instant> trashedAt, long version,
-                           Instant createdAt, Instant updatedAt, Instant conflictToken, List<String> tags,
+                           Instant createdAt, Instant updatedAt, Optional<String> creator,
+                           Optional<String> contributor, Instant conflictToken, List<String> tags,
                            List<DerivedField> derived, Optional<String> summaryState)
     implements Tagged, Derived {
 
@@ -59,20 +64,21 @@ public record DocumentView(String scope, String folder, String slug, UUID id, St
         return new DocumentView(scope, document.folder(), document.slug(), document.id(), document.title(),
             document.purpose(), document.language(), document.summary(), document.existence(), document.trashedBy(),
             document.trashedAt().map(DocumentView::micros), document.version(), micros(document.createdAt()),
-            micros(document.updatedAt()), conflictTokenOf(document), TagAttachment.inByteOrder(tags), List.of(),
-            Optional.empty());
+            micros(document.updatedAt()), document.creator(), document.contributor(), conflictTokenOf(document),
+            TagAttachment.inByteOrder(tags), List.of(), Optional.empty());
     }
 
     /** The document as this view shows it, with {@code fields} as its machine-maintained fields. */
     DocumentView withDerived(List<DerivedField> fields) {
         return new DocumentView(scope, folder, slug, id, title, purpose, language, summary, existence, trashedBy,
-            trashedAt, version, createdAt, updatedAt, conflictToken, tags, fields, summaryState);
+            trashedAt, version, createdAt, updatedAt, creator, contributor, conflictToken, tags, fields, summaryState);
     }
 
     /** The document as this view shows it, with {@code state} as the state of its machine-maintained summary. */
     DocumentView withSummaryState(String state) {
         return new DocumentView(scope, folder, slug, id, title, purpose, language, summary, existence, trashedBy,
-            trashedAt, version, createdAt, updatedAt, conflictToken, tags, derived, Optional.of(state));
+            trashedAt, version, createdAt, updatedAt, creator, contributor, conflictToken, tags, derived,
+            Optional.of(state));
     }
 
     /** The moment the conflict token of {@code document} names, as a view of it carries it. */
@@ -87,7 +93,8 @@ public record DocumentView(String scope, String folder, String slug, UUID id, St
 
     /**
      * The content of {@code fields}, in its order; a member without a value is
-     * absent (C7.2): {@code derived} where the view carries machine-maintained
+     * absent (C7.2): {@code creator} and {@code contributor} where the
+     * document carries none, {@code derived} where the view carries machine-maintained
      * fields, {@value SummaryState#MEMBER} where it carries the state of its
      * machine-maintained summary, as a query shows it. The authored
      * {@code summary} and a derived summary are two members, and neither
@@ -105,6 +112,8 @@ public record DocumentView(String scope, String folder, String slug, UUID id, St
         fields.put("version", version);
         fields.put("created_at", createdAt);
         fields.put("updated_at", updatedAt);
+        creator.ifPresent(subject -> fields.put("creator", subject));
+        contributor.ifPresent(subject -> fields.put("contributor", subject));
         fields.put("tags", tags);
         summaryState.ifPresent(state -> fields.put(SummaryState.MEMBER, state));
         if (!derived.isEmpty()) {

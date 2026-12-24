@@ -69,7 +69,7 @@ public class SectionRepository {
     /** The columns of a section as a query of sections lists it, its size counted by the store and no body. */
     private static final String LISTED = "SELECT s.id, d.folder, d.slug, d.title, d.purpose, d.existence, s.slug,"
         + " s.title, s.ordinal, octet_length(s.body), s.languageEffective, s.availability, s.validFrom, s.validUntil,"
-        + " s.guarded, s.existence, s.version, s.createdAt, s.updatedAt, s.conflictToken";
+        + " s.guarded, s.existence, s.version, s.createdAt, s.updatedAt, s.creator, s.contributor, s.conflictToken";
 
     private final EntityManager entities;
 
@@ -242,7 +242,7 @@ public class SectionRepository {
             ((Number) row[8]).longValue(), ((Number) row[9]).longValue(), (String) row[10], (String) row[11],
             Optional.ofNullable((Instant) row[12]), Optional.ofNullable((Instant) row[13]), (Boolean) row[14],
             (String) row[15], ((Number) row[16]).longValue(), (Instant) row[17], (Instant) row[18],
-            (Instant) row[19])).toList();
+            Optional.ofNullable((String) row[19]), Optional.ofNullable((String) row[20]), (Instant) row[21])).toList();
     }
 
     /**

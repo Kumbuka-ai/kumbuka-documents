@@ -65,7 +65,7 @@ class AdministrationServiceModuleTest {
     private final ScopeAccessRepository scopes = mock(ScopeAccessRepository.class);
     private final Scope scope = mock(Scope.class);
     private final Document document = laid("guide");
-    private final Section section = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", LAID);
+    private final Section section = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", new Stamp(WRITER, LAID));
 
     @BeforeEach
     void anOpenScopeADocumentAndASection() {
@@ -105,7 +105,7 @@ class AdministrationServiceModuleTest {
 
     @Test
     void a_restore_brings_the_document_back_live_and_moves_the_time_and_the_token_and_not_the_version() {
-        document.trash(WRITER, LAID.plusSeconds(1));
+        document.trash(new Stamp(WRITER, LAID.plusSeconds(1)));
         String token = DocumentView.of(SCOPE, document, List.of()).token();
 
         DocumentView restored = at(NOW).restore(SCOPE, WRITER, "default", "guide", Optional.of(token),
@@ -129,7 +129,7 @@ class AdministrationServiceModuleTest {
         refused(() -> at(NOW).restore(SCOPE, WRITER, "default", "guide", Optional.empty(), Optional.empty(),
             DIRECT), DocumentsException.Reason.CONFLICT_TOKEN_MISSING);
 
-        document.trash(WRITER, LAID.plusSeconds(1));
+        document.trash(new Stamp(WRITER, LAID.plusSeconds(1)));
         refused(() -> at(NOW).restore(SCOPE, WRITER, "default", "guide", Optional.of("stale"), Optional.empty(),
             DIRECT), DocumentsException.Reason.CONFLICT_TOKEN_STALE);
         assertThat(document.existence()).isEqualTo(Document.TRASHED);
@@ -139,8 +139,8 @@ class AdministrationServiceModuleTest {
     @Test
     void an_unprotect_lifts_the_protection_once_also_of_an_archived_section_and_moves_no_version() {
         section.curate(new SectionCuration(Optional.of(Availability.ARCHIVED), Optional.empty(), Optional.empty()),
-            LAID);
-        section.protect(LAID);
+            new Stamp(WRITER, LAID));
+        section.protect(new Stamp(WRITER, LAID));
 
         SectionView lifted = at(NOW).unprotect(SCOPE, WRITER, "default", "guide", "intro", Optional.of(token()),
             Optional.empty(), DIRECT);
@@ -157,8 +157,8 @@ class AdministrationServiceModuleTest {
 
     @Test
     void an_unprotect_under_a_document_in_the_trash_is_refused_and_writes_nothing() {
-        section.protect(LAID);
-        document.trash(WRITER, LAID.plusSeconds(1));
+        section.protect(new Stamp(WRITER, LAID));
+        document.trash(new Stamp(WRITER, LAID.plusSeconds(1)));
 
         refused(() -> at(NOW).unprotect(SCOPE, WRITER, "default", "guide", "intro", Optional.of(token()),
             Optional.empty(), DIRECT), DocumentsException.Reason.TRANSITION_REFUSED);
@@ -170,8 +170,8 @@ class AdministrationServiceModuleTest {
     void an_emptying_locks_in_one_order_checks_all_and_deletes_in_the_order_of_the_call() {
         Document other = laid("another");
         when(documents.lock(SCOPE_ID, "default", "another")).thenReturn(Optional.of(other));
-        document.trash(WRITER, LAID);
-        other.trash(WRITER, LAID);
+        document.trash(new Stamp(WRITER, LAID));
+        other.trash(new Stamp(WRITER, LAID));
 
         List<DocumentView> deleted = at(NOW).empty(SCOPE, WRITER, List.of(path("guide"), path("another")), DIRECT);
 
@@ -188,7 +188,7 @@ class AdministrationServiceModuleTest {
         Document live = laid("live");
         when(documents.lock(SCOPE_ID, "default", "live")).thenReturn(Optional.of(live));
         when(documents.redirects(any(), any())).thenReturn(Map.of());
-        document.trash(WRITER, LAID);
+        document.trash(new Stamp(WRITER, LAID));
 
         refused(() -> at(NOW).empty(SCOPE, WRITER, List.of(path("guide"), path("live")), DIRECT),
             DocumentsException.Reason.TRANSITION_REFUSED);
@@ -199,7 +199,7 @@ class AdministrationServiceModuleTest {
 
     @Test
     void an_emptying_of_a_former_address_is_refused_with_address_moved_and_deletes_none() {
-        document.trash(WRITER, LAID);
+        document.trash(new Stamp(WRITER, LAID));
         when(documents.redirects(any(), any())).thenReturn(Map.of("default/former", "default/guide"));
 
         refused(() -> at(NOW).empty(SCOPE, WRITER, List.of(path("guide"), path("former")), DIRECT),
@@ -209,7 +209,7 @@ class AdministrationServiceModuleTest {
 
     private Document laid(String slug) {
         return new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", slug, "The guide",
-            "How to begin", "en"), LAID);
+            "How to begin", "en"), new Stamp(WRITER, LAID));
     }
 
     private static DocumentPath path(String slug) {

@@ -77,7 +77,7 @@ class RedirectServiceModuleTest {
             mock(MachineFieldRepository.class), mock(FolderRepository.class),
         tenants, Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document guide = new Document(UUID.randomUUID(), SCOPE_ID,
-        new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), LAID);
+        new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), new Stamp(WRITER, LAID));
 
     /** What stands in the store, by address within the scope. */
     private final Map<DocumentPath, Occupancy> store = new HashMap<>();
@@ -216,7 +216,7 @@ class RedirectServiceModuleTest {
     @Test
     void a_section_of_a_document_in_the_trash_reports_the_state_of_its_document()
             throws ReflectiveOperationException {
-        Section intro = new Section(UUID.randomUUID(), guide, "intro", 1, "Intro", "Body", LAID);
+        Section intro = new Section(UUID.randomUUID(), guide, "intro", 1, "Intro", "Body", new Stamp(WRITER, LAID));
         assertThat(SectionView.of(SCOPE, guide, intro, List.of(), LAID).fields(false))
             .containsEntry("existence", "live");
 

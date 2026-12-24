@@ -28,12 +28,13 @@ class ChoiceTest {
 
     /** The complete object of a document, in its order. */
     private static final List<String> DOCUMENT = List.of("title", "purpose", "language", "summary", "existence",
-        "trashed_by", "trashed_at", "version", "created_at", "updated_at", "tags", "derived_summary_state", "totals");
+        "trashed_by", "trashed_at", "version", "created_at", "updated_at", "creator", "contributor", "tags",
+        "derived_summary_state", "totals");
 
     /** The complete object of a section, in its order. */
     private static final List<String> SECTION = List.of("slug", "title", "ordinal", "size", "tokens_estimated",
         "language_effective", "availability", "valid_from", "valid_until", "protected", "existence", "version",
-        "created_at", "updated_at", "tags", "derived_summary_state", "document");
+        "created_at", "updated_at", "creator", "contributor", "tags", "derived_summary_state", "document");
 
     @Test
     void every_member_is_the_complete_object_in_its_fixed_order() {
@@ -95,24 +96,25 @@ class ChoiceTest {
     @Test
     void each_selection_names_the_members_it_left_out_in_the_order_of_the_object() {
         assertThat(new Choice.Standard().of(QueryModel.Target.DOCUMENT).omitted()).containsExactly("language",
-            "existence", "trashed_by", "trashed_at", "created_at", "updated_at", "tags");
+            "existence", "trashed_by", "trashed_at", "created_at", "updated_at", "creator", "contributor", "tags");
         assertThat(new Choice.Standard().of(QueryModel.Target.SECTION).omitted()).containsExactly("slug", "ordinal",
             "language_effective", "valid_from", "valid_until", "protected", "existence", "created_at", "updated_at",
-            "tags");
+            "creator", "contributor", "tags");
         assertThat(new Choice.Named(List.of("title")).of(QueryModel.Target.DOCUMENT).omitted()).containsExactly(
             "purpose", "language", "summary", "existence", "trashed_by", "trashed_at", "version", "created_at",
-            "updated_at", "tags", "derived_summary_state", "totals");
+            "updated_at", "creator", "contributor", "tags", "derived_summary_state", "totals");
         assertThat(new Choice.Named(List.of("title")).of(QueryModel.Target.SECTION).omitted()).containsExactly(
             "slug", "ordinal", "size", "tokens_estimated", "language_effective", "availability", "valid_from",
-            "valid_until", "protected", "existence", "version", "created_at", "updated_at", "tags",
-            "derived_summary_state", "document");
+            "valid_until", "protected", "existence", "version", "created_at", "updated_at", "creator", "contributor",
+            "tags", "derived_summary_state", "document");
         assertThat(new Choice.Named(List.of("version", "title")).of(QueryModel.Target.DOCUMENT).omitted())
             .as("version, title, title").containsExactly("purpose", "language", "summary", "existence",
-                "trashed_by", "trashed_at", "created_at", "updated_at", "tags", "derived_summary_state", "totals");
+                "trashed_by", "trashed_at", "created_at", "updated_at", "creator", "contributor", "tags",
+                "derived_summary_state", "totals");
         assertThat(new Choice.Named(List.of("version", "title")).of(QueryModel.Target.SECTION).omitted())
             .containsExactly("slug", "ordinal", "size", "tokens_estimated", "language_effective", "availability",
-                "valid_from", "valid_until", "protected", "existence", "created_at", "updated_at", "tags",
-                "derived_summary_state", "document");
+                "valid_from", "valid_until", "protected", "existence", "created_at", "updated_at", "creator",
+                "contributor", "tags", "derived_summary_state", "document");
         assertThat(new Choice.Every().of(QueryModel.Target.DOCUMENT).omitted()).isEmpty();
         assertThat(new Choice.Every().of(QueryModel.Target.SECTION).omitted()).isEmpty();
         assertThat(new Choice.Named(DOCUMENT.reversed()).of(QueryModel.Target.DOCUMENT).omitted()).isEmpty();
@@ -120,7 +122,24 @@ class ChoiceTest {
         assertThat(new Choice.Named(List.of("summary")).of(QueryModel.Target.DOCUMENT).omitted())
             .as("a member chosen is never named, whether an object carries a value for it or not")
             .doesNotContain("summary").containsExactly("title", "purpose", "language", "existence", "trashed_by",
-                "trashed_at", "version", "created_at", "updated_at", "tags", "derived_summary_state", "totals");
+                "trashed_at", "version", "created_at", "updated_at", "creator", "contributor", "tags",
+                "derived_summary_state", "totals");
+    }
+
+    @Test
+    void creator_and_contributor_stand_after_updated_at_in_both_targets_outside_the_standard_selection() {
+        for (QueryModel.Target target : QueryModel.Target.values()) {
+            List<String> complete = new Choice.Every().of(target).members().stream().map(QueryMember::member).toList();
+            assertThat(complete.subList(complete.indexOf("updated_at"), complete.indexOf("updated_at") + 3))
+                .as(target.value()).containsExactly("updated_at", "creator", "contributor");
+            assertThat(new Choice.Standard().of(target).members()).extracting(QueryMember::member).as(target.value())
+                .doesNotContain("creator", "contributor");
+            assertThat(new Choice.Standard().of(target).omitted()).as(target.value())
+                .containsSubsequence("updated_at", "creator", "contributor");
+            Choice.Chosen named = new Choice.Named(List.of("contributor", "creator")).of(target);
+            assertThat(named.members()).extracting(QueryMember::member).containsExactly("creator", "contributor");
+            assertThat(named.omitted()).doesNotContain("creator", "contributor");
+        }
     }
 
     @Test
@@ -138,7 +157,8 @@ class ChoiceTest {
         Choice.Chosen document = list.within(QueryModel.Target.DOCUMENT);
         assertThat(document.members()).extracting(QueryMember::member).containsExactly("title", "purpose");
         assertThat(document.omitted()).containsExactly("language", "summary", "existence", "trashed_by",
-            "trashed_at", "version", "created_at", "updated_at", "tags", "derived_summary_state", "totals");
+            "trashed_at", "version", "created_at", "updated_at", "creator", "contributor", "tags",
+            "derived_summary_state", "totals");
         Choice.Chosen section = list.within(QueryModel.Target.SECTION);
         assertThat(section.members()).extracting(QueryMember::member).containsExactly("slug", "title");
         Choice.Chosen none = new Choice.Named(List.of("totals")).within(QueryModel.Target.SECTION);

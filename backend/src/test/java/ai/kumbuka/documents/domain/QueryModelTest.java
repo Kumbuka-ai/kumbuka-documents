@@ -20,7 +20,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The model the filter of {@code query} is read against (REA-0001 S8): the
  * fields of a document and of a section, each named as the member of the
- * answer, the one field that names a person, the navigation of a section to
+ * answer, the fields that name a person ({@code trashed_by}, {@code creator}
+ * and {@code contributor} of a document, {@code creator} and
+ * {@code contributor} of a section), the navigation of a section to
  * its document, Olingo's parser reading the grammar, the refusals it keeps for
  * the resolution of the fields, the bounds of a filter, and the fingerprint of
  * the form the parser delivered.
@@ -31,24 +33,34 @@ class QueryModelTest {
     void the_fields_are_the_system_fields_named_as_the_members_of_an_answer() {
         assertThat(List.of(QueryModel.Field.values())).extracting(QueryModel.Field::member).containsExactly("slug",
             "title", "purpose", "language", "summary", "existence", "trashed_by", "trashed_at", "created_at",
-            "updated_at", "version", "folder", "tags", "derived_summary_state");
-        assertThat(List.of(QueryModel.Field.values())).filteredOn(QueryModel.Field::actor)
-            .containsExactly(QueryModel.Field.TRASHED_BY);
+            "updated_at", "creator", "contributor", "version", "folder", "tags", "derived_summary_state");
+        assertThat(List.of(QueryModel.Field.values())).filteredOn(QueryModel.Field::actor).as("the person fields")
+            .extracting(QueryModel.Field::member).containsExactly("trashed_by", "creator", "contributor");
         assertThat(List.of(QueryModel.Field.values())).filteredOn(QueryModel.Field::absent)
-            .containsExactly(QueryModel.Field.SUMMARY, QueryModel.Field.TRASHED_BY, QueryModel.Field.TRASHED_AT);
-        assertThat(QueryModel.Field.named("creator")).as("not stored in this step").isEmpty();
-        assertThat(QueryModel.Field.named("contributor")).isEmpty();
+            .extracting(QueryModel.Field::member)
+            .containsExactly("summary", "trashed_by", "trashed_at", "creator", "contributor");
+        assertThat(QueryModel.Field.named("creator")).as("resolved").map(QueryModel.Field::attribute)
+            .contains("creator");
+        assertThat(QueryModel.Field.named("contributor")).map(QueryModel.Field::attribute).contains("contributor");
+        assertThat(QueryModel.Field.named("author")).as("no field of the model").isEmpty();
     }
 
     @Test
-    void the_fields_of_a_section_are_named_as_the_members_of_its_object_and_none_names_a_person() {
+    void the_fields_of_a_section_are_named_as_the_members_of_its_object_and_creator_and_contributor_name_a_person() {
         assertThat(List.of(QueryModel.SectionField.values())).extracting(QueryModel.SectionField::member)
             .containsExactly("slug", "title", "ordinal", "size", "language_effective", "availability", "valid_from",
-                "valid_until", "protected", "existence", "version", "created_at", "updated_at", "tags",
-                "derived_summary_state");
+                "valid_until", "protected", "existence", "version", "created_at", "updated_at", "creator",
+                "contributor", "tags", "derived_summary_state");
         assertThat(List.of(QueryModel.SectionField.values())).filteredOn(QueryModel.SectionField::absent)
-            .containsExactly(QueryModel.SectionField.VALID_FROM, QueryModel.SectionField.VALID_UNTIL);
-        assertThat(List.of(QueryModel.SectionField.values())).filteredOn(QueryModel.SectionField::actor).isEmpty();
+            .extracting(QueryModel.SectionField::member)
+            .containsExactly("valid_from", "valid_until", "creator", "contributor");
+        assertThat(List.of(QueryModel.SectionField.values())).filteredOn(QueryModel.SectionField::actor)
+            .as("the person fields of a section").extracting(QueryModel.SectionField::member)
+            .containsExactly("creator", "contributor");
+        assertThat(QueryModel.SectionField.named("creator")).map(QueryModel.SectionField::attribute)
+            .contains("creator");
+        assertThat(QueryModel.SectionField.named("contributor")).map(QueryModel.SectionField::attribute)
+            .contains("contributor");
         assertThat(QueryModel.SectionField.named("body")).as("the text is no field of a filter").isEmpty();
         assertThat(QueryModel.Target.spellings()).containsExactly("document", "section");
         assertThat(QueryModel.Target.spelled("sections")).isEmpty();
@@ -63,7 +75,8 @@ class QueryModelTest {
             "updated_at le 2026-12-22T10:00:00+01:00", "tags/any(t: t eq 'a')", "tags/all(t: t in ('a', 'b'))",
             "derived_summary_state in ('absent', 'stale')", "document/slug eq 'handbuch'",
             "document/folder in ('default')", "document/tags/any(t: t eq 'component:router')",
-            "document/derived_summary_state eq 'stale'", "document/trashed_by eq null",
+            "document/derived_summary_state eq 'stale'", "document/trashed_by eq null", "creator eq 'a'",
+            "contributor ne null", "creator eq null", "document/creator eq 'a'", "document/contributor in ('a')",
             "contains(document/title, 'a') and startswith(title, 'b')", "document/existence ne 'live'"}) {
             assertThat(QueryModel.parse(text, QueryModel.Target.SECTION)).as(text)
                 .isInstanceOfSatisfying(Filter.class, filter -> {
@@ -76,16 +89,16 @@ class QueryModelTest {
     @Test
     void a_field_the_model_of_the_target_does_not_know_is_predicate_unknown_naming_it_under_its_object() {
         Map<String, String> sections = new LinkedHashMap<>();
-        for (String name : new String[] {"creator", "contributor", "body", "purpose", "summary", "language",
+        for (String name : new String[] {"author", "body", "purpose", "summary", "language",
             "folder", "trashed_by", "trashed_at"}) {
             sections.put(name + " eq 'x'", "filter." + name);
         }
-        sections.put("document/creator eq 'x'", "filter.document.creator");
-        sections.put("document/contributor eq 'x'", "filter.document.contributor");
+        sections.put("document/author eq 'x'", "filter.document.author");
+        sections.put("document/editor eq 'x'", "filter.document.editor");
         sections.put("document/body eq 'x'", "filter.document.body");
         sections.put("document/ordinal eq 1", "filter.document.ordinal");
         sections.put("document/availability eq 'x'", "filter.document.availability");
-        sections.put("slug eq 'a' or document/creator eq 'x'", "filter.document.creator");
+        sections.put("slug eq 'a' or document/author eq 'x'", "filter.document.author");
         sections.forEach((text, offender) -> assertThat(QueryModel.parse(text, QueryModel.Target.SECTION)).as(text)
             .isInstanceOfSatisfying(Filter.class, filter -> assertThat(filter.refusal()).contains(new Filter.Refusal(
                 DocumentsException.Reason.PREDICATE_UNKNOWN, List.of(offender)))));
@@ -155,16 +168,16 @@ class QueryModelTest {
 
     @Test
     void a_field_the_model_does_not_know_is_kept_as_predicate_unknown_naming_it() {
-        for (String name : new String[] {"creator", "contributor", "body", "Slug"}) {
+        for (String name : new String[] {"author", "editor", "body", "Slug", "Creator"}) {
             assertThat(QueryModel.parse(name + " eq 'x'")).as(name).isInstanceOfSatisfying(Filter.class, filter -> {
                 assertThat(filter.expression()).isEmpty();
                 assertThat(filter.refusal()).contains(new Filter.Refusal(DocumentsException.Reason.PREDICATE_UNKNOWN,
                     List.of("filter." + name)));
             });
         }
-        assertThat(QueryModel.parse("slug eq 'a' and creator eq 'x'")).as("in a later branch")
+        assertThat(QueryModel.parse("slug eq 'a' and author eq 'x'")).as("in a later branch")
             .isInstanceOfSatisfying(Filter.class, filter -> assertThat(filter.refusal().map(Filter.Refusal::offenders))
-                .contains(List.of("filter.creator")));
+                .contains(List.of("filter.author")));
     }
 
     @Test

@@ -64,7 +64,7 @@ class OutlineServiceModuleTest {
         tenants,
         Clock.fixed(LAID, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
-        new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), LAID);
+        new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), new Stamp("probe-writer", LAID));
 
     @BeforeEach
     void aDocumentOfThreeSections() {

@@ -61,8 +61,8 @@ class LifecycleServiceModuleTest {
     private final ScopeAccessRepository scopes = mock(ScopeAccessRepository.class);
     private final Scope scope = mock(Scope.class);
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
-        new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), LAID);
-    private final Section section = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", LAID);
+        new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), new Stamp(WRITER, LAID));
+    private final Section section = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", new Stamp(WRITER, LAID));
 
     @BeforeEach
     void anOpenScopeADocumentAndASection() {
@@ -76,7 +76,7 @@ class LifecycleServiceModuleTest {
 
     @Test
     void a_read_computes_expired_at_valid_until_and_not_a_microsecond_before() {
-        section.curate(curation(Optional.empty(), Optional.empty(), Optional.of(NOW)), LAID);
+        section.curate(curation(Optional.empty(), Optional.empty(), Optional.of(NOW)), new Stamp(WRITER, LAID));
 
         assertThat(at(NOW).readSection(SCOPE, SCOPE_ID, "default", "guide", "intro").availability())
             .isEqualTo(Availability.EXPIRED);
@@ -93,13 +93,13 @@ class LifecycleServiceModuleTest {
     @Test
     void a_read_keeps_archived_and_reports_the_stored_value_before_valid_from() {
         section.curate(curation(Optional.of(Availability.INACTIVE), Optional.of(NOW.plusSeconds(60)),
-            Optional.empty()), LAID);
+            Optional.empty()), new Stamp(WRITER, LAID));
         assertThat(at(NOW).readSection(SCOPE, SCOPE_ID, "default", "guide", "intro").availability())
             .as("before valid_from").isEqualTo(Availability.INACTIVE);
 
         section.curate(new SectionCuration(Optional.of(Availability.ARCHIVED),
             Optional.of(new SectionCuration.Limit(Optional.empty())),
-            Optional.of(new SectionCuration.Limit(Optional.of(NOW.minusSeconds(60))))), LAID);
+            Optional.of(new SectionCuration.Limit(Optional.of(NOW.minusSeconds(60))))), new Stamp(WRITER, LAID));
         assertThat(section.validFrom()).as("a limit sent without a time clears it").isEmpty();
         assertThat(at(NOW).readSection(SCOPE, SCOPE_ID, "default", "guide", "intro").availability())
             .as("archived past valid_until").isEqualTo(Availability.ARCHIVED);
@@ -128,14 +128,14 @@ class LifecycleServiceModuleTest {
 
     @Test
     void a_curate_on_a_protected_section_or_in_the_trash_is_refused_before_the_token_and_writes_nothing() {
-        section.protect(LAID);
+        section.protect(new Stamp(WRITER, LAID));
         refused(() -> at(NOW).curate(SCOPE, WRITER, "default", "guide", "intro", Optional.of("stale"),
             curation(Optional.of(Availability.INACTIVE), Optional.empty(), Optional.empty()), Optional.empty()),
             DocumentsException.Reason.TRANSITION_REFUSED);
 
-        Section open = new Section(UUID.randomUUID(), document, "open", 2, "Open", "Body", LAID);
+        Section open = new Section(UUID.randomUUID(), document, "open", 2, "Open", "Body", new Stamp(WRITER, LAID));
         when(sections.lock(document.id(), "open")).thenReturn(Optional.of(open));
-        document.trash(WRITER, LAID);
+        document.trash(new Stamp(WRITER, LAID));
         refused(() -> at(NOW).curate(SCOPE, WRITER, "default", "guide", "open", Optional.of("stale"),
             curation(Optional.of(Availability.INACTIVE), Optional.empty(), Optional.empty()), Optional.empty()),
             DocumentsException.Reason.TRANSITION_REFUSED);
@@ -145,7 +145,7 @@ class LifecycleServiceModuleTest {
 
     @Test
     void a_curate_on_an_archived_section_is_admitted() {
-        section.curate(curation(Optional.of(Availability.ARCHIVED), Optional.empty(), Optional.empty()), LAID);
+        section.curate(curation(Optional.of(Availability.ARCHIVED), Optional.empty(), Optional.empty()), new Stamp(WRITER, LAID));
 
         SectionView unarchived = at(NOW).curate(SCOPE, WRITER, "default", "guide", "intro", Optional.of(token()),
             curation(Optional.of(Availability.ACTIVE), Optional.empty(), Optional.empty()), Optional.empty());
@@ -155,7 +155,7 @@ class LifecycleServiceModuleTest {
 
     @Test
     void a_window_that_is_not_half_open_after_the_curate_is_refused_and_nothing_is_written() {
-        section.curate(curation(Optional.empty(), Optional.of(NOW), Optional.empty()), LAID);
+        section.curate(curation(Optional.empty(), Optional.of(NOW), Optional.empty()), new Stamp(WRITER, LAID));
 
         assertThatThrownBy(() -> at(NOW).curate(SCOPE, WRITER, "default", "guide", "intro", Optional.of(token()),
             curation(Optional.empty(), Optional.empty(), Optional.of(NOW)), Optional.empty()))
@@ -180,7 +180,7 @@ class LifecycleServiceModuleTest {
         assertThat(again.conflictToken()).as("a second protect moves nothing").isEqualTo(NOW);
         verify(sections, times(1)).save(any());
 
-        document.trash(WRITER, LAID);
+        document.trash(new Stamp(WRITER, LAID));
         refused(() -> at(NOW).protect(SCOPE, WRITER, "default", "guide", "intro", Optional.of(guarded.token()),
             Optional.empty()), DocumentsException.Reason.TRANSITION_REFUSED);
     }

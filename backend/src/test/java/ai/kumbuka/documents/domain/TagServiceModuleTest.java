@@ -68,8 +68,8 @@ class TagServiceModuleTest {
         mock(IdempotencyRepository.class), scopes, tags, mock(MachineFieldRepository.class), mock(FolderRepository.class),
         mock(TenantContext.class), Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
-        new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), LAID);
-    private final Section section = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", LAID);
+        new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), new Stamp(WRITER, LAID));
+    private final Section section = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", new Stamp(WRITER, LAID));
 
     @BeforeEach
     void anOpenScopeADocumentAndASection() {
@@ -157,17 +157,17 @@ class TagServiceModuleTest {
         for (DeclaredTag.Use use : DeclaredTag.Use.values()) {
             DeclaredTag status = declared("status", use);
             section.curate(new SectionCuration(Optional.of(Availability.ARCHIVED), Optional.empty(),
-                Optional.empty()), LAID);
+                Optional.empty()), new Stamp(WRITER, LAID));
             refused(() -> write(use, Optional.of("intro"), status), DocumentsException.Reason.TRANSITION_REFUSED);
             section.curate(new SectionCuration(Optional.of(Availability.ACTIVE), Optional.empty(),
-                Optional.empty()), LAID);
-            section.protect(LAID);
+                Optional.empty()), new Stamp(WRITER, LAID));
+            section.protect(new Stamp(WRITER, LAID));
             refused(() -> write(use, Optional.of("intro"), status), DocumentsException.Reason.TRANSITION_REFUSED);
-            section.unprotect(LAID);
-            document.trash(WRITER, LAID);
+            section.unprotect(new Stamp(WRITER, LAID));
+            document.trash(new Stamp(WRITER, LAID));
             refused(() -> write(use, Optional.empty(), status), DocumentsException.Reason.TRANSITION_REFUSED);
             refused(() -> write(use, Optional.of("intro"), status), DocumentsException.Reason.TRANSITION_REFUSED);
-            document.restore(LAID);
+            document.restore(new Stamp(WRITER, LAID));
         }
         verify(tags, never()).insert(any());
         verify(tags, never()).delete(any());

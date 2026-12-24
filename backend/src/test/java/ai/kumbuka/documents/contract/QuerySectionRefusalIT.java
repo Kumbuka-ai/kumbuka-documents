@@ -81,16 +81,16 @@ class QuerySectionRefusalIT {
     @Test
     void a_field_the_model_of_the_target_does_not_know_is_predicate_unknown_on_both_targets() {
         Map<String, String> sections = new LinkedHashMap<>();
-        for (String field : new String[] {"creator", "contributor", "body", "purpose", "summary", "folder",
+        for (String field : new String[] {"author", "editor", "body", "purpose", "summary", "folder",
             "trashed_by"}) {
             sections.put(field + " eq " + QUOTED, "filter." + field);
         }
-        for (String field : new String[] {"creator", "contributor", "body", "ordinal", "protected"}) {
+        for (String field : new String[] {"author", "editor", "body", "ordinal", "protected"}) {
             sections.put("document/" + field + " eq " + QUOTED, "filter.document." + field);
         }
-        sections.put("slug eq " + QUOTED + " or document/creator eq " + QUOTED, "filter.document.creator");
+        sections.put("slug eq " + QUOTED + " or document/author eq " + QUOTED, "filter.document.author");
         Map<String, String> documents = new LinkedHashMap<>();
-        for (String field : new String[] {"creator", "body", "ordinal", "size", "availability", "protected",
+        for (String field : new String[] {"author", "body", "ordinal", "size", "availability", "protected",
             "valid_until"}) {
             documents.put(field + " eq " + QUOTED, "filter." + field);
         }
@@ -185,7 +185,7 @@ class QuerySectionRefusalIT {
             refusedNaming(way, call(way, SCOPE, "default", Map.of("target", "section", "after", sections, "filter",
                 "slug ne " + QUOTED)), "CURSOR_FOREIGN", 400, "after");
             refusedNaming(way, call(way, "no-such-scope-" + SENT.length(), "default", Map.of("target", "section",
-                "after", sections, "filter", "creator eq " + QUOTED)), "CURSOR_FOREIGN", 400, "after");
+                "after", sections, "filter", "author eq " + QUOTED)), "CURSOR_FOREIGN", 400, "after");
             assertThat(QueryCalls.page(way, SCOPE, "default", Map.of("target", "section", "after", sections))
                 .getList("objects")).as(way + ": its own listing goes on").isNotEmpty();
         }
@@ -229,7 +229,7 @@ class QuerySectionRefusalIT {
             raise(raised, way, call(way, "no-" + SENT, "default", Map.of("target", "section")), "NOT_FOUND", 404);
             raise(raised, way, call(way, SCOPE, "x" + SENT, Map.of("target", "section")), "SELECTOR_UNDECLARED", 422);
             raise(raised, way, call(way, SCOPE, "*", Map.of("target", "section", "filter",
-                "document/creator eq " + QUOTED)), "PREDICATE_UNKNOWN", 422);
+                "document/author eq " + QUOTED)), "PREDICATE_UNKNOWN", 422);
             raise(raised, way, call(way, SCOPE, "default", Map.of("target", "section", "page_size", 201)),
                 "PAGE_SIZE_REJECTED", 400);
             raise(raised, way, call(way, SCOPE, "default", Map.of("target", "section", "after", foreign)),

@@ -13,8 +13,9 @@ The physical schema of the documents service as the migrations under
 `V4__edges_references_redirects_and_exports.sql`, `V5__empty_the_trash.sql`,
 whose grant gives the runtime role `DELETE` on `document` and whose policy
 `document_scope_visible_delete` binds that `DELETE` to the scopes the subject
-sees, and `V6__machine_maintained_fields.sql`, which adds the relation of the
-machine-maintained fields. The migrations are the source; this file describes them and names, for each
+sees, `V6__machine_maintained_fields.sql`, which adds the relation of the
+machine-maintained fields, and `V7__creator_and_contributor.sql`, which adds the
+columns `creator` and `contributor` to `document` and `section`. The migrations are the source; this file describes them and names, for each
 invariant the database holds, the test that proves it against PostgreSQL:
 under the runtime role, except where the section "Invariants and the tests that
 prove them" names another role for the test.
@@ -121,7 +122,7 @@ sequence `idempotency_key_id_seq`.
 
 ## Relations
 
-### `document` (V1, V2, V5)
+### `document` (V1, V2, V5, V7)
 
 The head of a document.
 
@@ -143,6 +144,8 @@ The head of a document.
 | `conflict_token` | `timestamptz` | not null |
 | `created_at` | `timestamptz` | not null |
 | `updated_at` | `timestamptz` | not null |
+| `creator` | `text` | null |
+| `contributor` | `text` | null |
 
 - Keys: `document_pkey` (`id`); `uq_document_address` (`tenant_id, scope_id, folder, slug`), one document
   per address; `uq_document_id_scope` (`id, scope_id`), the target of every relation that hangs on a document.
@@ -154,12 +157,13 @@ The head of a document.
   and its edges (cascades below).
 - Policies: `document_tenant_isolation`, `document_scope_visible`, `document_scope_visible_delete` (V5).
 - `folder` is text, not a reference to `folder`: the folder `default` is a constant of the service.
+- `creator` and `contributor` (V7), without a default: see "Who laid an object down and who changed it last" below.
 
 | Privilege | Verb that needs it |
 |---|---|
 | `SELECT` | read, query, digest |
 | `INSERT` | create |
-| `UPDATE` | edit, trash and restore (the row lock and the change); the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, that tag_attach, tag_detach and derive take on the document, on a section address before its section, without changing the row, and that empty takes on every document of its list before it deletes them |
+| `UPDATE` | edit, trash and restore (the row lock and the change); write that lays a section down and remove, which set `updated_at` and `contributor` of the document; the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, that tag_attach, tag_detach and derive take on the document, on a section address before its section, without changing the row, and that empty takes on every document of its list before it deletes them |
 | `DELETE` | empty, on the administration surface, the one call that deletes a document (V5), in a scope the subject sees (`document_scope_visible_delete`, V5); the cascades of V3, V4 and V6 take its sections, tag attachments, edges, attachment references and machine fields with it |
 
 ### `idempotency_key` (V1)
@@ -188,7 +192,7 @@ The idempotency ledger: a key per caller, held 24 hours.
 | `DELETE` | the removal of an expired key |
 | `USAGE` on `idempotency_key_id_seq` | the insert, for the `bigserial` |
 
-### `section` (V3)
+### `section` (V3, V7)
 
 A section of a document, with its place in the order.
 
@@ -212,6 +216,8 @@ A section of a document, with its place in the order.
 | `conflict_token` | `timestamptz` | not null |
 | `created_at` | `timestamptz` | not null |
 | `updated_at` | `timestamptz` | not null |
+| `creator` | `text` | null |
+| `contributor` | `text` | null |
 
 - Keys: `section_pkey` (`id`); `uq_section_id_scope` (`id, scope_id`), the target of every relation that
   hangs on a section; `uq_section_document_slug` (`document_id, slug`); `uq_section_document_ordinal`
@@ -227,6 +233,7 @@ A section of a document, with its place in the order.
 - No check on the length of `title` or `body`, or on the grammar of `slug`: those bounds are the
   application's and provisional.
 - Policies: `section_tenant_isolation`, `section_scope_visible`.
+- `creator` and `contributor` (V7), without a default: see "Who laid an object down and who changed it last" below.
 
 | Privilege | Verb that needs it |
 |---|---|
@@ -577,8 +584,24 @@ waiting or running job of a scope by `uq_export_job_one_running`. `redirect` and
 `export_job` have no foreign key. V6 adds no index beyond its keys: its two
 foreign keys and the read of the fields of one owner are served by
 `uq_machine_field_document_name` and `uq_machine_field_section_name`, which
-lead with the owner. A later read path brings its own index with the verb that
-reads it.
+lead with the owner. V7 adds no index: a filter on `creator` or `contributor`
+reads within one scope, as the other fields of the filter do. A later read path
+brings its own index with the verb that reads it.
+
+## Who laid an object down and who changed it last (V7)
+
+`document.creator` and `section.creator` name the subject of the call that laid
+the row down, the identity `trashed_by` names as well, never an argument of the
+call; the service sets it on the insert and never changes it (the entities map
+it `updatable = false`). `contributor` names the subject of the call that set
+`updated_at` of the same row last: the service sets the two at the same place,
+so on the insert `contributor` is the `creator`, and a call that moves no
+`updated_at` moves no `contributor`. Both columns are nullable and have no
+default: a row laid down before V7, or by the image before it, has no known
+identity, and nothing is filled in. The next change the service makes to such
+a row sets `contributor` and leaves `creator` empty. A write of the image
+before V7 moves `updated_at` and leaves `contributor` as it stands. V7 changes
+no policy and no grant; the privileges of the runtime role hold per table.
 
 ## Deletion
 
@@ -790,7 +813,9 @@ state refused keeps to that form. The tests below depart from it as stated:
 | An UPDATE reaches no machine field of an unseen scope and moves none into an unseen scope or a scope of another tenant | `machine_field_scope_visible_update` | `schema/MachineFieldGuardIT.an_update_reaches_no_field_of_a_scope_the_subject_does_not_see`, `schema/MachineFieldGuardIT.an_update_moves_no_field_into_an_unseen_scope_or_a_scope_of_another_tenant` |
 | A DELETE reaches no machine field of an unseen scope | `machine_field_scope_visible_delete` | `schema/MachineFieldGuardIT.a_delete_reaches_no_field_of_a_scope_the_subject_does_not_see` |
 | A tenant reads no machine field of another, through derive and read too | `machine_field_tenant_isolation` (and the tenant filter of the ORM) | `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_machine_field_of_another`, `architecture/DeriveIsolationGuardIT.derive_neither_writes_nor_shows_a_field_of_another_tenant` |
-| The runtime role holds what the calls need, no more and no less | the `GRANT`s of V1 to V6 | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_calls_need` |
+| The runtime role holds what the calls need, no more and no less | the `GRANT`s of V1 to V6; V7 grants nothing | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_calls_need` |
+| `creator` and `contributor` of a document and a section are nullable text without a default, and a row inserted without them, as the image before V7 inserts it, is admitted | the columns of V7 | `schema/PlatformFieldGuardIT.the_columns_are_nullable_text_without_a_default`, `schema/PlatformFieldGuardIT.a_row_without_the_columns_is_admitted` |
+| A filter on `creator` finds no object of another tenant or of a scope the caller does not see, though the same subject laid it down there | `document_tenant_isolation`, `section_tenant_isolation` (and the tenant filter of the ORM); the query reads within the one scope it addresses, which the caller must see (documents and sections, on `GET`) | `architecture/CreatorFilterGuardIT` |
 
 The conformance kit checks the relations of the service from outside on every
 build: forced row level security and policies on each of them, failing closed

@@ -36,6 +36,17 @@ import java.util.UUID;
  * columns of the trash ({@code trashed_by}, {@code trashed_at}), and a restore
  * of the administration surface moves it back through {@link #restore}, which
  * empties them; folder, slug and address stay (REA-0001 S10, A5).
+ *
+ * <p>{@code creator} names the subject of the call that laid the document
+ * down; it is set once, by the constructor, and never changed.
+ * {@code contributor} names the subject of the call that last set
+ * {@code updated_at}: every method that sets the time takes a {@link Stamp}
+ * and sets both from it in one place ({@link #stamp}), so that neither moves
+ * without the other. A document laid down before V7, or by the image before
+ * it, carries neither; the next change of such a document sets
+ * {@code contributor} and leaves {@code creator} empty. A change the image
+ * before V7 makes moves {@code updated_at} and leaves {@code contributor} as
+ * it stands.
  */
 @Entity
 @Table(name = "document")
@@ -100,6 +111,14 @@ public class Document {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    /** Who laid it down; empty for a document laid down before V7. Never changed after the insert. */
+    @Column(name = "creator", updatable = false)
+    private @Nullable String creator;
+
+    /** Who made the last change of this service that set {@code updated_at}; see the class. */
+    @Column(name = "contributor")
+    private @Nullable String contributor;
+
     /** For the ORM. */
     protected Document() {
         this.id = new UUID(0, 0);
@@ -115,8 +134,12 @@ public class Document {
         this.updatedAt = Instant.EPOCH;
     }
 
-    /** A new document, live, at version 1, its conflict token the moment it is laid down. */
-    Document(UUID id, UUID scopeId, DocumentDraft draft, Instant now) {
+    /**
+     * A new document, live, at version 1, its conflict token the moment it is
+     * laid down, its {@code creator} and {@code contributor} the subject who
+     * lays it down.
+     */
+    Document(UUID id, UUID scopeId, DocumentDraft draft, Stamp laid) {
         this.id = id;
         this.scopeId = scopeId;
         this.folder = draft.folder();
@@ -126,25 +149,25 @@ public class Document {
         this.language = draft.language();
         this.existence = LIVE;
         this.version = 1;
-        this.conflictToken = now;
-        this.createdAt = now;
-        this.updatedAt = now;
+        this.createdAt = laid.at();
+        this.creator = laid.by();
+        stamp(laid);
     }
 
     /**
      * Changes the head to {@code edit}, where the edit changes anything: the
      * fields it sends take their new values, the version rises by one, and the
-     * time of the change becomes the conflict token and {@code updated_at}
-     * (REA-0001 S6, C10.1). An edit whose every field equals what stands, and
+     * time of the change becomes the conflict token and {@code updated_at},
+     * its subject {@code contributor} (REA-0001 S6, C10.1). An edit whose every field equals what stands, and
      * whose order of the sections, where it sends one, is the order that
      * stands, changes nothing, neither the version nor the time nor the token.
      *
      * @param edit      what the call sends
      * @param reordered whether the edit gives the sections another order, which the caller has already placed
-     * @param at        the time of the change, never earlier than the token it replaces
+     * @param change    who changes it and when, the time never earlier than the token it replaces
      * @return whether the document changed
      */
-    boolean change(DocumentEdit edit, boolean reordered, Instant at) {
+    boolean change(DocumentEdit edit, boolean reordered, Stamp change) {
         boolean changes = reordered || edit.title().filter(text -> !text.equals(title)).isPresent()
             || edit.purpose().filter(text -> !text.equals(purpose)).isPresent()
             || edit.summary().filter(text -> !Objects.equals(text, summary)).isPresent();
@@ -155,63 +178,71 @@ public class Document {
         edit.purpose().ifPresent(text -> this.purpose = text);
         edit.summary().ifPresent(text -> this.summary = text);
         this.version = version + 1;
-        this.conflictToken = at;
-        this.updatedAt = at;
+        stamp(change);
         return true;
     }
 
     /**
      * Records a change of the outline that changes no field of the document --
-     * a section appended by a write or taken out by a remove: the time and the
-     * token move, the version stays, since no field of the document changed
-     * (REA-0001 S6, the sections concept, section 8).
+     * a section appended by a write or taken out by a remove: the time, the
+     * token and {@code contributor} move, the version stays, since no field of
+     * the document changed (REA-0001 S6, the sections concept, section 8).
      *
-     * @param at the time of the change, never earlier than the token it replaces
+     * @param change who changes it and when, the time never earlier than the token it replaces
      */
-    void touch(Instant at) {
-        this.conflictToken = at;
-        this.updatedAt = at;
+    void touch(Stamp change) {
+        stamp(change);
     }
 
     /**
      * Moves it into the trash: its existence becomes {@code trashed},
-     * {@code trashed_by} names {@code by} and {@code trashed_at}, the time and
-     * the token become {@code at}; the version stays, since no field of its
-     * content changed (REA-0001 S10, A5). Only a live document is moved; the
-     * caller refuses one in the trash before.
+     * {@code trashed_by} and {@code contributor} name the subject of
+     * {@code change}, and {@code trashed_at}, the time and the token become its
+     * time; the version stays, since no field of its content changed (REA-0001
+     * S10, A5). Only a live document is moved; the caller refuses one in the
+     * trash before.
      *
-     * @param by the acting subject
-     * @param at the time of the change, never earlier than the token it replaces
+     * @param change who moves it and when, the time never earlier than the token it replaces
      */
-    void trash(String by, Instant at) {
+    void trash(Stamp change) {
         if (trashed()) {
             throw new IllegalStateException("a document in the trash is not moved into it again");
         }
         this.existence = TRASHED;
-        this.trashedBy = by;
-        this.trashedAt = at;
-        this.conflictToken = at;
-        this.updatedAt = at;
+        this.trashedBy = change.by();
+        this.trashedAt = change.at();
+        stamp(change);
     }
 
     /**
      * Brings it back from the trash: its existence becomes {@code live},
      * {@code trashed_by} and {@code trashed_at} become empty, the time and the
-     * token become {@code at}; the version stays, since no field of its content
-     * changed (REA-0001 S10, A5). Only a document in the trash is restored; the
-     * caller refuses a live one before.
+     * token become the time of {@code change} and {@code contributor} its
+     * subject; the version stays, since no field of its content changed
+     * (REA-0001 S10, A5). Only a document in the trash is restored; the caller
+     * refuses a live one before.
      *
-     * @param at the time of the change, never earlier than the token it replaces
+     * @param change who restores it and when, the time never earlier than the token it replaces
      */
-    void restore(Instant at) {
+    void restore(Stamp change) {
         if (!trashed()) {
             throw new IllegalStateException("a live document is not restored");
         }
         this.existence = LIVE;
         this.trashedBy = null;
         this.trashedAt = null;
-        this.conflictToken = at;
-        this.updatedAt = at;
+        stamp(change);
+    }
+
+    /**
+     * The one place that sets {@code updated_at}: the time of {@code change}
+     * becomes the conflict token and {@code updated_at}, its subject
+     * {@code contributor}.
+     */
+    private void stamp(Stamp change) {
+        this.conflictToken = change.at();
+        this.updatedAt = change.at();
+        this.contributor = change.by();
     }
 
     /** Whether it lies in the trash. */
@@ -282,5 +313,15 @@ public class Document {
 
     public Instant updatedAt() {
         return updatedAt;
+    }
+
+    /** Who laid it down; empty for a document laid down before V7. */
+    public Optional<String> creator() {
+        return Optional.ofNullable(creator);
+    }
+
+    /** Who made the last change of this service that set {@code updated_at} (see the class); empty where none did. */
+    public Optional<String> contributor() {
+        return Optional.ofNullable(contributor);
     }
 }

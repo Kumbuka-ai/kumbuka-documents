@@ -140,7 +140,7 @@ settings:
   # schema guards under schema (named *GuardIT, so the gate word finds them),
   # each with its red state observed on every build (C22.4).
   RedStateAnnotationProbe:
-    minimumGates: 30
+    minimumGates: 32
   RefusalCoverageProbe:
     marked: contract/RefusalMarkIT.java
     marker: MARK

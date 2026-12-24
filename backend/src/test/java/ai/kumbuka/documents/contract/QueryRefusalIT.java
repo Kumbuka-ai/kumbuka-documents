@@ -115,12 +115,12 @@ class QueryRefusalIT {
     @Test
     void a_field_the_model_does_not_know_is_predicate_unknown_naming_it() {
         for (Way way : Way.values()) {
-            for (String field : new String[] {"creator", "contributor", "body", "ordinal", "availability"}) {
+            for (String field : new String[] {"author", "editor", "body", "ordinal", "availability"}) {
                 refusedNaming(way, QueryCalls.query(way, SCOPE, "default", Map.of("filter",
                     field + " eq '" + SENT + "'")), "PREDICATE_UNKNOWN", 422, "filter." + field);
             }
             refusedNaming(way, QueryCalls.query(way, SCOPE, "*", Map.of("filter",
-                "slug eq '" + SENT + "' or creator eq '" + SENT + "'")), "PREDICATE_UNKNOWN", 422, "filter.creator");
+                "slug eq '" + SENT + "' or author eq '" + SENT + "'")), "PREDICATE_UNKNOWN", 422, "filter.author");
         }
     }
 
@@ -187,7 +187,7 @@ class QueryRefusalIT {
         for (Way way : Way.values()) {
             for (String scope : new String[] {DatabaseResource.PRIVATE, "no-such-scope"}) {
                 MoveCalls.Answer refused = QueryCalls.query(way, scope, "*", Map.of("filter",
-                    "creator eq '" + SENT + "'", "count", true));
+                    "author eq '" + SENT + "'", "count", true));
                 MoveCalls.refused(way == Way.MCP ? OutlineCalls.Surface.MCP : OutlineCalls.Surface.REST, refused,
                     "NOT_FOUND", 404);
                 MoveCalls.Answer counted = QueryCalls.query(way, scope, "default", Map.of("filter",
@@ -251,7 +251,7 @@ class QueryRefusalIT {
             raise(raised, way, call(way, SCOPE, "x" + SENT, Map.of("target", "document")), "SELECTOR_UNDECLARED",
                 422);
             raise(raised, way, call(way, SCOPE, "*", Map.of("target", "document", "filter",
-                "creator eq '" + SENT + "'")), "PREDICATE_UNKNOWN", 422);
+                "author eq '" + SENT + "'")), "PREDICATE_UNKNOWN", 422);
             raise(raised, way, call(way, SCOPE, "default", Map.of("target", "document", "page_size", SENT)),
                 "PAGE_SIZE_REJECTED", 400);
             raise(raised, way, call(way, SCOPE, "default", Map.of("target", "document", "after", foreign)),

@@ -61,6 +61,15 @@ import java.util.stream.Collectors;
  * version does not (REA-0001 S10). A read computes the availability of a
  * section at the time of the clock ({@link Availability}) and writes nothing.
  *
+ * <p>Wherever a call sets {@code updated_at} of a document or a section, the
+ * acting subject of the call becomes its {@code contributor}, through the
+ * {@link Stamp} the entity takes; a call that lays one down makes the subject
+ * its {@code creator} as well, which nothing changes after. Neither is an
+ * argument of any call. What moves no time -- a write or a curation without
+ * effect, the repetition of an idempotency key, a tag attach or detach, a
+ * derive, the new place of a section in the order, which moves the time of
+ * its document and not its own -- moves no {@code contributor} either.
+ *
  * <p>A restore, an unprotect and an emptying of the trash are the calls of the
  * administration surface (REA-0001 S10, S12, D10), reserved for a person
  * acting directly (REA-0001 S9): right after the permission, before every
@@ -221,7 +230,7 @@ public class DocumentService {
         if (redirect.isPresent()) {
             throw DocumentsException.occupied(redirect.get());
         }
-        Document document = documents.insert(new Document(UUID.randomUUID(), target.id(), draft, now));
+        Document document = documents.insert(new Document(UUID.randomUUID(), target.id(), draft, new Stamp(caller, now)));
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
         return view(scope, document);
@@ -389,7 +398,7 @@ public class DocumentService {
             throw DocumentsException.stale(standing);
         }
         boolean reordered = edit.order().map(order -> placed(document, order)).orElse(false);
-        if (document.change(edit, reordered, after(standing.conflictToken(), now))) {
+        if (document.change(edit, reordered, new Stamp(caller, after(standing.conflictToken(), now)))) {
             documents.save(document);
         }
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
@@ -548,8 +557,8 @@ public class DocumentService {
             }
         }
         SectionWritten written = standing.isPresent()
-            ? new SectionWritten(inPlace(scope, document, standing.get(), conflictToken, write, now), false)
-            : new SectionWritten(laidDown(scope, document, section, conflictToken, write, now), true);
+            ? new SectionWritten(inPlace(scope, caller, document, standing.get(), conflictToken, write, now), false)
+            : new SectionWritten(laidDown(scope, caller, document, section, conflictToken, write, now), true);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             written.section().id(), now)));
         return written;
@@ -608,7 +617,7 @@ public class DocumentService {
         }
         current(scope, document, standing, token, now);
         sections.delete(standing);
-        document.touch(after(DocumentView.conflictTokenOf(document), now));
+        document.touch(new Stamp(caller, after(DocumentView.conflictTokenOf(document), now)));
         documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
@@ -673,7 +682,7 @@ public class DocumentService {
         if (!standing.windowAfter(curation).halfOpen()) {
             throw DocumentsException.offenders(DocumentsException.Reason.ARGUMENT_INVALID, WINDOW);
         }
-        if (standing.curate(curation, after(current.conflictToken(), now))) {
+        if (standing.curate(curation, new Stamp(caller, after(current.conflictToken(), now)))) {
             sections.save(standing);
         }
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
@@ -717,7 +726,7 @@ public class DocumentService {
         Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.of(section)));
         Section standing = lockedSection(scope, target.id(), document, section);
         SectionView current = current(scope, document, standing, token, now);
-        if (standing.protect(after(current.conflictToken(), now))) {
+        if (standing.protect(new Stamp(caller, after(current.conflictToken(), now)))) {
             sections.save(standing);
         }
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
@@ -771,7 +780,7 @@ public class DocumentService {
         if (!standing.token().equals(token)) {
             throw DocumentsException.stale(standing);
         }
-        document.trash(caller, after(standing.conflictToken(), now));
+        document.trash(new Stamp(caller, after(standing.conflictToken(), now)));
         documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
@@ -998,7 +1007,7 @@ public class DocumentService {
         if (!standing.token().equals(token)) {
             throw DocumentsException.stale(standing);
         }
-        document.restore(after(standing.conflictToken(), now));
+        document.restore(new Stamp(caller, after(standing.conflictToken(), now)));
         documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
@@ -1050,7 +1059,7 @@ public class DocumentService {
         Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.of(section)));
         Section standing = lockedSection(scope, target.id(), document, section);
         SectionView current = current(scope, document, standing, token, now);
-        if (standing.unprotect(after(current.conflictToken(), now))) {
+        if (standing.unprotect(new Stamp(caller, after(current.conflictToken(), now)))) {
             sections.save(standing);
         }
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
@@ -1269,8 +1278,10 @@ public class DocumentService {
      * chooses ({@link SectionHit}).
      *
      * <p>The refusals are those of {@link #query}, decided before anything is
-     * read; a filter that touches who moved the document into the trash
-     * ({@code document/trashed_by}) refuses {@code count}, and a name of
+     * read; a filter that touches a field naming a person -- {@code creator}
+     * or {@code contributor} of the section, or {@code document/trashed_by},
+     * {@code document/creator} or {@code document/contributor} -- refuses
+     * {@code count}, and a name of
      * {@code select} that is no member of a section is refused with
      * {@code ARGUMENT_INVALID} naming {@code select.<name>}, and then a name
      * of {@code expand} that is no relation with {@code ARGUMENT_INVALID}
@@ -1435,9 +1446,13 @@ public class DocumentService {
         return spent;
     }
 
-    /** Lays down a section on a free address of a document this transaction has locked (REA-0001 D7). */
-    private SectionView laidDown(String scope, Document document, String section, Optional<String> conflictToken,
-                                 SectionWrite write, Instant now) {
+    /**
+     * Lays down a section on a free address of a document this transaction has
+     * locked (REA-0001 D7), {@code caller} its {@code creator} and
+     * {@code contributor} and the {@code contributor} of the document.
+     */
+    private SectionView laidDown(String scope, String caller, Document document, String section,
+                                 Optional<String> conflictToken, SectionWrite write, Instant now) {
         if (conflictToken.isPresent()) {
             throw DocumentsException.staleWithoutObject();
         }
@@ -1452,23 +1467,28 @@ public class DocumentService {
             throw DocumentsException.offenders(DocumentsException.Reason.ARGUMENT_MISSING, missing);
         }
         Section laid = sections.insert(new Section(UUID.randomUUID(), document, section,
-            sections.lastOrdinal(document.id()) + 1, write.title().orElseThrow(), write.body().orElseThrow(), now));
+            sections.lastOrdinal(document.id()) + 1, write.title().orElseThrow(), write.body().orElseThrow(),
+            new Stamp(caller, now)));
         index.derive(scope, laid, write.references(), now);
-        document.touch(after(DocumentView.conflictTokenOf(document), now));
+        document.touch(new Stamp(caller, after(DocumentView.conflictTokenOf(document), now)));
         documents.save(document);
         return view(scope, document, laid, now);
     }
 
-    /** Writes a section that stands, locked after its document, under its conflict token (REA-0001 S6). */
-    private SectionView inPlace(String scope, Document document, Section section, Optional<String> conflictToken,
-                                SectionWrite write, Instant now) {
+    /**
+     * Writes a section that stands, locked after its document, under its
+     * conflict token (REA-0001 S6); where the write changes it, {@code caller}
+     * becomes its {@code contributor}.
+     */
+    private SectionView inPlace(String scope, String caller, Document document, Section section,
+                                Optional<String> conflictToken, SectionWrite write, Instant now) {
         if (section.frozen()) {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
         String token = conflictToken
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
         SectionView current = current(scope, document, section, token, now);
-        Section.Outcome outcome = section.change(write, after(current.conflictToken(), now));
+        Section.Outcome outcome = section.change(write, new Stamp(caller, after(current.conflictToken(), now)));
         if (outcome != Section.Outcome.NOTHING) {
             sections.save(section);
         }
