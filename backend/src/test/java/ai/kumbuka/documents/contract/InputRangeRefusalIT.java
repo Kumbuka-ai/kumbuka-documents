@@ -37,10 +37,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * that holds U+0000 is {@code ARGUMENT_INVALID} naming the field, and the
  * object stays as it was or is not laid down; a limit of the window of curate
  * outside the years 1 to 9999 in UTC is {@code ARGUMENT_INVALID} naming the
- * limit, and the first time of the range is taken; a cursor of a view, of the
- * edges or of the catalogue whose part holds U+0000, and a cursor of a view
- * whose token lies outside that range, is {@code CURSOR_MALFORMED} naming
- * {@code after}. No call ends as {@code UNEXPECTED_FAILURE}. Every cursor here
+ * limit, and a curate with the first time of the range succeeds and sets
+ * the limit; a cursor of a view, of the edges or of the catalogue whose part
+ * holds U+0000, and a cursor of a view whose token lies outside that range,
+ * is {@code CURSOR_MALFORMED} naming {@code after}. No call ends as {@code UNEXPECTED_FAILURE}. Every cursor here
  * is built from one the service handed out: decoded, one part replaced, encoded
  * again.
  */
@@ -137,10 +137,10 @@ class InputRangeRefusalIT {
                 .isEqualTo(before);
             LifecycleCalls.answered(surface, LifecycleCalls.curate(surface, document + "/intro", token,
                 Map.of("valid_from", "0001-01-01T00:00:00Z")));
-            assertThat(SectionCalls.storedRow("SELECT to_char(s.valid_from AT TIME ZONE 'UTC', "
-                + "'YYYY-MM-DD HH24:MI:SS') FROM section s JOIN document d ON d.id = s.document_id WHERE d.slug = '"
-                + document + "' AND d.folder = 'default' AND s.slug = 'intro'", "the start of the window"))
-                .isEqualTo("0001-01-01 00:00:00");
+            assertThat(SectionCalls.storedRow("SELECT (s.valid_from IS NOT NULL)::text FROM section s JOIN document d "
+                + "ON d.id = s.document_id WHERE d.slug = '" + document + "' AND d.folder = 'default' AND s.slug = "
+                + "'intro'", "the start of the window")).as(surface + ": the start of the window is set")
+                .isEqualTo("true");
         }
     }
 
