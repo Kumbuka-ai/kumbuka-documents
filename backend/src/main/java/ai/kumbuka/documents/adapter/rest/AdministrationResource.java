@@ -8,15 +8,21 @@
 package ai.kumbuka.documents.adapter.rest;
 
 import ai.kumbuka.documents.adapter.payload.AdministrationForm;
+import ai.kumbuka.documents.adapter.payload.AttachmentForm;
 import ai.kumbuka.documents.adapter.payload.EmptiedPayload;
+import ai.kumbuka.documents.adapter.payload.UploadedPayload;
+import ai.kumbuka.documents.domain.AttachmentUpload;
 import ai.kumbuka.documents.domain.DocumentsException;
+import ai.kumbuka.documents.domain.Uploaded;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.AdministrationCall;
 import ai.kumbuka.documents.surface.AdministrationSurface;
 import ai.kumbuka.documents.surface.Arguments;
+import ai.kumbuka.documents.surface.AttachmentCall;
 import ai.kumbuka.documents.surface.Caller;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
+import ai.kumbuka.documents.surface.VerbName;
 import io.quarkus.security.identity.SecurityIdentity;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
@@ -33,6 +39,9 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -40,7 +49,7 @@ import java.util.Optional;
 /**
  * The REST exposition of the administration surface of the lifecycle (C1.6,
  * C3.5; REA-0001 S10, S12, A1, D10), under {@code /api/{scope}/admin/}, the
- * literal segment {@code admin} reserved and never a folder. Three routes, all
+ * literal segment {@code admin} reserved and never a folder. Four routes, all
  * {@code POST}, each a row of {@code administration-surface.tsv}:
  *
  * <ul>
@@ -52,7 +61,18 @@ import java.util.Optional;
  *       key;</li>
  *   <li>{@code /api/{scope}/admin/trash:empty} deletes the documents
  *       {@code {"addresses": [...]}} names from the trash; a conflict token or
- *       an idempotency key it is sent is not read.</li>
+ *       an idempotency key it is sent is not read;</li>
+ *   <li>{@code /api/{scope}/admin/attachments} uploads the bytes of its body
+ *       into the attachment store of the scope (REA-0001 S11), with its media
+ *       type in {@code Content-Type} and its original file name, where one is
+ *       sent, in {@code Content-Disposition: attachment; filename="..."};
+ *       the media type is read as sent, before the framework parses it
+ *       ({@link UploadContentTypeFilter}); the bytes are spooled into a
+ *       temporary file and hashed on the way
+ *       ({@link Spool}), and the file is deleted in every exit once spooled.
+ *       It answers {@code 201} where it laid the object down and {@code 200}
+ *       where the object stood already, with the same body
+ *       ({@link UploadedPayload}).</li>
  * </ul>
  *
  * <p>Every other path and every other method under {@code /api/{scope}/admin}
@@ -71,6 +91,9 @@ public class AdministrationResource {
 
     /** The one segment the path of an emptying names before its colon. */
     private static final String TRASH = "trash";
+
+    /** The one segment of the path of an upload. */
+    private static final String ATTACHMENTS = "attachments";
 
     private final AdministrationSurface administration;
     private final SecurityIdentity identity;
@@ -106,6 +129,34 @@ public class AdministrationResource {
     public Response empty(@PathParam("scope") String scope, @Context HttpHeaders headers, @Context UriInfo uri,
                           @Nullable String body) {
         return emptying(scope, headers, uri, body);
+    }
+
+    @POST
+    @Path(ATTACHMENTS)
+    @Consumes(MediaType.WILDCARD)
+    public Response upload(@PathParam("scope") String scope, @Context HttpHeaders headers, @Context UriInfo uri,
+                           InputStream body) throws IOException {
+        if (identity.isAnonymous()) {
+            return RestCall.challenge();
+        }
+        Caller caller = caller(headers);
+        call.attempted(AttachmentCall.UPLOAD.callName());
+        if (!uri.getQueryParameters().isEmpty()) {
+            throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, List.of());
+        }
+        String target = AddressParser.scope(scope);
+        String contentType = AttachmentForm.contentType(call.declaredContentType()
+            .orElseGet(() -> values(headers, HttpHeaders.CONTENT_TYPE)));
+        Optional<String> fileName = AttachmentForm.fileName(values(headers, "Content-Disposition"));
+        AttachmentForm.Spooled spooled = Spool.read(body, AttachmentUpload.MAXIMUM);
+        try {
+            Uploaded uploaded = administration.upload(target, AttachmentForm.upload(spooled, contentType, fileName),
+                caller);
+            return Response.status(uploaded.created() ? Response.Status.CREATED : Response.Status.OK)
+                .entity(UploadedPayload.of(target, uploaded.attachment())).type(MediaType.APPLICATION_JSON).build();
+        } finally {
+            Files.deleteIfExists(spooled.file());
+        }
     }
 
     @GET
@@ -206,15 +257,27 @@ public class AdministrationResource {
             return RestCall.challenge();
         }
         caller(headers);
+        if (path.equals(ATTACHMENTS)) {
+            throw notCarried(AttachmentCall.UPLOAD.callName());
+        }
         throw notCarried(carried(segments(path))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND)));
     }
 
     /** The refusal of a method or a colon verb the path of {@code carried} does not carry (C3.3). */
     private SurfaceException notCarried(AdministrationCall carried) {
+        return notCarried(carried.callName());
+    }
+
+    /** The refusal of a method or a colon verb the path of the call {@code named} does not carry (C3.3). */
+    private SurfaceException notCarried(VerbName named) {
         call.allow("POST");
-        return SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED, List.of(carried.callName().toString()))
-            .beforeTheRoute();
+        return SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED, List.of(named.toString())).beforeTheRoute();
+    }
+
+    /** The values of the header {@code name} of the request; none where it is absent. */
+    private static List<String> values(HttpHeaders headers, String name) {
+        return Optional.ofNullable(headers.getRequestHeader(name)).orElse(List.of());
     }
 
     private static String[] segments(String path) {

@@ -42,8 +42,8 @@ repository root for the full licence text.
 > [!NOTE]
 > This service is young (latest release `v0.0.1`). This README describes what
 > is on `main` today: documents and their sections, in one folder per scope,
-> with thirteen calls, and an administration surface of three calls reserved for
-> a person acting directly.
+> with thirteen calls, an administration surface of three calls reserved for
+> a person acting directly, and the upload and delivery of attachments.
 
 ## What it is
 
@@ -82,7 +82,10 @@ Three more calls -- restoring a document from the trash, lifting the
 protection of a section and emptying the trash -- stand on an administration
 surface under `/api/{scope}/admin`, on REST alone, and admit only a person
 acting directly from the console
-([The administration surface](#the-administration-surface)).
+([The administration surface](#the-administration-surface)). Images and files
+a section shows are objects of an S3-compatible attachment store: they are
+uploaded on the administration surface and delivered through the proxy on
+`/attachments/...` ([Attachments](#attachments)).
 Every call is decided against the caller's bearer token, and every row is
 held inside its tenant by PostgreSQL row-level security.
 
@@ -97,6 +100,7 @@ by it on every build.
 | **Thirteen calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, `tag_attach`, `tag_detach`, `digest`, `derive`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
 | **A catalogue of each scope** | `digest` answers what there is in a scope -- its folders, and its live documents with their title, purpose and tags, a page at a time, with the number that follows -- so that an assistant can look before it loads a text. |
 | **An administration surface for people** | `restore`, `unprotect` and `empty` under `/api/{scope}/admin`, on REST alone, no tool and no verb; only a call from the console without a delegated identity is admitted. |
+| **Attachments, delivered without bytes through the service** | An upload under `/api/{scope}/admin/attachments` puts an image or a file into the bucket of its scope, one object per kind and content; a delivery on `/attachments/...` answers without a body and hands the proxy an internal redirect to the store, with the cache and security headers. |
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
 | **Scopes and tags from the platform** | Scopes are read from the platform's view `platform.scope_access`, the tag vocabulary of a scope from `platform.tag_access`; the service keeps no scope table and no copy of the vocabulary. |
 | **Machine-maintained fields with provenance** | `derive` stores a summary and tag suggestions a model derived from a document or a section, with who wrote them, the model, the node and the version of the text read; `read` with `include=meta` shows them under `derived` and marks each `stale` once its object has moved on. |
@@ -140,8 +144,8 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 
 | Role | Grants | Effect |
 |---|---|---|
-| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.derived.write`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; writes the machine-maintained fields of documents and sections (`derive`); on the administration surface, from the console alone, restores documents, lifts protections and empties the trash. |
-| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope, the machine-maintained fields of an object and their provenance among what it reads; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect or empty in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent: an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach, tag_detach or derive of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
+| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.derived.write`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty`, `documents.attachment.upload` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; writes the machine-maintained fields of documents and sections (`derive`); on the administration surface, from the console alone, restores documents, lifts protections and empties the trash, and, from any client, uploads attachments. |
+| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope, the machine-maintained fields of an object and their provenance among what it reads; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty or upload in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent (and, for an upload, where the scope is locked or archived: `SCOPE_LOCKED`): an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach, tag_detach or derive of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
@@ -158,7 +162,12 @@ stands -- passes that resolution. The permission is decided before the rules
 of the object -- the lock of the scope, the former address, the trash, the
 archive and the protection, the conflict token: a reader is refused with
 `SCOPE_READ_ONLY` also where the scope is locked, the address is a former
-one or the document lies in the trash.
+one or the document lies in the trash. The upload of an attachment is the
+exception: it decides the lock of the scope before the permission, as the
+service contract orders it for a write (`SCOPE_LOCKED` before the permission
+refusal), so that a reader's upload into a locked or archived scope is refused
+with `SCOPE_LOCKED`; the other writes of this service decide the permission
+first, as described above.
 
 ## The calls
 
@@ -436,7 +445,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   `<scope>/<selector>/<id>[/<id>...]` after the scheme. An attachment path begins with `/attachments/` at the
   start or after white space or one of `( < [ " ' =`, and must be
   `/attachments/<scope>/<image or file>/<sha256>[/<file-name>]` with the scope
-  of the section. A run of more than 1024 characters is malformed. The first
+  of the section; an upload answers the path of an object in this form
+  ([Attachments](#attachments)). A run of more than 1024 characters is malformed. The first
   malformed reference refuses the write with `REFERENCE_MALFORMED`, whose
   message names its kind, line and column (from 1, the column in code points),
   never its text. A scheme outside that list, or in upper case, is no address.
@@ -1242,18 +1252,19 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 
 ## The administration surface
 
-Three calls change the lifecycle the other way round, and none of them is a
-verb: they are not in the declaration, not in `tools/list`, and no answer or
-refusal names one under `next`. They stand under `/api/{scope}/admin`, on
-REST alone; the MCP surface never reaches them.
+Three calls change the lifecycle the other way round, and a fourth uploads
+an attachment; none of them is a verb: they are not in the declaration, not
+in `tools/list`, and no answer or refusal names one under `next`. They stand
+under `/api/{scope}/admin`, on REST alone; the MCP surface never reaches them.
 
 | Call | REST | Permission |
 |---|---|---|
 | restore | `POST /api/{scope}/admin/{folder}/{document}:restore` | `documents.document.restore` |
 | unprotect | `POST /api/{scope}/admin/{folder}/{document}/{section}:unprotect` | `documents.section.unprotect` |
 | empty | `POST /api/{scope}/admin/trash:empty` | `documents.trash.empty` |
+| upload | `POST /api/{scope}/admin/attachments` | `documents.attachment.upload` |
 
-**Who may call them.** A person acting directly, and nobody else: the call
+**Who may call restore, unprotect and empty.** A person acting directly, and nobody else: the call
 must come from the console's client, without a delegated identity. The
 service reads both facts from the verified token: the claim `azp` must equal
 `DOCUMENTS_CONSOLE_CLIENT_ID`, and the name `act` must be absent from the
@@ -1268,7 +1279,11 @@ The console asks for a fresh authentication with the person present before
 it makes one of these calls; this service does not check the freshness of the
 authentication.
 
-**The order of the checks.** The challenge to a call without a token, the
+The upload is no call of this reserved path: it is a write like the verbs of
+the content surface, and a delegated call is admitted
+([Attachments](#attachments)).
+
+**The order of the checks of restore, unprotect and empty.** The challenge to a call without a token, the
 header `Kumbuka-Surface`, the route, the form of the arguments; a scope the
 caller does not see (`NOT_FOUND`); for restore and unprotect the object,
 resolved as a read resolves it (an absent one is `NOT_FOUND`); the
@@ -1277,8 +1292,9 @@ lock of the scope (`SCOPE_LOCKED`); the conflict token (`CONFLICT_TOKEN_MISSING`
 and the idempotency key; the object under its lock (`NOT_FOUND`,
 `ADDRESS_MOVED`); its state (`TRANSITION_REFUSED`); the token
 (`CONFLICT_TOKEN_STALE`). Every other method or colon verb on the path of one
-of the three calls is refused with `VERB_NOT_CARRIED` and `Allow: POST`;
-every other path under `/api/{scope}/admin` is `NOT_FOUND`. A query
+of the three calls, and `GET`, `PUT`, `PATCH` and `DELETE` on the path of
+the upload, are refused with `VERB_NOT_CARRIED` and `Allow: POST`; every other path under
+`/api/{scope}/admin` is `NOT_FOUND`. A query
 parameter, and a member of the body a call does not take, is refused with
 `ARGUMENT_UNKNOWN`.
 
@@ -1325,6 +1341,155 @@ parameter, and a member of the body a call does not take, is refused with
   `DELETE` reaches a document of another tenant or of a scope the caller
   does not see.
 
+## Attachments
+
+Images and files a section shows lie in an S3-compatible attachment store
+(SeaweedFS), which the service reaches through the S3 API alone, path-style,
+with the AWS SDK for Java v2 and one identity (`DOCUMENTS_STORE_*`, see
+[Configuration](#configuration)). The store is a sink beside the documents,
+not a second store of content: every scope has one bucket, named after the
+internal identity of the scope and never after its name, `scope-<uuid>`, and
+an object lies there under its kind and its SHA-256, `image/<sha256>` or
+`file/<sha256>`. The metadata of an object stand on the object alone -- its
+`Content-Type`, and as user metadata `file-name` (the original file name,
+percent-encoded UTF-8), `size`, `uploaded-by` (the subject of the uploading
+call, percent-encoded) and `uploaded-at` (an ISO 8601 instant in UTC); the
+service keeps no table of attachments. A section names an object by its path,
+`/attachments/<scope>/<image or file>/<sha256>[/<file-name>]` (see write),
+and the reference index `attachment_reference` holds which section names
+which object. The store is no part of the readiness of the service:
+`/q/health/ready` does not ask it, and a store that cannot be reached fails
+the two routes below alone, with `UNEXPECTED_FAILURE` and its reference;
+the answer names nothing of the object, the store or its identity, and the
+service's log line of the failure names the classes of its causes alone.
+
+The service asks the store with `HEAD` whether the bucket of a scope stands
+and lays it down only where it is absent. Where the bucket stands, the one
+identity needs to read, write and list it and no administration right; that
+is the target of operation (REA-0001 S11), and an integration test writes
+through an identity without `Admin` into a bucket that stands. Only laying a
+bucket down by the service needs more: SeaweedFS lays a bucket down only for
+an identity that holds `Admin` over it, which the integration tests grant
+limited to `scope-*` (measured against SeaweedFS 4.58, the version they pin).
+Whether a deployment lays the buckets down beforehand or grants that limited
+right is decided by the rollout, not by this repository. SeaweedFS keeps every bucket as a collection of
+volumes of its own and grows several volumes for each new one, so the store
+needs volume slots for the number of scopes that hold attachments; where none
+is left, the first write into a new bucket fails (`UNEXPECTED_FAILURE`).
+
+### Upload
+
+`POST /api/{scope}/admin/attachments` on the administration surface, under
+`documents.attachment.upload`, a write: a delegated call is admitted. The
+body is the bytes of the object.
+
+- **`Content-Type`** is required, once: a media type `type/subtype` of
+  tokens, with parameters `name=value` of tokens or quoted strings, at most
+  255 characters; type and subtype are kept in lower case, the parameters as
+  sent. Anything else is `HEADER_INVALID`.
+- **`Content-Disposition`** is optional: `attachment`, alone or with one
+  parameter `filename` (RFC 6266), quoted or a token; in a quoted name a
+  backslash followed by a tab, a space, a visible character or an octet
+  beyond ASCII stands for that character (RFC 9110 section 5.6.4), and a
+  backslash before anything else or at the end is `HEADER_INVALID`. The name,
+  once decoded, is one segment of 1 to 255 characters, without `/`, `\` and
+  any control character, U+0000 among them, so an escaped slash or backslash
+  stays refused; a name sent as the bytes of UTF-8 is read as UTF-8. Another
+  disposition, another parameter (`filename*` among them) or another name is
+  `HEADER_INVALID`.
+- **The bound** is 25 MiB, 26 214 400 bytes, per object (REA-0001 A4). A
+  larger body is refused with `BODY_OVERSIZE`, whose message names the bound,
+  before anything is stored; the HTTP layer refuses a body whose
+  `Content-Length` exceeds 26 MiB (`quarkus.http.limits.max-body-size`)
+  itself, with a bare `413`. An empty body is `ARGUMENT_INVALID`.
+- **The bytes** pass through the service and never whole into its memory:
+  they are spooled into a temporary file (`java.io.tmpdir`, which must be
+  writable and hold 25 MiB per upload in flight), hashed with SHA-256 on the
+  way, and the file is deleted in every exit. `Content-Type` is read as sent,
+  before the framework parses it, so that a value outside the form of a media
+  type is the service's `HEADER_INVALID` and no bare refusal.
+- **The kind** is the service's, never the caller's: `image` for `image/png`,
+  `image/jpeg`, `image/gif`, `image/webp` and `image/avif`, where the first
+  bytes carry the signature of that format -- else `ARGUMENT_INVALID`, the
+  signature not matching the declared type --, and `file` for every other
+  type, PDF and SVG among them. Neither the file name nor an argument decides
+  it.
+- **One object per kind and content in a scope.** The key is the kind and
+  the digest, and the kind follows the declared type: the same bytes uploaded
+  once as `image/png` and once as `application/pdf` are two objects,
+  `image/<sha256>` and `file/<sha256>`. Where the object stands already (one `HEAD`),
+  nothing is written, its metadata stay those of the first upload, and the
+  answer is `200`. Else the bucket is laid down where it is absent (a second
+  upload laying it down at the same moment is no failure), and the bytes are
+  written with their SHA-256 as S3 checksum (`x-amz-checksum-sha256`), which
+  the store checks them against, and with `If-None-Match: *`, so that of two
+  uploads of the same bytes at the same moment the first stands; the answer is
+  `201`.
+
+The answer, `201` or `200` with the same body, is
+`{"path", "kind", "sha256", "size", "content_type"}`, those of the object as
+it stands. `path` is `/attachments/<scope>/<kind>/<sha256>`, which a section of
+the scope takes unchanged; it ends in `/<file-name>` only where the name holds
+nothing but `A-Z a-z 0-9 . _ ~ -` and does not end in a dot, else the name
+stays in the metadata alone and names the download.
+
+The order of the checks: the challenge to a call without a token, the header
+`Kumbuka-Surface` (`HEADER_INVALID`), the route, a query parameter
+(`ARGUMENT_UNKNOWN`), the form of the scope (`ADDRESS_MALFORMED`),
+`Content-Type` and `Content-Disposition` (`HEADER_INVALID`), the body
+(`BODY_OVERSIZE`, `ARGUMENT_INVALID`); then a scope the caller does not see
+(`NOT_FOUND`), a locked or archived scope (`SCOPE_LOCKED`), and the
+permission (`SCOPE_READ_ONLY` for a caller who sees the scope and may not
+upload). `GET`, `PUT`, `PATCH` and `DELETE` on the path are
+`VERB_NOT_CARRIED` with `Allow: POST`. A new object is logged once, by its technical address
+`attachment/<kind>/<sha256>` and the identity of the scope.
+
+### Delivery
+
+`GET /attachments/{scope}/{kind}/{sha256}[/{file-name}]`, host-relative and
+outside `/api`, on REST alone, declared nowhere, under
+`documents.content.read`. A call without a token gets the challenge.
+
+- A kind other than `image` and `file` (`export` among them), a digest other
+  than 64 lower-case hexadecimal digits, a scope outside its grammar and a
+  file-name segment that is no valid percent-encoding of UTF-8 (unreserved
+  characters and `%XX` alone) or decodes to a name an upload would refuse
+  are `ADDRESS_MALFORMED`; any other name is taken, whether or not a section
+  body could name it. A path of another depth is `NOT_FOUND`.
+- A scope the caller does not see, a caller without `documents.content.read`
+  there, an absent bucket and an absent object are all `NOT_FOUND`, so that
+  the route tells nothing of a scope it does not admit. The existence is
+  decided by one metadata request (`HEAD`) to the store.
+- The file-name segment is no part of the lookup; it names the download. A
+  query is not read, nor is `Kumbuka-Surface`.
+
+A granted delivery answers `200` without a body; no byte of the object passes
+the service. Its headers:
+
+| Header | Value | Why |
+|---|---|---|
+| `Kumbuka-Attachment-Redirect` | `DOCUMENTS_STORE_READ_URL` + `/<bucket>/<key>` | The internal redirect: the proxy fetches the object from the read access of the store and serves it in place of the empty body. No signed S3 link reaches a browser. |
+| `Content-Type` | the media type of the object's metadata | Never guessed from the bytes or the name; `application/octet-stream` where the store keeps none. |
+| `Content-Disposition` | `inline` for the five raster formats and `application/pdf`, `attachment` for every other type, SVG among them; with the file name of the path, else that of the metadata, as `filename` in ASCII and `filename*` in UTF-8 (RFC 6266, RFC 8187) | An SVG or an HTML file can carry script; as a download it does not run in the origin of the platform. |
+| `Repr-Digest` | `sha-256=:<Base64 of the SHA-256>:` (RFC 9530) | The client can check the bytes the proxy served. |
+| `ETag` | the SHA-256 in quotes | An object never changes under its path. |
+| `Cache-Control` | `private, no-cache` | The browser may keep the object and asks again before each use, so a withdrawn permission holds at the next view; no shared cache keeps it. |
+| `Content-Security-Policy` | `default-src 'none'; sandbox` | An object opened as a page loads nothing and runs in a sandbox. |
+| `X-Content-Type-Options` | `nosniff` | The browser takes the media type as given. |
+
+An `If-None-Match` that matches the entity tag (or is `*`) is answered after
+the same checks with `304`, with `ETag`, `Cache-Control` and the two security
+headers, and without the redirect header. The redirect header stands on a
+granted delivery and on no other answer of the service, a refusal of this
+route included; a response filter removes it from every other answer, so a
+request header of that name never reaches an answer.
+
+**The proxy.** It evaluates `Kumbuka-Attachment-Redirect` on the route
+`/attachments/...` of this service alone, never on the answer of another
+service, and it alone reaches the read access of the store, which no browser
+reaches. Both are set up by the delivery of this service together with its
+deployment, not by this repository.
+
 ## Quick start
 
 The image is published on GHCR. It needs:
@@ -1336,7 +1501,10 @@ The image is published on GHCR. It needs:
   base tables; the migrating role needs `USAGE` on the schema `platform`.
   Neither role may carry superuser or `BYPASSRLS`;
 - an **OpenID Connect issuer** whose tokens carry the configured audience and
-  the realm roles above.
+  the realm roles above;
+- for attachments, an **S3-compatible store** (SeaweedFS) and its one
+  identity (`DOCUMENTS_STORE_*`); without it the service starts and is ready,
+  and the upload and the delivery of attachments alone fail.
 
 ```bash
 docker run --rm -p 8080:8080 \
@@ -1348,6 +1516,10 @@ docker run --rm -p 8080:8080 \
   -e DOCUMENTS_OIDC_ISSUER=https://<issuer>/realms/<realm> \
   -e DOCUMENTS_OIDC_AUDIENCE=<audience> \
   -e DOCUMENTS_CONSOLE_CLIENT_ID=<console-client-id> \
+  -e DOCUMENTS_STORE_ENDPOINT=http://<store-host>:8333 \
+  -e DOCUMENTS_STORE_ACCESS_KEY=<store-access-key> \
+  -e DOCUMENTS_STORE_SECRET_KEY=<store-secret> \
+  -e DOCUMENTS_STORE_READ_URL=http://<store-read-access> \
   ghcr.io/kumbuka-ai/kumbuka-documents:latest
 
 curl -s http://localhost:8080/q/health/ready
@@ -1378,7 +1550,12 @@ another client and admitted to the console's, trash again, empty and read.
 | `DOCUMENTS_MIGRATOR_PASSWORD` | `change-me-documents-migrator` | The migrating role's password. |
 | `DOCUMENTS_OIDC_ISSUER` | none, **required** | The issuer whose tokens are accepted. |
 | `DOCUMENTS_OIDC_AUDIENCE` | none, **required** | The audience a token must carry. |
-| `DOCUMENTS_CONSOLE_CLIENT_ID` | none, **required** | The client the console's tokens are issued to (claim `azp`); the administration surface admits a call from this client without `act` alone. The service does not start without it. |
+| `DOCUMENTS_CONSOLE_CLIENT_ID` | none, **required** | The client the console's tokens are issued to (claim `azp`); restore, unprotect and empty admit a call from this client without `act` alone. The service does not start without it. |
+| `DOCUMENTS_STORE_ENDPOINT` | `http://localhost:8333` | The S3 API of the attachment store, addressed path-style. |
+| `DOCUMENTS_STORE_REGION` | `us-east-1` | The region the requests to the store are signed for. |
+| `DOCUMENTS_STORE_ACCESS_KEY` | `documents` | The access key of the service's one identity at the store. |
+| `DOCUMENTS_STORE_SECRET_KEY` | `change-me-documents-store` | Its secret; the default is a development placeholder, as for the passwords. |
+| `DOCUMENTS_STORE_READ_URL` | `http://localhost:8333` | The base URL of the store's internal read access, which the redirect header of a delivery names and the proxy alone reaches. |
 
 The OIDC client id is `documents`, and the acting identity is the token's
 `sub` claim (`backend/src/main/resources/application.properties`).
@@ -1386,7 +1563,8 @@ The OIDC client id is `documents`, and the acting identity is the token's
 ## Development
 
 Requirements: JDK 21, Maven 3.9, and Docker for the integration tests and
-probes.
+probes; the integration tests of the attachment store start SeaweedFS
+(`chrislusf/seaweedfs:4.58`) beside PostgreSQL.
 
 ```bash
 cd backend
@@ -1402,7 +1580,7 @@ even for a public package: add a server `github` with a token that has
 |---|---|
 | `test` | The service's own `*Test`, then the kit's static probes. |
 | `pre-integration-test` | The kit's probe of the packaged program in `target/quarkus-app`. |
-| `integration-test` | The service's own `*IT` against PostgreSQL 16 under Testcontainers, and the kit's black-box probes (Failsafe execution `kumbuka-guards-probes`). |
+| `integration-test` | The service's own `*IT` against PostgreSQL 16 under Testcontainers (those of the attachment store also against SeaweedFS), and the kit's black-box probes (Failsafe execution `kumbuka-guards-probes`). |
 | `post-integration-test` | The kit's declaration probes, then the board entry `target/kumbuka-guards/board-entry.json`, written with `--check`. |
 
 `-DskipITs` leaves out everything that needs Docker; the static probes and the

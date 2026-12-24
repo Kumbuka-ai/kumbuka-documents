@@ -7,6 +7,9 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.AttachmentKind;
+import ai.kumbuka.documents.domain.AttachmentService;
+import ai.kumbuka.documents.domain.AttachmentView;
 import ai.kumbuka.documents.domain.DeclaredTag;
 import ai.kumbuka.documents.domain.Derived;
 import ai.kumbuka.documents.domain.Digest;
@@ -102,13 +105,38 @@ public class VerbSurface {
     private final ScopeDirectory directory;
     private final AnswerShape shape;
     private final TenantContext tenants;
+    private final AttachmentService attachments;
 
     public VerbSurface(DocumentService documents, ScopeDirectory directory, AnswerShape shape,
-                       TenantContext tenants) {
+                       TenantContext tenants, AttachmentService attachments) {
         this.documents = documents;
         this.directory = directory;
         this.shape = shape;
         this.tenants = tenants;
+        this.attachments = attachments;
+    }
+
+    /**
+     * The object of {@code kind} and digest {@code sha256} in the attachment
+     * store of the scope named {@code scope}, for its delivery (REA-0001 S11,
+     * D10): no verb, never declared and never a tool, reached by the REST
+     * adapter's route outside {@code /api} alone. A scope the caller does not
+     * see, a caller without {@code documents.content.read} there, an absent
+     * bucket and an absent object all answer {@code NOT_FOUND}, so that the
+     * route tells nothing of a scope it does not admit. The permission is
+     * checked by the security layer on the attachment store's gate, the
+     * existence by one metadata request to the store. It opens no
+     * transaction; the scope is read in a transaction of its own.
+     */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
+    public AttachmentView deliver(String scope, AttachmentKind kind, String sha256, Caller caller) {
+        ScopeDirectory.VisibleScope target = visible(scope, caller);
+        try {
+            return attachments.locate(target.slug(), target.id(), kind, sha256)
+                .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+        } catch (ForbiddenException denied) {
+            throw new DocumentsException(DocumentsException.Reason.NOT_FOUND);
+        }
     }
 
     public Answer create(Arguments arguments, Caller caller) {

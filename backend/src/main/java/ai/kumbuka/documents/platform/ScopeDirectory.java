@@ -50,7 +50,8 @@ public class ScopeDirectory {
             return Optional.empty();
         }
         scopes.bindSubject(subject);
-        return scopes.find(slug).map(scope -> new VisibleScope(scope.id(), scope.slug()));
+        return scopes.find(slug).map(scope -> new VisibleScope(scope.id(), scope.slug(),
+            scope.locked() || scope.archived()));
     }
 
     /** Whether the caller -- {@code subject} with {@code roles} -- holds {@code permission} in the scope it names. */
@@ -66,9 +67,12 @@ public class ScopeDirectory {
     /**
      * A scope a caller sees.
      *
-     * @param id   its technical identity, which a document stores and a log line names (C13.3)
-     * @param slug its name, which a call addresses
+     * @param id     its technical identity, which a document stores and a log line names (C13.3)
+     * @param slug   its name, which a call addresses
+     * @param frozen whether the scope is locked or retired, so that it takes no write
+     *               ({@code SCOPE_LOCKED}, C8.7); read with its name, for a call that decides the
+     *               lock before the permission
      */
-    public record VisibleScope(UUID id, String slug) {
+    public record VisibleScope(UUID id, String slug, boolean frozen) {
     }
 }

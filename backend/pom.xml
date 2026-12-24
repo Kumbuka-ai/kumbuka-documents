@@ -114,6 +114,10 @@
              domain.QueryModel, domain.Filter and repository.FilterClause
              alone. -->
         <olingo.version>5.0.0</olingo.version>
+        <!-- The client of the attachment store's S3 API: the AWS SDK for Java
+             v2, its S3 module with the JDK's URL connection as the HTTP client,
+             pinned. Not in the Quarkus BOM. -->
+        <aws-sdk.version>2.61.7</aws-sdk.version>
         <!-- null inside the service: NullAway on every main source (C7.5). -->
         <compiler-plugin.version>3.14.1</compiler-plugin.version>
         <errorprone.version>2.50.0</errorprone.version>
@@ -211,6 +215,35 @@
             <artifactId>odata-commons-core</artifactId>
             <version>${olingo.version}</version>
         </dependency>
+        <!-- The client of the attachment store (Apache-2.0): the S3 API of
+             SeaweedFS, path-style, signed by the SDK, with the SHA-256 of an
+             object sent as its S3 checksum (domain.AttachmentService,
+             repository.AttachmentRepository). The HTTP client is the JDK's URL
+             connection, so the SDK's Apache and Netty clients are left out. -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <version>${aws-sdk.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>apache5-client</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>apache-client</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>url-connection-client</artifactId>
+            <version>${aws-sdk.version}</version>
+        </dependency>
 
         <!-- The conformance kit: one profile artefact, test scope (ADR-0027 C9). -->
         <dependency>
@@ -250,6 +283,13 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>testcontainers-postgresql</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- SeaweedFS in a container for the integration tests of the attachment
+             store, through the generic container of Testcontainers. -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

@@ -36,7 +36,16 @@ public interface RefusalMessages {
     String argumentInvalidFilter(FilterPosition position);
 
     @Message
+    String argumentInvalidEmpty();
+
+    @Message
+    String argumentInvalidSignature();
+
+    @Message
     String bodyOversize(Bound maximum);
+
+    @Message
+    String bodyOversizeAttachment(Bound maximum);
 
     @Message
     String bodyMalformed();
@@ -52,6 +61,12 @@ public interface RefusalMessages {
 
     @Message
     String headerInvalid();
+
+    @Message
+    String headerInvalidContentType();
+
+    @Message
+    String headerInvalidFileName();
 
     @Message
     String selectorUndeclared();

@@ -21,18 +21,23 @@
 #               carries none
 #   method      the HTTP method
 #   path        the route, exactly as it must be registered
-#   permission  the permission of the call (REA-0001 A2); every call is
-#               reserved besides for a person acting directly, a call from the
-#               console without a delegated identity, and any other is refused
-#               with ACTOR_DELEGATED (REA-0001 S9)
+#   permission  the permission of the call (REA-0001 A2); restore, unprotect
+#               and empty are reserved besides for a person acting directly, a
+#               call from the console without a delegated identity, and any
+#               other is refused with ACTOR_DELEGATED (REA-0001 S9); upload is
+#               a write and admits a delegated call
 
 call	method	path	permission
 restore	POST	/api/{scope}/admin/{folder}/{document}:restore	documents.document.restore
 unprotect	POST	/api/{scope}/admin/{folder}/{document}/{section}:unprotect	documents.section.unprotect
 empty	POST	/api/{scope}/admin/trash:empty	documents.trash.empty
+# The upload of an object into the attachment store of the scope (REA-0001
+# S11, D10): the bytes in the body, the media type in Content-Type.
+upload	POST	/api/{scope}/admin/attachments	documents.attachment.upload
 # Every other method and path under the segment admin: VERB_NOT_CARRIED with
 # Allow: POST where the path is the path of one of the three calls with another
-# method or another colon verb, else NOT_FOUND (C3.3, C8.4). No path under
+# method or another colon verb, or the path of the upload with another method,
+# else NOT_FOUND (C3.3, C8.4). No path under
 # admin falls through to the verbs.
 -	GET	/api/{scope}/admin/{path}	-
 -	POST	/api/{scope}/admin/{path}	-

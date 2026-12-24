@@ -22,8 +22,8 @@
 #   class   carried: a verb and the route it is called on (read by people, not
 #           by the closure); binding: a JAX-RS route the adapter of the verbs
 #           builds, which reads the path by hand and routes the verbs above
-#           itself (REA-0001 D9); extension: a literal path of C3.2, or the
-#           endpoint of the MCP adapter
+#           itself (REA-0001 D9); extension: a literal path of C3.2, the
+#           endpoint of the MCP adapter, or the delivery of the attachment store
 #   verb    the verb, for a row of the class carried; - otherwise
 #   method  the HTTP method
 #   path    the route, as it is registered, a template parameter by its name
@@ -66,3 +66,9 @@ binding	-	DELETE	/api/{path}
 extension	-	GET	/api/whoami
 extension	-	GET	/api/declaration
 extension	-	POST	/mcp
+
+# The delivery of the attachment store (REA-0001 S11, D10), host-relative and
+# outside /api: GET /attachments/{scope}/{kind}/{sha256}[/{file-name}], read by
+# hand below the route, under documents.content.read. It is no verb: neither
+# the declaration nor tools/list names it, and the MCP adapter never reaches it.
+extension	-	GET	/attachments/{path}

@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.AttachmentView;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.SectionView;
 import ai.kumbuka.documents.platform.ScopeDirectory;
@@ -72,6 +73,14 @@ public final class PlatformLog {
         /** The technical address of a section. */
         public static TechnicalAddress of(SectionView section) {
             return new TechnicalAddress("section/" + section.id());
+        }
+
+        /**
+         * The technical address of an object of the attachment store: its kind
+         * and its digest, which the service computed over the bytes.
+         */
+        public static TechnicalAddress of(AttachmentView attachment) {
+            return new TechnicalAddress("attachment/" + attachment.kind().spelled() + "/" + attachment.sha256());
         }
 
         @Override
