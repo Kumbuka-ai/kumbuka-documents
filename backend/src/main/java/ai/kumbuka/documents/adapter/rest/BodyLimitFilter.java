@@ -30,8 +30,8 @@ import java.util.regex.Pattern;
  * Quarkus REST reads and holds against the bytes the connection has read of
  * the body, with {@code Content-Length} and without it (chunked). Past the
  * bound it answers {@code 413} itself, without the envelope of the service,
- * closes the connection, and reads no more of the body, so that no route
- * buffers more than the bound. This route of the router runs after the route
+ * and ends the read of the body with a failure (as read in
+ * {@code VertxInputStream} of resteasy-reactive-vertx 3.33.4). This route of the router runs after the route
  * of Quarkus (order -2) that sets the bound of 26 MiB for a body without
  * {@code Content-Length} and refuses a {@code Content-Length} beyond it, so
  * that the bound set here is the one the body is read under.

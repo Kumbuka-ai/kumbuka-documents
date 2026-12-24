@@ -38,7 +38,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * without the envelope of the service, on a route of the content surface, a
  * route of the administration surface and {@code /mcp}, each sent once with
  * {@code Content-Length} and once without it (chunked); a body of 10 MiB
- * exactly passes the HTTP layer there and is answered by the service; and an
+ * exactly passes the HTTP layer there and is answered by the service; a call
+ * without a token is bound as well, its body read before the challenge; and an
  * upload of 25 MiB is taken, sent either way. The bounds are written here in
  * bytes: 10 485 760 and 26 214 400.
  */
@@ -46,7 +47,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @WithTestResource(DatabaseResource.class)
 @WithTestResource(ObjectStoreResource.class)
 @TestProfile(WithoutRealm.class)
-@TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
 class BodyLimitIT {
 
     private static final int TEN_MIB = 10_485_760;
@@ -63,6 +63,7 @@ class BodyLimitIT {
         .connectTimeout(Duration.ofSeconds(10)).build();
 
     @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void ten_mib_and_one_byte_are_refused_bare_on_every_route_but_the_upload_with_and_without_content_length()
             throws Exception {
         byte[] over = filled(TEN_MIB + 1);
@@ -78,6 +79,15 @@ class BodyLimitIT {
     }
 
     @Test
+    void a_call_without_a_token_is_bound_as_well() throws Exception {
+        HttpResponse<String> answer = sent(ROUTES.get(0), filled(TEN_MIB + 1), true);
+
+        assertThat(answer.statusCode()).as("refused before the challenge is answered: " + brief(answer))
+            .isEqualTo(413);
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void ten_mib_exactly_pass_the_http_layer_and_are_answered_by_the_service() throws Exception {
         byte[] bound = filled(TEN_MIB);
         for (String route : ROUTES) {
@@ -90,6 +100,7 @@ class BodyLimitIT {
     }
 
     @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void an_upload_of_25_mib_is_taken_with_and_without_content_length() throws Exception {
         for (boolean chunked : new boolean[] {false, true}) {
             byte[] bytes = filled(TWENTY_FIVE_MIB);
