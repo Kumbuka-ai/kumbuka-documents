@@ -29,12 +29,14 @@ public record Expanded(List<Branch> branches) {
     /**
      * The edges of one object in one relation the call shows, in
      * {@link EdgeLine#ORDER}, and how many of its edges in that relation the
-     * budget of the call no longer admitted.
+     * budget of the call no longer admitted; under a filter of the relation,
+     * of the edges the filter lets through alone.
      *
      * @param relation  the relation
      * @param edges     the edges shown
-     * @param remaining how many edges of the object in the relation the budget no longer admitted; 0 where it
-     *                  admitted all; an incoming edge left out for a vanished source is not counted
+     * @param remaining how many edges of the object in the relation the budget no longer admitted, of those the
+     *                  filter of the relation lets through where it carries one; 0 where it admitted all; an incoming
+     *                  edge left out for a vanished source is not counted
      */
     public record Branch(Relation relation, List<Link> edges, long remaining) {
 
@@ -50,7 +52,9 @@ public record Expanded(List<Branch> branches) {
      * incoming edge, its source. An edge without its object either has none to
      * show -- {@code trashed}, {@code unresolved}, {@code cross-service-unchecked}
      * -- or names an object that stands in the answer already, earlier in the
-     * same relation or on the page. The object carries the members the
+     * same relation or on the page. Under a filter of the relation, an edge
+     * stands only where its object meets the filter, so an edge that has none
+     * to show does not stand at all. The object carries the members the
      * selection of its relation chooses for its kind ({@link Expand.Reach}),
      * the standard selection of its kind where the relation names none.
      *

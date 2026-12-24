@@ -506,7 +506,7 @@ class ArgumentFormTest {
     }
 
     @Test
-    void a_query_without_expand_expands_nothing_and_reads_a_list_of_relations_with_their_levels_and_selections() {
+    void a_query_without_expand_expands_nothing_and_reads_relations_with_their_levels_selections_and_filters() {
         assertThat(ArgumentForm.close(Verb.QUERY, query(), ASSISTANT).listed().expand()).isEqualTo(Expand.NONE);
         Map<String, Expand> read = new LinkedHashMap<>();
         read.put("outgoing", new Expand(List.of(new Expand.Entry("outgoing", 2))));
@@ -519,6 +519,11 @@ class ArgumentFormTest {
             new Choice.Every()), new Expand.Entry("outgoing", 2))));
         read.put("outgoing(select=foo)", new Expand(List.of(new Expand.Entry("outgoing", 2,
             new Choice.Named(List.of("foo"))))));
+        read.put("outgoing(levels=3;filter=tags/any(t: t eq 'component:router');select=title)", new Expand(List.of(
+            new Expand.Entry("outgoing", 3, new Choice.Named(List.of("title")),
+                Optional.of("tags/any(t: t eq 'component:router')")))));
+        read.put("outgoing(filter=foo eq 1)", new Expand(List.of(new Expand.Entry("outgoing", 2,
+            new Choice.Standard(), Optional.of("foo eq 1")))));
         read.forEach((text, expand) -> {
             Map<String, Object> sent = query();
             sent.put("expand", text);
@@ -531,12 +536,17 @@ class ArgumentFormTest {
         String sent = "sentmarker";
         for (String text : new String[] {"", " ", sent + "\u0000", sent + " ".repeat(2000), sent + ",," + sent,
             sent + ",", "," + sent, "*", sent + "/" + sent, "ns." + sent, sent + "," + sent, sent + "()",
-            sent + "($select=title)", sent + "(filter=x)", sent + "($levels=2)", sent + "(levels=2;levels=3)",
+            sent + "($select=title)", sent + "($filter=x)", sent + "($levels=2)", sent + "(levels=2;levels=3)",
             sent + "(levels=0)", sent + "(levels=5)", sent + "(levels=max)", sent + "(levels=+2)",
             sent + "(levels=02)", sent + "(levels=2", "Sent" + sent, "1" + sent, sent + "-x", "a" + "b".repeat(64),
             "outgoing(select=" + sent + ",)", "outgoing(select=*," + sent + ")", "outgoing(select=" + sent + ";select="
             + sent + ")", "outgoing(select=" + sent + "/x)", "outgoing(SELECT=" + sent + ")", "outgoing(select=" + sent,
-            "outgoing(select=" + sent + "))", "outgoing(select=" + sent + ")x",
+            "outgoing(select=" + sent + "))", "outgoing(select=" + sent + ")x", "outgoing(filter=)",
+            "outgoing(filter= )", "outgoing(filter=title eq '" + sent + "';filter=title eq 'y')",
+            "outgoing($filter=title eq '" + sent + "')", "outgoing(FILTER=title eq '" + sent + "')",
+            "outgoing(filter=title eq '" + sent + ")", "outgoing(filter=contains(title,'" + sent + "')",
+            "outgoing(filter=title eq '" + sent + "'))", "outgoing(filter=title eq '" + sent + "')y",
+            "outgoing(filter=title eq '" + sent + "';)", "outgoing(orderby=" + sent + ")",
             IntStream.range(0, 65).mapToObj(n -> sent + n).collect(Collectors.joining(","))}) {
             Map<String, Object> arguments = query();
             arguments.put("expand", text);

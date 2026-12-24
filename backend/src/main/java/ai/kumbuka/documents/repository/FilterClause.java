@@ -67,8 +67,13 @@ import java.util.Set;
  * {@code expired}, {@code trashed} -- from a constant of the service. A value
  * of {@code contains}, {@code startswith} and {@code endswith} has {@code %},
  * {@code _} and the escape character of the pattern escaped, so that it never
- * becomes a pattern. The statement names the document {@value #DOCUMENT} and,
- * for the target {@code section}, the section {@value #SECTION}.
+ * becomes a pattern. The statement of a page names the document
+ * {@value #DOCUMENT} and, for the target {@code section}, the section
+ * {@value #SECTION}; a statement of an expansion, which holds a filter of a
+ * relation over the object at the other end of an edge, names them by
+ * aliases of its own and gives each clause a prefix of its parameters and of
+ * the aliases of its subqueries ({@link #aliased}), so that several clauses
+ * stand in one statement apart.
  *
  * <p>Each comparison is two-valued, as OData reads a comparison: on a field an
  * object may lack, {@code eq}, {@code gt}, {@code ge}, {@code lt},
@@ -142,7 +147,8 @@ public final class FilterClause {
      * anything is read.
      */
     public static FilterClause of(Filter filter) {
-        return translated(filter, new Translation(QueryModel.Target.DOCUMENT, Optional.empty()));
+        return translated(filter, new Translation(QueryModel.Target.DOCUMENT, Optional.empty(), DOCUMENT, SECTION,
+            ""));
     }
 
     /**
@@ -156,7 +162,35 @@ public final class FilterClause {
      *               availability at
      */
     public static FilterClause ofSections(Filter filter, Instant now) {
-        return translated(filter, new Translation(QueryModel.Target.SECTION, Optional.of(now)));
+        return translated(filter, new Translation(QueryModel.Target.SECTION, Optional.of(now), DOCUMENT, SECTION,
+            ""));
+    }
+
+    /**
+     * Whether {@code filter}, read for {@code target}, is carried as a filter
+     * of a relation of {@code expand}: a clause that holds the refusal where
+     * the filter holds one or names what the service does not carry, and
+     * tells whether it touches a field naming a person. Its condition is
+     * never part of a statement; a statement of an expansion translates the
+     * filter again, under the aliases of its own ({@link #aliased}). Whether
+     * a filter is carried does not depend on the time a section's
+     * availability is compared at, so none is taken here.
+     */
+    public static FilterClause verdict(Filter filter, QueryModel.Target target) {
+        return translated(filter, new Translation(target, Optional.of(Instant.EPOCH), DOCUMENT, SECTION, ""));
+    }
+
+    /**
+     * The clause of {@code filter} read for {@code target}, in a statement
+     * that names the document {@code document} and the section
+     * {@code section}, its parameters and the aliases of its subqueries
+     * beginning with {@code names}, so that several clauses stand in one
+     * statement apart: the condition of an expansion over the object at the
+     * other end of an edge ({@link EdgeCondition}).
+     */
+    static FilterClause aliased(Filter filter, QueryModel.Target target, Instant now, String document,
+                                String section, String names) {
+        return translated(filter, new Translation(target, Optional.of(now), document, section, names));
     }
 
     private static FilterClause translated(Filter filter, Translation translation) {
@@ -229,11 +263,6 @@ public final class FilterClause {
                 + property.member();
         }
 
-        /** The alias of the object whose field it is. */
-        String alias() {
-            return property instanceof QueryModel.SectionField ? SECTION : DOCUMENT;
-        }
-
         /** The attribute of a machine field or of a tag attachment that names the object whose field it is. */
         String owner() {
             return property instanceof QueryModel.SectionField ? "sectionId" : "documentId";
@@ -245,15 +274,27 @@ public final class FilterClause {
 
         private final QueryModel.Target target;
         private final Optional<Instant> now;
+        private final String document;
+        private final String section;
+        private final String names;
         private final Map<String, Object> parameters = new LinkedHashMap<>();
         private boolean actor;
         private boolean existence;
         private int lambdas;
         private int machines;
 
-        Translation(QueryModel.Target target, Optional<Instant> now) {
+        Translation(QueryModel.Target target, Optional<Instant> now, String document, String section,
+                    String names) {
             this.target = target;
             this.now = now;
+            this.document = document;
+            this.section = section;
+            this.names = names;
+        }
+
+        /** The alias of the object whose field {@code reach} is. */
+        private String alias(Reach reach) {
+            return reach.property() instanceof QueryModel.SectionField ? section : document;
         }
 
         /** A condition that is true or false for every object. */
@@ -409,9 +450,9 @@ public final class FilterClause {
             if (parts.size() != first + 2 || reach.property().kind() != QueryModel.Kind.TOKENS) {
                 throw invalid(reach);
             }
-            String alias = "t" + lambdas++;
+            String alias = names + "t" + lambdas++;
             String bound = "SELECT 1 FROM TagAttachment " + alias + " WHERE " + alias + "." + reach.owner() + " = "
-                + reach.alias() + ".id AND " + alias + ".scopeId = :scope";
+                + alias(reach) + ".id AND " + alias + ".scopeId = :scope";
             return switch (parts.get(first + 1)) {
                 case UriResourceLambdaAny any when any.getExpression() != null -> EXISTS + bound + AND
                     + token(any.getExpression(), any.getLambdaVariable(), alias, reach) + ")";
@@ -474,11 +515,11 @@ public final class FilterClause {
             if (!SummaryState.VALUES.contains(value)) {
                 return NOTHING;
             }
-            String alias = "m" + machines++;
+            String alias = names + "m" + machines++;
             String bound = "SELECT 1 FROM MachineField " + alias + " WHERE " + alias + "." + reach.owner() + " = "
-                + reach.alias() + ".id AND " + alias + ".scopeId = :scope" + AND + alias + ".name = "
+                + alias(reach) + ".id AND " + alias + ".scopeId = :scope" + AND + alias + ".name = "
                 + bound(MachineField.SUMMARY);
-            String version = reach.alias() + ".version";
+            String version = alias(reach) + ".version";
             return switch (value) {
                 case SummaryState.ABSENT -> "NOT " + EXISTS + bound + ")";
                 case SummaryState.PRESENT -> EXISTS + bound + AND + alias + ".inputVersion = " + version + ")";
@@ -562,20 +603,20 @@ public final class FilterClause {
         private String path(Reach reach) {
             QueryModel.Property field = reach.property();
             if (field == QueryModel.SectionField.SIZE) {
-                return "cast(octet_length(" + SECTION + "." + field.attribute() + ") as Long)";
+                return "cast(octet_length(" + section + "." + field.attribute() + ") as Long)";
             }
             if (field == QueryModel.SectionField.AVAILABILITY) {
-                String stored = SECTION + "." + field.attribute();
+                String stored = section + "." + field.attribute();
                 return "CASE WHEN " + stored + " IN ('" + Availability.ACTIVE + "', '" + Availability.INACTIVE
-                    + "')" + AND + SECTION + ".validUntil IS NOT NULL" + AND + SECTION + ".validUntil <= "
+                    + "')" + AND + section + ".validUntil IS NOT NULL" + AND + section + ".validUntil <= "
                     + bound(now.orElseThrow(() -> new IllegalStateException("a filter of sections reads at a time")))
                     + " THEN '" + Availability.EXPIRED + "' ELSE " + stored + " END";
             }
             if (field == QueryModel.SectionField.EXISTENCE) {
-                return "CASE WHEN " + DOCUMENT + ".existence = '" + Document.TRASHED + "' THEN '" + Document.TRASHED
-                    + "' ELSE " + SECTION + "." + field.attribute() + " END";
+                return "CASE WHEN " + document + ".existence = '" + Document.TRASHED + "' THEN '" + Document.TRASHED
+                    + "' ELSE " + section + "." + field.attribute() + " END";
             }
-            return reach.alias() + "." + field.attribute();
+            return alias(reach) + "." + field.attribute();
         }
 
         /** The value of {@code literal} as the field holds it; {@code ARGUMENT_INVALID} where its type differs. */
@@ -650,7 +691,7 @@ public final class FilterClause {
         }
 
         private String bound(Object value) {
-            String name = "f" + parameters.size();
+            String name = names + "f" + parameters.size();
             parameters.put(name, value);
             return ":" + name;
         }
@@ -733,12 +774,12 @@ public final class FilterClause {
         }
     }
 
-    /** For the tests of the translation: the parameters, by name. */
+    /** The parameters, by name: for the tests of the translation, and for {@link EdgeCondition}. */
     Map<String, Object> parameters() {
         return parameters;
     }
 
-    /** For the tests of the translation: the condition itself. */
+    /** The condition itself: for the tests of the translation, and for {@link EdgeCondition}. */
     String condition() {
         return condition;
     }

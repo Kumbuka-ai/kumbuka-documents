@@ -197,7 +197,7 @@ are shared codes.
 | trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | tag_attach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `VALUE_WITHDRAWN`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 | tag_detach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
-| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and the model of the target does not hold), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED`; `ARGUMENT_INVALID` names `target`, `filter`, `filter.<field>`, `filter.document.<field>`, `select`, `select.<name>`, `expand`, `expand.<name>`, `expand.<name>.select.<member>` or `count` (see query) |
+| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and the model of the target does not hold, or the filter of a relation of `expand` names and neither model holds), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED`; `ARGUMENT_INVALID` names `target`, `filter`, `filter.<field>`, `filter.document.<field>`, `select`, `select.<name>`, `expand`, `expand.<name>`, `expand.<name>.select.<member>`, `expand.<name>.filter`, `expand.<name>.filter.<field>`, `expand.<name>.filter.document.<field>` or `count` (see query) |
 | digest | `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED` |
 | derive | `ADDRESS_TRUNCATED` (a scope or folder address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 
@@ -611,21 +611,28 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     call (REA-0001 S8, A4; the concept of the documents, section 6), in the
     form of an OData 4.01 `$expand` restricted to a list of entries
     separated by the commas outside brackets, each a relation name, followed
-    where the call wants by one bracket with one or two options separated by
-    `;`, each at most once and in either order: `levels=n`, `n` a digit from
-    1 to 4, 2 where the option is left out, and `select=<selection>` (see
-    `select` per relation); `outgoing`, `outgoing(levels=3),incoming`,
+    where the call wants by one bracket with one, two or three options
+    separated by `;`, each at most once and in any order: `levels=n`, `n` a
+    digit from 1 to 4, 2 where the option is left out, `select=<selection>`
+    (see `select` per relation) and `filter=<expression>` (see `filter` per
+    relation); `outgoing`, `outgoing(levels=3),incoming`,
     `outgoing(levels=3;select=title,tags)`,
-    `incoming( select = * ; levels = 1 ),outgoing`. A comma inside a bracket
-    separates the names of a selection, not entries. Blanks around the
-    commas, `;`, `=` and the brackets are allowed. The options are `levels`
-    and `select` without `$`, as every argument of the service is spelled,
-    and `filter` per relation is not carried yet. It is read by the service
-    itself, not by the parser of the filter, and takes the same checks on
+    `incoming( select = * ; levels = 1 ),outgoing`,
+    `outgoing(levels=3;filter=tags/any(t: t eq 'component:router');select=title)`.
+    A comma inside a bracket separates the names of a selection, not
+    entries. Blanks around the commas, `;`, `=` and the brackets are
+    allowed. The options are `levels`, `select` and `filter` without `$`, as
+    every argument of the service is spelled. The list is read by the
+    service itself, the expression of `filter` by the parser of the filter,
+    and takes the same checks on
     `GET` (the parameter `expand`), in the body of `$query` (the member
     `expand`) and on MCP (the argument `expand`, a text), with the same
     answer, on both targets. On `GET` the value is percent-encoded like
-    every query parameter, `;` as `%3B`. There are two relations, named as the
+    every query parameter, `;` as `%3B`; sent raw, `;` separates the query
+    parameters as `&` does, so `expand=outgoing(levels=1;select=title)` arrives
+    as `expand=outgoing(levels=1` and `select=title)`, and that call is
+    answered `400` with `ARGUMENT_INVALID` naming `select`, as measured
+    (`QueryExpandFilterIT`). There are two relations, named as the
     directions of `read` with `include=refs`: `outgoing`, the edges that go
     out from the object, and `incoming`, the edges that come in to it; which
     edges belong to an object is the rule of that read -- of a document its
@@ -650,7 +657,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     show, `object`, the object at its other end: of an outgoing edge the
     live object at its `target`, or at its `current` address where it is
     `moved`; of an incoming edge its source. An outgoing edge `trashed`,
-    `unresolved` or `cross-service-unchecked` carries no `object`.
+    `unresolved` or `cross-service-unchecked` carries no `object`, and under
+    a filter of its relation it is not shown at all (see `filter` per
+    relation).
     `object` has the form of an object of a page of query -- `address`,
     `fields`, `conflict_token`, `next` and `omitted` where it leaves out a
     member -- with the selection of its relation for its kind, document or
@@ -660,7 +669,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     last level it carries `expanded` itself, with exactly the one relation it
     was reached by: `levels` repeats a relation, it does not mix them. On the
     last level it carries none. `remaining` is how many edges of the object
-    in the relation the budget of the call no longer admitted, 0 where it
+    in the relation the budget of the call no longer admitted, of those the
+    filter of the relation lets through where it carries one, 0 where it
     admitted all; an incoming edge
     left out for a vanished source
     is not counted in it (see the next point). Without
@@ -691,6 +701,45 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     `expanded` do not depend on the selection, and neither do the budget,
     `remaining`, the order and the states of the edges. A call without the
     option answers as it did before it.
+  - **`filter` per relation**: the option `filter` of an entry of `expand`
+    decides which edges of that relation the call is shown, by the object at
+    their other end, on every level (`levels` repeats the relation with its
+    selection and its filter), and for no other relation and not for the
+    page, whose objects follow the `filter` and the `select` of the call
+    alone. Its value is an expression in the grammar of the argument
+    `filter`: `outgoing(filter=title eq 'a;b')`,
+    `outgoing(filter=contains(title,'x'))`,
+    `incoming( filter = existence eq 'live' ),outgoing`. In the value, a
+    literal in single quotes -- `''` inside it one quote -- is read over and
+    the round brackets of the expression nest, so `;`, `,`, `(` and `)` inside
+    a literal or a bracket of the expression separate neither options nor
+    entries; outside the value of `filter` no bracket stands inside the
+    bracket of an entry. A relation joins objects of both kinds, so the
+    expression is read against both models, that of a document and that of a
+    section with its `document/`, each under every bound of the argument
+    `filter` (2000 characters, 32 comparisons, nesting 8, 50 values after
+    `in`, 32 brackets open at once, 64 further operators). It is valid where
+    it resolves against at least one of them; against a model it does not
+    resolve against, it lets no object of that kind through, so
+    `filter=purpose eq 'x'` shows documents alone and `filter=ordinal eq 1`
+    sections alone. An edge is shown where the object it would show as
+    `object` meets the filter of its kind: of an outgoing edge the live
+    object at its `target`, or at its `current` address where it is `moved`;
+    of an incoming edge its live source; always in the scope of the call.
+    An edge without such an object -- outgoing `trashed`, `unresolved`,
+    `cross-service-unchecked` -- is not shown under a filter, since there is
+    nothing to hold the filter against. An edge whose object meets the filter
+    and stands in the answer already stands, as without the filter, with its
+    state and without `object`. The edges the filter does not let through do
+    not exist for the call: they stand neither under `edges` nor in
+    `remaining`, and they spend no budget. The objects at the other ends are
+    live, so a predicate on `existence` or `document/existence` is held
+    against live objects; an expansion has no view of the trash. A filter
+    that touches a field naming a person in any branch, under `or` and
+    `not` too (`trashed_by`, `document/trashed_by`), is refused, since
+    `remaining` would then be a figure per person. The filter binds no cursor
+    and changes neither the page, nor its order, nor `count`. A call without
+    the option answers as it did before it.
   - **Each object once per relation**: within a relation the expansion goes
     level by level, every edge of the objects of one level before those of
     the next. An object that stands on the page, or that an earlier edge of
@@ -713,7 +762,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     level; on each level `outgoing` before `incoming`; within a relation the
     objects in the order they stand in the answer; within an object its
     edges in their order. Once it is spent, every further edge of every
-    object shown that carries `expanded` is counted in its `remaining`;
+    object shown that carries `expanded` -- under a filter of the relation,
+    every further edge the filter lets through -- is counted in its
+    `remaining`;
     `expanded` never lacks for the budget. What goes beyond the budget is not
     delivered but named as left out; there is no cursor into an expansion,
     and `read` with `include=refs` reads the rest a page at a time. The
@@ -723,26 +774,52 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     path (`outgoing/incoming`), a name with a namespace, a relation named
     twice, an empty, another or a repeated option (`outgoing()`,
     `outgoing($select=title)`, `outgoing(SELECT=title)`,
-    `outgoing(filter=...)`, `outgoing($levels=2)`,
+    `outgoing(orderby=title)`, `outgoing($levels=2)`,
     `outgoing(levels=2;levels=3)`, `outgoing(select=title;select=tags)`,
-    `outgoing(levels=2;)`, `outgoing(;levels=2)`), `levels` 0, 5, `max`,
-    `+2` or `02`, a selection outside the form of `select`
+    `outgoing(levels=2;)`, `outgoing(;levels=2)`, `outgoing($filter=x)`,
+    `outgoing(FILTER=x)`, `outgoing(filter=a;filter=b)`), `levels` 0, 5,
+    `max`, `+2` or `02`, a selection outside the form of `select`
     (`outgoing(select=)`, `outgoing(select=title,)`,
     `outgoing(select=*,title)`, `outgoing(select=a/b)`,
     `outgoing(select=ns.a)`, `outgoing(select=title(x))`, more than 64
-    names), a bracket left open, closed without opening or opened inside
-    another, text after the closing bracket, an entry outside the grammar
+    names), a value of `filter` empty or of blanks (`outgoing(filter=)`,
+    `outgoing(filter= )`) or holding a literal or a bracket of the
+    expression left open (`outgoing(filter=title eq 'x)`,
+    `outgoing(filter=contains(title,'x')`), a bracket left open, closed
+    without opening (`outgoing(filter=title eq 'x'))`) or opened inside
+    another outside the value of `filter`, text after the closing bracket
+    (`outgoing(filter=title eq 'x')y`), an entry outside the grammar
     `[a-z_][a-z0-9_]{0,63}` and more than 64 entries are
     `ARGUMENT_INVALID` naming `expand`, before the scope is looked at; a
-    value that is no text is refused the same way. A name in the grammar
+    value that is no text is refused the same way. Whether the expression of
+    `filter` is valid is no question of the form. A name in the grammar
     that is no relation (`document`, `tags`, `foo`) is `ARGUMENT_INVALID`
-    naming `expand.<name>`, its selection not looked at, and a name of the
-    selection of a relation that is a member of neither kind
-    `ARGUMENT_INVALID` naming `expand.<relation>.select.<name>`; one refusal
-    names every such defect of the list, in the order of the entries sent
-    and, within an entry, of the names of its selection, where the names of
-    `select` are resolved and after them, so a scope the caller does not see
-    answers `NOT_FOUND` first and an unknown name of `select` comes before.
+    naming `expand.<name>`, neither its selection nor its filter looked at;
+    a name of the selection of a relation that is a member of neither kind
+    `ARGUMENT_INVALID` naming `expand.<relation>.select.<name>`; and an
+    expression of the filter of a relation that resolves against neither
+    model is refused with the path the parser names for the argument
+    `filter`, with `expand.<relation>.` before it --
+    `expand.<relation>.filter`, `expand.<relation>.filter.<field>` or
+    `expand.<relation>.filter.document.<field>` -- and with the code the same
+    expression would have as the argument `filter`: `PREDICATE_UNKNOWN` for
+    a field neither model knows, `ARGUMENT_INVALID` for a text the parser
+    does not take, a literal of the wrong type, an operator or a function
+    the service does not carry and a filter over a bound. Of the two
+    refusals, against the model of a document and of a section, the one with
+    `ARGUMENT_INVALID` holds, that against the model of a document where
+    both have it, else the `PREDICATE_UNKNOWN` against the model of a
+    document. A filter of a relation that touches a field naming a person is
+    `ARGUMENT_INVALID` naming `expand.<relation>.filter`. One refusal names
+    every such defect of the list, in the order of the entries sent and,
+    within an entry, first the names of its selection and then its filter;
+    where the list holds defects of both codes, the refusal is
+    `ARGUMENT_INVALID` with every offender of that code, and
+    `PREDICATE_UNKNOWN` names all of its offenders only where no
+    `ARGUMENT_INVALID` stands. The names and the expressions are resolved
+    where the names of `select` are resolved and after them, so a scope the
+    caller does not see answers `NOT_FOUND` first, and an unknown field of
+    the `filter` and an unknown name of the `select` of the call come before.
     No message repeats a value the call sent.
   - **Statements of an expansion**: a relation reads level by level, never
     per object and never per edge; a level without objects reads nothing.
@@ -759,14 +836,27 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     that member for that kind. So the standard selection reads the states of
     both kinds and the sums of the documents, `select=*` the tags besides,
     as `*` does on a page of that kind, and `select=title` none of them. The
-    number of statements is bounded by the relations, their levels and their
-    selections alone, never by the page size, the number of objects or edges
-    or their states. A level whose budget is spent reads the counts alone.
+    filter of a relation is part of the statement that counts the edges and
+    of the one that reads them, a condition over the object at the other end
+    of each edge -- the edge joined to the documents and the sections by its
+    target, and, for a `moved` edge, by its redirect, as the states of the
+    edges are computed --, translated as on a page, a filter on `tags` or
+    `derived_summary_state` an `EXISTS` or a `NOT EXISTS` in the same
+    statement; it adds no statement, and the number of its predicates does
+    not count. No edge is loaded to be filtered after the read. The
+    number of statements is bounded by the relations, their levels, the
+    kinds and their selections alone, never by the page size, the number of
+    objects or edges, their states or the predicates of a filter; fewer
+    run where a level has no objects or no edge needs a redirect looked up.
+    A level whose budget is spent reads the counts alone.
     No statement reads a body. Every
     statement is bound to the scope, every join of an edge, a section and a
     document is by identity and scope, the tenant is bound by the ORM and the
-    tenant policy, and addresses and their prefixes are bound parameters,
-    compared by equality and `substring`, never by `LIKE`.
+    tenant policy, the subqueries of the filter of a relation and its join
+    to the object at the other end included, and addresses and their
+    prefixes are bound parameters, compared by equality and `substring`,
+    never by `LIKE`; a `LIKE` stands only where a filter names `contains`,
+    `startswith` or `endswith` on a text field.
   - **`filter`** is an OData 4.01 `$filter` expression, the option without
     its `$`, as every argument of the service is spelled. It is read by the
     URI and expression parser of [Apache Olingo](https://olingo.apache.org/)
@@ -947,9 +1037,7 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     bound to the scope, the aggregate of the sums among them, a section is
     joined to its document by the identity and the scope of the document,
     and the tenant is bound by the ORM and the tenant policy.
-  - **What this step leaves out**: the option `filter` per relation of
-    `expand` (the next step of the query surface, refused until then), the
-    relations a folder declares, the
+  - **What this step leaves out**: the relations a folder declares, the
     search and every filter on the text of a section, so that `body` is no
     field of the filter; the date functions and the further text functions
     of the standard, which are refused; a filter on the state of the tag

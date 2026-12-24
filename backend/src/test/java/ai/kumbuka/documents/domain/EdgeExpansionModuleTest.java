@@ -8,11 +8,13 @@
 package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.DocumentRepository;
+import ai.kumbuka.documents.repository.EdgeCondition;
 import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.MachineFieldRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.repository.TagAttachmentRepository;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.Instant;
 import java.util.List;
@@ -48,7 +50,12 @@ import static org.mockito.Mockito.when;
  * relation: the object at the other end carries the members it chooses for its
  * kind, and the tags, the state of the summary and the sums are read only
  * where it chooses them -- with {@code select=title} none of them, with
- * {@code *} each once.
+ * {@code *} each once. And the filter of a relation: without it, the
+ * statements that count and read the edges carry no condition
+ * ({@link EdgeCondition#none}); with it, both carry the same condition, and
+ * an object that met it in those statements and is gone at the read of the
+ * objects keeps the rule above -- the edge reads {@code unresolved}, without
+ * an object.
  */
 class EdgeExpansionModuleTest {
 
@@ -71,8 +78,8 @@ class EdgeExpansionModuleTest {
         DocumentPath gone = new DocumentPath("default", "gone", Optional.empty());
         EdgeLine line = new EdgeLine(EdgeLine.OUTGOING, new DocumentPath("default", "page", Optional.of("s")),
             PREFIX + "default/gone", Edge.PROSE, Edge.RESOLVED);
-        when(edges.countOut(eq(SCOPE_ID), eq(true), anyCollection())).thenReturn(Map.of(page.toString(), 1L));
-        when(edges.readOut(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt()))
+        when(edges.countOut(eq(SCOPE_ID), eq(true), anyCollection(), any())).thenReturn(Map.of(page.toString(), 1L));
+        when(edges.readOut(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt(), any()))
             .thenReturn(List.of(new OwnedEdge(page.toString(), line)));
         when(edges.standing(eq(SCOPE_ID), anyCollection())).thenReturn(Set.of(gone));
         when(documents.at(eq(SCOPE_ID), anyList())).thenReturn(List.of());
@@ -94,8 +101,8 @@ class EdgeExpansionModuleTest {
         DocumentPath target = new DocumentPath("default", "page", Optional.empty());
         EdgeLine line = new EdgeLine(EdgeLine.INCOMING, new DocumentPath("default", "source", Optional.of("s")),
             PREFIX + "default/page", Edge.PROSE, Edge.RESOLVED);
-        when(edges.countIn(eq(SCOPE_ID), eq(true), anyCollection())).thenReturn(Map.of(PREFIX + "default/page", 1L));
-        when(edges.readIn(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt()))
+        when(edges.countIn(eq(SCOPE_ID), eq(true), anyCollection(), any())).thenReturn(Map.of(PREFIX + "default/page", 1L));
+        when(edges.readIn(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt(), any()))
             .thenReturn(List.of(new OwnedEdge(PREFIX + "default/page", line)));
         when(edges.standing(eq(SCOPE_ID), anyCollection())).thenReturn(Set.of(target));
         when(sections.at(eq(SCOPE_ID), anyList())).thenReturn(List.of());
@@ -114,8 +121,8 @@ class EdgeExpansionModuleTest {
         DocumentPath binned = new DocumentPath("default", "binned", Optional.empty());
         EdgeLine line = new EdgeLine(EdgeLine.OUTGOING, new DocumentPath("default", "page", Optional.of("s")),
             PREFIX + "default/binned", Edge.PROSE, Edge.RESOLVED);
-        when(edges.countOut(eq(SCOPE_ID), eq(true), anyCollection())).thenReturn(Map.of(page.toString(), 1L));
-        when(edges.readOut(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt()))
+        when(edges.countOut(eq(SCOPE_ID), eq(true), anyCollection(), any())).thenReturn(Map.of(page.toString(), 1L));
+        when(edges.readOut(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt(), any()))
             .thenReturn(List.of(new OwnedEdge(page.toString(), line)));
         when(edges.standing(eq(SCOPE_ID), anyCollection())).thenReturn(Set.of(binned));
         Document trashed = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "binned", "t", "p",
@@ -132,6 +139,44 @@ class EdgeExpansionModuleTest {
         assertThat(branch.edges().get(0).line().state()).as("found standing, in the trash at the read")
             .isEqualTo("trashed");
         assertThat(branch.edges().get(0).object()).as("never resolved without an object").isEmpty();
+        assertThat(branch.remaining()).isZero();
+    }
+
+    @Test
+    void without_a_filter_the_count_and_the_read_carry_no_condition() {
+        reached("outgoing(levels=1;select=title)");
+        verify(edges).countOut(eq(SCOPE_ID), eq(true), anyCollection(), eq(EdgeCondition.none()));
+        verify(edges).readOut(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt(), eq(EdgeCondition.none()));
+    }
+
+    @Test
+    void with_a_filter_the_count_and_the_read_carry_one_condition_and_a_vanished_object_keeps_the_rule() {
+        UUID page = UUID.randomUUID();
+        DocumentPath gone = new DocumentPath("default", "gone", Optional.empty());
+        EdgeLine line = new EdgeLine(EdgeLine.OUTGOING, new DocumentPath("default", "page", Optional.of("s")),
+            PREFIX + "default/gone", Edge.PROSE, Edge.RESOLVED);
+        when(edges.countOut(eq(SCOPE_ID), eq(true), anyCollection(), any())).thenReturn(Map.of(page.toString(), 1L));
+        when(edges.readOut(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt(), any()))
+            .thenReturn(List.of(new OwnedEdge(page.toString(), line)));
+        when(edges.standing(eq(SCOPE_ID), anyCollection())).thenReturn(Set.of(gone));
+        when(documents.at(eq(SCOPE_ID), anyList())).thenReturn(List.of());
+
+        Map<DocumentPath, Expanded> found = expansion.expand(SCOPE, SCOPE_ID, PREFIX, List.of(new EdgeExpansion.Node(
+            new DocumentPath("default", "page", Optional.empty()), page)),
+            Expand.read("outgoing(levels=1;filter=title eq 'Gone')").orElseThrow().reaches(), NOW);
+
+        ArgumentCaptor<EdgeCondition> counted = ArgumentCaptor.forClass(EdgeCondition.class);
+        ArgumentCaptor<EdgeCondition> read = ArgumentCaptor.forClass(EdgeCondition.class);
+        verify(edges).countOut(eq(SCOPE_ID), eq(true), anyCollection(), counted.capture());
+        verify(edges).readOut(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt(), read.capture());
+        assertThat(counted.getValue()).as("the count carries a condition, not the empty one; what it lets through "
+            + "the integration tests of the filter show against the database").isNotEqualTo(EdgeCondition.none());
+        assertThat(read.getValue()).as("the read carries the same").isSameAs(counted.getValue());
+        Expanded.Branch branch = found.get(new DocumentPath("default", "page", Optional.empty())).branches().get(0);
+        assertThat(branch.edges()).hasSize(1);
+        assertThat(branch.edges().get(0).line().state()).as("met the filter, gone at the read")
+            .isEqualTo("unresolved");
+        assertThat(branch.edges().get(0).object()).isEmpty();
         assertThat(branch.remaining()).isZero();
     }
 
@@ -181,8 +226,8 @@ class EdgeExpansionModuleTest {
         DocumentPath target = new DocumentPath("default", "target", Optional.empty());
         EdgeLine line = new EdgeLine(EdgeLine.OUTGOING, new DocumentPath("default", "page", Optional.of("s")),
             PREFIX + "default/target", Edge.PROSE, Edge.RESOLVED);
-        when(edges.countOut(eq(SCOPE_ID), eq(true), anyCollection())).thenReturn(Map.of(page.toString(), 1L));
-        when(edges.readOut(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt()))
+        when(edges.countOut(eq(SCOPE_ID), eq(true), anyCollection(), any())).thenReturn(Map.of(page.toString(), 1L));
+        when(edges.readOut(eq(SCOPE_ID), eq(true), anyCollection(), any(), anyInt(), any()))
             .thenReturn(List.of(new OwnedEdge(page.toString(), line)));
         when(edges.standing(eq(SCOPE_ID), anyCollection())).thenReturn(Set.of(target));
         when(documents.at(eq(SCOPE_ID), anyList())).thenReturn(List.of(new Document(UUID.randomUUID(), SCOPE_ID,

@@ -64,7 +64,12 @@ import java.util.UUID;
  * statement takes the address of the document a target names -- the target up
  * to the slash after its slug, or the whole target where none follows -- by
  * {@code substring} and {@code locate}, never by {@code LIKE}, and compares it
- * with the addresses of the objects, bound as parameters.
+ * with the addresses of the objects, bound as parameters. Where the relation
+ * carries a filter, both statements carry it as the same condition over the
+ * object at the other end of each edge ({@link EdgeCondition}), every
+ * subquery of it bound to the scope read as well, so that the count and the
+ * cut run over the edges the filter lets through alone; without a filter they
+ * carry no condition and read as before.
  */
 @ApplicationScoped
 @TenantBound
@@ -135,6 +140,7 @@ public class EdgeRepository {
         + " = 0 THEN e.targetAddress ELSE substring(e.targetAddress, 1, " + SLUG_END + " - 1) END";
 
     private static final String OWNERS = "owners";
+    private static final String IN_OWNERS = " IN :" + OWNERS;
     private static final String CUT = "cut";
 
     private final EntityManager entities;
@@ -271,39 +277,46 @@ public class EdgeRepository {
      * How many lines go out from each of the objects {@code ids} of the scope
      * {@code scopeId} -- documents where {@code documents}, else sections --,
      * by the rule of {@link #outOfDocument} and {@link #outOfSection}, equal
-     * edges one line: one aggregate grouped by object, keyed by the identity
-     * as text; an object without an edge is absent. Without an object,
-     * nothing is read.
+     * edges one line, of those {@code condition} lets through: one aggregate
+     * grouped by object, keyed by the identity as text; an object without an
+     * edge is absent. Without an object, nothing is read.
      */
     @Transactional
-    public Map<String, Long> countOut(UUID scopeId, boolean documents, Collection<UUID> ids) {
+    public Map<String, Long> countOut(UUID scopeId, boolean documents, Collection<UUID> ids,
+                                      EdgeCondition condition) {
         if (ids.isEmpty()) {
             return Map.of();
         }
         String owner = documents ? "d.id" : "s.id";
-        return counted(entities.createQuery(SELECT + owner + ", count(DISTINCT " + LINE + ")" + HELD + owner
-            + " IN :owners GROUP BY " + owner, Object[].class).setParameter(SCOPE, scopeId)
-            .setParameter(OWNERS, ids));
+        EdgeCondition.Part part = condition.outgoing();
+        TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + ", count(DISTINCT " + LINE + ")" + HELD
+            + owner + IN_OWNERS + part.where() + " GROUP BY " + owner, Object[].class).setParameter(SCOPE, scopeId)
+            .setParameter(OWNERS, ids);
+        part.bind(query);
+        return counted(query);
     }
 
     /**
      * At most {@code limit} lines that go out from the objects {@code ids} of
      * the scope {@code scopeId} -- documents where {@code documents}, else
      * sections --, equal edges one line, each with the identity of its object
-     * as text: every line of every object but {@code cut}, and of {@code cut}
-     * the first in {@link EdgeLine#ORDER}, cut in the store. The caller
-     * chooses {@code limit} so that it takes every line of the others,
-     * counted before by {@link #countOut}.
+     * as text, of those {@code condition} lets through: every line of every
+     * object but {@code cut}, and of {@code cut} the first in
+     * {@link EdgeLine#ORDER}, cut in the store. The caller chooses
+     * {@code limit} so that it takes every line of the others, counted before
+     * by {@link #countOut} under the same condition.
      */
     @Transactional
     public List<OwnedEdge> readOut(UUID scopeId, boolean documents, Collection<UUID> ids, Optional<UUID> cut,
-                                   int limit) {
+                                   int limit, EdgeCondition condition) {
         String owner = documents ? "d.id" : "s.id";
+        EdgeCondition.Part part = condition.outgoing();
         TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + COLUMNS + HELD + owner
-                + " IN :owners" + GROUPED + ", " + owner + " ORDER BY " + cut.map(any -> CASE + owner
+                + IN_OWNERS + part.where() + GROUPED + ", " + owner + " ORDER BY " + cut.map(any -> CASE + owner
                 + " = :cut THEN 1 ELSE 0 END, ").orElse("") + IN_BYTES, Object[].class)
             .setParameter(SCOPE, scopeId).setParameter(OWNERS, ids).setMaxResults(limit);
         cut.ifPresent(one -> query.setParameter(CUT, one));
+        part.bind(query);
         return owned(EdgeLine.OUTGOING, query);
     }
 
@@ -313,37 +326,46 @@ public class EdgeRepository {
      * documents where {@code documents}, else sections --, by the rule of
      * {@link #into}: from the scope alone and from a live source, to a
      * document also through the addresses of its sections; equal edges one
-     * line. One aggregate grouped by object, keyed by its address; an object
-     * without an edge is absent. Without an object, nothing is read.
+     * line, of those {@code condition} lets through. One aggregate grouped by
+     * object, keyed by its address; an object without an edge is absent.
+     * Without an object, nothing is read.
      */
     @Transactional
-    public Map<String, Long> countIn(UUID scopeId, boolean documents, Collection<String> addresses) {
+    public Map<String, Long> countIn(UUID scopeId, boolean documents, Collection<String> addresses,
+                                     EdgeCondition condition) {
         if (addresses.isEmpty()) {
             return Map.of();
         }
         String owner = documents ? NAMED : "e.targetAddress";
-        return counted(entities.createQuery(SELECT + owner + ", count(DISTINCT " + LINE + ")" + HELD
-                + "d.existence = :live AND " + owner + " IN :owners GROUP BY " + owner, Object[].class)
-            .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses));
+        EdgeCondition.Part part = condition.incoming();
+        TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + ", count(DISTINCT " + LINE + ")" + HELD
+                + "d.existence = :live AND " + owner + IN_OWNERS + part.where() + " GROUP BY " + owner,
+                Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses);
+        part.bind(query);
+        return counted(query);
     }
 
     /**
      * At most {@code limit} lines that come in to the objects of the scope
      * {@code scopeId} whose complete addresses are {@code addresses}, by the
-     * rule of {@link #countIn}, each with the address of its object: every
-     * line of every object but the one at {@code cut}, and of that one the
-     * first in {@link EdgeLine#ORDER}, cut in the store.
+     * rule of {@link #countIn}, each with the address of its object, of those
+     * {@code condition} lets through: every line of every object but the one
+     * at {@code cut}, and of that one the first in {@link EdgeLine#ORDER}, cut
+     * in the store.
      */
     @Transactional
     public List<OwnedEdge> readIn(UUID scopeId, boolean documents, Collection<String> addresses,
-                                  Optional<String> cut, int limit) {
+                                  Optional<String> cut, int limit, EdgeCondition condition) {
         String owner = documents ? NAMED : "e.targetAddress";
+        EdgeCondition.Part part = condition.incoming();
         TypedQuery<Object[]> query = entities.createQuery(SELECT + owner + COLUMNS + HELD
-                + "d.existence = :live AND " + owner + " IN :owners" + GROUPED + " ORDER BY " + cut.map(any
+                + "d.existence = :live AND " + owner + IN_OWNERS + part.where() + GROUPED + " ORDER BY " + cut.map(any
                 -> CASE + owner + " = :cut THEN 1 ELSE 0 END, ").orElse("") + IN_BYTES, Object[].class)
             .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE).setParameter(OWNERS, addresses)
             .setMaxResults(limit);
         cut.ifPresent(one -> query.setParameter(CUT, one));
+        part.bind(query);
         return owned(EdgeLine.INCOMING, query);
     }
 
