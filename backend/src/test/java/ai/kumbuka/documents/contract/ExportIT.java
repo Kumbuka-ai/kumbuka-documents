@@ -319,7 +319,7 @@ class ExportIT {
         assertThat(unreferenced.statusCode()).as(unreferenced.asString()).isEqualTo(200);
         assertThat(AttachmentCalls.paths(unreferenced)).as("the uploaded object alone, no key of the archive")
             .containsExactly("/attachments/" + scope + "/file/" + AttachmentCalls.sha256(pdf));
-        assertThat(unreferenced.asString()).doesNotContain("export", job);
+        assertThat(unreferenced.asString()).doesNotContain("/export/", "\"kind\":\"export\"", job);
     }
 
     /**

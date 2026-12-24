@@ -245,10 +245,21 @@ public class AdministrationResource {
         return exporting(scope, headers, uri, body);
     }
 
+    /**
+     * The read of an export job. A path whose last segment holds a colon is
+     * no read of a job but the path of a restore under a folder named
+     * {@code exports}, refused with {@code VERB_NOT_CARRIED} on {@code GET}:
+     * in the integration tests of Quarkus 3.33.4 a {@code GET} on
+     * {@code exports/<document>:restore} reached this method despite the
+     * pattern of {@code job}, so the method decides that itself.
+     */
     @GET
     @Path(EXPORTS + "/{job:[^/:]+}")
     public Response exported(@PathParam("scope") String scope, @PathParam("job") String job,
                              @Context HttpHeaders headers, @Context UriInfo uri) {
+        if (job.contains(":")) {
+            return notCarried(EXPORTS + "/" + job, headers);
+        }
         return reading(scope, job, headers, uri);
     }
 

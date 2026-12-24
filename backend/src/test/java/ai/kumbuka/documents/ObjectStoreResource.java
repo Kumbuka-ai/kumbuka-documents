@@ -57,8 +57,12 @@ import java.util.Optional;
  * volume slots, the first write into a bucket laid down once the slots were
  * taken was refused with {@code 500 InternalError} ("No writable volumes and
  * no free volumes left", measured against 4.58). Measured against 4.58 as
- * well: ten buckets took seven volumes each. The container has 200 slots of
- * 64 MB, which are not preallocated, for the scopes the tests write in.
+ * well: ten buckets took seven volumes each. The container has 400 slots of
+ * 64 MB, which are not preallocated, for the scopes the tests write in: with
+ * 200, the tests of the export, each run of which lays the bucket of its scope
+ * down, took the last slots, and the next write into a new bucket was refused
+ * with {@code 500 InternalError} (measured in the checks of the pull request
+ * that added them).
  *
  * <p><strong>Readiness.</strong> The container is ready once its S3 API
  * answers a write: an object is laid down in a bucket of its own before the
@@ -103,7 +107,7 @@ public class ObjectStoreResource implements QuarkusTestResourceLifecycleManager 
     @Override
     public Map<String, String> start() {
         store = new GenericContainer<>(DockerImageName.parse(IMAGE))
-            .withCommand("server", "-s3", "-s3.port=" + S3_PORT, "-s3.config=" + CONFIG, "-volume.max=200",
+            .withCommand("server", "-s3", "-s3.port=" + S3_PORT, "-s3.config=" + CONFIG, "-volume.max=400",
                 "-master.volumeSizeLimitMB=64")
             .withCopyToContainer(Transferable.of(IDENTITIES), CONFIG)
             .withExposedPorts(S3_PORT)
