@@ -48,8 +48,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * protect without effect, a new order (on the sections; the document moves),
  * the repetition of an idempotency key, derive, tag_attach and tag_detach. A
  * row of before V7 takes B as its contributor on its next change and keeps no
- * creator, which its answer then lacks. Neither member is an argument of a
- * writing call.
+ * creator, which its answer then lacks. Create, edit and write refuse either
+ * member under {@code fields} with {@code ARGUMENT_UNKNOWN}.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

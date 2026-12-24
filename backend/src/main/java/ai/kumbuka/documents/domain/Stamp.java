@@ -21,7 +21,8 @@ import java.util.Objects;
  * identity of the call, never an argument of it.
  *
  * @param by the acting subject
- * @param at the time of the change, never earlier than the conflict token it replaces
+ * @param at the time of the change; where the change replaces a conflict token, the service passes a time later
+ *           than that token
  */
 public record Stamp(String by, Instant at) {
 

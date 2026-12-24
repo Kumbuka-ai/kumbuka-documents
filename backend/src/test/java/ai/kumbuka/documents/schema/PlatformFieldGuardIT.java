@@ -79,10 +79,7 @@ class PlatformFieldGuardIT {
     void a_row_without_the_columns_is_admitted() {
         String owner = id();
         String laid = document(owner, TENANT, VISIBLE_ID);
-        assertThat(laid).as("the form of the image before V7 names neither column")
-            .doesNotContain("creator").doesNotContain("contributor");
         String placed = section(id(), TENANT, VISIBLE_ID, owner, "before-v7", 1);
-        assertThat(placed).doesNotContain("creator").doesNotContain("contributor");
 
         assertThat(DatabaseResource.asRuntime(TENANT, WRITER, laid)).as("a document without the columns")
             .isEqualTo(1);

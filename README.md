@@ -254,8 +254,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 - **`creator` and `contributor` under `fields`** name who laid a document or
   a section down and who changed it last (named after Dublin Core). The value
   is the subject of the call, the identity `trashed_by` names as well, never
-  an argument: `fields.creator` and `fields.contributor` are refused with
-  `ARGUMENT_UNKNOWN` on every writing call. `creator` is the subject of the
+  an argument: neither is a member the declaration of any call names under
+  `fields`, so create, edit and write refuse `fields.creator` and
+  `fields.contributor` with `ARGUMENT_UNKNOWN`, as they refuse every member
+  their declaration does not name. `creator` is the subject of the
   call that laid the object down, set once and never changed. `contributor`
   is the subject of the call that set `updated_at` of the same object last;
   the two are set at the same place, so a create, and a write that lays a
