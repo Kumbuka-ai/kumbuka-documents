@@ -17,7 +17,17 @@ import static org.assertj.core.api.Assertions.assertThat;
  * The choice between the refusals of an expression of the filter of a
  * relation that resolves against neither type: where both are of the same
  * code and name different paths, the refusal against the type of a document
- * is the one the call answers with.
+ * is the one the call answers with. Two refusals {@code ARGUMENT_INVALID}
+ * with different paths arise from no expression: the parser refuses a field
+ * one type lacks as {@code PREDICATE_UNKNOWN} before any operator or literal
+ * is judged, and the fields both types share are of the same kind and the
+ * same absence, so the rule is shown on {@link RelationFilter#chosen}, which
+ * {@link RelationFilter#resolve} calls, with refusals built here. Two
+ * refusals {@code PREDICATE_UNKNOWN} with different paths arise from
+ * {@code document/foo eq 'a'} and are shown through
+ * {@link RelationFilter#resolve} as well; the case of one
+ * {@code ARGUMENT_INVALID} beside one {@code PREDICATE_UNKNOWN} is held in
+ * {@code ExpandTest}.
  */
 class RelationFilterTest {
 
