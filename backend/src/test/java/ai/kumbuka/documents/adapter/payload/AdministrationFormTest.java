@@ -51,8 +51,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * here from the order that builds the two calls; the form of the key of the
  * cursor from the first review of that order, which widened it from the key
  * of an object to any key under the two kinds so that every call moves on
- * unless the last key it considers holds U+0000, in which case the call
- * fails. The start of an export takes {@code filter} alone, a text the parser
+ * unless a cursor would be written after a key that holds U+0000, in which
+ * case the call fails. The start of an export takes {@code filter} alone, a text the parser
  * of query reads for the target {@code document}, as sent, a field it does
  * not know kept for the resolution, and refuses a parameter in the query and
  * every other member; the read of an export job takes the job as a UUID in
