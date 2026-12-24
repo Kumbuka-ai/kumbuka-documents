@@ -65,5 +65,8 @@ class AttachmentHeadersTest {
             .isEqualTo("inline; filename=\"plan.png\"; filename*=UTF-8''plan.png");
         assertThat(AttachmentHeaders.disposition("image/svg+xml", Optional.of("Ä \"b\".svg")))
             .isEqualTo("attachment; filename=\"_ _b_.svg\"; filename*=UTF-8''%C3%84%20%22b%22.svg");
+        assertThat(AttachmentHeaders.disposition("text/plain", Optional.of("x\"; filename=\"evil.html")))
+            .as("a quote in the name ends neither filename nor the header")
+            .isEqualTo("attachment; filename=\"x_; filename=_evil.html\"; filename*=UTF-8''x%22%3B%20filename%3D%22evil.html");
     }
 }

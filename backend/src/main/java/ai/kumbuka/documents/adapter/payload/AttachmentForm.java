@@ -34,11 +34,14 @@ import java.util.regex.Pattern;
  * <p><strong>An upload</strong> takes its bytes from the body and two
  * headers. {@code Content-Type} is mandatory, once, a media type
  * {@code type/subtype} of tokens with parameters {@code name=value} of tokens
- * or quoted strings, at most 255 characters; else {@code HEADER_INVALID}.
+ * or quoted strings, at most 255 characters, the parameters kept as sent;
+ * else {@code HEADER_INVALID}.
  * {@code Content-Disposition} is optional; where it is sent, it is
  * {@code attachment}, alone or with exactly one parameter {@code filename}
- * (RFC 6266), whose name is one segment of 1 to 255 characters, without
- * {@code /}, {@code \} and any control character, U+0000 among them; else
+ * (RFC 6266), a token or a quoted string whose quoted-pairs stand for the
+ * character after the backslash (RFC 9110 section 5.6.4). The name, once
+ * decoded, is one segment of 1 to 255 characters, without {@code /},
+ * {@code \} and any control character, U+0000 among them; else
  * {@code HEADER_INVALID}. A name sent as the bytes of UTF-8 is read as UTF-8.
  * Then the body: more than {@link AttachmentUpload#MAXIMUM} bytes is
  * {@code BODY_OVERSIZE}, none {@code ARGUMENT_INVALID}, and a declared raster
@@ -58,10 +61,11 @@ import java.util.regex.Pattern;
  * as the request sent it, percent-encoding unresolved: a path of fewer than
  * three or more than four segments is no route; a scope outside its grammar,
  * a kind other than {@code image} and {@code file} ({@code export} among
- * them), a digest other than 64 lower-case hexadecimal digits, and a file name
- * that holds other characters than the grammar of a body admits, no valid
- * percent-encoding of UTF-8, or a name an upload would refuse are
- * {@code ADDRESS_MALFORMED}, each naming its part.
+ * them), a digest other than 64 lower-case hexadecimal digits, and a file-name
+ * segment that is no valid percent-encoding of UTF-8 (unreserved characters
+ * and {@code %XX} alone) or decodes to a name an upload would refuse are
+ * {@code ADDRESS_MALFORMED}, each naming its part. Any other name is taken,
+ * whether or not a section body could name it.
  */
 public final class AttachmentForm {
 

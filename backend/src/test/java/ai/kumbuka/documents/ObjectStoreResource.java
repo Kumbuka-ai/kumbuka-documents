@@ -37,8 +37,8 @@ import java.util.Optional;
  * (REA-0001 S11), its image pinned, reached through its S3 API alone, as the
  * service reaches it.
  *
- * <p><strong>The one identity.</strong> The store knows exactly one identity,
- * the service's, with the test credentials below, which are no secret. It holds
+ * <p><strong>The identities.</strong> The service reaches the store with one
+ * identity, with the test credentials below, which are no secret. It holds
  * no administration right over the store: neither over its configuration nor
  * over any bucket but the buckets of the scopes, {@code scope-*}. SeaweedFS
  * 4.58 lays down a bucket only for an identity that holds {@code Admin} over
@@ -47,7 +47,10 @@ import java.util.Optional;
  * the identity holds {@code Admin} limited to the buckets {@code scope-*}
  * besides reading, writing and listing them; that limit is the narrowest the
  * store admits for laying down a bucket. The tests read the store with the
- * same identity.
+ * same identity. A second identity, {@link #PLAIN_ACCESS_KEY}, reads, writes
+ * and lists the buckets {@code scope-*} and holds no {@code Admin} at all:
+ * the identity of a deployment whose buckets stand before the first upload
+ * (REA-0001 S11), which a test drives the service's repository with.
  *
  * <p><strong>Volumes.</strong> SeaweedFS keeps every bucket as a collection
  * of volumes of its own and grows several volumes for a new one; with 16
@@ -76,11 +79,19 @@ public class ObjectStoreResource implements QuarkusTestResourceLifecycleManager 
     /** Its secret; a test value, plainly no secret of a deployment. */
     public static final String SECRET_KEY = "test-only-not-a-secret";
 
+    /** The access key of the identity without any administration right; a test value. */
+    public static final String PLAIN_ACCESS_KEY = "documents-test-plain";
+
+    /** Its secret; a test value, plainly no secret of a deployment. */
+    public static final String PLAIN_SECRET_KEY = "test-only-plain-not-a-secret";
+
     private static final int S3_PORT = 8333;
     private static final String CONFIG = "/etc/seaweedfs/s3.json";
     private static final String IDENTITIES = "{\"identities\":[{\"name\":\"documents\",\"credentials\":[{"
         + "\"accessKey\":\"" + ACCESS_KEY + "\",\"secretKey\":\"" + SECRET_KEY + "\"}],\"actions\":["
-        + "\"Read:scope-*\",\"Write:scope-*\",\"List:scope-*\",\"Admin:scope-*\"]}]}";
+        + "\"Read:scope-*\",\"Write:scope-*\",\"List:scope-*\",\"Admin:scope-*\"]},{\"name\":\"plain\","
+        + "\"credentials\":[{\"accessKey\":\"" + PLAIN_ACCESS_KEY + "\",\"secretKey\":\"" + PLAIN_SECRET_KEY
+        + "\"}],\"actions\":[\"Read:scope-*\",\"Write:scope-*\",\"List:scope-*\"]}]}";
     private static final String WARM_UP = "scope-store-warm-up";
     private static final Duration READY = Duration.ofSeconds(90);
     private static final int WARM_UP_ATTEMPTS = 20;

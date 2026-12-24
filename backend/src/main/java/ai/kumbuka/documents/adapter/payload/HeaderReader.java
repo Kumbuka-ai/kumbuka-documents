@@ -12,8 +12,8 @@ import java.util.Optional;
 
 /**
  * A reader of the value of an HTTP header, from left to right, in the grammar
- * of RFC 9110 section 5.6: tokens, quoted strings without an escape and
- * without a control character of ASCII, and optional white space. Each step answers
+ * of RFC 9110 section 5.6: tokens, quoted strings with their quoted-pairs
+ * and without a control character of ASCII, and optional white space. Each step answers
  * whether it found what it was asked for and moves past it only then; a value
  * is read whole where {@link #atEnd} holds after the last step.
  */
@@ -47,29 +47,40 @@ final class HeaderReader {
     }
 
     /**
-     * The content of the quoted string at the cursor, moved past; empty where
-     * none stands there, or where it holds a backslash or a control character
-     * of ASCII other than the tab before its closing quote. The octets beyond
-     * ASCII a header may carry stay as they are.
+     * The content of the quoted string at the cursor, its quoted-pairs
+     * resolved, moved past (RFC 9110 section 5.6.4): a backslash followed by
+     * a tab, a space, a visible character of ASCII or an octet beyond ASCII
+     * stands for that character. Empty where no quoted string stands there,
+     * where it holds a control character of ASCII other than the tab, where a
+     * backslash stands before any other character or at the end, or where its
+     * closing quote is missing. The octets beyond ASCII a header may carry
+     * stay as they are.
      */
     Optional<String> quoted() {
         if (!sees('"')) {
             return Optional.empty();
         }
+        StringBuilder content = new StringBuilder();
         int end = at + 1;
         while (end < text.length() && text.charAt(end) != '"') {
             char character = text.charAt(end);
-            if (character == '\\' || character == DELETE || (character < ' ' && character != '\t')) {
+            if (character == '\\') {
+                end++;
+                if (end >= text.length() || !isQuotable(text.charAt(end))) {
+                    return Optional.empty();
+                }
+                character = text.charAt(end);
+            } else if (isControl(character)) {
                 return Optional.empty();
             }
+            content.append(character);
             end++;
         }
         if (end >= text.length()) {
             return Optional.empty();
         }
-        String content = text.substring(at + 1, end);
         at = end + 1;
-        return Optional.of(content);
+        return Optional.of(content.toString());
     }
 
     /** Whether {@code sign} stands at the cursor; moves past it where it does. */
@@ -109,6 +120,16 @@ final class HeaderReader {
 
     private boolean sees(char sign) {
         return at < text.length() && text.charAt(at) == sign;
+    }
+
+    /** Whether a quoted-pair may stand for {@code character}: a tab, a space, a visible character, an octet beyond ASCII. */
+    private static boolean isQuotable(char character) {
+        return !isControl(character);
+    }
+
+    /** Whether {@code character} is a control character of ASCII other than the tab. */
+    private static boolean isControl(char character) {
+        return character == DELETE || (character < ' ' && character != '\t');
     }
 
     private static boolean isTokenCharacter(char character) {

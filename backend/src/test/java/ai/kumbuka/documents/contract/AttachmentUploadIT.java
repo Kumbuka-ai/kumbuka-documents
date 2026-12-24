@@ -37,10 +37,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The upload into the attachment store (REA-0001 S11, A2, A4, D10), against
  * the running service, PostgreSQL under the runtime role and SeaweedFS behind
- * its S3 API with one identity: the same bytes twice into one scope are one
- * object, answered {@code 201} and then {@code 200} with the metadata of the
- * first upload, read in the store; the same bytes into two scopes are two
- * objects in two buckets; the path of the answer is taken by a section of the
+ * its S3 API with one identity: the same bytes twice into one scope under one
+ * type are one object, answered {@code 201} and then {@code 200} with the
+ * metadata of the first upload, read in the store; the same bytes under two
+ * types of different kinds are two objects, an image and a file; the same
+ * bytes into two scopes are two objects in two buckets; no exit after the
+ * spooling -- {@code 201}, {@code 200}, {@code BODY_OVERSIZE},
+ * {@code SCOPE_LOCKED} -- leaves its spool file behind; the path of the answer is taken by a section of the
  * scope; and every code the route raises -- the permission refusal in the
  * test of the reader, the unexpected failure in {@code AttachmentStoreDownIT}
  * --, each but {@code VERB_NOT_CARRIED} with the marked value {@link #MARK}
@@ -119,6 +122,41 @@ class AttachmentUploadIT {
         assertThat(written.statusCode()).as(written.asString()).isEqualTo(201);
         assertThat(SectionCalls.count("SELECT count(*) FROM attachment_reference r JOIN section s ON s.id = "
             + "r.section_id WHERE s.slug = 'intro' AND r.sha256 = '" + digest + "'")).isEqualTo(1);
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    void the_same_bytes_under_two_types_of_different_kinds_are_two_objects() {
+        byte[] bytes = png("two kinds");
+        String digest = sha256(bytes);
+
+        Response image = uploaded(DatabaseResource.VISIBLE, bytes, "image/png");
+        Response file = uploaded(DatabaseResource.VISIBLE, bytes, "application/pdf");
+
+        assertThat(image.statusCode()).as(image.asString()).isEqualTo(201);
+        assertThat(file.statusCode()).as(file.asString()).isEqualTo(201);
+        assertThat(image.jsonPath().getString("kind")).isEqualTo("image");
+        assertThat(file.jsonPath().getString("kind")).isEqualTo("file");
+        assertThat(ObjectStoreResource.keys(visibleBucket())).contains("image/" + digest, "file/" + digest);
+        assertThat(ObjectStoreResource.head(visibleBucket(), "file/" + digest).orElseThrow().contentType())
+            .isEqualTo("application/pdf");
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    void no_exit_after_the_spooling_leaves_the_spool_file_behind() {
+        byte[] bytes = png("spool");
+        byte[] oversize = new byte[25 * 1024 * 1024 + 1];
+        System.arraycopy(AttachmentCalls.PNG_SIGNATURE, 0, oversize, 0, AttachmentCalls.PNG_SIGNATURE.length);
+
+        assertThat(AttachmentCalls.leavingNoSpoolFile(() -> uploaded(DatabaseResource.VISIBLE, bytes, "image/png"))
+            .statusCode()).isEqualTo(201);
+        assertThat(AttachmentCalls.leavingNoSpoolFile(() -> uploaded(DatabaseResource.VISIBLE, bytes, "image/png"))
+            .statusCode()).isEqualTo(200);
+        refused(AttachmentCalls.leavingNoSpoolFile(() -> uploaded(DatabaseResource.VISIBLE, oversize, "image/png")),
+            "BODY_OVERSIZE", 400, "upload");
+        refused(AttachmentCalls.leavingNoSpoolFile(() -> uploaded(DatabaseResource.LOCKED, bytes, "image/png")),
+            "SCOPE_LOCKED", 409, "upload");
     }
 
     @Test

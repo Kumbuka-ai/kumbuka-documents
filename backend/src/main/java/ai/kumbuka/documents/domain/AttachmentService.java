@@ -25,7 +25,10 @@ import java.util.UUID;
  * concept, section 21): a pure sink beside the documents and no second store
  * of content. Each scope has one bucket, named after its internal identity
  * ({@link AttachmentLocation}); an object lies there under its kind and its
- * digest, so that the same bytes uploaded twice into one scope are one object.
+ * digest, so that the same bytes uploaded twice into one scope under the same
+ * kind are one object. The kind follows the declared media type: the same
+ * bytes declared once as {@code image/png} and once as
+ * {@code application/pdf} are two objects, an image and a file.
  * The metadata of an object -- its media type, its original file name, its
  * size, who uploaded it and when -- stand on the object alone; the service
  * keeps no table of them.

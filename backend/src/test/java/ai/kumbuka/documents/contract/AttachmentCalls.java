@@ -109,6 +109,32 @@ final class AttachmentCalls {
         }
     }
 
+    /**
+     * The spool files of uploads that lie in {@code java.io.tmpdir}, by the
+     * name the README gives them, {@code documents-attachment-*.part}: the
+     * service runs in the JVM of the test, so its temporary directory is this.
+     */
+    static java.util.Set<String> spoolFiles() {
+        java.nio.file.Path directory = java.nio.file.Path.of(System.getProperty("java.io.tmpdir"));
+        try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(directory)) {
+            return files.map(file -> file.getFileName().toString())
+                .filter(name -> name.startsWith("documents-attachment-") && name.endsWith(".part"))
+                .collect(java.util.stream.Collectors.toSet());
+        } catch (java.io.IOException unreadable) {
+            throw new java.io.UncheckedIOException(unreadable);
+        }
+    }
+
+    /** That the call {@code call} leaves no spool file behind that was not there before it; answers its answer. */
+    static Response leavingNoSpoolFile(java.util.function.Supplier<Response> call) {
+        java.util.Set<String> before = spoolFiles();
+        Response answer = call.get();
+        java.util.Set<String> after = new java.util.HashSet<>(spoolFiles());
+        after.removeAll(before);
+        assertThat(after).as("spool files left by the call answered " + answer.statusCode()).isEmpty();
+        return answer;
+    }
+
     private static byte[] digest(byte[] bytes) {
         try {
             return MessageDigest.getInstance("SHA-256").digest(bytes);

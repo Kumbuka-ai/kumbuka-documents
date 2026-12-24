@@ -28,7 +28,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * A store that cannot be reached (REA-0001 S11): the store is no part of the
  * readiness of the service, so {@code /q/health/ready} stays ready, and the
  * calls on the store alone fail, with the answer of a failure nobody foresaw,
- * its reference and nothing of the object, the store or its identity.
+ * its reference and nothing of the object, the store or its identity, and
+ * the upload leaves no spool file behind.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -40,7 +41,8 @@ class AttachmentStoreDownIT {
     @Test
     @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void the_calls_on_the_store_fail_as_unexpected_and_tell_nothing_of_the_store() {
-        Response upload = uploaded(DatabaseResource.VISIBLE, png("store down"), "image/png", "down.png");
+        Response upload = AttachmentCalls.leavingNoSpoolFile(() -> uploaded(DatabaseResource.VISIBLE,
+            png("store down"), "image/png", "down.png"));
         Response delivery = given().get("/attachments/" + DatabaseResource.VISIBLE + "/image/" + "0".repeat(64));
 
         refused(upload, "UNEXPECTED_FAILURE", 500, "upload");

@@ -100,7 +100,7 @@ by it on every build.
 | **Thirteen calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, `tag_attach`, `tag_detach`, `digest`, `derive`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
 | **A catalogue of each scope** | `digest` answers what there is in a scope -- its folders, and its live documents with their title, purpose and tags, a page at a time, with the number that follows -- so that an assistant can look before it loads a text. |
 | **An administration surface for people** | `restore`, `unprotect` and `empty` under `/api/{scope}/admin`, on REST alone, no tool and no verb; only a call from the console without a delegated identity is admitted. |
-| **Attachments, delivered without bytes through the service** | An upload under `/api/{scope}/admin/attachments` puts an image or a file into the bucket of its scope, once per content; a delivery on `/attachments/...` answers without a body and hands the proxy an internal redirect to the store, with the cache and security headers. |
+| **Attachments, delivered without bytes through the service** | An upload under `/api/{scope}/admin/attachments` puts an image or a file into the bucket of its scope, one object per kind and content; a delivery on `/attachments/...` answers without a body and hands the proxy an internal redirect to the store, with the cache and security headers. |
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
 | **Scopes and tags from the platform** | Scopes are read from the platform's view `platform.scope_access`, the tag vocabulary of a scope from `platform.tag_access`; the service keeps no scope table and no copy of the vocabulary. |
 | **Machine-maintained fields with provenance** | `derive` stores a summary and tag suggestions a model derived from a document or a section, with who wrote them, the model, the node and the version of the text read; `read` with `include=meta` shows them under `derived` and marks each `stale` once its object has moved on. |
@@ -1363,12 +1363,16 @@ the two routes below alone, with `UNEXPECTED_FAILURE` and its reference;
 the answer names nothing of the object, the store or its identity, and the
 service's log line of the failure names the classes of its causes alone.
 
-The one identity reads, writes and lists the buckets `scope-*` and lays a
-bucket down at the first upload into a scope. SeaweedFS lays a bucket down
-only for an identity that holds `Admin` over it, so the identity holds
-`Admin` limited to `scope-*` and nothing over the configuration of the store
-or any other bucket (measured against SeaweedFS 4.58, the version the
-integration tests pin). SeaweedFS keeps every bucket as a collection of
+The service asks the store with `HEAD` whether the bucket of a scope stands
+and lays it down only where it is absent. Where the bucket stands, the one
+identity needs to read, write and list it and no administration right; that
+is the target of operation (REA-0001 S11), and an integration test writes
+through an identity without `Admin` into a bucket that stands. Only laying a
+bucket down by the service needs more: SeaweedFS lays a bucket down only for
+an identity that holds `Admin` over it, which the integration tests grant
+limited to `scope-*` (measured against SeaweedFS 4.58, the version they pin).
+Whether a deployment lays the buckets down beforehand or grants that limited
+right is decided by the rollout, not by this repository. SeaweedFS keeps every bucket as a collection of
 volumes of its own and grows several volumes for each new one, so the store
 needs volume slots for the number of scopes that hold attachments; where none
 is left, the first write into a new bucket fails (`UNEXPECTED_FAILURE`).
@@ -1384,9 +1388,13 @@ body is the bytes of the object.
   255 characters; type and subtype are kept in lower case, the parameters as
   sent. Anything else is `HEADER_INVALID`.
 - **`Content-Disposition`** is optional: `attachment`, alone or with one
-  parameter `filename` (RFC 6266), quoted or a token. The name is one segment
-  of 1 to 255 characters, without `/`, `\` and any control character, U+0000
-  among them; a name sent as the bytes of UTF-8 is read as UTF-8. Another
+  parameter `filename` (RFC 6266), quoted or a token; in a quoted name a
+  backslash followed by a tab, a space, a visible character or an octet
+  beyond ASCII stands for that character (RFC 9110 section 5.6.4), and a
+  backslash before anything else or at the end is `HEADER_INVALID`. The name,
+  once decoded, is one segment of 1 to 255 characters, without `/`, `\` and
+  any control character, U+0000 among them, so an escaped slash or backslash
+  stays refused; a name sent as the bytes of UTF-8 is read as UTF-8. Another
   disposition, another parameter (`filename*` among them) or another name is
   `HEADER_INVALID`.
 - **The bound** is 25 MiB, 26 214 400 bytes, per object (REA-0001 A4). A
@@ -1406,7 +1414,10 @@ body is the bytes of the object.
   signature not matching the declared type --, and `file` for every other
   type, PDF and SVG among them. Neither the file name nor an argument decides
   it.
-- **One object per content.** Where the object stands already (one `HEAD`),
+- **One object per kind and content in a scope.** The key is the kind and
+  the digest, and the kind follows the declared type: the same bytes uploaded
+  once as `image/png` and once as `application/pdf` are two objects,
+  `image/<sha256>` and `file/<sha256>`. Where the object stands already (one `HEAD`),
   nothing is written, its metadata stay those of the first upload, and the
   answer is `200`. Else the bucket is laid down where it is absent (a second
   upload laying it down at the same moment is no failure), and the bytes are
@@ -1441,8 +1452,10 @@ outside `/api`, on REST alone, declared nowhere, under
 
 - A kind other than `image` and `file` (`export` among them), a digest other
   than 64 lower-case hexadecimal digits, a scope outside its grammar and a
-  file-name segment that is no percent-encoded name of the grammar of a body
-  are `ADDRESS_MALFORMED`; a path of another depth is `NOT_FOUND`.
+  file-name segment that is no valid percent-encoding of UTF-8 (unreserved
+  characters and `%XX` alone) or decodes to a name an upload would refuse
+  are `ADDRESS_MALFORMED`; any other name is taken, whether or not a section
+  body could name it. A path of another depth is `NOT_FOUND`.
 - A scope the caller does not see, a caller without `documents.content.read`
   there, an absent bucket and an absent object are all `NOT_FOUND`, so that
   the route tells nothing of a scope it does not admit. The existence is

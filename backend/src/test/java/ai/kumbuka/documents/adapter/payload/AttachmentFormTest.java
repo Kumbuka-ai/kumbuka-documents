@@ -46,6 +46,8 @@ class AttachmentFormTest {
         assertThat(AttachmentForm.contentType(List.of("text/plain;charset=\"utf-8\""))).isEqualTo("text/plain;"
             + "charset=\"utf-8\"");
         assertThat(AttachmentForm.essence("Text/Plain; charset=utf-8")).isEqualTo("text/plain");
+        assertThat(AttachmentForm.contentType(List.of("text/plain; title=\"a \\\"b\\\" c\"")))
+            .as("a parameter with quoted-pairs, kept as sent").isEqualTo("text/plain; title=\"a \\\"b\\\" c\"");
 
         for (List<String> refused : List.of(List.<String>of(), List.of("image/png", "image/png"), List.of("image"),
                 List.of("image/"), List.of("/png"), List.of("image/png;"), List.of("image/png; charset"),
@@ -71,13 +73,21 @@ class AttachmentFormTest {
             .as("a byte of UTF-8 in the range of the C1 controls of ISO-8859-1").contains("€uro.pdf");
         assertThat(AttachmentForm.fileName(List.of("attachment ;filename = \"a.png\" "))).contains("a.png");
 
-        for (String refused : List.of("../x", "a/b", "a\\b", "a\u0000b", "n".repeat(256), "")) {
+        assertThat(AttachmentForm.fileName(List.of("attachment; filename=\"a\\b\""))).as("a quoted-pair of b")
+            .contains("ab");
+        assertThat(AttachmentForm.fileName(List.of("attachment; filename=\"say \\\"hi\\\".txt\"")))
+            .as("an escaped quote, decoded").contains("say \"hi\".txt");
+        refused(() -> AttachmentForm.fileName(List.of("attachment; filename=\"tab\\\there.txt\"")),
+            AttachmentViolation.FILE_NAME);
+
+        for (String refused : List.of("../x", "a/b", "a\\\\b", "a\\/b", "a\u0000b", "n".repeat(256), "")) {
             refused(() -> AttachmentForm.fileName(List.of("attachment; filename=\"" + refused + "\"")),
                 AttachmentViolation.FILE_NAME);
         }
         for (String refused : List.of("inline; filename=\"a.png\"", "attachment; filename*=UTF-8''a.png",
                 "attachments; filename=\"a.png\"", "attachment; filename=\"a.png", "attachment filename=a.png",
-                "attachment; filename=\"a.png\"; size=3", "attachment; filename=", "form-data; name=\"a\"")) {
+                "attachment; filename=\"a.png\"; size=3", "attachment; filename=", "form-data; name=\"a\"",
+                "attachment; filename=\"a\\\u0001b\"", "attachment; filename=\"ab\\\"")) {
             refused(() -> AttachmentForm.fileName(List.of(refused)), AttachmentViolation.FILE_NAME);
         }
         refused(() -> AttachmentForm.fileName(List.of("attachment", "attachment")), AttachmentViolation.FILE_NAME);

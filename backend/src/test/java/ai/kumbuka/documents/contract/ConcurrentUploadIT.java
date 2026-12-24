@@ -20,7 +20,6 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -40,8 +39,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * bucket does not stand yet, against SeaweedFS and PostgreSQL under the
  * runtime role (REA-0001 S11): both lay the bucket down, which is no failure
  * for the second, and one object stands -- one upload is answered {@code 201},
- * the other {@code 200} with the same object, and the metadata of the object
- * are those of the upload answered {@code 201}. Each round runs in a scope of
+ * the other {@code 200} with the same object, and both answers and the
+ * metadata of the object name the file name the call answered {@code 201}
+ * sent, each answer held beside the name its call sent. Each round runs in a scope of
  * its own, the two calls released together by a barrier; which interleaving a
  * round takes is the scheduler's, and every one of them must end so.
  */
@@ -70,20 +70,23 @@ class ConcurrentUploadIT {
             String first = "first-" + round + ".png";
             String second = "second-" + round + ".png";
 
+            List<String> sent = List.of(first, second);
             List<Response> answers = together(() -> uploaded(scope, bytes, "image/png", first),
                 () -> uploaded(scope, bytes, "image/png", second));
 
-            String described = answers.get(0).statusCode() + " " + answers.get(0).asString() + " / "
-                + answers.get(1).statusCode() + " " + answers.get(1).asString();
-            assertThat(answers.get(0).statusCode()).as(described).isEqualTo(200);
-            assertThat(answers.get(1).statusCode()).as(described).isEqualTo(201);
-            String path = answers.get(1).jsonPath().getString("path");
-            assertThat(answers.get(0).jsonPath().getString("path")).as("the same object").isEqualTo(path);
+            String described = sent.get(0) + " " + answers.get(0).statusCode() + " " + answers.get(0).asString()
+                + " / " + sent.get(1) + " " + answers.get(1).statusCode() + " " + answers.get(1).asString();
+            assertThat(List.of(answers.get(0).statusCode(), answers.get(1).statusCode())).as(described)
+                .containsExactlyInAnyOrder(200, 201);
+            String winner = sent.get(answers.get(0).statusCode() == 201 ? 0 : 1);
+            String path = "/attachments/" + scope + "/" + key + "/" + winner;
+            for (Response answer : answers) {
+                assertThat(answer.jsonPath().getString("path")).as("the object as the call answered 201 named it: "
+                    + described).isEqualTo(path);
+            }
             assertThat(ObjectStoreResource.keys(bucket(scopeId))).containsExactly(key);
-            String laidDown = path.substring(path.lastIndexOf('/') + 1);
-            assertThat(laidDown).isIn(first, second);
             assertThat(ObjectStoreResource.head(bucket(scopeId), key).orElseThrow().metadata())
-                .as("the metadata of the upload answered 201").containsEntry("file-name", laidDown);
+                .as("the metadata of the upload answered 201").containsEntry("file-name", winner);
         }
     }
 
@@ -100,7 +103,6 @@ class ConcurrentUploadIT {
         for (Future<Response> answer : running) {
             answers.add(answer.get(60, TimeUnit.SECONDS));
         }
-        answers.sort(Comparator.comparingInt(Response::statusCode));
         return answers;
     }
 }
