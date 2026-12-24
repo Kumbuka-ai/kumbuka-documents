@@ -23,11 +23,13 @@ import java.util.UUID;
  * resolved (C1.3) --, and it carries the last key the query considered, the
  * key the next listing of the store starts after.
  *
- * <p>That key is the last key of the bucket the query considered, of
- * whatever form, so that the next listing starts strictly after it and every
- * call that reads its listings moves on: a key under {@code file/} or
- * {@code image/}, of at most {@value #KEY_MAXIMUM} bytes in UTF-8, the most an
- * S3 key holds, without U+0000. A text whose key lies elsewhere --
+ * <p>That key is the last key of the bucket the query considered: a key under
+ * {@code file/} or {@code image/}, of at most {@value #KEY_MAXIMUM} bytes in
+ * UTF-8, the most an S3 key holds, and without U+0000. Within that form it
+ * may be of any shape, so that the next listing starts strictly after it and
+ * every call that reads its listings moves on; a key that holds U+0000 cannot
+ * be carried, and the constructor refuses it, so that a call whose last key
+ * holds one fails instead of moving on. A text whose key lies elsewhere --
  * {@code export/...}, any key outside the two kinds -- is no cursor of this
  * query, so no cursor points into the archives of the export. It binds no
  * page size: the page size may change from page to page.

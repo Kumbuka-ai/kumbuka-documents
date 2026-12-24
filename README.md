@@ -1539,12 +1539,15 @@ objects until the trash is emptied.
   among them, and a `next_cursor`: a page may be shorter than `page_size`, or
   empty, and still carry a cursor. `next_cursor` is absent only where the
   call has read the bucket to its end. The cursor carries the last key the
-  call considered, whatever its form, and the next call lists strictly after
-  it: every call that reads its ten listings moves on through the bucket, and
-  following the cursors hands out every object once, whatever keys outside
-  the form lie in the bucket, as long as none of them holds U+0000, which no
-  cursor carries. A scope without a bucket answers an empty last
-  page; the query lays no bucket down.
+  call considered, of any shape under `file/` or `image/` but without
+  U+0000, and the next call lists strictly after it: every call that reads
+  its ten listings moves on through the bucket, and following the cursors
+  hands out every object once, as long as no key of the bucket holds U+0000,
+  which no cursor carries. Where the last key a call considered, after which
+  a cursor would be written, holds U+0000, the call fails with
+  `UNEXPECTED_FAILURE`, and the objects after that key cannot be reached
+  through this query; the service itself writes no such key. A scope without
+  a bucket answers an empty last page; the query lays no bucket down.
 - **The answer** is exactly `{"objects", "next_cursor"}`, each object
   `{"path", "kind", "sha256", "size", "last_modified"}`: the path a section
   names it by, `/attachments/<scope>/<kind>/<sha256>`, and the size and the

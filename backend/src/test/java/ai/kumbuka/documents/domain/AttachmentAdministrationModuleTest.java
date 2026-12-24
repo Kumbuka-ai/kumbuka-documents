@@ -289,6 +289,23 @@ class AttachmentAdministrationModuleTest {
     }
 
     @Test
+    void ten_listings_whose_last_key_holds_u0000_end_the_call_with_an_illegal_argument_exception_and_no_page() {
+        for (int at = 0; at < 9_999; at++) {
+            keys.add(String.format("file/!%05d", at));
+        }
+        keys.add("file/!09999\u0000");
+        for (int at = 0; at < 500; at++) {
+            keys.add(String.format("file/!1%04d", at));
+        }
+        keys.add("image/" + digest(4));
+
+        assertThatThrownBy(() -> attachments.unreferenced(SCOPE, SCOPE_ID, request(50, Optional.empty()), DIRECT))
+            .as("the tenth listing ends on the key with U+0000, which no cursor carries")
+            .isExactlyInstanceOf(IllegalArgumentException.class);
+        assertThat(listed).as("the ten listings were read before the cursor was to be written").hasSize(10);
+    }
+
+    @Test
     void an_erasure_is_reserved_before_the_lock_the_object_and_the_references_are_read() {
         for (Optional<CallFacts> delegated : List.of(Optional.of(new CallFacts(true, true)),
                 Optional.of(new CallFacts(false, false)), Optional.<CallFacts>empty())) {

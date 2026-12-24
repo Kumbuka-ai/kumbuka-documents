@@ -67,11 +67,15 @@ import java.util.UUID;
  * and its page is not full, it answers the objects it found, none among them,
  * and a cursor. It answers no cursor only where it has read the bucket to its
  * end; an absent bucket is an empty last page, and is not laid down. The
- * cursor carries the last key the call considered, of whatever form, and the
- * next call lists strictly after it, so that every call that reads its
+ * cursor carries the last key the call considered, of any shape but without
+ * U+0000, and the next call lists strictly after it, so that every call that reads its
  * listings moves on through the bucket, whatever keys outside the form lie in
  * it as long as none holds U+0000, which no cursor carries, and following the
- * cursors hands out every object once.
+ * cursors hands out every object once. Where the last key a call considered,
+ * after which a cursor would be written, holds U+0000, the call fails (the
+ * adapter answers {@code UNEXPECTED_FAILURE}), and the objects after that key
+ * cannot be reached through this query; the service itself writes no such
+ * key.
  *
  * <p><strong>The erasure.</strong> After the permission and the reserved
  * path, an erasure reads the scope again and decides its lock and its
@@ -277,8 +281,11 @@ public class AttachmentService {
 
         /**
          * The cursor that goes on after {@code key}, the last key the call
-         * considered, whatever its form: the next listing starts strictly after
-         * it, so that no key is considered twice and none is skipped.
+         * considered, whatever its form as long as it holds no U+0000: the next
+         * listing starts strictly after it, so that no key is considered twice
+         * and none is skipped. A key that holds U+0000 is no key of a cursor
+         * ({@link UnreferencedCursor}); the constructor of the cursor refuses it
+         * with an {@link IllegalArgumentException}, and the call fails.
          */
         private String cursor(String key) {
             return new UnreferencedCursor(tenants.current(), scope, key).write();
