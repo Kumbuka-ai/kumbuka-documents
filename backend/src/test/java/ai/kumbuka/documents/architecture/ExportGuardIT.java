@@ -29,7 +29,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -69,6 +69,9 @@ class ExportGuardIT {
     private static final String SCOPE = "guard-export";
     private static final String OTHER_SCOPE = "guard-export-other";
     private static final Duration ENDING = Duration.ofSeconds(90);
+
+    /** How long the test waits between two reads of a job that has not ended. */
+    private static final Duration POLL = Duration.ofMillis(200);
 
     @Test
     void the_archive_and_the_job_of_a_scope_hold_nothing_of_another_scope_or_another_tenant() {
@@ -168,12 +171,7 @@ class ExportGuardIT {
             }
             assertThat(state).as(read.asString()).isNotEqualTo("failed");
             assertThat(Instant.now()).as("the job ends in time").isBefore(until);
-            try {
-                TimeUnit.MILLISECONDS.sleep(200);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException(interrupted);
-            }
+            LockSupport.parkNanos(POLL.toNanos());
         }
     }
 

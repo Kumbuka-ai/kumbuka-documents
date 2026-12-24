@@ -23,7 +23,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -42,6 +42,9 @@ final class ExportCalls {
 
     /** How long a test waits for a job to end. */
     private static final Duration ENDING = Duration.ofSeconds(90);
+
+    /** How long a test waits between two reads of a job that has not ended. */
+    private static final Duration POLL = Duration.ofMillis(200);
 
     private ExportCalls() {
     }
@@ -79,12 +82,7 @@ final class ExportCalls {
                 return read;
             }
             assertThat(Instant.now()).as("the job ends within " + ENDING + ": " + read.asString()).isBefore(until);
-            try {
-                TimeUnit.MILLISECONDS.sleep(200);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("interrupted while a job runs", interrupted);
-            }
+            LockSupport.parkNanos(POLL.toNanos());
         }
     }
 

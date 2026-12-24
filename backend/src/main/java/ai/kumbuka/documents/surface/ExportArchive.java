@@ -143,13 +143,12 @@ final class ExportArchive {
     private Writing begin() throws IOException {
         parts++;
         Path file = temporary(".zip");
-        Writing writing = null;
+        Writing writing;
         try {
             writing = new Writing("part-" + parts + ".zip", file);
-        } finally {
-            if (writing == null) {
-                Files.deleteIfExists(file);
-            }
+        } catch (IOException unopened) {
+            Files.deleteIfExists(file);
+            throw unopened;
         }
         open = writing;
         return writing;
