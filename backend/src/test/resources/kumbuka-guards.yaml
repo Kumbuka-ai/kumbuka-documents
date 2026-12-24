@@ -126,7 +126,7 @@ exceptions:
     reason: No call draws. Permanent by design of the service, which hands out no next object of a queue (REA-0001); it falls only with a drawing verb, which the concept would have to introduce first.
   - guard: SharedCodeTableProbe
     target: ROLE_INSUFFICIENT not carried
-    reason: Measured again with derive and its permission documents.derived.write (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all twelve (documents.content.read, documents.document.create, documents.document.edit, documents.section.write, documents.section.curate, documents.section.protect, documents.document.trash, documents.content.tag, documents.derived.write, documents.document.restore, documents.section.unprotect, documents.trash.empty) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect and empty (C8.7); a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. The reserved path of restore, unprotect and empty is no permission and answers ACTOR_DELEGATED. Falls with the first role that grants a write permission without another, such as a role that holds documents.section.write without documents.section.curate (REA-0001 A2), which the platform's catalogue does not name yet.
+    reason: Measured again with upload and its permission documents.attachment.upload (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all thirteen (documents.content.read, documents.document.create, documents.document.edit, documents.section.write, documents.section.curate, documents.section.protect, documents.document.trash, documents.content.tag, documents.derived.write, documents.document.restore, documents.section.unprotect, documents.trash.empty, documents.attachment.upload) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty and upload (C8.7); a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. The reserved path of restore, unprotect and empty is no permission and answers ACTOR_DELEGATED. Falls with the first role that grants a write permission without another, such as a role that holds documents.section.write without documents.section.curate (REA-0001 A2), which the platform's catalogue does not name yet.
   - guard: SharedCodeTableProbe
     target: PROCESS_RULE_VIOLATED not carried
     reason: The service carries no process rule (DEC-0054). Permanent, since process rules are the process engine's and this service decides none; it falls only if the contract gives a documents verb a process rule of the instance.
@@ -140,7 +140,7 @@ settings:
   # schema guards under schema (named *GuardIT, so the gate word finds them),
   # each with its red state observed on every build (C22.4).
   RedStateAnnotationProbe:
-    minimumGates: 32
+    minimumGates: 33
   RefusalCoverageProbe:
     marked: contract/RefusalMarkIT.java
     marker: MARK
@@ -157,23 +157,27 @@ settings:
     minimumLocking: 1
   # The gates of the calls and the rows of the permission catalogue for them
   # (REA-0001 A2), and the community edition's role source, platform.SystemRoles:
-  # owner, which holds every permission of the platform's registry, grants the twelve
+  # owner, which holds every permission of the platform's registry, grants the thirteen
   # of this service, documents.content.tag of tag_attach and tag_detach,
-  # documents.derived.write of derive and the three of the administration surface
-  # among them; DocumentService.vocabulary, the read of
+  # documents.derived.write of derive and the four of the administration surface
+  # among them, documents.attachment.upload of the upload into the attachment store;
+  # domain.AttachmentService is the gate of the attachment store, its upload under
+  # documents.attachment.upload and its locate, the lookup of a delivery, under
+  # documents.content.read (REA-0001 S11); DocumentService.vocabulary, the read of
   # a scope's vocabulary that tag_attach and tag_detach decide before the object, is
   # a read under documents.content.read, as DocumentService.moved is, and so is DocumentService.digest, the
   # catalogue of a scope; documents-reader grants documents.content.read alone, so that
   # a caller who reads and never writes exists (REA-0001 S9); every other system
   # role of the platform grants none of them.
   PermissionConformanceProbe:
-    gates: domain.DocumentService
-    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.querySections=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash, DocumentService.restore=documents.document.restore, DocumentService.unprotect=documents.section.unprotect, DocumentService.empty=documents.trash.empty, DocumentService.vocabulary=documents.content.read, DocumentService.tagAttach=documents.content.tag, DocumentService.tagDetach=documents.content.tag, DocumentService.digest=documents.content.read, DocumentService.derive=documents.derived.write
+    gates: domain.DocumentService, domain.AttachmentService
+    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.querySections=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash, DocumentService.restore=documents.document.restore, DocumentService.unprotect=documents.section.unprotect, DocumentService.empty=documents.trash.empty, DocumentService.vocabulary=documents.content.read, DocumentService.tagAttach=documents.content.tag, DocumentService.tagDetach=documents.content.tag, DocumentService.digest=documents.content.read, DocumentService.derive=documents.derived.write, AttachmentService.upload=documents.attachment.upload, AttachmentService.locate=documents.content.read
     roleSource: platform.SystemRoles
-    roles: owner=documents.content.read documents.document.create documents.document.edit documents.section.write documents.section.curate documents.section.protect documents.document.trash documents.content.tag documents.derived.write documents.document.restore documents.section.unprotect documents.trash.empty; documents-reader=documents.content.read
+    roles: owner=documents.content.read documents.document.create documents.document.edit documents.section.write documents.section.curate documents.section.protect documents.document.trash documents.content.tag documents.derived.write documents.document.restore documents.section.unprotect documents.trash.empty documents.attachment.upload; documents-reader=documents.content.read
     rolesWithoutPermission: administration, memory-reader, memory-author, memory-curator, worklist-reader, worklist-item-author, worklist-planner, dispatch-reader, dispatch-commissioner, dispatch-decider, dispatch-executor, platform-tag-steward
   # The service keeps the administration surface of the lifecycle (C1.6, C3.5):
-  # restore, unprotect and empty under /api/{scope}/admin, closed against
+  # restore, unprotect, empty and the upload into the attachment store under
+  # /api/{scope}/admin, closed against
   # verb-surface.tsv and administration-surface.tsv in the test resources, both
   # written by hand. The binding and the literal paths of the verb file are its
   # routes; its rows of the class carried are the verbs they route.

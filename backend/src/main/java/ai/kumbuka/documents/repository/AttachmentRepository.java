@@ -1,0 +1,166 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.repository;
+
+import ai.kumbuka.documents.domain.AttachmentLocation;
+import jakarta.annotation.PreDestroy;
+import jakarta.enterprise.context.ApplicationScoped;
+import org.jspecify.annotations.Nullable;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
+import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException;
+import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+
+import java.net.URI;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * The attachment store, reached through its S3 API alone (REA-0001 S11): one
+ * client of the AWS SDK for Java v2, path-style, since SeaweedFS keeps no
+ * virtual host per bucket, signed with the one identity of the service
+ * ({@link StoreSettings}). The SDK computes no checksum of its own and checks
+ * none it is not asked to; the checksum of an object is the SHA-256 the
+ * service computed while it spooled the bytes, sent with the object, and the
+ * store checks the bytes against it.
+ *
+ * <p>The store is no part of the readiness of the service: the client opens
+ * no connection before a call needs one, and a store that is down fails the
+ * calls that reach it with the exception of the SDK, which the adapter
+ * answers as an unexpected failure.
+ */
+@ApplicationScoped
+public class AttachmentRepository {
+
+    private static final int ABSENT = 404;
+    private static final int STANDING = 412;
+    private static final Duration CONNECT = Duration.ofSeconds(3);
+    private static final Duration READ = Duration.ofSeconds(60);
+
+    private final S3Client client;
+    private final String readUrl;
+
+    public AttachmentRepository(StoreSettings settings) {
+        this.client = S3Client.builder()
+            .endpointOverride(settings.endpoint())
+            .region(Region.of(settings.region()))
+            .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(settings.accessKey(),
+                settings.secretKey())))
+            .forcePathStyle(true)
+            .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
+            .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)
+            .httpClient(UrlConnectionHttpClient.builder().connectionTimeout(CONNECT).socketTimeout(READ).build())
+            .build();
+        this.readUrl = settings.readUrl().endsWith("/")
+            ? settings.readUrl().substring(0, settings.readUrl().length() - 1) : settings.readUrl();
+    }
+
+    @PreDestroy
+    void close() {
+        client.close();
+    }
+
+    /**
+     * The object at {@code location} as the store keeps it, read with one
+     * metadata request ({@code HEAD}); empty where its bucket or the object
+     * is absent.
+     */
+    public Optional<Head> head(AttachmentLocation location) {
+        try {
+            HeadObjectResponse head = client.headObject(request -> request.bucket(location.bucket())
+                .key(location.key()));
+            return Optional.of(new Head(head.contentType(), head.contentLength(), head.metadata()));
+        } catch (S3Exception failed) {
+            if (failed.statusCode() == ABSENT) {
+                return Optional.empty();
+            }
+            throw failed;
+        }
+    }
+
+    /**
+     * Lays down {@code bucket} where it is absent. A bucket that stands, or
+     * that a second upload into the same scope lays down at the same moment,
+     * is no failure.
+     */
+    public void createBucket(String bucket) {
+        if (stands(bucket)) {
+            return;
+        }
+        try {
+            client.createBucket(request -> request.bucket(bucket));
+        } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException laidDownMeanwhile) {
+            // Another upload into the scope laid it down at the same moment: it stands, as asked.
+        }
+    }
+
+    /** Whether {@code bucket} stands, asked with one {@code HEAD}. */
+    private boolean stands(String bucket) {
+        try {
+            client.headBucket(request -> request.bucket(bucket));
+            return true;
+        } catch (S3Exception failed) {
+            if (failed.statusCode() == ABSENT) {
+                return false;
+            }
+            throw failed;
+        }
+    }
+
+    /**
+     * Writes the bytes of {@code bytes} to {@code location} where no object
+     * stands there ({@code If-None-Match: *}), with {@code sha256}, the
+     * Base64 of their SHA-256, as their S3 checksum, which the store checks
+     * the bytes against ({@code x-amz-checksum-sha256}), and with
+     * {@code contentType} and {@code metadata}. Answers whether it wrote
+     * them: false where an object stood at the location already, which then
+     * keeps its bytes and its metadata.
+     */
+    public boolean put(AttachmentLocation location, Path bytes, String sha256, String contentType,
+                       Map<String, String> metadata) {
+        try {
+            client.putObject(request -> request.bucket(location.bucket()).key(location.key()).ifNoneMatch("*")
+                .checksumSHA256(sha256).contentType(contentType).metadata(metadata), RequestBody.fromFile(bytes));
+            return true;
+        } catch (S3Exception refused) {
+            if (refused.statusCode() == STANDING) {
+                return false;
+            }
+            throw refused;
+        }
+    }
+
+    /** Where the read access of the store serves the object at {@code location}: its base URL, the bucket, the key. */
+    public URI target(AttachmentLocation location) {
+        return URI.create(readUrl + "/" + location.bucket() + "/" + location.key());
+    }
+
+    /**
+     * The metadata of an object as the store keeps them.
+     *
+     * @param contentType its media type; null where the store keeps none
+     * @param size        its number of bytes
+     * @param metadata    its user metadata, the keys in lower case without {@code x-amz-meta-}
+     */
+    public record Head(@Nullable String contentType, long size, Map<String, String> metadata) {
+
+        public Head {
+            metadata = Map.copyOf(metadata);
+        }
+    }
+}

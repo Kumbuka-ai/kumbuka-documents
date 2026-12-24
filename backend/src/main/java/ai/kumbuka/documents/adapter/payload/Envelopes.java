@@ -35,7 +35,9 @@ import java.util.Optional;
  * the section as the caller's own read answers it (DEC-0041), and nothing
  * beyond {@code attempted} where the section it was read from no longer
  * stands; a malformed body is answered with the message of its violation, a
- * malformed reference in a body with the message that names its position; an
+ * malformed reference in a body with the message that names its position, a
+ * refused upload into the attachment store with the message of what is wrong
+ * with it; an
  * object rule on an argument names it under {@code offenders}; an unexpected
  * failure is reported by
  * {@code UnexpectedFailures}, which mints its reference (C8.3).
@@ -60,6 +62,7 @@ public class Envelopes {
         return envelope(refused.code(), refused.violation().map(texts::message)
             .or(() -> refused.position().map(texts::message))
             .or(() -> refused.stop().map(texts::message))
+            .or(() -> refused.attachment().map(texts::message))
             .orElseGet(() -> texts.message(refused.code())), data);
     }
 

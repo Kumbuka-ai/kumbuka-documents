@@ -28,18 +28,21 @@ import java.util.TreeSet;
  * among them.
  *
  * <p>{@code owner} holds every permission of the platform's registry, so it
- * holds the twelve this service declares (REA-0001 A2): reading, creating and
+ * holds the thirteen this service declares (REA-0001 A2): reading, creating and
  * editing a document, writing, curating and protecting a section, moving a
  * document into the trash, attaching a tag to a document or a section and
  * detaching it, writing the machine-maintained fields of a document or a
- * section ({@code derive}), and the three of the administration surface,
- * restoring a document, lifting the protection of a section and emptying the
- * trash; these three admit a call only on the reserved path besides, which
- * no role grants (REA-0001 S9). {@code documents-reader} holds
+ * section ({@code derive}), and the four of the administration surface,
+ * restoring a document, lifting the protection of a section, emptying the
+ * trash and uploading an object into the attachment store of a scope; the
+ * first three of them admit a call only on the reserved path besides, which
+ * no role grants (REA-0001 S9), and the upload, a write, admits a delegated
+ * call as every write of the content surface does. {@code documents-reader} holds
  * {@code documents.content.read} alone: it reads, lists and reads the
  * catalogue of a scope, and a write it
  * attempts in a scope it sees is refused with {@code SCOPE_READ_ONLY}
- * (REA-0001 S9, C8.7), except where the target of the write is absent: the
+ * (REA-0001 S9, C8.7) -- an upload into the attachment store among them --,
+ * except where the target of the write is absent: the
  * target is resolved before the permission, so an edit, a write or a trash of
  * an absent document, a remove, a curate or a protect of an absent section and
  * a tag attach, a tag detach or a derive of either answer {@code NOT_FOUND}; the
@@ -72,7 +75,8 @@ public final class SystemRoles {
             DocumentService.PERMISSION_SECTION_CURATE, DocumentService.PERMISSION_SECTION_PROTECT,
             DocumentService.PERMISSION_DOCUMENT_TRASH, DocumentService.PERMISSION_DOCUMENT_RESTORE,
             DocumentService.PERMISSION_SECTION_UNPROTECT, DocumentService.PERMISSION_TRASH_EMPTY,
-            DocumentService.PERMISSION_TAG, DocumentService.PERMISSION_DERIVE));
+            DocumentService.PERMISSION_TAG, DocumentService.PERMISSION_DERIVE,
+            DocumentService.PERMISSION_ATTACHMENT_UPLOAD));
         roles.put(READER, Set.of(DocumentService.PERMISSION_READ));
         return Map.copyOf(roles);
     }

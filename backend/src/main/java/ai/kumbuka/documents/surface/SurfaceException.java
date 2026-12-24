@@ -16,12 +16,17 @@ import java.util.Optional;
  * The refusal of grammar and transport (C8.1): a code, and the members of
  * {@code data} it names beyond {@code attempted} -- the arguments it concerns
  * ({@code offenders}) or what the call accepts ({@code accepts}) -- and, for a
- * malformed body, the violation, which chooses the message that states it, and
- * for a malformed reference in a body its position, which the message states.
+ * malformed body, the violation, which chooses the message that states it, for
+ * a malformed reference in a body its position, which the message states, and
+ * for a refused upload into the attachment store what is wrong with it, which
+ * chooses the message that states it.
  */
 public class SurfaceException extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
+
+    /** The name an upload's refusal gives its body under {@code offenders}. */
+    private static final String BODY = "body";
 
     private final RefusalCode code;
     private final transient List<String> offenders;
@@ -30,10 +35,17 @@ public class SurfaceException extends RuntimeException {
     private final @Nullable BodyViolation violation;
     private final transient @Nullable ReferencePosition position;
     private final transient @Nullable FilterPosition stop;
+    private final @Nullable AttachmentViolation attachment;
 
     private SurfaceException(RefusalCode code, List<String> offenders, List<String> accepts, boolean beforeTheRoute,
                              @Nullable BodyViolation violation, @Nullable ReferencePosition position,
                              @Nullable FilterPosition stop) {
+        this(code, offenders, accepts, beforeTheRoute, violation, position, stop, null);
+    }
+
+    private SurfaceException(RefusalCode code, List<String> offenders, List<String> accepts, boolean beforeTheRoute,
+                             @Nullable BodyViolation violation, @Nullable ReferencePosition position,
+                             @Nullable FilterPosition stop, @Nullable AttachmentViolation attachment) {
         super(code.name(), null, false, false);
         this.code = code;
         this.offenders = List.copyOf(offenders);
@@ -42,6 +54,7 @@ public class SurfaceException extends RuntimeException {
         this.violation = violation;
         this.position = position;
         this.stop = stop;
+        this.attachment = attachment;
     }
 
     /** A refusal with nothing under {@code data} but {@code attempted}. */
@@ -83,9 +96,20 @@ public class SurfaceException extends RuntimeException {
             stop);
     }
 
+    /**
+     * The refusal of an upload into the attachment store for {@code violation},
+     * with its code: a header outside its form names nothing beyond
+     * {@code attempted} (C8.7), a body that is empty, oversized or without the
+     * signature of its declared format names {@code body}.
+     */
+    public static SurfaceException upload(AttachmentViolation violation) {
+        List<String> offenders = violation.code() == RefusalCode.HEADER_INVALID ? List.of() : List.of(BODY);
+        return new SurfaceException(violation.code(), offenders, List.of(), false, null, null, null, violation);
+    }
+
     /** The same refusal, decided before any route stands: it names no {@code attempted} (C8.7). */
     public SurfaceException beforeTheRoute() {
-        return new SurfaceException(code, offenders, accepts, true, violation, position, stop);
+        return new SurfaceException(code, offenders, accepts, true, violation, position, stop, attachment);
     }
 
     public RefusalCode code() {
@@ -113,6 +137,11 @@ public class SurfaceException extends RuntimeException {
     /** Where the parser stopped in a filter it does not take; empty for every other refusal. */
     public Optional<FilterPosition> stop() {
         return Optional.ofNullable(stop);
+    }
+
+    /** What is wrong with a refused upload into the attachment store; empty for every other refusal. */
+    public Optional<AttachmentViolation> attachment() {
+        return Optional.ofNullable(attachment);
     }
 
     public boolean isBeforeTheRoute() {

@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.AttachmentUpload;
 import ai.kumbuka.documents.domain.SectionWrite;
 import jakarta.enterprise.context.ApplicationScoped;
 
@@ -25,6 +26,9 @@ public class RefusalTexts {
 
     /** The hard bound of a body, as the texts of {@code BODY_OVERSIZE} name it. */
     private static final Bound BODY_MAXIMUM = Bound.of(SectionWrite.BODY_MAXIMUM);
+
+    /** The hard bound of an object of the attachment store, as the message of its {@code BODY_OVERSIZE} names it. */
+    private static final Bound ATTACHMENT_MAXIMUM = Bound.of(AttachmentUpload.MAXIMUM);
 
     private final RefusalMessages messages;
     private final RefusalRemedies remedies;
@@ -96,6 +100,17 @@ public class RefusalTexts {
         return messages.referenceMalformed(position);
     }
 
+    /** The message of the refusal of an upload into the attachment store that states {@code violation}. */
+    public String message(AttachmentViolation violation) {
+        return switch (violation) {
+            case CONTENT_TYPE -> messages.headerInvalidContentType();
+            case FILE_NAME -> messages.headerInvalidFileName();
+            case EMPTY -> messages.argumentInvalidEmpty();
+            case SIGNATURE -> messages.argumentInvalidSignature();
+            case OVERSIZE -> messages.bodyOversizeAttachment(ATTACHMENT_MAXIMUM);
+        };
+    }
+
     /** The message of {@code ARGUMENT_INVALID} on a filter the parser does not take, stating where it stopped. */
     public String message(FilterPosition position) {
         return messages.argumentInvalidFilter(position);
@@ -104,9 +119,11 @@ public class RefusalTexts {
     /**
      * Every message of a code, its key in the bundle and its text, the first
      * message first, as the declaration lists them (C5.3): one for every code
-     * but {@code BODY_MALFORMED}, which has one per violation, and
+     * but {@code BODY_MALFORMED}, which has one per violation,
      * {@code ARGUMENT_INVALID}, which has a second for a filter the parser
-     * does not take.
+     * does not take, and the codes an upload into the attachment store is
+     * refused with, which have one more per violation of an upload
+     * ({@link AttachmentViolation}).
      */
     public Map<String, String> messages(RefusalCode code) {
         Map<String, String> texts = new LinkedHashMap<>();
@@ -119,7 +136,27 @@ public class RefusalTexts {
         if (code == RefusalCode.ARGUMENT_INVALID) {
             texts.put(key(code) + "Filter", message(FilterPosition.DECLARED));
         }
+        for (AttachmentViolation violation : AttachmentViolation.values()) {
+            if (violation.code() == code) {
+                texts.put(key(violation), message(violation));
+            }
+        }
         return texts;
+    }
+
+    /**
+     * The key of the message of a violation of an upload: the key of its
+     * code, then its name in upper camel case, {@code OVERSIZE} as
+     * {@code Attachment}.
+     */
+    private static String key(AttachmentViolation violation) {
+        String part = violation == AttachmentViolation.OVERSIZE ? "attachment"
+            : violation.name().toLowerCase(Locale.ROOT).replace('_', ' ');
+        StringBuilder key = new StringBuilder(key(violation.code()));
+        for (String word : part.split(" ")) {
+            key.append(Character.toUpperCase(word.charAt(0))).append(word.substring(1));
+        }
+        return key.toString();
     }
 
     /** The part a violation adds to the key of its message: its name in upper camel case. */

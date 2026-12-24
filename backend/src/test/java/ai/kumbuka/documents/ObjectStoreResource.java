@@ -1,0 +1,215 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents;
+
+import io.quarkus.test.common.QuarkusTestResourceLifecycleManager;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.images.builder.Transferable;
+import org.testcontainers.utility.DockerImageName;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
+import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.model.S3Object;
+
+import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * SeaweedFS in a container for the integration tests of the attachment store
+ * (REA-0001 S11), its image pinned, reached through its S3 API alone, as the
+ * service reaches it.
+ *
+ * <p><strong>The one identity.</strong> The store knows exactly one identity,
+ * the service's, with the test credentials below, which are no secret. It holds
+ * no administration right over the store: neither over its configuration nor
+ * over any bucket but the buckets of the scopes, {@code scope-*}. SeaweedFS
+ * 4.58 lays down a bucket only for an identity that holds {@code Admin} over
+ * it (weed/s3api/s3api_server.go, the route of {@code PUT} on a bucket), and
+ * the service lays down the bucket of a scope at the first upload into it, so
+ * the identity holds {@code Admin} limited to the buckets {@code scope-*}
+ * besides reading, writing and listing them; that limit is the narrowest the
+ * store admits for laying down a bucket. The tests read the store with the
+ * same identity.
+ *
+ * <p><strong>Readiness.</strong> The container is ready once its S3 API
+ * answers a write: an object is laid down in a bucket of its own before the
+ * first test, since the volumes of the store are allocated only after the API
+ * is up.
+ */
+public class ObjectStoreResource implements QuarkusTestResourceLifecycleManager {
+
+    /** The image of the store, pinned to one release. */
+    public static final String IMAGE = "chrislusf/seaweedfs:4.58";
+
+    /** The region the requests are signed for. */
+    public static final String REGION = "us-east-1";
+
+    /** The access key of the one identity; a test value, plainly no key of a deployment. */
+    public static final String ACCESS_KEY = "documents-test-identity";
+
+    /** Its secret; a test value, plainly no secret of a deployment. */
+    public static final String SECRET_KEY = "test-only-not-a-secret";
+
+    private static final int S3_PORT = 8333;
+    private static final String CONFIG = "/etc/seaweedfs/s3.json";
+    private static final String IDENTITIES = "{\"identities\":[{\"name\":\"documents\",\"credentials\":[{"
+        + "\"accessKey\":\"" + ACCESS_KEY + "\",\"secretKey\":\"" + SECRET_KEY + "\"}],\"actions\":["
+        + "\"Read:scope-*\",\"Write:scope-*\",\"List:scope-*\",\"Admin:scope-*\"]}]}";
+    private static final String WARM_UP = "scope-store-warm-up";
+    private static final Duration READY = Duration.ofSeconds(90);
+
+    private static GenericContainer<?> store;
+    private static S3Client client;
+    private static String endpoint;
+
+    @Override
+    public Map<String, String> start() {
+        store = new GenericContainer<>(DockerImageName.parse(IMAGE))
+            .withCommand("server", "-s3", "-s3.port=" + S3_PORT, "-s3.config=" + CONFIG, "-volume.max=16",
+                "-master.volumeSizeLimitMB=128")
+            .withCopyToContainer(Transferable.of(IDENTITIES), CONFIG)
+            .withExposedPorts(S3_PORT)
+            .waitingFor(Wait.forLogMessage(".*Start Seaweed S3 API Server.*", 1).withStartupTimeout(READY));
+        store.start();
+        endpoint = "http://" + store.getHost() + ":" + store.getMappedPort(S3_PORT);
+        client = S3Client.builder().endpointOverride(URI.create(endpoint)).region(Region.of(REGION))
+            .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(ACCESS_KEY, SECRET_KEY)))
+            .forcePathStyle(true)
+            .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
+            .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)
+            .httpClient(UrlConnectionHttpClient.create()).build();
+        warmUp();
+        return Map.of(
+            "documents.store.endpoint", endpoint,
+            "documents.store.region", REGION,
+            "documents.store.access-key", ACCESS_KEY,
+            "documents.store.secret-key", SECRET_KEY,
+            "documents.store.read-url", endpoint);
+    }
+
+    /** Writes one object until the store takes it, or fails once {@link #READY} has passed. */
+    private static void warmUp() {
+        Instant until = Instant.now().plus(READY);
+        while (true) {
+            try {
+                client.createBucket(request -> request.bucket(WARM_UP));
+                client.putObject(request -> request.bucket(WARM_UP).key("ready"), RequestBody.fromString("ready"));
+                return;
+            } catch (S3Exception notYet) {
+                if (Instant.now().isAfter(until)) {
+                    throw new IllegalStateException("the store took no write within " + READY, notYet);
+                }
+                pause();
+            }
+        }
+    }
+
+    private static void pause() {
+        try {
+            Thread.sleep(500);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted while the store started", interrupted);
+        }
+    }
+
+    @Override
+    public void stop() {
+        if (client != null) {
+            client.close();
+        }
+        if (store != null) {
+            store.stop();
+        }
+    }
+
+    /** The endpoint of the store's S3 API, which is the base URL of its read access in the tests as well. */
+    public static String endpoint() {
+        return endpoint;
+    }
+
+    /** The bucket of the scope of identity {@code scopeId}, as REA-0001 S11 names it: {@code scope-<uuid>}. */
+    public static String bucket(String scopeId) {
+        return "scope-" + scopeId;
+    }
+
+    /** The keys of the objects in {@code bucket}; none where the bucket is absent. */
+    public static List<String> keys(String bucket) {
+        try {
+            return client.listObjectsV2(request -> request.bucket(bucket)).contents().stream().map(S3Object::key)
+                .toList();
+        } catch (S3Exception absent) {
+            if (absent.statusCode() == 404) {
+                return List.of();
+            }
+            throw absent;
+        }
+    }
+
+    /** The object at {@code key} in {@code bucket} as the store keeps it, read with HEAD; empty where it is absent. */
+    public static Optional<HeadObjectResponse> head(String bucket, String key) {
+        try {
+            return Optional.of(client.headObject(request -> request.bucket(bucket).key(key)));
+        } catch (S3Exception absent) {
+            if (absent.statusCode() == 404) {
+                return Optional.empty();
+            }
+            throw absent;
+        }
+    }
+
+    /** The bytes of the object at {@code key} in {@code bucket}. */
+    public static byte[] bytes(String bucket, String key) {
+        return client.getObjectAsBytes(request -> request.bucket(bucket).key(key)).asByteArray();
+    }
+
+    /** The bytes the read access serves at {@code target}, a URL below {@link #endpoint()}: its bucket and its key. */
+    public static byte[] served(String target) {
+        if (!target.startsWith(endpoint + "/")) {
+            throw new IllegalStateException("the target " + target + " lies outside the store " + endpoint);
+        }
+        String path = target.substring(endpoint.length() + 1);
+        int slash = path.indexOf('/');
+        return bytes(path.substring(0, slash), path.substring(slash + 1));
+    }
+
+    /**
+     * Lays down {@code bytes} of {@code contentType} at {@code key} in
+     * {@code bucket}, the bucket first where it is absent, past the service:
+     * for a test whose caller may not upload.
+     */
+    public static void lay(String bucket, String key, byte[] bytes, String contentType) {
+        try {
+            client.createBucket(request -> request.bucket(bucket));
+        } catch (S3Exception standing) {
+            if (standing.statusCode() != 409) {
+                throw standing;
+            }
+        }
+        client.putObject(request -> request.bucket(bucket).key(key).contentType(contentType),
+            RequestBody.fromBytes(bytes));
+    }
+
+    /** Writes {@code bytes} to {@code key} in {@code bucket} with {@code checksum} as their SHA-256 checksum. */
+    public static void put(String bucket, String key, byte[] bytes, String checksum) {
+        client.putObject(request -> request.bucket(bucket).key(key).checksumSHA256(checksum),
+            RequestBody.fromBytes(bytes));
+    }
+}

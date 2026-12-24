@@ -148,6 +148,12 @@ public class DocumentService {
     /** The permission to write the machine-maintained fields of a document or a section (REA-0001 A2). */
     public static final String PERMISSION_DERIVE = "documents.derived.write";
 
+    /**
+     * The permission to upload an object into the attachment store of a
+     * scope, on the administration surface; a write (REA-0001 A2, S11).
+     */
+    public static final String PERMISSION_ATTACHMENT_UPLOAD = "documents.attachment.upload";
+
     /** The most addresses an emptying of the trash takes (REA-0001 S12, as the page size bounds a listing). */
     public static final int EMPTY_MAXIMUM = 200;
 

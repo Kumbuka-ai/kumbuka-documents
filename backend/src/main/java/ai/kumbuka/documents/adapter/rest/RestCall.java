@@ -49,6 +49,8 @@ public class RestCall {
     private @Nullable String allow;
     private @Nullable Caller caller;
     private @Nullable VerbName attempted;
+    private boolean delivered;
+    private @Nullable List<String> declaredContentType;
 
     /** Takes the request id a caller sent where it is a UUID, mints one otherwise, and holds it in the MDC. */
     void begin(@Nullable String sent) {
@@ -82,6 +84,26 @@ public class RestCall {
     /** The call, once the route stands. */
     public Optional<VerbName> attempted() {
         return Optional.ofNullable(attempted);
+    }
+
+    /** Marks the call as a granted delivery of the attachment store, whose answer carries the redirect header. */
+    void delivered() {
+        this.delivered = true;
+    }
+
+    /** Whether the call is a granted delivery of the attachment store. */
+    boolean isDelivered() {
+        return delivered;
+    }
+
+    /** Keeps the values of {@code Content-Type} an upload sent, before the request goes on without them. */
+    void declaredContentType(List<String> values) {
+        this.declaredContentType = List.copyOf(values);
+    }
+
+    /** The values of {@code Content-Type} an upload sent; empty where none were kept. */
+    Optional<List<String>> declaredContentType() {
+        return Optional.ofNullable(declaredContentType);
     }
 
     void allow(String methods) {
