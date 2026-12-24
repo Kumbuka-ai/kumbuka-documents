@@ -66,12 +66,17 @@ class AttachmentFormTest {
         String utf8 = new String("résumé.pdf".getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1);
         assertThat(AttachmentForm.fileName(List.of("attachment; filename=\"" + utf8 + "\"")))
             .as("the bytes of UTF-8, as the HTTP layer hands them on").contains("résumé.pdf");
+        String euro = new String("€uro.pdf".getBytes(StandardCharsets.UTF_8), StandardCharsets.ISO_8859_1);
+        assertThat(AttachmentForm.fileName(List.of("attachment; filename=\"" + euro + "\"")))
+            .as("a byte of UTF-8 in the range of the C1 controls of ISO-8859-1").contains("€uro.pdf");
+        assertThat(AttachmentForm.fileName(List.of("attachment ;filename = \"a.png\" "))).contains("a.png");
 
         for (String refused : List.of("../x", "a/b", "a\\b", "a\u0000b", "n".repeat(256), "")) {
             refused(() -> AttachmentForm.fileName(List.of("attachment; filename=\"" + refused + "\"")),
                 AttachmentViolation.FILE_NAME);
         }
         for (String refused : List.of("inline; filename=\"a.png\"", "attachment; filename*=UTF-8''a.png",
+                "attachments; filename=\"a.png\"", "attachment; filename=\"a.png", "attachment filename=a.png",
                 "attachment; filename=\"a.png\"; size=3", "attachment; filename=", "form-data; name=\"a\"")) {
             refused(() -> AttachmentForm.fileName(List.of(refused)), AttachmentViolation.FILE_NAME);
         }

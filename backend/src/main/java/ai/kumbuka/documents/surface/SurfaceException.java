@@ -32,50 +32,37 @@ public class SurfaceException extends RuntimeException {
     private final transient List<String> offenders;
     private final transient List<String> accepts;
     private final boolean beforeTheRoute;
-    private final @Nullable BodyViolation violation;
-    private final transient @Nullable ReferencePosition position;
-    private final transient @Nullable FilterPosition stop;
-    private final @Nullable AttachmentViolation attachment;
+    private final transient Detail detail;
 
     private SurfaceException(RefusalCode code, List<String> offenders, List<String> accepts, boolean beforeTheRoute,
-                             @Nullable BodyViolation violation, @Nullable ReferencePosition position,
-                             @Nullable FilterPosition stop) {
-        this(code, offenders, accepts, beforeTheRoute, violation, position, stop, null);
-    }
-
-    private SurfaceException(RefusalCode code, List<String> offenders, List<String> accepts, boolean beforeTheRoute,
-                             @Nullable BodyViolation violation, @Nullable ReferencePosition position,
-                             @Nullable FilterPosition stop, @Nullable AttachmentViolation attachment) {
+                             Detail detail) {
         super(code.name(), null, false, false);
         this.code = code;
         this.offenders = List.copyOf(offenders);
         this.accepts = List.copyOf(accepts);
         this.beforeTheRoute = beforeTheRoute;
-        this.violation = violation;
-        this.position = position;
-        this.stop = stop;
-        this.attachment = attachment;
+        this.detail = detail;
     }
 
     /** A refusal with nothing under {@code data} but {@code attempted}. */
     public static SurfaceException of(RefusalCode code) {
-        return new SurfaceException(code, List.of(), List.of(), false, null, null, null);
+        return new SurfaceException(code, List.of(), List.of(), false, Detail.NONE);
     }
 
     /** A refusal naming the arguments it concerns. */
     public static SurfaceException offenders(RefusalCode code, List<String> offenders) {
-        return new SurfaceException(code, offenders, List.of(), false, null, null, null);
+        return new SurfaceException(code, offenders, List.of(), false, Detail.NONE);
     }
 
     /** A refusal naming what the call or the address accepts. */
     public static SurfaceException accepts(RefusalCode code, List<String> accepts) {
-        return new SurfaceException(code, List.of(), accepts, false, null, null, null);
+        return new SurfaceException(code, List.of(), accepts, false, Detail.NONE);
     }
 
     /** The refusal of a body outside the Markdown a section takes, naming {@code offender} and the violation. */
     public static SurfaceException malformedBody(String offender, BodyViolation violation) {
-        return new SurfaceException(RefusalCode.BODY_MALFORMED, List.of(offender), List.of(), false, violation, null,
-            null);
+        return new SurfaceException(RefusalCode.BODY_MALFORMED, List.of(offender), List.of(), false,
+            new Detail(violation, null, null, null));
     }
 
     /**
@@ -83,8 +70,8 @@ public class SurfaceException extends RuntimeException {
      * naming {@code offender} and the position of the first one.
      */
     public static SurfaceException malformedReference(String offender, ReferencePosition position) {
-        return new SurfaceException(RefusalCode.REFERENCE_MALFORMED, List.of(offender), List.of(), false, null,
-            position, null);
+        return new SurfaceException(RefusalCode.REFERENCE_MALFORMED, List.of(offender), List.of(), false,
+            new Detail(null, position, null, null));
     }
 
     /**
@@ -92,8 +79,8 @@ public class SurfaceException extends RuntimeException {
      * naming {@code filter} and where the parser stopped (REA-0001 A3).
      */
     public static SurfaceException unreadableFilter(String offender, FilterPosition stop) {
-        return new SurfaceException(RefusalCode.ARGUMENT_INVALID, List.of(offender), List.of(), false, null, null,
-            stop);
+        return new SurfaceException(RefusalCode.ARGUMENT_INVALID, List.of(offender), List.of(), false,
+            new Detail(null, null, stop, null));
     }
 
     /**
@@ -104,12 +91,13 @@ public class SurfaceException extends RuntimeException {
      */
     public static SurfaceException upload(AttachmentViolation violation) {
         List<String> offenders = violation.code() == RefusalCode.HEADER_INVALID ? List.of() : List.of(BODY);
-        return new SurfaceException(violation.code(), offenders, List.of(), false, null, null, null, violation);
+        return new SurfaceException(violation.code(), offenders, List.of(), false,
+            new Detail(null, null, null, violation));
     }
 
     /** The same refusal, decided before any route stands: it names no {@code attempted} (C8.7). */
     public SurfaceException beforeTheRoute() {
-        return new SurfaceException(code, offenders, accepts, true, violation, position, stop, attachment);
+        return new SurfaceException(code, offenders, accepts, true, detail);
     }
 
     public RefusalCode code() {
@@ -126,25 +114,40 @@ public class SurfaceException extends RuntimeException {
 
     /** The violation of a malformed body; empty for every other refusal. */
     public Optional<BodyViolation> violation() {
-        return Optional.ofNullable(violation);
+        return Optional.ofNullable(detail.violation());
     }
 
     /** The position of a malformed reference; empty for every other refusal. */
     public Optional<ReferencePosition> position() {
-        return Optional.ofNullable(position);
+        return Optional.ofNullable(detail.position());
     }
 
     /** Where the parser stopped in a filter it does not take; empty for every other refusal. */
     public Optional<FilterPosition> stop() {
-        return Optional.ofNullable(stop);
+        return Optional.ofNullable(detail.stop());
     }
 
     /** What is wrong with a refused upload into the attachment store; empty for every other refusal. */
     public Optional<AttachmentViolation> attachment() {
-        return Optional.ofNullable(attachment);
+        return Optional.ofNullable(detail.attachment());
     }
 
     public boolean isBeforeTheRoute() {
         return beforeTheRoute;
+    }
+
+    /**
+     * What chooses the message of a refusal beyond its code, where anything
+     * does: at most one of the four is present.
+     *
+     * @param violation  the violation of a malformed body
+     * @param position   the position of a malformed reference
+     * @param stop       where the parser stopped in a filter
+     * @param attachment what is wrong with a refused upload
+     */
+    private record Detail(@Nullable BodyViolation violation, @Nullable ReferencePosition position,
+                          @Nullable FilterPosition stop, @Nullable AttachmentViolation attachment) {
+
+        static final Detail NONE = new Detail(null, null, null, null);
     }
 }

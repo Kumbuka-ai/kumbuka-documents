@@ -22,8 +22,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
-import java.util.regex.Matcher;
+import java.util.Arrays;
 import java.util.regex.Pattern;
 
 /**
@@ -65,18 +66,13 @@ import java.util.regex.Pattern;
 public final class AttachmentForm {
 
     /** What every path of the attachment store begins with. */
-    public static final String PATH = "/attachments/";
+    public static final String ROOT = "/attachments/";
 
     /** The longest media type and the longest file name an upload takes, in characters. */
     public static final int TEXT_MAXIMUM = 255;
 
-    private static final String TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
-    private static final String QUOTED = "\"[^\"\\\\\\x00-\\x1F\\x7F]*\"";
-    private static final String SPACE = "[ \\t]*";
-    private static final Pattern MEDIA_TYPE = Pattern.compile("(" + TOKEN + ")/(" + TOKEN + ")((?:" + SPACE + ";"
-        + SPACE + TOKEN + "=(?:" + TOKEN + "|" + QUOTED + "))*)" + SPACE);
-    private static final Pattern DISPOSITION = Pattern.compile("(?i)attachment(?:" + SPACE + ";" + SPACE + "filename"
-        + SPACE + "=" + SPACE + "(?:\"([^\"\\\\]*)\"|(" + TOKEN + ")))?" + SPACE);
+    private static final String ATTACHMENT = "attachment";
+    private static final String FILENAME = "filename";
     private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
     private static final int SEGMENTS = 3;
     private static final int SEGMENTS_WITH_NAME = 4;
@@ -93,11 +89,20 @@ public final class AttachmentForm {
         if (values.size() != 1 || values.get(0).length() > TEXT_MAXIMUM) {
             throw SurfaceException.upload(AttachmentViolation.CONTENT_TYPE);
         }
-        Matcher matched = MEDIA_TYPE.matcher(values.get(0).strip());
-        if (!matched.matches()) {
+        HeaderReader value = new HeaderReader(values.get(0).strip());
+        Optional<String> type = value.token();
+        Optional<String> subtype = value.take('/') ? value.token() : Optional.empty();
+        if (type.isEmpty() || subtype.isEmpty()) {
             throw SurfaceException.upload(AttachmentViolation.CONTENT_TYPE);
         }
-        return (matched.group(1) + "/" + matched.group(2)).toLowerCase(Locale.ROOT) + matched.group(3).stripTrailing();
+        int parameters = value.position();
+        while (!value.space().atEnd()) {
+            if (!value.take(';') || value.space().token().isEmpty() || !value.take('=')
+                    || value.token().or(value::quoted).isEmpty()) {
+                throw SurfaceException.upload(AttachmentViolation.CONTENT_TYPE);
+            }
+        }
+        return (type.get() + "/" + subtype.get()).toLowerCase(Locale.ROOT) + value.since(parameters).stripTrailing();
     }
 
     /** The type and the subtype of the media type {@code contentType}, in lower case, without its parameters. */
@@ -118,15 +123,19 @@ public final class AttachmentForm {
         if (values.size() != 1) {
             throw SurfaceException.upload(AttachmentViolation.FILE_NAME);
         }
-        Matcher matched = DISPOSITION.matcher(values.get(0).strip());
-        if (!matched.matches()) {
+        HeaderReader value = new HeaderReader(values.get(0).strip());
+        if (!value.takeWord(ATTACHMENT)) {
             throw SurfaceException.upload(AttachmentViolation.FILE_NAME);
         }
-        String sent = matched.group(1) != null ? matched.group(1) : matched.group(2);
-        if (sent == null) {
+        if (value.space().atEnd()) {
             return Optional.empty();
         }
-        String name = utf8(sent);
+        Optional<String> sent = value.take(';') && value.space().takeWord(FILENAME) && value.space().take('=')
+            ? value.space().quoted().or(value::token) : Optional.empty();
+        if (sent.isEmpty() || !value.space().atEnd()) {
+            throw SurfaceException.upload(AttachmentViolation.FILE_NAME);
+        }
+        String name = utf8(sent.get());
         if (!isFileName(name)) {
             throw SurfaceException.upload(AttachmentViolation.FILE_NAME);
         }
@@ -169,7 +178,7 @@ public final class AttachmentForm {
      * the grammar of a section body takes the name unchanged.
      */
     public static String path(String scope, AttachmentKind kind, String sha256, Optional<String> fileName) {
-        String path = PATH + scope + "/" + kind.spelled() + "/" + sha256;
+        String path = ROOT + scope + "/" + kind.spelled() + "/" + sha256;
         return fileName.filter(AttachmentForm::isPathName).map(name -> path + "/" + name).orElse(path);
     }
 
@@ -234,6 +243,23 @@ public final class AttachmentForm {
         @Override
         public byte[] head() {
             return head.clone();
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Spooled that && file.equals(that.file) && size == that.size
+                && sha256.equals(that.sha256) && Arrays.equals(head, that.head) && oversize == that.oversize;
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * Objects.hash(file, size, sha256, oversize) + Arrays.hashCode(head);
+        }
+
+        @Override
+        public String toString() {
+            return "Spooled[file=" + file + ", size=" + size + ", sha256=" + sha256 + ", head=" + head.length
+                + " bytes, oversize=" + oversize + "]";
         }
     }
 

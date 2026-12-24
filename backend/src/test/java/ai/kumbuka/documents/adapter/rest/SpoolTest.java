@@ -16,6 +16,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.Arrays;
 import java.util.stream.Stream;
 
@@ -41,6 +42,8 @@ class SpoolTest {
             assertThat(spooled.head()).containsExactly('a', 'b', 'c');
             assertThat(spooled.oversize()).isFalse();
             assertThat(Files.readAllBytes(spooled.file())).containsExactly('a', 'b', 'c');
+            assertThat(Files.getPosixFilePermissions(spooled.file())).as("readable and writable by the owner alone")
+                .containsExactlyInAnyOrder(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
         } finally {
             Files.deleteIfExists(spooled.file());
         }

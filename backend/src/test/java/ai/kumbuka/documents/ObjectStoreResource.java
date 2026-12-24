@@ -14,11 +14,13 @@ import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.awscore.retry.AwsRetryStrategy;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.retries.api.RetryStrategy;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -26,7 +28,6 @@ import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.net.URI;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -57,8 +58,8 @@ import java.util.Optional;
  *
  * <p><strong>Readiness.</strong> The container is ready once its S3 API
  * answers a write: an object is laid down in a bucket of its own before the
- * first test, since the volumes of the store are allocated only after the API
- * is up.
+ * first test, its requests retried by the SDK with backoff, since the volumes
+ * of the store are allocated only after the API is up.
  */
 public class ObjectStoreResource implements QuarkusTestResourceLifecycleManager {
 
@@ -81,6 +82,7 @@ public class ObjectStoreResource implements QuarkusTestResourceLifecycleManager 
         + "\"Read:scope-*\",\"Write:scope-*\",\"List:scope-*\",\"Admin:scope-*\"]}]}";
     private static final String WARM_UP = "scope-store-warm-up";
     private static final Duration READY = Duration.ofSeconds(90);
+    private static final int WARM_UP_ATTEMPTS = 20;
 
     private static GenericContainer<?> store;
     private static S3Client client;
@@ -96,13 +98,8 @@ public class ObjectStoreResource implements QuarkusTestResourceLifecycleManager 
             .waitingFor(Wait.forLogMessage(".*Start Seaweed S3 API Server.*", 1).withStartupTimeout(READY));
         store.start();
         endpoint = "http://" + store.getHost() + ":" + store.getMappedPort(S3_PORT);
-        client = S3Client.builder().endpointOverride(URI.create(endpoint)).region(Region.of(REGION))
-            .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(ACCESS_KEY, SECRET_KEY)))
-            .forcePathStyle(true)
-            .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
-            .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)
-            .httpClient(UrlConnectionHttpClient.create()).build();
         warmUp();
+        client = client(AwsRetryStrategy.standardRetryStrategy());
         return Map.of(
             "documents.store.endpoint", endpoint,
             "documents.store.region", REGION,
@@ -111,30 +108,27 @@ public class ObjectStoreResource implements QuarkusTestResourceLifecycleManager 
             "documents.store.read-url", endpoint);
     }
 
-    /** Writes one object until the store takes it, or fails once {@link #READY} has passed. */
+    /**
+     * Writes one object, through a client whose requests the SDK retries with
+     * backoff while the store answers a failure of its own or no connection,
+     * up to {@link #WARM_UP_ATTEMPTS} attempts.
+     */
     private static void warmUp() {
-        Instant until = Instant.now().plus(READY);
-        while (true) {
-            try {
-                client.createBucket(request -> request.bucket(WARM_UP));
-                client.putObject(request -> request.bucket(WARM_UP).key("ready"), RequestBody.fromString("ready"));
-                return;
-            } catch (S3Exception notYet) {
-                if (Instant.now().isAfter(until)) {
-                    throw new IllegalStateException("the store took no write within " + READY, notYet);
-                }
-                pause();
-            }
+        try (S3Client patient = client(AwsRetryStrategy.standardRetryStrategy().toBuilder()
+                .maxAttempts(WARM_UP_ATTEMPTS).build())) {
+            patient.createBucket(request -> request.bucket(WARM_UP));
+            patient.putObject(request -> request.bucket(WARM_UP).key("ready"), RequestBody.fromString("ready"));
         }
     }
 
-    private static void pause() {
-        try {
-            Thread.sleep(500);
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("interrupted while the store started", interrupted);
-        }
+    private static S3Client client(RetryStrategy retries) {
+        return S3Client.builder().endpointOverride(URI.create(endpoint)).region(Region.of(REGION))
+            .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(ACCESS_KEY, SECRET_KEY)))
+            .forcePathStyle(true)
+            .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
+            .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED)
+            .overrideConfiguration(configuration -> configuration.retryStrategy(retries))
+            .httpClient(UrlConnectionHttpClient.create()).build();
     }
 
     @Override

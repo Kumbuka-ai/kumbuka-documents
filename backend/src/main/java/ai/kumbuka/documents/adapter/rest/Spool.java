@@ -15,14 +15,19 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.Set;
 
 /**
  * The bytes of an upload, read from the body of the request into a
- * temporary file of the service and never whole into its memory: each block
+ * temporary file of the service, readable and writable by its own user alone,
+ * and never whole into its memory: each block
  * as it arrives is written to the file and added to the SHA-256, and the first
  * bytes are kept for the signature of a raster format. Beyond the bound
  * nothing more is written; the rest of the body is read and dropped, so that
@@ -38,12 +43,16 @@ final class Spool {
 
     private static final int BLOCK = 64 * 1024;
 
+    /** The file is the service's alone: read and written by its own user, by no other. */
+    private static final FileAttribute<Set<PosixFilePermission>> OWNER_ONLY =
+        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
+
     private Spool() {
     }
 
     /** Spools {@code body} into a fresh temporary file, writing at most {@code bound} bytes. */
     static AttachmentForm.Spooled read(InputStream body, long bound) throws IOException {
-        Path file = Files.createTempFile("documents-attachment-", ".part");
+        Path file = Files.createTempFile("documents-attachment-", ".part", OWNER_ONLY);
         boolean spooled = false;
         try {
             AttachmentForm.Spooled answer = into(file, body, bound);
