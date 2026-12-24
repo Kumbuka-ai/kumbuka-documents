@@ -192,10 +192,11 @@ public class AdministrationResource {
     }
 
     /**
-     * The query of the unreferenced objects. Quarkus REST hands a
-     * {@code GET} on its path to {@link #get} rather than to
-     * {@link #unreferenced} (measured in the checks of the pull request that
-     * built it), so both lead here.
+     * The query of the unreferenced objects, reached from {@link #unreferenced}
+     * and from {@link #get}: in the integration tests of Quarkus 3.33.4 a
+     * {@code GET} on its path reached the catch-all {@link #get}, which then
+     * answered {@code VERB_NOT_CARRIED}, so the catch-all hands that path
+     * here as well.
      */
     private Response unreferencing(String scope, HttpHeaders headers, UriInfo uri) {
         if (identity.isAnonymous()) {

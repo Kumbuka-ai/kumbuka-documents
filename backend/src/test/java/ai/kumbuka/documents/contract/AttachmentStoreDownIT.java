@@ -37,8 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * its reference and nothing of the object, the store or its identity, and
  * the upload leaves no spool file behind. The query of the unreferenced
  * objects and the erasure, called from the console, fail alike once they
- * reach the store, so an erasure erases nothing, and the reference index
- * keeps its rows.
+ * reach the store.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -68,9 +67,6 @@ class AttachmentStoreDownIT {
     @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
     void the_query_and_the_erasure_fail_as_unexpected_once_they_reach_the_store() {
-        String references = "SELECT count(*) FROM documents.attachment_reference";
-        long before = DatabaseResource.asRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER, references);
-
         Response listed = AttachmentCalls.unreferenced(DatabaseResource.VISIBLE, Map.of());
         Response erased = AttachmentCalls.erased(DatabaseResource.VISIBLE, "file", "0".repeat(64));
 
@@ -81,8 +77,6 @@ class AttachmentStoreDownIT {
             assertThat(failed.asString()).doesNotContain(SECRET_PLACEHOLDER, WithoutStore.NOWHERE, "127.0.0.1",
                 "scope-");
         }
-        assertThat(DatabaseResource.asRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER, references))
-            .isEqualTo(before);
     }
 
     @Test

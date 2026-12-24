@@ -148,7 +148,12 @@ class ReservedPathIT {
         assertThat(ObjectStoreResource.keys(AttachmentCalls.visibleBucket())).as("nothing is erased").contains(key);
     }
 
-    /** That restore, unprotect and empty of {@code document} are each refused ACTOR_DELEGATED, with no data. */
+    /**
+     * That restore, unprotect and empty of {@code document}, the query of the
+     * unreferenced objects and the erasure of an object laid down for it are
+     * each refused ACTOR_DELEGATED, with no data, and nothing is written or
+     * erased.
+     */
     private static void delegated(String document) {
         String rows = rows(document);
 
