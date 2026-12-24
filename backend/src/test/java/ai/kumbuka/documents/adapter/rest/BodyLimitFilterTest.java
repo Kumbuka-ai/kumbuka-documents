@@ -46,7 +46,7 @@ class BodyLimitFilterTest {
     }
 
     @Test
-    void the_bound_of_every_other_route_is_ten_mib() {
+    void the_bound_the_filter_sets_is_ten_mib_the_default_of_quarkus() {
         assertThat(BodyLimitFilter.MAXIMUM).isEqualTo(10_485_760L);
     }
 }

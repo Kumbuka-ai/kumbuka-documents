@@ -70,7 +70,8 @@ import java.util.UUID;
  * cursor carries the last key the call considered, of whatever form, and the
  * next call lists strictly after it, so that every call that reads its
  * listings moves on through the bucket, whatever keys outside the form lie in
- * it, and following the cursors hands out every object once.
+ * it as long as none holds U+0000, which no cursor carries, and following the
+ * cursors hands out every object once.
  *
  * <p><strong>The erasure.</strong> After the permission and the reserved
  * path, an erasure reads the scope again and decides its lock and its
@@ -228,7 +229,7 @@ public class AttachmentService {
             boolean more = true;
             while (more) {
                 if (listings == LISTINGS) {
-                    return Optional.of(new Page<>(found, Optional.of(cursor(scope, position.orElseThrow()))));
+                    return Optional.of(new Page<>(found, Optional.of(cursor(position.orElseThrow()))));
                 }
                 listings++;
                 Optional<AttachmentRepository.Listing> listing = objects.list(bucket, prefix, after);
@@ -268,10 +269,19 @@ public class AttachmentService {
                     boolean end = at == keys.size() - 1 && !listing.truncated()
                         && kind == KEY_ORDER.get(KEY_ORDER.size() - 1);
                     return Optional.of(new Page<>(found, end ? Optional.empty()
-                        : Optional.of(cursor(scope, key.key()))));
+                        : Optional.of(cursor(key.key()))));
                 }
             }
             return Optional.empty();
+        }
+
+        /**
+         * The cursor that goes on after {@code key}, the last key the call
+         * considered, whatever its form: the next listing starts strictly after
+         * it, so that no key is considered twice and none is skipped.
+         */
+        private String cursor(String key) {
+            return new UnreferencedCursor(tenants.current(), scope, key).write();
         }
     }
 
@@ -317,15 +327,6 @@ public class AttachmentService {
         }
         objects.delete(location);
         return object;
-    }
-
-    /**
-     * The cursor that goes on after {@code key}, the last key the call
-     * considered, whatever its form: the next listing starts strictly after
-     * it, so that no key is considered twice and none is skipped.
-     */
-    private String cursor(String scope, String key) {
-        return new UnreferencedCursor(tenants.current(), scope, key).write();
     }
 
     /** The order of two addresses by their code points. */

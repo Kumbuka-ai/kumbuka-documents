@@ -82,7 +82,7 @@ class AttachmentAdministrationModuleTest {
     private final List<String> listed = new ArrayList<>();
 
     /** The calls {@link #followed} made. */
-    private int calls;
+    private int followedCalls;
 
     /** The keys the cursors {@link #followed} handed on carried, in their order. */
     private final List<String> cursors = new ArrayList<>();
@@ -270,7 +270,7 @@ class AttachmentAdministrationModuleTest {
         List<String> shown = followed();
 
         assertThat(shown).containsExactly("image/" + digest(1));
-        assertThat(calls).as("ten listings of file/z..., then the last 500 and the image").isEqualTo(2);
+        assertThat(followedCalls).as("ten listings of file/z..., then the last 500 and the image").isEqualTo(2);
         assertThat(cursors).containsExactly("file/z09999");
     }
 
@@ -366,14 +366,14 @@ class AttachmentAdministrationModuleTest {
             Page<UnreferencedObject> page = attachments.unreferenced(SCOPE, SCOPE_ID, request(50, after), DIRECT);
             page.objects().forEach(object -> shown.add(object.kind().spelled() + "/" + object.sha256()));
             after = page.nextCursor().map(UnreferencedCursor::read);
-            calls++;
+            followedCalls++;
             if (after.isPresent()) {
                 String key = after.get().lastKey();
                 assertThat(key).as("every cursor lies strictly after the one before").isGreaterThan(last);
                 cursors.add(key);
                 last = key;
             }
-        } while (after.isPresent() && calls < 20);
+        } while (after.isPresent() && followedCalls < 20);
         assertThat(after).as("the cursors reach the end of the bucket").isEmpty();
         return shown;
     }

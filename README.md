@@ -1414,7 +1414,7 @@ body is the bytes of the object.
   before anything is stored; the HTTP layer refuses a body whose
   `Content-Length` exceeds 26 MiB (`quarkus.http.limits.max-body-size`)
   itself, with a bare `413`. An empty body is `ARGUMENT_INVALID`. Every other
-  route of the service, `/mcp` among them, takes a body of at most 10 MiB,
+  route of the service that reads a body, `/mcp` among them, takes one of at most 10 MiB,
   10 485 760 bytes, with `Content-Length` and without it (chunked): the HTTP
   layer refuses a larger one with a bare `413`, a call without a token too.
   Only a path that names the upload beyond doubt keeps 26 MiB: the scope
@@ -1542,7 +1542,8 @@ objects until the trash is emptied.
   call considered, whatever its form, and the next call lists strictly after
   it: every call that reads its ten listings moves on through the bucket, and
   following the cursors hands out every object once, whatever keys outside
-  the form lie in the bucket. A scope without a bucket answers an empty last
+  the form lie in the bucket, as long as none of them holds U+0000, which no
+  cursor carries. A scope without a bucket answers an empty last
   page; the query lays no bucket down.
 - **The answer** is exactly `{"objects", "next_cursor"}`, each object
   `{"path", "kind", "sha256", "size", "last_modified"}`: the path a section

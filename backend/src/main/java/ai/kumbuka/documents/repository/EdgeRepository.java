@@ -41,8 +41,9 @@ import java.util.UUID;
  * the new ones in one batch ({@link #replace}), and the state of an edge is
  * computed on read, from {@link #standing}.
  *
- * <p>The attachment references are read by the administration of the
- * attachment store alone ({@link #referenced}, {@link #naming}), each read
+ * <p>The attachment references are read here by the query of the
+ * unreferenced objects and by the erasure ({@link #referenced},
+ * {@link #naming}), each read
  * bound to one scope by its identity, the tenant bound by the ORM and the
  * tenant policy, through {@code idx_attachment_reference_object} (scope, kind,
  * digest). A reference counts whatever the state of its document: a section of
