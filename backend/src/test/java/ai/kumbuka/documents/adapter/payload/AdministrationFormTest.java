@@ -48,7 +48,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * {@code ADDRESS_MALFORMED} naming the part. The bounds and forms are written
  * here from the order that builds the two calls; the form of the key of the
  * cursor from the first review of that order, which widened it from the key
- * of an object to any key under the two kinds so that every call moves on.
+ * of an object to any key under the two kinds so that every call moves on
+ * unless the last key it considers holds U+0000, in which case the call
+ * fails.
  */
 class AdministrationFormTest {
 
