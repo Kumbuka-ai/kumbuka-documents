@@ -1366,7 +1366,10 @@ bucket down at the first upload into a scope. SeaweedFS lays a bucket down
 only for an identity that holds `Admin` over it, so the identity holds
 `Admin` limited to `scope-*` and nothing over the configuration of the store
 or any other bucket (measured against SeaweedFS 4.58, the version the
-integration tests pin).
+integration tests pin). SeaweedFS keeps every bucket as a collection of
+volumes of its own and grows several volumes for each new one, so the store
+needs volume slots for the number of scopes that hold attachments; where none
+is left, the first write into a new bucket fails (`UNEXPECTED_FAILURE`).
 
 ### Upload
 

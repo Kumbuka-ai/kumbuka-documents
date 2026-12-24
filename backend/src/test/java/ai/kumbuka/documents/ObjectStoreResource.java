@@ -48,6 +48,13 @@ import java.util.Optional;
  * store admits for laying down a bucket. The tests read the store with the
  * same identity.
  *
+ * <p><strong>Volumes.</strong> SeaweedFS keeps every bucket as a collection
+ * of volumes of its own and grows several volumes for a new one; with 16
+ * volume slots, the first write into a bucket laid down once the slots were
+ * taken was refused with {@code 500 InternalError} ("No writable volumes and
+ * no free volumes left", measured against 4.58). The container has 100 slots of 64 MB, which are not
+ * preallocated, for the few scopes the tests write in.
+ *
  * <p><strong>Readiness.</strong> The container is ready once its S3 API
  * answers a write: an object is laid down in a bucket of its own before the
  * first test, since the volumes of the store are allocated only after the API
@@ -82,8 +89,8 @@ public class ObjectStoreResource implements QuarkusTestResourceLifecycleManager 
     @Override
     public Map<String, String> start() {
         store = new GenericContainer<>(DockerImageName.parse(IMAGE))
-            .withCommand("server", "-s3", "-s3.port=" + S3_PORT, "-s3.config=" + CONFIG, "-volume.max=16",
-                "-master.volumeSizeLimitMB=128")
+            .withCommand("server", "-s3", "-s3.port=" + S3_PORT, "-s3.config=" + CONFIG, "-volume.max=100",
+                "-master.volumeSizeLimitMB=64")
             .withCopyToContainer(Transferable.of(IDENTITIES), CONFIG)
             .withExposedPorts(S3_PORT)
             .waitingFor(Wait.forLogMessage(".*Start Seaweed S3 API Server.*", 1).withStartupTimeout(READY));
