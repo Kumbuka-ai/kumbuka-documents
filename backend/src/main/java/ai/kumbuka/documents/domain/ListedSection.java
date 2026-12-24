@@ -38,11 +38,15 @@ import java.util.UUID;
  * @param version           its version
  * @param createdAt         when it was laid down
  * @param updatedAt         when it last changed
+ * @param creator           who laid it down; empty where it was laid down before V7
+ * @param contributor       who made the last change that set {@code updatedAt}; empty where no change
+ *                          since V7 set it
  * @param conflictToken     the moment its conflict token names
  */
 public record ListedSection(UUID id, String folder, String document, String documentTitle, String documentPurpose,
                             String documentExistence, String slug, String title, long ordinal, long size,
                             String languageEffective, String availability, Optional<Instant> validFrom,
                             Optional<Instant> validUntil, boolean guarded, String existence, long version,
-                            Instant createdAt, Instant updatedAt, Instant conflictToken) {
+                            Instant createdAt, Instant updatedAt, Optional<String> creator,
+                            Optional<String> contributor, Instant conflictToken) {
 }

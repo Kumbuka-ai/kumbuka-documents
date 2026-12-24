@@ -102,7 +102,7 @@ class DocumentServiceModuleTest {
 
     @Test
     void an_occupied_address_is_refused_naming_its_document_and_never_numbered() {
-        Document first = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "guide", "First", "p", "en"), NOW);
+        Document first = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "guide", "First", "p", "en"), new Stamp("probe-writer", NOW));
         when(documents.find(SCOPE_ID, "default", "guide")).thenReturn(Optional.of(first));
 
         assertThatThrownBy(() -> service.create("probe-documents", "probe-writer", DRAFT, Optional.empty()))
@@ -115,7 +115,7 @@ class DocumentServiceModuleTest {
 
     @Test
     void a_repeated_key_answers_the_first_document_and_lays_down_none() {
-        Document first = new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, NOW);
+        Document first = new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, new Stamp("probe-writer", NOW));
         IdempotencyKey spent = new IdempotencyKey(SCOPE_ID, "probe-writer", "key-1",
             DRAFT.fingerprint("probe-documents"), first.id(), NOW);
         when(keys.spent("probe-writer", "key-1")).thenReturn(Optional.of(spent));
@@ -232,7 +232,7 @@ class DocumentServiceModuleTest {
     @Test
     void the_token_never_returns_to_an_earlier_moment_when_the_clock_stands_behind_it() {
         Instant ahead = NOW.plusSeconds(60).truncatedTo(ChronoUnit.MICROS);
-        Document standing = new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, ahead);
+        Document standing = new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, new Stamp("probe-writer", ahead));
 
         DocumentView edited = edit(standing, Optional.of(ahead.toString()), change("New title", null, null));
 
@@ -358,7 +358,9 @@ class DocumentServiceModuleTest {
     void a_count_over_a_filter_on_a_field_that_names_a_person_is_refused_before_anything_is_read() {
         PageRequest request = new PageRequest(2, SortKey.SLUG, false, Optional.empty());
         for (String text : new String[] {"trashed_by eq 'x'", "title eq 't' or trashed_by eq 'x'",
-            "not (trashed_by ne 'x')", "trashed_by eq null"}) {
+            "not (trashed_by ne 'x')", "trashed_by eq null", "creator eq 'probe-writer'",
+            "contributor eq 'probe-second'", "title eq 't' or creator eq 'x'", "not (contributor ne 'x')",
+            "creator eq null", "not (title eq 't' and not (contributor in ('x')))"}) {
             assertThatThrownBy(() -> service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
                     Optional.of((Filter) QueryModel.parse(text)), true, new Choice.Standard(), Expand.NONE, PREFIX))
                 .as(text)
@@ -372,15 +374,30 @@ class DocumentServiceModuleTest {
     }
 
     @Test
+    void a_filter_on_creator_or_contributor_without_a_count_finds_and_counts_nothing() {
+        PageRequest request = new PageRequest(2, SortKey.SLUG, false, Optional.empty());
+        when(documents.page(eq(SCOPE_ID), eq(Optional.of("default")), eq(request), any(FilterClause.class)))
+            .thenReturn(List.of(laid("a")));
+
+        Selection<DocumentHit> selection = service.query("probe-documents", SCOPE_ID, Optional.of("default"),
+            request, Optional.of((Filter) QueryModel.parse("creator eq 'probe-writer' or contributor eq 'x'")),
+            false, new Choice.Standard(), Expand.NONE, PREFIX);
+
+        assertThat(selection.page().objects()).hasSize(1);
+        assertThat(selection.count()).isEmpty();
+        verify(documents, never()).count(any(), any(), any());
+    }
+
+    @Test
     void a_field_the_model_does_not_know_is_refused_before_anything_is_read() {
         PageRequest request = new PageRequest(2, SortKey.SLUG, false, Optional.empty());
 
         assertThatThrownBy(() -> service.query("probe-documents", SCOPE_ID, Optional.of("default"), request,
-                Optional.of((Filter) QueryModel.parse("creator eq 'x'")), false, new Choice.Standard(), Expand.NONE,
+                Optional.of((Filter) QueryModel.parse("author eq 'x'")), false, new Choice.Standard(), Expand.NONE,
                 PREFIX))
             .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.PREDICATE_UNKNOWN);
-                assertThat(refused.offenders()).containsExactly("filter.creator");
+                assertThat(refused.offenders()).containsExactly("filter.author");
             });
         verify(documents, never()).page(any(), any(), any(), any());
     }
@@ -463,11 +480,11 @@ class DocumentServiceModuleTest {
     }
 
     private static Document standing() {
-        return new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, LAID);
+        return new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, new Stamp("probe-writer", LAID));
     }
 
     private static Document laid(String slug) {
-        return new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", slug, "t", "p", "en"), LAID);
+        return new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", slug, "t", "p", "en"), new Stamp("probe-writer", LAID));
     }
 
     private static DocumentEdit change(String title, String purpose, String summary) {

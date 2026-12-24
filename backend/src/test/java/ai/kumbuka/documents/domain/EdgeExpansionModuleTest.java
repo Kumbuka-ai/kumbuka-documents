@@ -126,8 +126,8 @@ class EdgeExpansionModuleTest {
             .thenReturn(List.of(new OwnedEdge(page.toString(), line)));
         when(edges.standing(eq(SCOPE_ID), anyCollection())).thenReturn(Set.of(binned));
         Document trashed = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "binned", "t", "p",
-            "en"), NOW);
-        trashed.trash("someone", NOW);
+            "en"), new Stamp("probe-writer", NOW));
+        trashed.trash(new Stamp("someone", NOW));
         when(documents.at(eq(SCOPE_ID), anyList())).thenReturn(List.of(trashed));
 
         Map<DocumentPath, Expanded> found = expansion.expand(SCOPE, SCOPE_ID, PREFIX, List.of(new EdgeExpansion.Node(
@@ -186,8 +186,8 @@ class EdgeExpansionModuleTest {
         DocumentHit object = (DocumentHit) link.object().orElseThrow();
         assertThat(object.fields()).containsExactly(Map.entry("title", "Target"));
         assertThat(object.omitted()).containsExactly("purpose", "language", "summary", "existence",
-            "trashed_by", "trashed_at", "version", "created_at", "updated_at", "tags", "derived_summary_state",
-            "totals");
+            "trashed_by", "trashed_at", "version", "created_at", "updated_at", "creator", "contributor", "tags",
+            "derived_summary_state", "totals");
         verify(tags, never()).ofDocuments(any(), anyCollection());
         verify(machineFields, never()).summariesOfDocuments(any(), anyCollection());
         verify(sections, never()).totals(any(), anyCollection());
@@ -199,8 +199,8 @@ class EdgeExpansionModuleTest {
         DocumentHit object = (DocumentHit) link.object().orElseThrow();
         assertThat(object.fields()).as("the object stands, with empty fields").isEmpty();
         assertThat(object.omitted()).containsExactly("title", "purpose", "language", "summary", "existence",
-            "trashed_by", "trashed_at", "version", "created_at", "updated_at", "tags", "derived_summary_state",
-            "totals");
+            "trashed_by", "trashed_at", "version", "created_at", "updated_at", "creator", "contributor", "tags",
+            "derived_summary_state", "totals");
         verify(tags, never()).ofDocuments(any(), anyCollection());
         verify(machineFields, never()).summariesOfDocuments(any(), anyCollection());
         verify(sections, never()).totals(any(), anyCollection());
@@ -231,7 +231,7 @@ class EdgeExpansionModuleTest {
             .thenReturn(List.of(new OwnedEdge(page.toString(), line)));
         when(edges.standing(eq(SCOPE_ID), anyCollection())).thenReturn(Set.of(target));
         when(documents.at(eq(SCOPE_ID), anyList())).thenReturn(List.of(new Document(UUID.randomUUID(), SCOPE_ID,
-            new DocumentDraft("default", "target", "Target", "p", "en"), NOW)));
+            new DocumentDraft("default", "target", "Target", "p", "en"), new Stamp("probe-writer", NOW))));
 
         Map<DocumentPath, Expanded> found = expansion.expand(SCOPE, SCOPE_ID, PREFIX, List.of(new EdgeExpansion.Node(
             new DocumentPath("default", "page", Optional.empty()), page)), Expand.read(expand).orElseThrow().reaches(),

@@ -178,17 +178,19 @@ class RefusalMarkIT {
         String query = "/api/" + DatabaseResource.VISIBLE + "/default/$query";
 
         refused(RefusalCode.PREDICATE_UNKNOWN, given().queryParam("target", "document")
-            .queryParam("filter", "creator eq '" + MARK + "'").get(folder));
-        refused(RefusalCode.PREDICATE_UNKNOWN, json().body("{\"target\":\"document\",\"filter\":\"contributor eq '"
+            .queryParam("filter", "author eq '" + MARK + "'").get(folder));
+        refused(RefusalCode.PREDICATE_UNKNOWN, json().body("{\"target\":\"document\",\"filter\":\"editor eq '"
             + MARK + "'\"}").post(query));
         refused(RefusalCode.PREDICATE_UNKNOWN, mcp("documents_query", "{\"scope\":\"" + DatabaseResource.VISIBLE
-            + "\",\"folder\":\"*\",\"target\":\"document\",\"filter\":\"creator eq '" + MARK + "'\"}"));
+            + "\",\"folder\":\"*\",\"target\":\"document\",\"filter\":\"author eq '" + MARK + "'\"}"));
         refused(RefusalCode.ARGUMENT_INVALID, given().queryParam("target", "document")
             .queryParam("filter", "slug eq '" + MARK + "' and (").get(folder));
         refused(RefusalCode.ARGUMENT_INVALID, given().queryParam("target", "document")
             .queryParam("filter", "tolower(title) eq '" + MARK + "'").get(folder));
         refused(RefusalCode.ARGUMENT_INVALID, given().queryParam("target", "document").queryParam("count", true)
             .queryParam("filter", "trashed_by eq '" + MARK + "'").get(folder));
+        refused(RefusalCode.ARGUMENT_INVALID, given().queryParam("target", "document").queryParam("count", true)
+            .queryParam("filter", "creator eq '" + MARK + "'").get(folder));
         refused(RefusalCode.ARGUMENT_UNKNOWN, json().body("{\"target\":\"document\",\"" + MARK + "\":1}")
             .post(query));
         refused(RefusalCode.CURSOR_FOREIGN, given().queryParam("target", "document")
@@ -197,7 +199,7 @@ class RefusalMarkIT {
                 false, PageCursor.UNFILTERED, Instant.parse("2026-12-14T06:00:00Z"), "default", MARK).write())
             .get(folder));
         refused(RefusalCode.NOT_FOUND, given().queryParam("target", "document")
-            .queryParam("filter", "creator eq '" + MARK + "'").get("/api/" + MARK + "/*"));
+            .queryParam("filter", "author eq '" + MARK + "'").get("/api/" + MARK + "/*"));
     }
 
     /** Lays down a document as the caller, and answers its REST path. */

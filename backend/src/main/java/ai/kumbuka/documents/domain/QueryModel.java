@@ -261,11 +261,15 @@ public final class QueryModel {
         /** The summary an edit writes, never a derived one. */
         SUMMARY("summary", "summary", Kind.TEXT, true, false),
         EXISTENCE(EXISTENCE_MEMBER, EXISTENCE_MEMBER, Kind.TEXT, false, false),
-        /** Who moved the document into the trash: the one field of this step that names a person. */
+        /** Who moved the document into the trash: a field that names a person. */
         TRASHED_BY("trashed_by", "trashedBy", Kind.TEXT, true, true),
         TRASHED_AT("trashed_at", "trashedAt", Kind.TIME, true, false),
         CREATED_AT("created_at", "createdAt", Kind.TIME, false, false),
         UPDATED_AT("updated_at", "updatedAt", Kind.TIME, false, false),
+        /** Who laid the document down: a field that names a person, absent where it was laid down before V7. */
+        CREATOR("creator", "creator", Kind.TEXT, true, true),
+        /** Who made the last change that set {@code updated_at}: a field that names a person, absent before V7. */
+        CONTRIBUTOR("contributor", "contributor", Kind.TEXT, true, true),
         VERSION(VERSION_MEMBER, VERSION_MEMBER, Kind.WHOLE, false, false),
         /** The folder of the document, of use with the folder {@code *}. */
         FOLDER("folder", "folder", Kind.TEXT, false, false),
@@ -337,40 +341,49 @@ public final class QueryModel {
      * lies in the trash (REA-0001 A5); its {@code size} is the size of the
      * body in bytes of UTF-8, as the store counts it. Its {@code tags} are the
      * tokens attached to the section itself, never those of its document
-     * (ADR-0054). No field reads the text of the body.
+     * (ADR-0054). No field reads the text of the body. Its {@code creator} and
+     * {@code contributor} name a person, as {@code trashed_by} of the document
+     * does; they are those of the section itself, and those of its document
+     * are {@code document/creator} and {@code document/contributor}.
      */
     public enum SectionField implements Property {
-        SLUG(SLUG_MEMBER, SLUG_MEMBER, Kind.TEXT, false),
-        TITLE(TITLE_MEMBER, TITLE_MEMBER, Kind.TEXT, false),
-        ORDINAL("ordinal", "ordinal", Kind.WHOLE, false),
+        SLUG(SLUG_MEMBER, SLUG_MEMBER, Kind.TEXT, false, false),
+        TITLE(TITLE_MEMBER, TITLE_MEMBER, Kind.TEXT, false, false),
+        ORDINAL("ordinal", "ordinal", Kind.WHOLE, false, false),
         /** The size of the body in bytes of UTF-8, counted by the store. */
-        SIZE("size", "body", Kind.WHOLE, false),
-        LANGUAGE_EFFECTIVE("language_effective", "languageEffective", Kind.TEXT, false),
+        SIZE("size", "body", Kind.WHOLE, false, false),
+        LANGUAGE_EFFECTIVE("language_effective", "languageEffective", Kind.TEXT, false, false),
         /** The availability a read shows: as stored, or {@code expired}. */
-        AVAILABILITY("availability", "availability", Kind.TEXT, false),
-        VALID_FROM("valid_from", "validFrom", Kind.TIME, true),
-        VALID_UNTIL("valid_until", "validUntil", Kind.TIME, true),
-        PROTECTED("protected", "guarded", Kind.TRUTH, false),
+        AVAILABILITY("availability", "availability", Kind.TEXT, false, false),
+        VALID_FROM("valid_from", "validFrom", Kind.TIME, true, false),
+        VALID_UNTIL("valid_until", "validUntil", Kind.TIME, true, false),
+        PROTECTED("protected", "guarded", Kind.TRUTH, false, false),
         /** The existence a read shows: {@code trashed} where the document lies in the trash, else as stored. */
-        EXISTENCE(EXISTENCE_MEMBER, EXISTENCE_MEMBER, Kind.TEXT, false),
-        VERSION(VERSION_MEMBER, VERSION_MEMBER, Kind.WHOLE, false),
-        CREATED_AT("created_at", "createdAt", Kind.TIME, false),
-        UPDATED_AT("updated_at", "updatedAt", Kind.TIME, false),
+        EXISTENCE(EXISTENCE_MEMBER, EXISTENCE_MEMBER, Kind.TEXT, false, false),
+        VERSION(VERSION_MEMBER, VERSION_MEMBER, Kind.WHOLE, false, false),
+        CREATED_AT("created_at", "createdAt", Kind.TIME, false, false),
+        UPDATED_AT("updated_at", "updatedAt", Kind.TIME, false, false),
+        /** Who laid the section down: a field that names a person, absent where it was laid down before V7. */
+        CREATOR("creator", "creator", Kind.TEXT, true, true),
+        /** Who made the last change that set {@code updated_at}: a field that names a person, absent before V7. */
+        CONTRIBUTOR("contributor", "contributor", Kind.TEXT, true, true),
         /** The tokens attached to the section itself, read in the relation of the tags. */
-        TAGS(TAGS_MEMBER, TAGS_MEMBER, Kind.TOKENS, false),
+        TAGS(TAGS_MEMBER, TAGS_MEMBER, Kind.TOKENS, false, false),
         /** The state of the machine-maintained summary of the section, read in the relation of the machine fields. */
-        DERIVED_SUMMARY_STATE(SummaryState.MEMBER, "id", Kind.STATE, false);
+        DERIVED_SUMMARY_STATE(SummaryState.MEMBER, "id", Kind.STATE, false, false);
 
         private final String member;
         private final String attribute;
         private final Kind kind;
         private final boolean absent;
+        private final boolean actor;
 
-        SectionField(String member, String attribute, Kind kind, boolean absent) {
+        SectionField(String member, String attribute, Kind kind, boolean absent, boolean actor) {
             this.member = member;
             this.attribute = attribute;
             this.kind = kind;
             this.absent = absent;
+            this.actor = actor;
         }
 
         @Override
@@ -393,10 +406,9 @@ public final class QueryModel {
             return absent;
         }
 
-        /** No field of a section names a person. */
         @Override
         public boolean actor() {
-            return false;
+            return actor;
         }
 
         /** The field named {@code member}, where the model of a section has one. */

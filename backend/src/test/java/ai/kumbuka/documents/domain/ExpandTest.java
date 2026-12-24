@@ -243,7 +243,8 @@ class ExpandTest {
     void a_filter_that_touches_a_field_naming_a_person_in_any_branch_is_invalid() {
         for (String expression : List.of("trashed_by eq 'x'", "title eq 'a' or trashed_by eq 'x'",
                 "not (trashed_by eq 'x')", "document/trashed_by eq 'x'", "slug eq 'a' or not (document/trashed_by eq 'x')",
-                "trashed_by eq null")) {
+                "trashed_by eq null", "creator eq 'x'", "contributor eq null", "title eq 'a' or not (creator ne 'x')",
+                "document/creator eq 'x'", "slug eq 'a' or document/contributor eq 'x'")) {
             refused("incoming(filter=" + expression + ")", DocumentsException.Reason.ARGUMENT_INVALID,
                 "expand.incoming.filter");
         }
@@ -324,29 +325,29 @@ class ExpandTest {
         assertThat(outgoing.levels()).isEqualTo(1);
         assertThat(outgoing.documents().members()).containsExactly(DocumentMember.TITLE);
         assertThat(outgoing.documents().omitted()).containsExactly("purpose", "language", "summary", "existence",
-            "trashed_by", "trashed_at", "version", "created_at", "updated_at", "tags", "derived_summary_state",
-            "totals");
+            "trashed_by", "trashed_at", "version", "created_at", "updated_at", "creator", "contributor", "tags",
+            "derived_summary_state", "totals");
         assertThat(outgoing.sections().members()).containsExactly(SectionMember.TITLE);
         assertThat(outgoing.sections().omitted()).containsExactly("slug", "ordinal", "size", "tokens_estimated",
             "language_effective", "availability", "valid_from", "valid_until", "protected", "existence", "version",
-            "created_at", "updated_at", "tags", "derived_summary_state", "document");
+            "created_at", "updated_at", "creator", "contributor", "tags", "derived_summary_state", "document");
         Expand.Reach incoming = reaches.get(1);
         assertThat(incoming.documents().members()).as("a name the other kind carries takes no effect")
             .containsExactly(DocumentMember.PURPOSE);
-        assertThat(incoming.documents().omitted()).doesNotContain("purpose", "slug").hasSize(12);
+        assertThat(incoming.documents().omitted()).doesNotContain("purpose", "slug").hasSize(14);
         assertThat(incoming.sections().members()).containsExactly(SectionMember.SLUG);
-        assertThat(incoming.sections().omitted()).doesNotContain("slug", "purpose").hasSize(16);
+        assertThat(incoming.sections().omitted()).doesNotContain("slug", "purpose").hasSize(18);
 
         Expand.Reach none = Expand.read("outgoing(select=totals)").orElseThrow().reaches().get(0);
         assertThat(none.sections().members()).as("a list that names no member of a section chooses none of it")
             .isEmpty();
-        assertThat(none.sections().omitted()).as("and leaves out every one").hasSize(17).startsWith("slug")
+        assertThat(none.sections().omitted()).as("and leaves out every one").hasSize(19).startsWith("slug")
             .endsWith("document");
         Expand.Reach every = Expand.read("outgoing(select=*)").orElseThrow().reaches().get(0);
         assertThat(every.documents().omitted()).as("* leaves out nothing").isEmpty();
-        assertThat(every.documents().members()).hasSize(13);
+        assertThat(every.documents().members()).hasSize(15);
         assertThat(every.sections().omitted()).isEmpty();
-        assertThat(every.sections().members()).hasSize(17);
+        assertThat(every.sections().members()).hasSize(19);
         Expand.Reach standard = Expand.read("outgoing").orElseThrow().reaches().get(0);
         assertThat(standard.documents().members()).as("the standard selection of a document")
             .containsExactly(DocumentMember.TITLE, DocumentMember.PURPOSE, DocumentMember.SUMMARY,

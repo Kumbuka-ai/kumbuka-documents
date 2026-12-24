@@ -161,10 +161,14 @@ class QueryServiceModuleTest {
     }
 
     @Test
-    void a_count_over_who_trashed_the_document_and_an_unknown_field_are_refused_before_anything_is_read() {
+    void a_count_over_a_field_naming_a_person_and_an_unknown_field_are_refused_before_anything_is_read() {
         PageRequest request = new PageRequest(2, SortKey.SLUG, false, Optional.empty());
         for (String text : new String[] {"document/trashed_by eq 'x'", "not (document/trashed_by ne 'x')",
-            "slug eq 'a' or document/trashed_by eq null"}) {
+            "slug eq 'a' or document/trashed_by eq null", "creator eq 'probe-writer'",
+            "contributor eq 'probe-second'", "document/creator eq 'probe-writer'",
+            "document/contributor eq 'probe-second'", "slug eq 'a' or creator eq 'x'", "not (contributor ne 'x')",
+            "slug eq 'a' or not (document/creator eq null)", "title eq 'a' and (slug eq 'b' or document/contributor "
+            + "ne null)"}) {
             assertThatThrownBy(() -> service.querySections("probe-documents", SCOPE_ID, Optional.empty(), request,
                     Optional.of((Filter) QueryModel.parse(text, QueryModel.Target.SECTION)), true,
                     new Choice.Standard(), Expand.NONE, PREFIX))
@@ -175,11 +179,11 @@ class QueryServiceModuleTest {
                 });
         }
         assertThatThrownBy(() -> service.querySections("probe-documents", SCOPE_ID, Optional.empty(), request,
-                Optional.of((Filter) QueryModel.parse("document/creator eq 'x'", QueryModel.Target.SECTION)), false,
+                Optional.of((Filter) QueryModel.parse("document/author eq 'x'", QueryModel.Target.SECTION)), false,
                 new Choice.Standard(), Expand.NONE, PREFIX))
             .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.PREDICATE_UNKNOWN);
-                assertThat(refused.offenders()).containsExactly("filter.document.creator");
+                assertThat(refused.offenders()).containsExactly("filter.document.author");
             });
         verify(sections, never()).page(any(), any(), any(), any());
         verify(sections, never()).count(any(), any(), any());
@@ -188,9 +192,9 @@ class QueryServiceModuleTest {
     @Test
     void a_document_of_a_query_carries_the_state_of_its_machine_summary_and_a_read_of_it_does_not() {
         Document stale = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "stale", "t", "p",
-            "en"), LAID);
+            "en"), new Stamp("probe-writer", LAID));
         Document absent = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "absent", "t", "p",
-            "en"), LAID);
+            "en"), new Stamp("probe-writer", LAID));
         PageRequest request = new PageRequest(5, SortKey.SLUG, false, Optional.empty());
         when(documents.page(SCOPE_ID, Optional.of("default"), request, FilterClause.none()))
             .thenReturn(List.of(stale, absent));
@@ -209,9 +213,9 @@ class QueryServiceModuleTest {
     @Test
     void a_page_of_documents_reads_tags_states_and_sums_only_where_the_selection_chooses_them() {
         Document laid = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "laid", "t", "p", "en"),
-            LAID);
+            new Stamp("probe-writer", LAID));
         Document empty = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "empty", "t", "p",
-            "en"), LAID);
+            "en"), new Stamp("probe-writer", LAID));
         PageRequest request = new PageRequest(5, SortKey.SLUG, false, Optional.empty());
         List<UUID> ids = List.of(laid.id(), empty.id());
         when(documents.page(SCOPE_ID, Optional.of("default"), request, FilterClause.none()))
@@ -272,11 +276,11 @@ class QueryServiceModuleTest {
             .isInstanceOfSatisfying(DocumentsException.class, refused ->
                 assertThat(refused.offenders()).containsExactly("select.body"));
         assertThatThrownBy(() -> service.querySections("probe-documents", SCOPE_ID, Optional.empty(), request,
-                Optional.of((Filter) QueryModel.parse("creator eq 'x'", QueryModel.Target.SECTION)), false,
+                Optional.of((Filter) QueryModel.parse("author eq 'x'", QueryModel.Target.SECTION)), false,
                 new Choice.Named(List.of("totals")), Expand.NONE, PREFIX))
             .as("the filter is resolved first")
             .isInstanceOfSatisfying(DocumentsException.class, refused ->
-                assertThat(refused.offenders()).containsExactly("filter.creator"));
+                assertThat(refused.offenders()).containsExactly("filter.author"));
         assertThatThrownBy(() -> service.querySections("probe-documents", SCOPE_ID, Optional.empty(), request,
                 Optional.empty(), false, new Choice.Named(List.of("totals")), Expand.NONE, PREFIX))
             .isInstanceOfSatisfying(DocumentsException.class, refused ->
@@ -300,7 +304,7 @@ class QueryServiceModuleTest {
             mock(ScopeAccessRepository.class), tags, machineFields, mock(FolderRepository.class), tenants,
             Clock.fixed(NOW, ZoneOffset.UTC));
         Document laid = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "laid", "t", "p", "en"),
-            LAID);
+            new Stamp("probe-writer", LAID));
         PageRequest request = new PageRequest(5, SortKey.SLUG, false, Optional.empty());
         when(documents.page(SCOPE_ID, Optional.of("default"), request, FilterClause.none())).thenReturn(List.of(laid));
 
@@ -322,7 +326,7 @@ class QueryServiceModuleTest {
     private static ListedSection sized(long size) {
         return new ListedSection(UUID.randomUUID(), "default", "handbuch", "The handbook", "What the team agreed on",
             "live", "s" + size, "Sized", 1, size, "en", "active", Optional.empty(), Optional.empty(), false, "live", 1,
-            LAID, LAID, LAID);
+            LAID, LAID, Optional.empty(), Optional.empty(), LAID);
     }
 
     /**
@@ -335,6 +339,6 @@ class QueryServiceModuleTest {
                                      Optional<Instant> validUntil, long version) {
         return new ListedSection(UUID.randomUUID(), "default", document, "The handbook", "What the team agreed on",
             documentExistence, slug, "Intro", 1, 42, "en", availability, Optional.empty(), validUntil, false, "live",
-            version, LAID, LAID, LAID);
+            version, LAID, LAID, Optional.empty(), Optional.empty(), LAID);
     }
 }

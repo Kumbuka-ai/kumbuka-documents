@@ -59,12 +59,13 @@ class QueryExpandSelectIT {
 
     /** The complete object of a document, in its order, as the order names it. */
     private static final List<String> DOCUMENT = List.of("title", "purpose", "language", "summary", "existence",
-        "trashed_by", "trashed_at", "version", "created_at", "updated_at", "tags", "derived_summary_state", "totals");
+        "trashed_by", "trashed_at", "version", "created_at", "updated_at", "creator", "contributor", "tags",
+        "derived_summary_state", "totals");
 
     /** The complete object of a section, in its order, as the order names it. */
     private static final List<String> SECTION = List.of("slug", "title", "ordinal", "size", "tokens_estimated",
         "language_effective", "availability", "valid_from", "valid_until", "protected", "existence", "version",
-        "created_at", "updated_at", "tags", "derived_summary_state", "document");
+        "created_at", "updated_at", "creator", "contributor", "tags", "derived_summary_state", "document");
 
     /** Whether the documents of the class are laid down; through the service, so once it runs. */
     private static boolean laid;

@@ -445,7 +445,7 @@ class ArgumentFormTest {
     @Test
     void a_field_the_model_does_not_know_is_kept_for_the_resolution_and_not_refused_by_the_form() {
         Map<String, Object> sent = query();
-        sent.put("filter", "creator eq 'x'");
+        sent.put("filter", "author eq 'x'");
 
         Arguments.Query listed = ArgumentForm.close(Verb.QUERY, sent, ASSISTANT).listed();
 

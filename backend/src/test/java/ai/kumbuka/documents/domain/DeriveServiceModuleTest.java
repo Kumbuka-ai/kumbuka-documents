@@ -73,8 +73,8 @@ class DeriveServiceModuleTest {
         mock(IdempotencyRepository.class), scopes, mock(TagAttachmentRepository.class), fields,
         mock(FolderRepository.class), mock(TenantContext.class), clock);
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
-        new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), LAID);
-    private final Section section = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", LAID);
+        new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), new Stamp(WRITER, LAID));
+    private final Section section = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", new Stamp(WRITER, LAID));
 
     @BeforeEach
     void anOpenScopeADocumentAndASection() {
@@ -159,7 +159,7 @@ class DeriveServiceModuleTest {
         assertThat(fields.inserts).isZero();
 
         document.change(new DocumentEdit(Optional.of("Another title"), Optional.empty(), Optional.empty()), false,
-            NOW);
+            new Stamp(WRITER, NOW));
         Derived stale = derive(Optional.empty(), summary("A summary.", "m", Optional.empty(), 1));
         assertThat(only(stale.derived()).stale()).as("the document is at version 2").isTrue();
         Derived current = derive(Optional.empty(), summary("A summary.", "m", Optional.empty(), 2));
@@ -172,17 +172,17 @@ class DeriveServiceModuleTest {
     void a_locked_scope_a_trashed_document_and_an_archived_or_protected_section_refuse_the_call() {
         Derivation derivation = summary("A summary.", "m", Optional.empty(), 1);
         section.curate(new SectionCuration(Optional.of(Availability.ARCHIVED), Optional.empty(), Optional.empty()),
-            LAID);
+            new Stamp(WRITER, LAID));
         refusedWith(() -> derive(Optional.of("intro"), derivation), DocumentsException.Reason.TRANSITION_REFUSED);
         section.curate(new SectionCuration(Optional.of(Availability.ACTIVE), Optional.empty(), Optional.empty()),
-            LAID);
-        section.protect(LAID);
+            new Stamp(WRITER, LAID));
+        section.protect(new Stamp(WRITER, LAID));
         refusedWith(() -> derive(Optional.of("intro"), derivation), DocumentsException.Reason.TRANSITION_REFUSED);
-        section.unprotect(LAID);
-        document.trash(WRITER, LAID);
+        section.unprotect(new Stamp(WRITER, LAID));
+        document.trash(new Stamp(WRITER, LAID));
         refusedWith(() -> derive(Optional.empty(), derivation), DocumentsException.Reason.TRANSITION_REFUSED);
         refusedWith(() -> derive(Optional.of("intro"), derivation), DocumentsException.Reason.TRANSITION_REFUSED);
-        document.restore(LAID);
+        document.restore(new Stamp(WRITER, LAID));
         when(scope.locked()).thenReturn(true);
         refusedWith(() -> derive(Optional.empty(), derivation), DocumentsException.Reason.SCOPE_LOCKED);
         assertThat(fields.inserts + fields.saves + fields.deletes).as("nothing written").isZero();

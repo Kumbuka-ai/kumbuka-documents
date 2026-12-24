@@ -108,6 +108,43 @@ class FilterClauseTest {
     }
 
     @Test
+    void creator_and_contributor_of_a_document_are_texts_it_may_lack_and_name_a_person() {
+        assertThat(clause("creator eq 'probe-writer'"))
+            .isEqualTo("(d.creator IS NOT NULL AND d.creator = :f0)");
+        assertThat(parameters("creator eq 'probe-writer'")).isEqualTo(Map.of("f0", "probe-writer"));
+        assertThat(clause("contributor ne 'probe-second'")).as("ne is true where the value is absent")
+            .isEqualTo("(d.contributor IS NULL OR d.contributor <> :f0)");
+        assertThat(clause("creator in ('a', 'b')")).isEqualTo("(d.creator IS NOT NULL AND d.creator IN :f0)");
+        assertThat(parameters("creator in ('a', 'b')")).isEqualTo(Map.of("f0", List.of("a", "b")));
+        assertThat(clause("startswith(contributor, 'probe-')"))
+            .isEqualTo("(d.contributor IS NOT NULL AND d.contributor LIKE :f0 ESCAPE '!')");
+        assertThat(clause("creator eq null")).isEqualTo("d.creator IS NULL");
+        assertThat(clause("contributor ne null")).isEqualTo("d.contributor IS NOT NULL");
+        for (String text : new String[] {"creator eq 'x'", "contributor eq 'x'", "title eq 'a' or creator eq 'x'",
+            "not (contributor ne 'x')", "creator eq null", "contains(contributor, 'x')",
+            "title eq 'a' and (slug eq 'b' or not (creator in ('x')))"}) {
+            assertThat(FilterClause.of(filter(text)).touchesActor()).as(text).isTrue();
+        }
+        assertThat(FilterClause.of(filter("created_at gt 2026-12-22T10:00:00Z")).touchesActor()).isFalse();
+    }
+
+    @Test
+    void creator_and_contributor_of_a_section_are_its_own_and_those_of_its_document_follow_document() {
+        assertThat(sectionClause("creator eq 'a'")).isEqualTo("(s.creator IS NOT NULL AND s.creator = :f0)");
+        assertThat(sectionClause("contributor eq null")).isEqualTo("s.contributor IS NULL");
+        assertThat(sectionClause("document/creator eq 'a'")).isEqualTo("(d.creator IS NOT NULL AND d.creator = :f0)");
+        assertThat(sectionClause("document/contributor ne 'a'"))
+            .isEqualTo("(d.contributor IS NULL OR d.contributor <> :f0)");
+        for (String text : new String[] {"creator eq 'x'", "contributor ne null", "slug eq 'a' or creator eq 'x'",
+            "not (contributor eq 'x')", "document/creator eq 'x'", "not (document/contributor ne 'x')",
+            "slug eq 'a' or document/creator eq null", "endswith(document/contributor, 'x')"}) {
+            assertThat(FilterClause.ofSections(sectionFilter(text), NOW).touchesActor()).as(text).isTrue();
+        }
+        assertThat(FilterClause.ofSections(sectionFilter("created_at eq 2026-12-22T10:00:00Z"), NOW).touchesActor())
+            .isFalse();
+    }
+
+    @Test
     void what_the_service_does_not_carry_is_refused_naming_the_field_or_the_filter() {
         Map<String, String> refused = Map.ofEntries(
             Map.entry("tolower(title) eq 'a'", "filter.title"),
@@ -126,8 +163,8 @@ class FilterClauseTest {
             Map.entry("length(title) gt 1", "filter.title"));
         refused.forEach((text, offender) -> assertThat(FilterClause.of(filter(text)).refusal()).as(text)
             .contains(new Filter.Refusal(DocumentsException.Reason.ARGUMENT_INVALID, List.of(offender))));
-        assertThat(FilterClause.of(filter("creator eq 'a'")).refusal()).as("the refusal the parser found")
-            .contains(new Filter.Refusal(DocumentsException.Reason.PREDICATE_UNKNOWN, List.of("filter.creator")));
+        assertThat(FilterClause.of(filter("author eq 'a'")).refusal()).as("the refusal the parser found")
+            .contains(new Filter.Refusal(DocumentsException.Reason.PREDICATE_UNKNOWN, List.of("filter.author")));
         assertThat(FilterClause.of(filter("slug eq 'a'")).refusal()).isEmpty();
     }
 

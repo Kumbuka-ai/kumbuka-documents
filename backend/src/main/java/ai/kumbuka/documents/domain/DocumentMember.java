@@ -30,6 +30,10 @@ public enum DocumentMember implements QueryMember {
     VERSION("version", true),
     CREATED_AT("created_at", false),
     UPDATED_AT("updated_at", false),
+    /** Who laid it down, where it carries one. */
+    CREATOR("creator", false),
+    /** Who made the last change that set {@code updated_at}, where it carries one. */
+    CONTRIBUTOR("contributor", false),
     /** The tokens attached to the document itself, read for the page only where the selection names them. */
     TAGS("tags", false),
     /** The state of the machine-maintained summary, read for the page only where the selection names it. */

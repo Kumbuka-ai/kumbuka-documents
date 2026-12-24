@@ -64,4 +64,18 @@ class RelationFilterTest {
         assertThat(RelationFilter.resolve(text).refusal()).contains(new Filter.Refusal(
             DocumentsException.Reason.PREDICATE_UNKNOWN, List.of("filter.document")));
     }
+
+    @Test
+    void a_filter_on_creator_or_contributor_of_a_document_or_a_section_is_refused_naming_the_option() {
+        Filter.Refusal invalid = new Filter.Refusal(DocumentsException.Reason.ARGUMENT_INVALID, List.of("filter"));
+        for (String text : List.of("creator eq 'probe-writer'", "contributor eq 'probe-second'", "creator eq null",
+                "title eq 'a' or contributor ne null", "not (creator eq 'x')", "document/creator eq 'x'",
+                "slug eq 'a' or not (document/contributor eq 'x')")) {
+            RelationFilter.Resolution resolution = RelationFilter.resolve(text);
+            assertThat(resolution.refusal()).as(text).contains(invalid);
+            assertThat(resolution.filter()).as(text).isEmpty();
+        }
+        assertThat(RelationFilter.resolve("title eq 'a'").filter()).as("a filter naming no person resolves")
+            .isPresent();
+    }
 }

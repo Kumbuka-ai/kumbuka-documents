@@ -70,7 +70,7 @@ class SectionServiceModuleTest {
             mock(MachineFieldRepository.class), mock(FolderRepository.class), mock(TenantContext.class),
         Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
-        new DocumentDraft("default", "guide", "The guide", "How to begin", "de"), LAID);
+        new DocumentDraft("default", "guide", "The guide", "How to begin", "de"), new Stamp(WRITER, LAID));
 
     @BeforeEach
     void anOpenScopeAndADocument() {
@@ -324,7 +324,7 @@ class SectionServiceModuleTest {
     }
 
     private Section section(String slug, long ordinal) {
-        return new Section(UUID.randomUUID(), document, slug, ordinal, "Intro", "Body", LAID);
+        return new Section(UUID.randomUUID(), document, slug, ordinal, "Intro", "Body", new Stamp(WRITER, LAID));
     }
 
     private static void transitionRefused(Runnable call) {

@@ -190,29 +190,31 @@ class QuerySelectIT {
     @Test
     void each_object_names_the_members_its_selection_left_out() {
         List<String> everyDocumentMember = List.of("title", "purpose", "language", "summary", "existence",
-            "trashed_by", "trashed_at", "version", "created_at", "updated_at", "tags", "derived_summary_state",
-            "totals");
+            "trashed_by", "trashed_at", "version", "created_at", "updated_at", "creator", "contributor", "tags",
+            "derived_summary_state", "totals");
         List<String> everySectionMember = List.of("slug", "title", "ordinal", "size", "tokens_estimated",
             "language_effective", "availability", "valid_from", "valid_until", "protected", "existence", "version",
-            "created_at", "updated_at", "tags", "derived_summary_state", "document");
+            "created_at", "updated_at", "creator", "contributor", "tags", "derived_summary_state", "document");
         Map<String, List<String>> documents = new LinkedHashMap<>();
         documents.put("", List.of("language", "existence", "trashed_by", "trashed_at", "created_at", "updated_at",
-            "tags"));
+            "creator", "contributor", "tags"));
         documents.put("title", List.of("purpose", "language", "summary", "existence", "trashed_by", "trashed_at",
-            "version", "created_at", "updated_at", "tags", "derived_summary_state", "totals"));
+            "version", "created_at", "updated_at", "creator", "contributor", "tags", "derived_summary_state",
+            "totals"));
         documents.put("version, title, title", List.of("purpose", "language", "summary", "existence", "trashed_by",
-            "trashed_at", "created_at", "updated_at", "tags", "derived_summary_state", "totals"));
+            "trashed_at", "created_at", "updated_at", "creator", "contributor", "tags", "derived_summary_state",
+            "totals"));
         documents.put("*", List.of());
         documents.put(String.join(",", everyDocumentMember), List.of());
         Map<String, List<String>> sections = new LinkedHashMap<>();
         sections.put("", List.of("slug", "ordinal", "language_effective", "valid_from", "valid_until", "protected",
-            "existence", "created_at", "updated_at", "tags"));
+            "existence", "created_at", "updated_at", "creator", "contributor", "tags"));
         sections.put("title", List.of("slug", "ordinal", "size", "tokens_estimated", "language_effective",
             "availability", "valid_from", "valid_until", "protected", "existence", "version", "created_at",
-            "updated_at", "tags", "derived_summary_state", "document"));
+            "updated_at", "creator", "contributor", "tags", "derived_summary_state", "document"));
         sections.put("version, title, title", List.of("slug", "ordinal", "size", "tokens_estimated",
             "language_effective", "availability", "valid_from", "valid_until", "protected", "existence",
-            "created_at", "updated_at", "tags", "derived_summary_state", "document"));
+            "created_at", "updated_at", "creator", "contributor", "tags", "derived_summary_state", "document"));
         sections.put("*", List.of());
         sections.put(String.join(",", everySectionMember), List.of());
         for (Way way : Way.values()) {
@@ -222,7 +224,7 @@ class QuerySelectIT {
                 select.isEmpty() ? null : select), omitted, 3));
             JsonPath summary = namesOmitted(way, documentsOf("slug eq 'bravo'", "summary"), List.of("title",
                 "purpose", "language", "existence", "trashed_by", "trashed_at", "version", "created_at", "updated_at",
-                "tags", "derived_summary_state", "totals"), 1);
+                "creator", "contributor", "tags", "derived_summary_state", "totals"), 1);
             assertThat(summary.getMap("objects[0].fields")).as(way + ": a document without an authored summary "
                 + "carries none, and summary, chosen, is not named as omitted").isEmpty();
         }
@@ -287,8 +289,8 @@ class QuerySelectIT {
             assertThat(section.getMap("$").keySet()).containsExactly("objects");
 
             JsonPath named = QueryCalls.page(way, SCOPE, DEFAULT, Map.of("filter", "slug eq 'bravo'", "select",
-                "totals,derived_summary_state,tags,updated_at,created_at,version,trashed_at,trashed_by,existence,"
-                    + "summary,language,purpose,title"));
+                "totals,derived_summary_state,tags,contributor,creator,updated_at,created_at,version,trashed_at,"
+                    + "trashed_by,existence,summary,language,purpose,title"));
             assertThat(named.getMap("objects[0].fields").keySet()).as(way + ": a list of every member is the "
                 + "complete object, the members without a value absent").containsExactly("title", "purpose",
                 "language", "existence", "version", "created_at", "updated_at", "tags", "derived_summary_state",

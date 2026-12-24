@@ -73,7 +73,7 @@ class EdgeServiceModuleTest {
             mock(MachineFieldRepository.class), mock(FolderRepository.class),
         tenants, Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
-        new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), LAID);
+        new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), new Stamp(WRITER, LAID));
 
     @BeforeEach
     void aDocumentInAnOpenScope() {
@@ -122,7 +122,7 @@ class EdgeServiceModuleTest {
 
     @Test
     void a_write_that_leaves_the_body_as_it_stands_or_changes_the_title_alone_touches_no_edge() {
-        Section intro = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", LAID);
+        Section intro = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", new Stamp(WRITER, LAID));
         when(sections.lock(document.id(), "intro")).thenReturn(Optional.of(intro));
 
         service.write(SCOPE, WRITER, "default", "guide", "intro", Optional.of(LAID.toString()),
@@ -135,7 +135,7 @@ class EdgeServiceModuleTest {
 
     @Test
     void a_write_that_changes_the_body_replaces_the_edges_of_the_section() {
-        Section intro = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", LAID);
+        Section intro = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", new Stamp(WRITER, LAID));
         when(sections.lock(document.id(), "intro")).thenReturn(Optional.of(intro));
 
         service.write(SCOPE, WRITER, "default", "guide", "intro", Optional.of(LAID.toString()),
@@ -227,7 +227,7 @@ class EdgeServiceModuleTest {
 
     @Test
     void the_edges_of_a_section_are_its_own_and_those_whose_target_is_its_address() {
-        Section intro = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", LAID);
+        Section intro = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body", new Stamp(WRITER, LAID));
         when(sections.find(document.id(), "intro")).thenReturn(Optional.of(intro));
         when(edges.outOfSection(intro.id())).thenReturn(List.of(line(EdgeLine.OUTGOING, "default/guide/intro",
             "x://elsewhere", Edge.CROSS_SERVICE_UNCHECKED)));

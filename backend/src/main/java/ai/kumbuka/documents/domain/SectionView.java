@@ -44,6 +44,9 @@ import java.util.UUID;
  * @param version           its version
  * @param createdAt         when it was laid down
  * @param updatedAt         when it last changed
+ * @param creator           who laid it down; empty where it was laid down before V7
+ * @param contributor       who made the last change that set {@code updatedAt}; empty where no change
+ *                          since V7 set it
  * @param conflictToken     the moment its conflict token names
  * @param tags              the tokens attached to the section itself, by {@link TagAttachment#BYTE_ORDER}
  * @param derived           its own machine-maintained fields, where the answer reads them: a read with
@@ -53,7 +56,8 @@ public record SectionView(String scope, String folder, String document, String s
                           String body, long size, long ordinal, String languageEffective, String availability,
                           Optional<Instant> validFrom, Optional<Instant> validUntil, boolean guarded,
                           String existence, long version, Instant createdAt, Instant updatedAt,
-                          Instant conflictToken, List<String> tags, List<DerivedField> derived)
+                          Optional<String> creator, Optional<String> contributor, Instant conflictToken,
+                          List<String> tags, List<DerivedField> derived)
     implements Tagged, Derived {
 
     public SectionView {
@@ -73,15 +77,15 @@ public record SectionView(String scope, String folder, String document, String s
             Availability.at(section.availability(), section.validUntil(), now),
             section.validFrom().map(SectionView::micros), section.validUntil().map(SectionView::micros),
             section.guarded(), document.trashed() ? Document.TRASHED : section.existence(), section.version(),
-            micros(section.createdAt()), micros(section.updatedAt()), micros(section.conflictToken()),
-            TagAttachment.inByteOrder(tags), List.of());
+            micros(section.createdAt()), micros(section.updatedAt()), section.creator(), section.contributor(),
+            micros(section.conflictToken()), TagAttachment.inByteOrder(tags), List.of());
     }
 
     /** The section as this view shows it, with {@code fields} as its machine-maintained fields. */
     SectionView withDerived(List<DerivedField> fields) {
         return new SectionView(scope, folder, document, slug, id, title, body, size, ordinal, languageEffective,
-            availability, validFrom, validUntil, guarded, existence, version, createdAt, updatedAt, conflictToken,
-            tags, fields);
+            availability, validFrom, validUntil, guarded, existence, version, createdAt, updatedAt, creator,
+            contributor, conflictToken, tags, fields);
     }
 
     /** The conflict token, as the answer carries it. */
@@ -92,6 +96,7 @@ public record SectionView(String scope, String folder, String document, String s
     /**
      * The content of {@code fields}, in its order, the body where
      * {@code withBody} asks for it; a member without a value is absent (C7.2):
+     * {@code creator} and {@code contributor} where the section carries none,
      * {@code derived} where the view carries machine-maintained fields.
      */
     public Map<String, Object> fields(boolean withBody) {
@@ -109,6 +114,8 @@ public record SectionView(String scope, String folder, String document, String s
         fields.put("version", version);
         fields.put("created_at", createdAt);
         fields.put("updated_at", updatedAt);
+        creator.ifPresent(subject -> fields.put("creator", subject));
+        contributor.ifPresent(subject -> fields.put("contributor", subject));
         fields.put("tags", tags);
         if (!derived.isEmpty()) {
             fields.put("derived", DerivedField.shown(derived));

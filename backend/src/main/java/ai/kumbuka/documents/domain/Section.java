@@ -36,6 +36,17 @@ import java.util.UUID;
  * stored availability is never {@code expired}, which a read computes
  * ({@link Availability}). The language is the language of its document when
  * the section is laid down (REA-0001 S6); no call writes it.
+ *
+ * <p>{@code creator} names the subject of the call that laid the section
+ * down; it is set once, by the constructor, and never changed.
+ * {@code contributor} names the subject of the call that last set
+ * {@code updated_at}: every method that sets the time takes a {@link Stamp}
+ * and sets both from it in one place ({@link #stamp}), so that neither moves
+ * without the other; {@link #place}, which sets no time, sets neither. A
+ * section laid down before V7, or by the image before it, carries neither; the
+ * next change of such a section sets {@code contributor} and leaves
+ * {@code creator} empty. A change the image before V7 makes moves
+ * {@code updated_at} and leaves {@code contributor} as it stands.
  */
 @Entity
 @Table(name = "section")
@@ -105,6 +116,14 @@ public class Section {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    /** Who laid it down; empty for a section laid down before V7. Never changed after the insert. */
+    @Column(name = "creator", updatable = false)
+    private @Nullable String creator;
+
+    /** Who made the last change that set {@code updated_at}; empty where no change since V7 set it (see above). */
+    @Column(name = "contributor")
+    private @Nullable String contributor;
+
     /** For the ORM. */
     protected Section() {
         this.id = new UUID(0, 0);
@@ -124,10 +143,11 @@ public class Section {
     /**
      * A new section of {@code document}, appended at {@code ordinal}: live,
      * active, unprotected, without a validity window, at version 1, in the
-     * language of its document, its conflict token the moment it is laid down
+     * language of its document, its conflict token the moment it is laid down,
+     * its {@code creator} and {@code contributor} the subject who lays it down
      * (REA-0001 D7).
      */
-    Section(UUID id, Document document, String slug, long ordinal, String title, String body, Instant now) {
+    Section(UUID id, Document document, String slug, long ordinal, String title, String body, Stamp laid) {
         this.id = id;
         this.scopeId = document.scopeId();
         this.documentId = document.id();
@@ -140,9 +160,9 @@ public class Section {
         this.guarded = false;
         this.existence = Document.LIVE;
         this.version = 1;
-        this.conflictToken = now;
-        this.createdAt = now;
-        this.updatedAt = now;
+        this.createdAt = laid.at();
+        this.creator = laid.by();
+        stamp(laid);
     }
 
     /** What a write in place moved (REA-0001 S6, the sections concept, section 8). */
@@ -157,16 +177,17 @@ public class Section {
 
     /**
      * Writes {@code write} in place. A write whose every field equals what
-     * stands moves nothing, neither the version nor the time nor the token; a
-     * changed body raises the version and sets the time and the token to
-     * {@code at}; a changed title alone sets the time and the token and leaves
-     * the version standing, since the version counts the content (REA-0001 S6).
+     * stands moves nothing, neither the version nor the time nor the token nor
+     * {@code contributor}; a changed body raises the version and sets the time,
+     * the token and {@code contributor} from {@code change}; a changed title
+     * alone sets the time, the token and {@code contributor} and leaves the
+     * version standing, since the version counts the content (REA-0001 S6).
      *
-     * @param write what the call sends
-     * @param at    the time of the change, never earlier than the token it replaces
+     * @param write  what the call sends
+     * @param change who changes it and when, the time never earlier than the token it replaces
      * @return what the write moved
      */
-    Outcome change(SectionWrite write, Instant at) {
+    Outcome change(SectionWrite write, Stamp change) {
         boolean newTitle = write.title().filter(text -> !text.equals(title)).isPresent();
         boolean newBody = write.body().filter(text -> !text.equals(body)).isPresent();
         if (!newTitle && !newBody) {
@@ -177,15 +198,14 @@ public class Section {
         if (newBody) {
             this.version = version + 1;
         }
-        this.conflictToken = at;
-        this.updatedAt = at;
+        stamp(change);
         return newBody ? Outcome.BODY : Outcome.TITLE;
     }
 
     /**
      * Gives the section its place in the outline. The place is data of the
      * document (the sections concept, section 8), so neither the version nor
-     * the time nor the token of the section moves.
+     * the time nor the token nor {@code contributor} of the section moves.
      */
     void place(long at) {
         this.ordinal = at;
@@ -195,16 +215,17 @@ public class Section {
      * Sets what {@code curation} sends: the availability, and each limit of
      * the validity window to its time, or clears it where the curation sends
      * none. A curation that changes nothing moves nothing; one that changes a
-     * member sets the time and the token to {@code at} and leaves the version
-     * standing, since the version counts the content (REA-0001 S10). That the
+     * member sets the time, the token and {@code contributor} from
+     * {@code change} and leaves the version standing, since the version counts
+     * the content (REA-0001 S10). That the
      * window stays half open is decided by the caller before; the check
      * {@code ck_section_validity_window} of V3 is the second line.
      *
      * @param curation what the call sends
-     * @param at       the time of the change, never earlier than the token it replaces
+     * @param change   who changes it and when, the time never earlier than the token it replaces
      * @return whether the section changed
      */
-    boolean curate(SectionCuration curation, Instant at) {
+    boolean curate(SectionCuration curation, Stamp change) {
         String nextAvailability = curation.availability().orElse(availability);
         Window window = windowAfter(curation);
         Instant nextFrom = window.from().orElse(null);
@@ -216,8 +237,7 @@ public class Section {
         this.availability = nextAvailability;
         this.validFrom = nextFrom;
         this.validUntil = nextUntil;
-        this.conflictToken = at;
-        this.updatedAt = at;
+        stamp(change);
         return true;
     }
 
@@ -247,38 +267,48 @@ public class Section {
 
     /**
      * Protects the section. A section already protected moves nothing; else
-     * the time and the token move to {@code at} and the version stays
-     * (REA-0001 S10).
+     * the time, the token and {@code contributor} move as {@code change} says
+     * and the version stays (REA-0001 S10).
      *
-     * @param at the time of the change, never earlier than the token it replaces
+     * @param change who changes it and when, the time never earlier than the token it replaces
      * @return whether the section changed
      */
-    boolean protect(Instant at) {
+    boolean protect(Stamp change) {
         if (guarded) {
             return false;
         }
         this.guarded = true;
-        this.conflictToken = at;
-        this.updatedAt = at;
+        stamp(change);
         return true;
     }
 
     /**
      * Lifts the protection of the section, archived or not (REA-0001 S10). A
-     * section that is not protected moves nothing; else the time and the token
-     * move to {@code at} and the version stays, since no content changed.
+     * section that is not protected moves nothing; else the time, the token
+     * and {@code contributor} move as {@code change} says and the version
+     * stays, since no content changed.
      *
-     * @param at the time of the change, never earlier than the token it replaces
+     * @param change who changes it and when, the time never earlier than the token it replaces
      * @return whether the section changed
      */
-    boolean unprotect(Instant at) {
+    boolean unprotect(Stamp change) {
         if (!guarded) {
             return false;
         }
         this.guarded = false;
-        this.conflictToken = at;
-        this.updatedAt = at;
+        stamp(change);
         return true;
+    }
+
+    /**
+     * The one place that sets {@code updated_at}: the time of {@code change}
+     * becomes the conflict token and {@code updated_at}, its subject
+     * {@code contributor}.
+     */
+    private void stamp(Stamp change) {
+        this.conflictToken = change.at();
+        this.updatedAt = change.at();
+        this.contributor = change.by();
     }
 
     /** Whether no write and no remove reaches it: archived, or protected (REA-0001 S6). */
@@ -358,5 +388,15 @@ public class Section {
 
     public Instant updatedAt() {
         return updatedAt;
+    }
+
+    /** Who laid it down; empty for a section laid down before V7. */
+    public Optional<String> creator() {
+        return Optional.ofNullable(creator);
+    }
+
+    /** Who made the last change that set {@code updated_at}; empty where no change since V7 set it. */
+    public Optional<String> contributor() {
+        return Optional.ofNullable(contributor);
     }
 }
