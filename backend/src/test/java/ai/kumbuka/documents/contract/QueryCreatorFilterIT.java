@@ -37,7 +37,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * document and one section whose columns the owner of the table set to NULL
  * afterwards, as the rows laid down before V7 are.
  *
- * <p>On both targets the fields compare as texts an object may lack; with the
+ * <p>On both targets the fields compare as texts an object may lack, as OData
+ * reads such a field: {@code ne null} and {@code in} and {@code contains} find
+ * no row without a value, and {@code ne} with a value finds it; with the
  * target {@code section} they are those of the section itself, and those of
  * its document under {@code document/}. {@code count=true} with any of them,
  * under {@code or} and {@code not} too, is {@code ARGUMENT_INVALID} naming
@@ -117,6 +119,31 @@ class QueryCreatorFilterIT {
             found.forEach((filter, paths) -> assertThat(QueryCalls.sectionPaths(QueryCalls.page(way, SCOPE, DEFAULT,
                 Map.of("target", "section", "filter", filter)))).as(way + ": " + filter)
                 .containsExactlyElementsOf(paths));
+        }
+    }
+
+    @Test
+    void a_comparison_on_creator_treats_a_row_without_a_value_as_odata_reads_it_on_every_way() {
+        Map<String, List<String>> documents = new LinkedHashMap<>();
+        documents.put("creator ne null", List.of("default/alpha", "default/bravo", "default/charlie",
+            "default/source", "default/target"));
+        documents.put("creator ne 'probe-nobody'", List.of("default/alpha", "default/bravo", "default/charlie",
+            "default/delta", "default/source", "default/target"));
+        documents.put("creator in ('probe-second')", List.of("default/charlie"));
+        documents.put("contains(creator, 'second')", List.of("default/charlie"));
+        Map<String, List<String>> sections = new LinkedHashMap<>();
+        sections.put("document/creator ne null", List.of("default/alpha/part", "default/bravo/part",
+            "default/charlie/part", "default/source/intro"));
+        sections.put("document/creator ne 'probe-nobody'", List.of("default/alpha/part", "default/bravo/part",
+            "default/charlie/part", "default/delta/part", "default/source/intro"));
+        sections.put("document/creator in ('probe-second')", List.of("default/charlie/part"));
+        sections.put("contains(document/creator, 'second')", List.of("default/charlie/part"));
+        for (Way way : Way.values()) {
+            documents.forEach((filter, paths) -> assertThat(QueryCalls.paths(QueryCalls.page(way, SCOPE, DEFAULT,
+                Map.of("filter", filter)))).as(way + ": " + filter).containsExactlyInAnyOrderElementsOf(paths));
+            sections.forEach((filter, paths) -> assertThat(QueryCalls.sectionPaths(QueryCalls.page(way, SCOPE,
+                DEFAULT, Map.of("target", "section", "filter", filter)))).as(way + ": " + filter)
+                .containsExactlyInAnyOrderElementsOf(paths));
         }
     }
 

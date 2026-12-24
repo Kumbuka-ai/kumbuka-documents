@@ -270,7 +270,10 @@ public final class QueryModel {
         UPDATED_AT("updated_at", "updatedAt", Kind.TIME, false, false),
         /** Who laid the document down: a field that names a person, absent where it was laid down before V7. */
         CREATOR(CREATOR_MEMBER, CREATOR_MEMBER, Kind.TEXT, true, true),
-        /** Who made the last change that set {@code updated_at}: a field that names a person, absent before V7. */
+        /**
+         * Who made the last change of this service that set {@code updated_at} ({@link Document}): a field
+         * that names a person, absent before V7.
+         */
         CONTRIBUTOR(CONTRIBUTOR_MEMBER, CONTRIBUTOR_MEMBER, Kind.TEXT, true, true),
         VERSION(VERSION_MEMBER, VERSION_MEMBER, Kind.WHOLE, false, false),
         /** The folder of the document, of use with the folder {@code *}. */
@@ -367,7 +370,10 @@ public final class QueryModel {
         UPDATED_AT("updated_at", "updatedAt", Kind.TIME, false, false),
         /** Who laid the section down: a field that names a person, absent where it was laid down before V7. */
         CREATOR(CREATOR_MEMBER, CREATOR_MEMBER, Kind.TEXT, true, true),
-        /** Who made the last change that set {@code updated_at}: a field that names a person, absent before V7. */
+        /**
+         * Who made the last change of this service that set {@code updated_at} ({@link Section}): a field
+         * that names a person, absent before V7.
+         */
         CONTRIBUTOR(CONTRIBUTOR_MEMBER, CONTRIBUTOR_MEMBER, Kind.TEXT, true, true),
         /** The tokens attached to the section itself, read in the relation of the tags. */
         TAGS(TAGS_MEMBER, TAGS_MEMBER, Kind.TOKENS, false, false),

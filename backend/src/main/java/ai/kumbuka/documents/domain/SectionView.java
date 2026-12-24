@@ -45,8 +45,9 @@ import java.util.UUID;
  * @param createdAt         when it was laid down
  * @param updatedAt         when it last changed
  * @param creator           who laid it down; empty where it was laid down before V7
- * @param contributor       who made the last change that set {@code updatedAt}; empty where no change
- *                          since V7 set it
+ * @param contributor       who made the last change of this service that set {@code updatedAt}, which a
+ *                          write of the image before V7 leaves standing ({@link Document}, {@link Section});
+ *                          empty where no change since V7 set it
  * @param conflictToken     the moment its conflict token names
  * @param tags              the tokens attached to the section itself, by {@link TagAttachment#BYTE_ORDER}
  * @param derived           its own machine-maintained fields, where the answer reads them: a read with

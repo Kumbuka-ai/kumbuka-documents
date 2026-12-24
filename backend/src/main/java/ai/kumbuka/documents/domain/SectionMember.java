@@ -38,7 +38,7 @@ public enum SectionMember implements QueryMember {
     UPDATED_AT("updated_at", false),
     /** Who laid it down, where it carries one. */
     CREATOR("creator", false),
-    /** Who made the last change that set {@code updated_at}, where it carries one. */
+    /** Who made the last change of this service that set {@code updated_at}, where set ({@link Section}). */
     CONTRIBUTOR("contributor", false),
     /** The tokens attached to the section itself, read for the page only where the selection names them. */
     TAGS("tags", false),

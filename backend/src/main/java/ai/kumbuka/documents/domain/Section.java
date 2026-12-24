@@ -120,7 +120,7 @@ public class Section {
     @Column(name = "creator", updatable = false)
     private @Nullable String creator;
 
-    /** Who made the last change that set {@code updated_at}; empty where no change since V7 set it (see above). */
+    /** Who made the last change of this service that set {@code updated_at}; see the class. */
     @Column(name = "contributor")
     private @Nullable String contributor;
 
@@ -395,7 +395,7 @@ public class Section {
         return Optional.ofNullable(creator);
     }
 
-    /** Who made the last change that set {@code updated_at}; empty where no change since V7 set it. */
+    /** Who made the last change of this service that set {@code updated_at} (see the class); empty where none did. */
     public Optional<String> contributor() {
         return Optional.ofNullable(contributor);
     }

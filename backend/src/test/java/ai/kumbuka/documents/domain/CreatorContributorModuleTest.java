@@ -38,9 +38,13 @@ import static org.mockito.Mockito.when;
  * mocked repositories with the clock standing still (the concept of the
  * documents, section 4, "Platform fields"): with two subjects of one tenant,
  * {@value #A} laying the object down and {@value #B} calling the verb after,
- * every call that moves {@code updated_at} makes {@value #B} the
- * {@code contributor} and leaves {@value #A} the {@code creator}; every call
- * that moves no {@code updated_at} -- one without effect, the repetition of an
+ * every call that moves {@code updated_at} -- create, an edit with effect or
+ * a new order on the document, a write that lays a section down, a write in
+ * place of the body or of the title alone, remove, curate, protect, trash,
+ * restore and unprotect -- makes {@value #B} the {@code contributor} and
+ * leaves {@value #A} the {@code creator}; every call that moves no
+ * {@code updated_at} -- an edit, a write, a curate, a protect and an
+ * unprotect without effect, the repetition of an
  * idempotency key, derive, tag_attach and tag_detach, the new place of a
  * section in the order -- leaves {@value #A} the {@code contributor}. Each case
  * is asserted on the entity and on {@code fields} of the answer. An object
@@ -156,6 +160,17 @@ class CreatorContributorModuleTest {
     }
 
     @Test
+    void a_write_in_place_that_changes_the_title_alone_moves_the_contributor_of_the_section_and_not_its_version() {
+        SectionWritten written = service.write(SCOPE, B, "default", "guide", "intro", Optional.of(LAID.toString()),
+            new SectionWrite(Optional.of("Another title"), Optional.empty(), BodyReferences.NONE), Optional.empty());
+
+        assertMoved(written.section().fields(false), section.creator(), section.contributor(), section.updatedAt());
+        assertThat(section.version()).as("the title alone moves no version").isEqualTo(1);
+        assertThat(document.contributor()).as("the document is not touched").contains("probe-writer");
+        assertThat(document.updatedAt()).isEqualTo(LAID);
+    }
+
+    @Test
     void a_write_without_effect_moves_no_contributor() {
         SectionWritten written = writeInPlace(B, "Body");
 
@@ -224,6 +239,14 @@ class CreatorContributorModuleTest {
             Optional.empty(), DIRECT);
 
         assertMoved(lifted.fields(false), section.creator(), section.contributor(), section.updatedAt());
+    }
+
+    @Test
+    void an_unprotect_of_a_section_that_is_not_protected_moves_nothing() {
+        SectionView unchanged = service.unprotect(SCOPE, B, "default", "guide", "intro",
+            Optional.of(LAID.toString()), Optional.empty(), DIRECT);
+
+        assertStayed(unchanged.fields(false), section.creator(), section.contributor(), section.updatedAt());
     }
 
     @Test

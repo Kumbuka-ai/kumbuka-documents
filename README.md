@@ -51,12 +51,14 @@ repository root for the full licence text.
 lies in a folder of a scope, at the address
 `documents://<scope>/<folder>/<document>`, and carries its metadata: a
 `title`, a `purpose`, a `language` and an optional `summary`, with a version,
-a conflict token and its creation and change times. Every scope has the folder
+a conflict token, its creation and change times, and who laid it down and who
+last changed it through the service (`creator` and `contributor`, where known). Every scope has the folder
 `default`, which is the only folder today.
 
 The content of a document lies in its sections. A section has an address of
 its own, `documents://<scope>/<folder>/<document>/<section>`, a `title`, a
-`body` in Markdown, and its own version and conflict token; its place in the
+`body` in Markdown, its own version and conflict token, and its own
+`creator` and `contributor`, where known; its place in the
 order of the document is data of the document.
 
 A document and a section carry tags, each for itself: a tag is a token of
@@ -252,17 +254,20 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   page are read with a fixed number of statements, whatever the number of
   its rows.
 - **`creator` and `contributor` under `fields`** name who laid a document or
-  a section down and who changed it last (named after Dublin Core). The value
+  a section down and who last changed it through the service (named after
+  Dublin Core). The value
   is the subject of the call, the identity `trashed_by` names as well, never
   an argument: neither is a member the declaration of any call names under
   `fields`, so create, edit and write refuse `fields.creator` and
   `fields.contributor` with `ARGUMENT_UNKNOWN`, as they refuse every member
   their declaration does not name. `creator` is the subject of the
   call that laid the object down, set once and never changed. `contributor`
-  is the subject of the call that set `updated_at` of the same object last;
-  the two are set at the same place, so a create, and a write that lays a
-  section down, make `contributor` the `creator`, and wherever `updated_at`
-  moves, `contributor` moves with it: on a document an edit with effect, a
+  is the subject of the call of this service that set `updated_at` of the
+  same object last; the service sets the two at the same place, so a create,
+  and a write that lays a section down, make `contributor` the `creator`, and
+  wherever the service moves `updated_at`, `contributor` moves with it (a
+  write of the image before migration V7 moves `updated_at` and leaves
+  `contributor` as it stands): on a document an edit with effect, a
   write that lays a section down, a remove, a trash and a restore; on a
   section a write with effect, a curate, a protect and an unprotect with
   effect. Nothing moves either where `updated_at` stays: a call without
@@ -1119,7 +1124,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   `next_cursor`, present exactly where `remaining` is above 0. What it leaves
   out: documents in the trash, which neither come into a page nor count in
   `remaining`; every other field of a document (`language`, `summary`, the
-  version, the times, the existence) and its sections, which a read shows;
+  version, the times, the existence, `creator` and `contributor`)
+  and its sections, which a read shows;
   and any summary, language, time or count per folder, per tag or per
   person. The order is fixed, by folder and then by slug, ascending; whoever
   wants another order uses query. The next page is read with `after` set to

@@ -20,7 +20,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The model the filter of {@code query} is read against (REA-0001 S8): the
  * fields of a document and of a section, each named as the member of the
- * answer, the one field that names a person, the navigation of a section to
+ * answer, the fields that name a person ({@code trashed_by}, {@code creator}
+ * and {@code contributor} of a document, {@code creator} and
+ * {@code contributor} of a section), the navigation of a section to
  * its document, Olingo's parser reading the grammar, the refusals it keeps for
  * the resolution of the fields, the bounds of a filter, and the fingerprint of
  * the form the parser delivered.

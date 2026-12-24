@@ -42,10 +42,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code creator} and B as {@code contributor}, and the time of the row lies
  * after {@link #LAID}: an edit with effect, a write that lays a section down
  * (the section B's on both, the document B's as contributor), a write in place
- * with effect (the section alone), a remove, a curate, a protect, a trash, and
- * restore and unprotect on the administration surface. Where it does not, the
- * row names A as both and its time stays: an edit, a write, a curate and a
- * protect without effect, a new order (on the sections; the document moves),
+ * of the body or of the title alone (the section alone), a remove, a curate, a
+ * protect, a trash, and restore and unprotect on the administration surface.
+ * Where it does not, the row names A as both and its time stays: an edit, a
+ * write, a curate and a protect without effect, an unprotect of a section that
+ * is not protected, a new order (on the sections; the document moves),
  * the repetition of an idempotency key, derive, tag_attach and tag_detach. A
  * row of before V7 takes B as its contributor on its next change and keeps no
  * creator, which its answer then lacks. Create, edit and write refuse either
@@ -155,6 +156,19 @@ class CreatorContributorIT {
 
     @Test
     @TestSecurity(user = DatabaseResource.SECOND, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    void a_write_in_place_of_the_title_alone_moves_the_section_and_not_the_document() {
+        document("retitled");
+        section("retitled", "intro", BY_A);
+        Response written = write("retitled/intro", LAID, Map.of("title", "Another title"));
+        assertThat(written.statusCode()).as(written.asString()).isEqualTo(200);
+        assertThat(written.jsonPath().getString("fields.creator")).isEqualTo(A);
+        assertThat(written.jsonPath().getString("fields.contributor")).isEqualTo(B);
+        assertThat(sectionRow("retitled", "intro")).as("the title alone").isEqualTo(A + "|" + B + "|true");
+        assertThat(documentRow("retitled")).as("the document is untouched").isEqualTo(A + "|" + A + "|false");
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.SECOND, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void a_remove_makes_the_caller_contributor_of_the_document() {
         document("removing");
         section("removing", "intro", BY_A);
@@ -236,6 +250,20 @@ class CreatorContributorIT {
         assertThat(lifted.body().getString("fields.creator")).isEqualTo(A);
         assertThat(lifted.body().getString("fields.contributor")).isEqualTo(B);
         assertThat(sectionRow("unprotecting", "intro")).isEqualTo(A + "|" + B + "|true");
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.SECOND, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
+    void an_unprotect_of_a_section_that_is_not_protected_moves_nothing() {
+        document("unguarded");
+        section("unguarded", "intro", BY_A);
+        MoveCalls.Answer lifted = AdministrationCalls.unprotectIn(SCOPE, "unguarded/intro", LAID, null);
+        assertThat(lifted.status()).as(lifted.raw()).isEqualTo(200);
+        assertThat(lifted.body().getString("fields.creator")).isEqualTo(A);
+        assertThat(lifted.body().getString("fields.contributor")).isEqualTo(A);
+        assertThat(sectionRow("unguarded", "intro")).as("an unprotect without effect")
+            .isEqualTo(A + "|" + A + "|false");
     }
 
     @Test
