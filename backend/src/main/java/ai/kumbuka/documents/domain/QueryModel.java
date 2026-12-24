@@ -154,6 +154,8 @@ public final class QueryModel {
     private static final String EXISTENCE_MEMBER = "existence";
     private static final String VERSION_MEMBER = "version";
     private static final String TAGS_MEMBER = "tags";
+    private static final String CREATOR_MEMBER = "creator";
+    private static final String CONTRIBUTOR_MEMBER = "contributor";
     private static final String CONTAINER = "Container";
     private static final String DOCUMENTS = "Documents";
     private static final String SECTIONS = "Sections";
@@ -267,9 +269,9 @@ public final class QueryModel {
         CREATED_AT("created_at", "createdAt", Kind.TIME, false, false),
         UPDATED_AT("updated_at", "updatedAt", Kind.TIME, false, false),
         /** Who laid the document down: a field that names a person, absent where it was laid down before V7. */
-        CREATOR("creator", "creator", Kind.TEXT, true, true),
+        CREATOR(CREATOR_MEMBER, CREATOR_MEMBER, Kind.TEXT, true, true),
         /** Who made the last change that set {@code updated_at}: a field that names a person, absent before V7. */
-        CONTRIBUTOR("contributor", "contributor", Kind.TEXT, true, true),
+        CONTRIBUTOR(CONTRIBUTOR_MEMBER, CONTRIBUTOR_MEMBER, Kind.TEXT, true, true),
         VERSION(VERSION_MEMBER, VERSION_MEMBER, Kind.WHOLE, false, false),
         /** The folder of the document, of use with the folder {@code *}. */
         FOLDER("folder", "folder", Kind.TEXT, false, false),
@@ -364,9 +366,9 @@ public final class QueryModel {
         CREATED_AT("created_at", "createdAt", Kind.TIME, false, false),
         UPDATED_AT("updated_at", "updatedAt", Kind.TIME, false, false),
         /** Who laid the section down: a field that names a person, absent where it was laid down before V7. */
-        CREATOR("creator", "creator", Kind.TEXT, true, true),
+        CREATOR(CREATOR_MEMBER, CREATOR_MEMBER, Kind.TEXT, true, true),
         /** Who made the last change that set {@code updated_at}: a field that names a person, absent before V7. */
-        CONTRIBUTOR("contributor", "contributor", Kind.TEXT, true, true),
+        CONTRIBUTOR(CONTRIBUTOR_MEMBER, CONTRIBUTOR_MEMBER, Kind.TEXT, true, true),
         /** The tokens attached to the section itself, read in the relation of the tags. */
         TAGS(TAGS_MEMBER, TAGS_MEMBER, Kind.TOKENS, false, false),
         /** The state of the machine-maintained summary of the section, read in the relation of the machine fields. */
