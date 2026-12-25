@@ -188,10 +188,12 @@ class ExportArchiveTest {
             + "\"2222222222222222222222222222222222222222222222222222222222222222\"}]}],\"scope\":\"probe\","
             + "\"trash_included\":true}";
 
-        byte[] manifest = ExportArchive.manifest("probe", JOB, Optional.of("existence eq 'trashed'"), true,
-            Instant.parse("2026-12-24T09:00:00.5Z"), Instant.parse("2026-12-24T09:30:00Z"), List.of(part));
-        byte[] empty = ExportArchive.manifest("probe", JOB, Optional.empty(), false,
-            Instant.parse("2026-12-24T09:00:00Z"), Instant.parse("2026-12-24T09:00:01Z"), List.of());
+        ExportArchive.ManifestHead head = new ExportArchive.ManifestHead("probe", JOB,
+            Optional.of("existence eq 'trashed'"), true, Instant.parse("2026-12-24T09:00:00.5Z"),
+            Instant.parse("2026-12-24T09:30:00Z"));
+        byte[] manifest = ExportArchive.manifest(head, List.of(part));
+        byte[] empty = ExportArchive.manifest(new ExportArchive.ManifestHead("probe", JOB, Optional.empty(), false,
+            Instant.parse("2026-12-24T09:00:00Z"), Instant.parse("2026-12-24T09:00:01Z")), List.of());
 
         assertThat(new String(manifest, StandardCharsets.UTF_8)).isEqualTo(literal);
         assertThat(new String(empty, StandardCharsets.UTF_8)).isEqualTo("{\"created_at\":\"2026-12-24T09:00:00Z\","
@@ -202,8 +204,7 @@ class ExportArchiveTest {
         try {
             archive.recorded(part);
             archive.recorded(part);
-            ExportArchive.Manifest written = archive.manifest("probe", JOB, Optional.of("existence eq 'trashed'"),
-                true, Instant.parse("2026-12-24T09:00:00.5Z"), Instant.parse("2026-12-24T09:30:00Z"));
+            ExportArchive.Manifest written = archive.manifest(head);
             try {
                 byte[] bytes = Files.readAllBytes(written.file());
                 String member = literal.substring(literal.indexOf("[{\"name\"") + 1, literal.indexOf("],\"scope\""));

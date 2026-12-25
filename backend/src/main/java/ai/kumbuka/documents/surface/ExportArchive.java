@@ -60,8 +60,7 @@ import java.util.zip.ZipOutputStream;
  * in memory. Once a part is stored, its member of the manifest -- its name,
  * its size, its SHA-256 and its units -- is written in canonical form as one
  * line of a temporary file ({@link #recorded}), and the manifest is written
- * from that file into a file of its own ({@link #manifest(String, UUID,
- * Optional, boolean, Instant, Instant)}), its SHA-256 running along.
+ * from that file into a file of its own ({@link #manifest(ManifestHead)}), its SHA-256 running along.
  *
  * <p><strong>The manifest</strong> is canonical JSON: {@code format}
  * ({@value #FORMAT}), {@code scope} (its name), {@code job}, {@code filter}
@@ -101,12 +100,12 @@ final class ExportArchive {
     private static final FileAttribute<Set<PosixFilePermission>> OWNER_ONLY =
         PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
 
-    private static final String PARTS = "parts";
+    private static final String PARTS_MEMBER = "parts";
 
     private final long partBytes;
     private final int partUnits;
     private final FileTime begun;
-    private int parts;
+    private int partCount;
     private @Nullable Writing open;
     private @Nullable Path directory;
 
@@ -177,38 +176,28 @@ final class ExportArchive {
     }
 
     /**
-     * Writes the manifest of the archive of the job {@code job} of the scope
-     * named {@code scope} into a temporary file, the parts recorded so far in
-     * their order, and answers the file and the SHA-256 of its bytes.
-     *
-     * @param scope         the name of the scope
-     * @param job           the job
-     * @param filter        the filter as the start was sent it; empty without one
-     * @param trashIncluded whether the filter takes documents in the trash
-     * @param createdAt     when the job was started
-     * @param finishedAt    when the archive was finished
+     * Writes the manifest of the archive of {@code head} into a temporary
+     * file, the parts recorded so far in their order, and answers the file and
+     * the SHA-256 of its bytes.
      */
-    Manifest manifest(String scope, UUID job, Optional<String> filter, boolean trashIncluded, Instant createdAt,
-                      Instant finishedAt) throws IOException {
+    Manifest manifest(ManifestHead head) throws IOException {
         Path file = temporary(".json");
         boolean written = false;
         try {
-            DigestOutputStream out = new DigestOutputStream(new BufferedOutputStream(Files.newOutputStream(file)),
-                digest());
-            try (out) {
+            MessageDigest digest = digest();
+            try (OutputStream out = new DigestOutputStream(new BufferedOutputStream(Files.newOutputStream(file)),
+                    digest)) {
                 Path lines = directory;
                 if (lines == null) {
-                    writeManifest(out, scope, job, filter, trashIncluded, createdAt, finishedAt,
-                        List.<String>of().iterator());
+                    writeManifest(out, head, List.<String>of().iterator());
                 } else {
                     try (BufferedReader reader = Files.newBufferedReader(lines, StandardCharsets.UTF_8)) {
-                        writeManifest(out, scope, job, filter, trashIncluded, createdAt, finishedAt,
-                            reader.lines().iterator());
+                        writeManifest(out, head, reader.lines().iterator());
                     }
                 }
             }
             written = true;
-            return new Manifest(file, HexFormat.of().formatHex(out.getMessageDigest().digest()));
+            return new Manifest(file, HexFormat.of().formatHex(digest.digest()));
         } finally {
             if (!written) {
                 Files.deleteIfExists(file);
@@ -246,17 +235,14 @@ final class ExportArchive {
     }
 
     /**
-     * The canonical bytes of the manifest of the archive of the job
-     * {@code job} of the scope named {@code scope}, with the parts
-     * {@code parts} in their order: the manifest
-     * {@link #manifest(String, UUID, Optional, boolean, Instant, Instant)}
-     * writes into its file, by the same way, held in memory here.
+     * The canonical bytes of the manifest of the archive of {@code head}, with
+     * the parts {@code parts} in their order: the manifest
+     * {@link #manifest(ManifestHead)} writes into its file, by the same way,
+     * held in memory here.
      */
-    static byte[] manifest(String scope, UUID job, Optional<String> filter, boolean trashIncluded,
-                           Instant createdAt, Instant finishedAt, List<Part> parts) throws IOException {
+    static byte[] manifest(ManifestHead head, List<Part> parts) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        writeManifest(out, scope, job, filter, trashIncluded, createdAt, finishedAt,
-            parts.stream().map(part -> CanonicalJson.write(member(part))).iterator());
+        writeManifest(out, head, parts.stream().map(part -> CanonicalJson.write(member(part))).iterator());
         return out.toByteArray();
     }
 
@@ -267,25 +253,24 @@ final class ExportArchive {
      * {@code ]}, and the canonical members after {@code parts} without the
      * opening brace.
      */
-    private static void writeManifest(OutputStream out, String scope, UUID job, Optional<String> filter,
-                                      boolean trashIncluded, Instant createdAt, Instant finishedAt,
-                                      Iterator<String> lines) throws IOException {
+    private static void writeManifest(OutputStream out, ManifestHead head, Iterator<String> lines)
+            throws IOException {
         Map<String, Object> before = new LinkedHashMap<>();
         before.put("format", FORMAT);
-        before.put("job", job.toString());
-        filter.ifPresent(text -> before.put("filter", text));
-        before.put("created_at", micros(createdAt));
-        before.put("finished_at", micros(finishedAt));
+        before.put("job", head.job().toString());
+        head.filter().ifPresent(text -> before.put("filter", text));
+        before.put("created_at", micros(head.createdAt()));
+        before.put("finished_at", micros(head.finishedAt()));
         Map<String, Object> after = new LinkedHashMap<>();
-        after.put("scope", scope);
-        after.put("trash_included", trashIncluded);
-        if (before.keySet().stream().anyMatch(member -> member.compareTo(PARTS) >= 0)
-                || after.keySet().stream().anyMatch(member -> member.compareTo(PARTS) <= 0)) {
+        after.put("scope", head.scope());
+        after.put("trash_included", head.trashIncluded());
+        if (before.keySet().stream().anyMatch(member -> member.compareTo(PARTS_MEMBER) >= 0)
+                || after.keySet().stream().anyMatch(member -> member.compareTo(PARTS_MEMBER) <= 0)) {
             throw new IllegalStateException("the members of the manifest lie on the wrong side of its parts");
         }
-        String head = CanonicalJson.write(before);
+        String opening = CanonicalJson.write(before);
         String tail = CanonicalJson.write(after);
-        out.write((head.substring(0, head.length() - 1) + ",\"" + PARTS + "\":[").getBytes(StandardCharsets.UTF_8));
+        out.write((opening.substring(0, opening.length() - 1) + ",\"" + PARTS_MEMBER + "\":[").getBytes(StandardCharsets.UTF_8));
         boolean first = true;
         while (lines.hasNext()) {
             out.write(((first ? "" : ",") + lines.next()).getBytes(StandardCharsets.UTF_8));
@@ -308,20 +293,6 @@ final class ExportArchive {
             return entry;
         }).toList());
         return member;
-    }
-
-    private Writing begin() throws IOException {
-        parts++;
-        Path file = temporary(".zip");
-        Writing writing;
-        try {
-            writing = new Writing("part-" + parts + ".zip", file);
-        } catch (IOException unopened) {
-            Files.deleteIfExists(file);
-            throw unopened;
-        }
-        open = writing;
-        return writing;
     }
 
     /** The SHA-256 of {@code bytes}, 64 lower-case hexadecimal digits. */
@@ -364,6 +335,20 @@ final class ExportArchive {
             }
             writing.zip.closeEntry();
         }
+
+        private Writing begin() throws IOException {
+            partCount++;
+            Path file = temporary(".zip");
+            Writing writing;
+            try {
+                writing = new Writing("part-" + partCount + ".zip", file);
+            } catch (IOException unopened) {
+                Files.deleteIfExists(file);
+                throw unopened;
+            }
+            open = writing;
+            return writing;
+        }
     }
 
     /**
@@ -390,6 +375,20 @@ final class ExportArchive {
      * @param sha256  the SHA-256 of its canonical bytes
      */
     record Unit(String address, String entry, String sha256) {
+    }
+
+    /**
+     * What the manifest says of its archive beside its parts.
+     *
+     * @param scope         the name of the scope
+     * @param job           the job
+     * @param filter        the filter as the start was sent it; empty without one
+     * @param trashIncluded whether the filter takes documents in the trash
+     * @param createdAt     when the job was started
+     * @param finishedAt    when the archive was finished
+     */
+    record ManifestHead(String scope, UUID job, Optional<String> filter, boolean trashIncluded, Instant createdAt,
+                        Instant finishedAt) {
     }
 
     /**

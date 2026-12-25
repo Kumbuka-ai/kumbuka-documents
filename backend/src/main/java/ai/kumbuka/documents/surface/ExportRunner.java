@@ -331,8 +331,8 @@ public class ExportRunner {
             if (rest.isPresent() && !stored(writing, rest.get())) {
                 return Ending.LATE;
             }
-            ExportArchive.Manifest manifest = archive.manifest(ticket.scope(), job.id(), job.filter(),
-                steps.trashIncluded(job), job.createdAt(), now());
+            ExportArchive.Manifest manifest = archive.manifest(new ExportArchive.ManifestHead(ticket.scope(), job.id(),
+                job.filter(), steps.trashIncluded(job), job.createdAt(), now()));
             try {
                 if (late(deadline)) {
                     return Ending.LATE;

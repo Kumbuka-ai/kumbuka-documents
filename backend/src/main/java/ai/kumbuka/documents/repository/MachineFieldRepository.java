@@ -38,6 +38,7 @@ import java.util.UUID;
 public class MachineFieldRepository {
 
     private static final String OWNER = "owner";
+    private static final String SCOPE = "scope";
 
     private final EntityManager entities;
 
@@ -54,7 +55,7 @@ public class MachineFieldRepository {
     public List<MachineField> ofDocumentIn(UUID scopeId, UUID documentId) {
         List<MachineField> fields = entities.createQuery("SELECT f FROM MachineField f WHERE f.scopeId = :scope"
                 + " AND f.documentId = :document", MachineField.class)
-            .setParameter("scope", scopeId).setParameter("document", documentId).getResultList();
+            .setParameter(SCOPE, scopeId).setParameter("document", documentId).getResultList();
         fields.forEach(entities::detach);
         return fields;
     }
@@ -72,7 +73,7 @@ public class MachineFieldRepository {
         }
         List<MachineField> fields = entities.createQuery("SELECT f FROM MachineField f WHERE f.scopeId = :scope"
                 + " AND f.sectionId IN :sections", MachineField.class)
-            .setParameter("scope", scopeId).setParameter("sections", sectionIds).getResultList();
+            .setParameter(SCOPE, scopeId).setParameter("sections", sectionIds).getResultList();
         fields.forEach(entities::detach);
         return fields;
     }
@@ -118,7 +119,7 @@ public class MachineFieldRepository {
         if (owners.isEmpty()) {
             return versions;
         }
-        entities.createQuery(statement, Object[].class).setParameter("scope", scopeId)
+        entities.createQuery(statement, Object[].class).setParameter(SCOPE, scopeId)
             .setParameter("name", MachineField.SUMMARY).setParameter("owners", owners).getResultList()
             .forEach(row -> versions.put((UUID) row[0], ((Number) row[1]).longValue()));
         return versions;
