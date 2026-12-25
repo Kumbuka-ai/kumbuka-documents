@@ -31,7 +31,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -133,17 +135,45 @@ class ExportUnitModuleTest {
 
     @Test
     void a_document_of_more_than_one_page_of_sections_is_written_byte_for_byte_as_one_tree() {
+        assertSections(60);
+        verify(sections).pageOfDocument(any(), any(), eq(50L), eq(ExportRun.SECTION_PAGE));
+    }
+
+    @Test
+    void a_document_of_one_section_is_written_byte_for_byte_as_one_tree() {
+        assertSections(1);
+        verify(sections, never()).pageOfDocument(any(), any(), eq(1L), eq(ExportRun.SECTION_PAGE));
+    }
+
+    @Test
+    void a_document_of_exactly_one_full_page_of_sections_asks_for_the_next_page_and_finds_it_empty() {
+        assertSections(50);
+        verify(sections).pageOfDocument(any(), any(), eq(50L), eq(ExportRun.SECTION_PAGE));
+    }
+
+    @Test
+    void a_document_of_one_section_more_than_a_page_is_written_byte_for_byte_as_one_tree() {
+        assertSections(51);
+        verify(sections).pageOfDocument(any(), any(), eq(50L), eq(ExportRun.SECTION_PAGE));
+    }
+
+    /**
+     * Writes a document of {@code count} sections, served in pages of 50 as
+     * the store serves them, and compares the unit with the text the test
+     * builds itself from the template of one section.
+     */
+    private void assertSections(int count) {
         Document document = new Document(UUID.fromString("00000000-0000-4000-8000-0000000000d3"), SCOPE_ID,
             new DocumentDraft("default", "long", "Long", "p", "en"), new Stamp("probe-writer", LAID));
         List<Section> outline = new ArrayList<>();
-        for (int n = 1; n <= 60; n++) {
+        for (int n = 1; n <= count; n++) {
             outline.add(new Section(new UUID(0xE0, n), document, "s" + n, n, "T" + n, "B" + n,
                 new Stamp("probe-writer", LAID)));
         }
-        when(sections.pageOfDocument(SCOPE_ID, document.id(), 0, ExportRun.SECTION_PAGE))
-            .thenReturn(outline.subList(0, 50));
-        when(sections.pageOfDocument(SCOPE_ID, document.id(), 50, ExportRun.SECTION_PAGE))
-            .thenReturn(outline.subList(50, 60));
+        for (int first = 0; first <= count; first += ExportRun.SECTION_PAGE) {
+            when(sections.pageOfDocument(SCOPE_ID, document.id(), first, ExportRun.SECTION_PAGE))
+                .thenReturn(outline.subList(first, Math.min(count, first + ExportRun.SECTION_PAGE)));
+        }
         when(tags.ofSections(any(), anyList())).thenReturn(Map.of());
         when(machineFields.ofSectionsIn(any(), anyList())).thenReturn(List.of());
 
@@ -154,7 +184,7 @@ class ExportUnitModuleTest {
             + "\"created_at\":\"2026-12-24T08:00:00.123456Z\",\"creator\":\"probe-writer\",\"existence\":\"live\","
             + "\"language\":\"en\",\"purpose\":\"p\",\"tags\":[],\"title\":\"Long\",\"updated_at\":"
             + "\"2026-12-24T08:00:00.123456Z\",\"version\":1},\"sections\":[");
-        for (int n = 1; n <= 60; n++) {
+        for (int n = 1; n <= count; n++) {
             expected.append(n == 1 ? "" : ",").append("{\"address\":\"documents://probe/default/long/s").append(n)
                 .append("\",\"conflict_token\":\"2026-12-24T08:00:00.123456Z\",\"fields\":{\"availability\":"
                     + "\"active\",\"body\":\"B").append(n).append("\",\"contributor\":\"probe-writer\","
@@ -165,7 +195,6 @@ class ExportUnitModuleTest {
         }
         expected.append("]}");
         assertThat(unit.text()).isEqualTo(expected.toString());
-        verify(sections).pageOfDocument(SCOPE_ID, document.id(), 50, ExportRun.SECTION_PAGE);
         assertThat(unit.writer().bytes()).isEqualTo(unit.bytes().length);
     }
 

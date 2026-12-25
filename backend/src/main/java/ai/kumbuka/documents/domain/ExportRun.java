@@ -176,7 +176,8 @@ public class ExportRun {
      * {@code job} as the class says, its address beginning with
      * {@code prefix}, {@code <scheme>://<scope>/}, and hands its pieces to
      * {@code writer} as they are read; answers whether it wrote the unit,
-     * found the document gone, or the writer stopped it. The caller runs it
+     * found the document gone, or the writer stopped it, before its end or
+     * at its end, where the closing bytes passed the bound. The caller runs it
      * in one transaction.
      */
     public UnitOutcome unit(UUID tenant, ExportJobView job, ExportHead head, String prefix, ExportUnitWriter writer)
@@ -213,8 +214,7 @@ public class ExportRun {
             more = page.size() == SECTION_PAGE;
             after = page.isEmpty() ? after : page.get(page.size() - 1).ordinal();
         }
-        writer.end();
-        return UnitOutcome.WRITTEN;
+        return writer.end() ? UnitOutcome.WRITTEN : UnitOutcome.STOPPED;
     }
 
     /** What became of a unit. */
@@ -223,7 +223,7 @@ public class ExportRun {
         WRITTEN,
         /** The document no longer stands; nothing was written. */
         GONE,
-        /** The writer stopped the unit before its end. */
+        /** The writer stopped the unit: before its end, or at its end where its closing bytes passed the bound. */
         STOPPED
     }
 

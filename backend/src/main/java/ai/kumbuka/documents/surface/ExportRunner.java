@@ -51,7 +51,8 @@ import java.util.function.Supplier;
  * over is propagated: every context the service registers is cleared on the
  * thread of a run, the request's context of CDI and its transaction among
  * them. It is shut down with the application; a job whose run it ends that
- * way stays as it was and becomes overdue ({@link ExportJob#LIMIT}), so that a
+ * way stays {@code queued} or {@code running} as it was and becomes overdue
+ * ({@link ExportJob#LIMIT}), so that a
  * restart holds the scope for an hour at most. Nothing takes waiting or
  * running jobs over at the start of the service, since another instance may
  * be running them.
@@ -90,9 +91,11 @@ import java.util.function.Supplier;
  * {@code failed} with {@code DEADLINE_EXCEEDED}.
  *
  * <p><strong>The bound of a unit.</strong> A unit that grows past
- * {@value #UNIT_MAXIMUM} bytes before compression ends the run as
- * {@code failed} with {@code UNIT_OVERSIZE}; that is no failure nobody
- * foresaw and is not logged.
+ * {@value #UNIT_MAXIMUM} bytes before compression, its closing bytes counted,
+ * ends the run as {@code failed} with {@code UNIT_OVERSIZE}, whether it passes
+ * the bound in a section or only with its end; the unit is recorded in no
+ * part and no directory, and that is no failure nobody foresaw and is not
+ * logged.
  *
  * <p><strong>A change that finds no row.</strong> Every change of the job is
  * conditional on the state it expects. Where moving it to {@code running}
@@ -118,7 +121,9 @@ import java.util.function.Supplier;
  * is one of the three values of {@link ExportFailure}, never the message of
  * an exception. Where the failing of the job itself fails, or the binding or
  * the release of the tenant, that failure is logged once by itself, and the
- * job stays as it is and becomes overdue.
+ * job stays as it is; it becomes overdue only where it still stands
+ * {@code queued} or {@code running}, since the release of the tenant comes
+ * after the run, when the job may already be {@code done} or {@code failed}.
  *
  * <p>The catch of every failure here is the outermost edge of the run, as
  * {@code RefusalMapper} and {@code McpAdapter} are of a request: no caller

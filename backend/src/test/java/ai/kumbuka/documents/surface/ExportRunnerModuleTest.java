@@ -412,6 +412,32 @@ class ExportRunnerModuleTest {
     }
 
     @Test
+    void a_unit_whose_closing_bytes_pass_its_bound_ends_the_run_as_unit_oversize_and_is_not_done()
+            throws IOException {
+        ExportJobView job = begun();
+        stores(job);
+        when(steps.unit(eq(TENANT), eq(job), eq(SECOND), eq(PREFIX), any())).thenAnswer(call -> {
+            ExportUnitWriter writer = call.getArgument(4);
+            writer.begin("documents://probe/default/b", "default/b.json", Map.of("n", "b"));
+            writer.proceed();
+            if (!writer.section(Map.of("a", "1"))) {
+                return ExportRun.UnitOutcome.STOPPED;
+            }
+            return writer.end() ? ExportRun.UnitOutcome.WRITTEN : ExportRun.UnitOutcome.STOPPED;
+        });
+        when(tenants.bind(any())).thenReturn(() -> { });
+
+        new ExportRunner(steps, tenants, clock, executor(), direct(),
+            new ExportRunner.Limits(1, 10, 31, ExportRunner.CLEANUP)).run(TICKET);
+
+        verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.UNIT_OVERSIZE), any());
+        verify(steps, never()).finish(any(), any(), anyString(), any());
+        verify(steps).delete(job, "part-1.zip");
+        verify(steps, never()).put(eq(job), eq("part-2.zip"), any(), anyString(), anyString());
+        verify(steps, never()).put(eq(job), eq("manifest.json"), any(), anyString(), anyString());
+    }
+
+    @Test
     void a_failure_whose_change_finds_the_job_no_longer_running_ends_the_run_without_a_further_change() {
         ExportJobView job = begun();
         when(steps.page(TENANT, job, Optional.empty())).thenThrow(new IllegalStateException("probe"));
@@ -565,8 +591,7 @@ class ExportRunnerModuleTest {
                     || !writer.proceed()) {
                 return ExportRun.UnitOutcome.STOPPED;
             }
-            writer.end();
-            return ExportRun.UnitOutcome.WRITTEN;
+            return writer.end() ? ExportRun.UnitOutcome.WRITTEN : ExportRun.UnitOutcome.STOPPED;
         };
     }
 

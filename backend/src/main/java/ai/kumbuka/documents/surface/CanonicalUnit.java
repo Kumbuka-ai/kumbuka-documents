@@ -33,9 +33,10 @@ import java.util.function.BooleanSupplier;
  * the number of its bytes run along.
  *
  * <p>The writer stops the unit -- answers {@code false} -- once the unit has
- * passed {@code maximum} bytes, or before a page of sections once the
- * deadline of the run has passed ({@code late}); {@link #oversize} tells the
- * two apart. A unit is held in memory no larger than its largest piece.
+ * passed {@code maximum} bytes, the closing bytes of {@link #end} counted, or
+ * before a page of sections once the deadline of the run has passed
+ * ({@code late}); {@link #oversize} tells the two apart. A unit of exactly
+ * {@code maximum} bytes stays within its bound. A unit is held in memory no larger than its largest piece.
  */
 public final class CanonicalUnit implements ExportUnitWriter {
 
@@ -105,9 +106,10 @@ public final class CanonicalUnit implements ExportUnitWriter {
     }
 
     @Override
-    public void end() throws IOException {
+    public boolean end() throws IOException {
         write(sections == 0 ? NONE : CLOSE);
         entries.close();
+        return !oversize;
     }
 
     /** The complete address of the document of the unit. */

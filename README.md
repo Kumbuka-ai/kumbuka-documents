@@ -1774,10 +1774,14 @@ message of an exception and never a value a caller sent.
   the job stays `failed`, and what is left in the bucket goes with the
   deletion of the job, which is not built yet. Where setting the job to
   `failed` fails itself, or the binding or the release of the tenant, that
-  failure is logged once, and the job stays as it is and becomes overdue.
-- **The bound of a unit.** A unit that grows past 1 GiB before compression
-  ends the run as `failed` with `UNIT_OVERSIZE`, its objects deleted and its
-  temporary file deleted, and nothing is logged: a single document has no
+  failure is logged once, and the job stays as it is; it becomes overdue only
+  where it still stands `queued` or `running` -- the release of the tenant
+  comes after the run, when the job may already be `done` or `failed`.
+- **The bound of a unit.** A unit that grows past 1 GiB before compression --
+  its closing bytes counted, so a unit of exactly 1 GiB is written and one of
+  a byte more is not -- ends the run as `failed` with `UNIT_OVERSIZE`, its
+  objects deleted and its temporary files deleted, the unit in no part, and
+  nothing is logged: a single document has no
   bound on its sections, and without this one a document could fill the
   temporary directory of the instance and keep its run busy until the
   deadline.
