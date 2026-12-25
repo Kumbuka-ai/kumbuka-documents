@@ -66,7 +66,8 @@ import static org.mockito.Mockito.when;
  * first and deleting what it laid down after, the key of an object named
  * before the request that writes it, and starting no new deletion once five
  * minutes have passed; a unit past its bound ending as {@code UNIT_OVERSIZE};
- * a job the executor does not take failed and never left waiting, the real
+ * a job the executor does not take failed rather than left waiting, unless
+ * failing it fails itself, when it stays queued until overdue, the real
  * executor refusing beyond its queue; and the tenant of the job bound during
  * the run and released on the thread after it, also after a failure, observed
  * through the real thread-local tenant context of the service. The paths

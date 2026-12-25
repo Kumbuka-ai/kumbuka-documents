@@ -32,6 +32,7 @@ import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -123,6 +124,24 @@ class ExportRunModuleTest {
     }
 
     @Test
+    void an_end_the_writer_refuses_stops_the_unit() throws IOException {
+        ExportUnitWriter writer = writerThroughOneSection();
+        when(writer.end()).thenReturn(false);
+
+        assertThat(unit(writer)).isEqualTo(ExportRun.UnitOutcome.STOPPED);
+        verify(writer, times(1)).end();
+    }
+
+    @Test
+    void an_end_the_writer_accepts_writes_the_unit() throws IOException {
+        ExportUnitWriter writer = writerThroughOneSection();
+        when(writer.end()).thenReturn(true);
+
+        assertThat(unit(writer)).isEqualTo(ExportRun.UnitOutcome.WRITTEN);
+        verify(writer, times(1)).end();
+    }
+
+    @Test
     void a_page_after_a_head_reads_by_keyset_after_its_slug_and_its_folder_over_every_folder() {
         when(tenants.current()).thenReturn(TENANT);
         ExportHead last = new ExportHead(UUID.fromString("00000000-0000-4000-8000-0000000000d9"), "default", "zz",
@@ -143,6 +162,25 @@ class ExportRunModuleTest {
             assertThat(cursor.lastSlug()).isEqualTo("zz");
             assertThat(cursor.lastFolder()).isEqualTo("default");
         });
+    }
+
+    /**
+     * A writer that takes the head of a document and its one section, the
+     * only page of its sections holding that one, its end left to the test.
+     */
+    private ExportUnitWriter writerThroughOneSection() throws IOException {
+        when(tenants.current()).thenReturn(TENANT);
+        Document document = new Document(HEAD.id(), SCOPE_ID, new DocumentDraft("default", "a", "t", "p", "en"),
+            new Stamp("probe-writer", NOW));
+        when(documents.shareById(SCOPE_ID, HEAD.id())).thenReturn(Optional.of(document));
+        Section only = new Section(UUID.fromString("00000000-0000-4000-8000-0000000000e1"), document, "intro", 1,
+            "Intro", "Body", new Stamp("probe-writer", NOW));
+        when(sections.pageOfDocument(eq(SCOPE_ID), eq(HEAD.id()), anyLong(), anyInt())).thenReturn(List.of(only));
+        ExportUnitWriter writer = mock(ExportUnitWriter.class);
+        when(writer.begin(anyString(), anyString(), anyMap())).thenReturn(true);
+        when(writer.proceed()).thenReturn(true);
+        when(writer.section(anyMap())).thenReturn(true);
+        return writer;
     }
 
     private ExportRun.UnitOutcome unit(ExportUnitWriter writer) {
