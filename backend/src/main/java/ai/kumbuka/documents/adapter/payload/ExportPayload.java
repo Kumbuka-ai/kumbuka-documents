@@ -27,7 +27,8 @@ import java.util.Optional;
  * @param createdAt     when it was started
  * @param startedAt     when its run began; absent while it waits
  * @param finishedAt    when it ended; absent while it waits or runs
- * @param error         {@code DEADLINE_EXCEEDED} or {@code UNEXPECTED_FAILURE} where it failed; absent otherwise
+ * @param error         {@code DEADLINE_EXCEEDED}, {@code UNEXPECTED_FAILURE} or {@code UNIT_OVERSIZE} where it
+ *                      failed; absent otherwise
  * @param archiveDigest the SHA-256 of its manifest where it is done, 64 lower-case hexadecimal digits; absent
  *                      otherwise
  */

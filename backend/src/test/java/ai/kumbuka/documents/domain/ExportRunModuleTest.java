@@ -26,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -119,6 +120,29 @@ class ExportRunModuleTest {
         assertThat(unit(writer)).isEqualTo(ExportRun.UnitOutcome.STOPPED);
         verify(sections, never()).pageOfDocument(any(), any(), anyLong(), anyInt());
         verify(writer, never()).end();
+    }
+
+    @Test
+    void a_page_after_a_head_reads_by_keyset_after_its_slug_and_its_folder_over_every_folder() {
+        when(tenants.current()).thenReturn(TENANT);
+        ExportHead last = new ExportHead(UUID.fromString("00000000-0000-4000-8000-0000000000d9"), "default", "zz",
+            NOW);
+        org.mockito.ArgumentCaptor<PageRequest> asked = org.mockito.ArgumentCaptor.forClass(PageRequest.class);
+        when(documents.page(eq(SCOPE_ID), eq(Optional.empty()), asked.capture(), any())).thenReturn(List.of());
+
+        assertThat(run.page(TENANT, QUEUED, Optional.empty())).isEmpty();
+        assertThat(run.page(TENANT, QUEUED, Optional.of(last))).isEmpty();
+
+        PageRequest first = asked.getAllValues().get(0);
+        PageRequest next = asked.getAllValues().get(1);
+        assertThat(first.after()).as("the first page has no cursor").isEmpty();
+        assertThat(first.size()).isEqualTo(50);
+        assertThat(first.sort()).isEqualTo(SortKey.SLUG);
+        assertThat(first.descending()).isFalse();
+        assertThat(next.after()).hasValueSatisfying(cursor -> {
+            assertThat(cursor.lastSlug()).isEqualTo("zz");
+            assertThat(cursor.lastFolder()).isEqualTo("default");
+        });
     }
 
     private ExportRun.UnitOutcome unit(ExportUnitWriter writer) {

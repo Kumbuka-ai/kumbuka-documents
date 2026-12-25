@@ -42,10 +42,10 @@ repository root for the full licence text.
 > [!NOTE]
 > This service is young (latest release `v0.0.1`). This README describes what
 > is on `main` today: documents and their sections, in one folder per scope,
-> with thirteen calls, an administration surface of eight calls -- seven of
+> with thirteen calls, an administration surface of eight calls (seven of
 > them reserved for a person acting directly, among them the start of the
-> export of a scope and the read of an export job, and the upload of
-> attachments --, and the delivery of attachments.
+> export of a scope and the read of an export job; the eighth, the upload of
+> attachments, admits a delegated call), and the delivery of attachments.
 
 ## What it is
 
@@ -1739,8 +1739,9 @@ message of an exception and never a value a caller sent.
   started it. It binds the tenant of the job itself and releases it in every
   exit; every step that reads or writes a table fails loudly where the tenant
   bound on its thread is another, and the scope comes from the row of the job.
-  Every statement of the run names the scope of the job, but its first read
-  of the job, which learns the scope from the row.
+  Every statement of the run names the scope of the job, but its reads of the
+  job by its identity (the first, and those after a failure or a refusal of
+  the executor), which learn the scope from the row.
 - **The selection.** Without a filter every live document of every folder of
   the scope; with a filter exactly what `query` selects with the same filter
   over `*`. A document in the trash is in the archive only where the filter

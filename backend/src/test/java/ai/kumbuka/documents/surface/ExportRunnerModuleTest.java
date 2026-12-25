@@ -274,7 +274,7 @@ class ExportRunnerModuleTest {
         verify(steps).delete(job, "part-1.zip");
         verify(steps, never()).delete(job, "part-2.zip");
         verify(steps, never()).delete(job, "manifest.json");
-        assertThat(ExportRunner.CLEANUP).as("five minutes, from the order").isEqualTo(Duration.ofMinutes(5));
+        assertThat(ExportRunner.CLEANUP).as("five minutes, from the change list of the review").isEqualTo(Duration.ofMinutes(5));
     }
 
     @Test
@@ -412,7 +412,7 @@ class ExportRunnerModuleTest {
     }
 
     @Test
-    void a_failure_that_finds_the_job_no_longer_running_ends_the_run_quietly() {
+    void a_failure_whose_change_finds_the_job_no_longer_running_ends_the_run_without_a_further_change() {
         ExportJobView job = begun();
         when(steps.page(TENANT, job, Optional.empty())).thenThrow(new IllegalStateException("probe"));
         when(steps.fail(any(), any(), anyString(), any(), any())).thenReturn(false);
@@ -420,6 +420,33 @@ class ExportRunnerModuleTest {
         runner(1).run(TICKET);
 
         verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.UNEXPECTED_FAILURE), any());
+        verify(steps, never()).finish(any(), any(), anyString(), any());
+        verify(steps, never()).delete(any(), anyString());
+        verify(steps, never()).put(any(), anyString(), any(), anyString(), anyString());
+    }
+
+    @Test
+    void a_full_page_of_documents_is_followed_by_the_next_page_after_its_last_head() throws IOException {
+        ExportJobView job = queued();
+        found(job);
+        when(steps.begin(any(), eq(job), any())).thenReturn(true);
+        List<ExportHead> full = new ArrayList<>();
+        for (int n = 0; n < ExportRun.PAGE_SIZE; n++) {
+            full.add(new ExportHead(new UUID(0xD0, n), "default", "d" + n, CREATED));
+        }
+        when(steps.page(TENANT, job, Optional.empty())).thenReturn(full);
+        when(steps.page(TENANT, job, Optional.of(full.get(full.size() - 1)))).thenReturn(List.of(SECOND));
+        when(steps.unit(eq(TENANT), eq(job), any(), eq(PREFIX), any())).thenReturn(ExportRun.UnitOutcome.GONE);
+        when(steps.unit(eq(TENANT), eq(job), eq(SECOND), eq(PREFIX), any())).thenAnswer(writes("b"));
+        stores(job);
+        when(steps.finish(eq(TENANT), eq(job), anyString(), any())).thenReturn(true);
+
+        runner(1_000).run(TICKET);
+
+        verify(steps).page(TENANT, job, Optional.of(full.get(full.size() - 1)));
+        verify(steps).put(eq(job), eq("part-1.zip"), any(), anyString(), anyString());
+        verify(steps).finish(eq(TENANT), eq(job), anyString(), any());
+        assertThat(ExportRun.PAGE_SIZE).as("a full page is 50 heads").isEqualTo(50);
     }
 
     @Test
@@ -491,7 +518,7 @@ class ExportRunnerModuleTest {
 
         verify(steps).fail(eq(TENANT), eq(job), eq("queued"), eq(ExportFailure.UNEXPECTED_FAILURE), any());
         assertThat(answered.state()).as("failed, not queued").isEqualTo("failed");
-        assertThat(ExportRunner.QUEUED_MAXIMUM).as("a hundred, from the order").isEqualTo(100);
+        assertThat(ExportRunner.QUEUED_MAXIMUM).as("a hundred, from the change list of the review").isEqualTo(100);
     }
 
     /** A runner on the test's thread, each step run directly, whose parts close at {@code partBytes} bytes. */

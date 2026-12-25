@@ -104,7 +104,7 @@ class ExportArchiveTest {
             archive.finish().ifPresent(parts::add);
 
             assertThat(parts).extracting(part -> part.units().size()).containsExactly(2, 1);
-            assertThat(ExportArchive.PART_UNITS).as("10000 units, from the order").isEqualTo(10_000);
+            assertThat(ExportArchive.PART_UNITS).as("10000 units, from the change list of the review").isEqualTo(10_000);
             assertThat(ExportArchive.PART_MAXIMUM).as("64 MiB").isEqualTo(67_108_864L);
         } finally {
             archive.discard();

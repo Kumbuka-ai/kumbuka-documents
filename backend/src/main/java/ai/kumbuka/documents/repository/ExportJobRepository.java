@@ -27,8 +27,9 @@ import java.util.UUID;
  * statement on the state it expects, which answers whether it found the row.
  *
  * <p>Every statement binds the scope of the job besides its identity, but for
- * {@link #find(UUID)}, by which the run of a job reads its row first and learns
- * its scope from it; the tenant of every statement is bound by the ORM and by
+ * {@link #find(UUID)}, by which the run of a job reads its row by its identity
+ * -- first, again after a failure before its archive is begun, and after the
+ * executor refused it -- and learns its scope from it; the tenant of every statement is bound by the ORM and by
  * the tenant policy of the table.
  */
 @ApplicationScoped
@@ -80,7 +81,7 @@ public class ExportJobRepository {
             .setParameter(SCOPE, scopeId).setParameter(ID, id).getResultStream().findFirst();
     }
 
-    /** The job {@code id} of the bound tenant, whatever its scope: the first read of the run of a job. */
+    /** The job {@code id} of the bound tenant, whatever its scope: the reads of the run of a job by its identity. */
     @Transactional
     public Optional<ExportJob> find(UUID id) {
         return entities.createQuery("SELECT j FROM ExportJob j WHERE j.id = :id", ExportJob.class)

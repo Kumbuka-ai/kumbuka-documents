@@ -39,10 +39,12 @@ import java.util.UUID;
  * <p><strong>The tenant.</strong> Every step that reads or writes a table
  * takes the tenant of the job and fails loudly, before any statement, where
  * the tenant bound on the thread is another ({@link #requireBound}): the run
- * binds the tenant of the job itself, and a step called without that binding
- * reads nothing. Every statement binds the scope of the job besides, which
- * comes from the row of the job, but the first read of the job by its
- * identity ({@link #job}), which learns the scope from that row; the tenant
+ * binds the tenant of the job itself. Where nothing is bound, the thread
+ * answers the tenant the deployment is configured for, so the check refuses a
+ * step on a thread bound to, or falling back to, another tenant than the
+ * job's. Every statement binds the scope of the job besides, which comes from
+ * the row of the job, but the reads of the job by its identity
+ * ({@link #job}), which learn the scope from that row; the tenant
  * is bound by the ORM and by the tenant policies.
  *
  * <p><strong>The changes of the job</strong> are conditional on the state
@@ -249,12 +251,12 @@ public class ExportRun {
     /**
      * Fails loudly, before any statement, where the tenant bound on the
      * thread is not {@code tenant}, the tenant of the job: the run binds it
-     * itself, and a step without that binding reads nothing.
+     * itself before every step.
      */
     private void requireBound(UUID tenant) {
         if (!tenants.current().equals(tenant)) {
             throw new IllegalStateException("the tenant of the export job is not the tenant bound on the thread; the "
-                + "run binds it before every step, and reads nothing without it");
+                + "run binds it before every step");
         }
     }
 
