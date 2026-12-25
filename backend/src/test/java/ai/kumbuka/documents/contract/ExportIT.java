@@ -332,6 +332,62 @@ class ExportIT {
     }
 
     @Test
+    void a_new_start_after_a_done_and_after_a_failed_job_lays_down_a_new_job_and_leaves_the_old_one_as_it_is() {
+        String doneScope = "export-after-done";
+        DatabaseResource.scope(doneScope);
+        String first = started(doneScope, "{}");
+        Response done = ended(doneScope, first);
+        assertThat(done.jsonPath().getString("state")).isEqualTo("done");
+
+        String second = started(doneScope, "{}");
+
+        assertThat(second).isNotEqualTo(first);
+        assertThat(read(doneScope, first).asString()).as("the done job stays as it was").isEqualTo(done.asString());
+        assertThat(ended(doneScope, second).jsonPath().getString("state")).isEqualTo("done");
+
+        String failedScope = "export-after-failed";
+        String failedId = DatabaseResource.scope(failedScope);
+        String failed = UUID.randomUUID().toString();
+        DatabaseResource.execute("INSERT INTO documents.export_job (id, tenant_id, scope_id, state, requested_by, "
+            + "created_at, started_at, finished_at, error) VALUES ('" + failed + "', '" + TENANT + "', '" + failedId
+            + "', 'failed', '" + DatabaseResource.WRITER + "', '" + ago(30) + "', '" + ago(29) + "', '" + ago(28)
+            + "', 'UNEXPECTED_FAILURE')");
+        Response before = read(failedScope, failed);
+
+        String after = started(failedScope, "{}");
+
+        assertThat(after).isNotEqualTo(failed);
+        assertThat(read(failedScope, failed).asString()).as("the failed job stays as it was")
+            .isEqualTo(before.asString());
+        assertThat(ExportCalls.row(failed)).isEqualTo("failed|UNEXPECTED_FAILURE|true|true");
+        assertThat(ended(failedScope, after).jsonPath().getString("state")).isEqualTo("done");
+    }
+
+    @Test
+    void a_document_of_more_than_two_pages_of_sections_is_one_unit_with_every_section_in_its_order() {
+        String scope = "export-long-document";
+        String scopeId = DatabaseResource.scope(scope);
+        String document = ExportCalls.seedDocument(TENANT, scopeId, ExportCalls.live("long"));
+        DatabaseResource.execute("INSERT INTO documents.section (id, tenant_id, scope_id, document_id, slug, ordinal, "
+            + "title, body, language_effective, availability, protected, existence, version, conflict_token, "
+            + "created_at, updated_at) SELECT gen_random_uuid(), '" + TENANT + "', '" + scopeId + "', '" + document
+            + "', 's' || n, n, 'T' || n, 'B' || n, 'en', 'active', false, 'live', 1, now(), now(), now() FROM "
+            + "generate_series(1, 120) AS n");
+
+        String job = started(scope, "{}");
+        assertThat(ended(scope, job).jsonPath().getString("state")).isEqualTo("done");
+
+        JsonPath unit = JsonPath.from(text(entries(scopeId, job, "part-1.zip").get("default/long.json")));
+        List<String> expected = new ArrayList<>();
+        for (int n = 1; n <= 120; n++) {
+            expected.add("documents://" + scope + "/default/long/s" + n);
+        }
+        assertThat(unit.getList("sections.address")).as("three pages of sections, in the order of the outline")
+            .containsExactlyElementsOf(expected);
+        assertThat(unit.getString("sections[119].fields.body")).isEqualTo("B120");
+    }
+
+    @Test
     void a_conditional_change_of_a_job_found_in_another_state_changes_no_row() {
         UUID tenant = UUID.fromString(TENANT);
         String running = UUID.randomUUID().toString();

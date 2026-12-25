@@ -9,8 +9,6 @@ package ai.kumbuka.documents.domain;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,26 +43,35 @@ import java.util.UUID;
  * stored, and the unit carries the input version and the version it is
  * computed from.
  *
- * @param address the complete address of the document
- * @param entry   the name of its entry in a part of the archive: {@code <folder>/<slug>.json}
- * @param content the tree of the unit
+ * <p>A unit is written in pieces as it is read ({@link ExportUnitWriter}):
+ * its head, {@code {address, conflict_token, fields}}, first, then each of
+ * its sections; this class maps a document and a section to their piece, one
+ * mapping per kind of object.
  */
-public record ExportUnit(String address, String entry, Map<String, Object> content) {
+public final class ExportUnit {
 
-    public ExportUnit {
-        content = Collections.unmodifiableMap(new LinkedHashMap<>(content));
+    private ExportUnit() {
+    }
+
+    /** The complete address of {@code document} of the scope whose address begins with {@code prefix}. */
+    static String address(String prefix, Document document) {
+        return prefix + document.folder() + "/" + document.slug();
+    }
+
+    /** The name of the entry of the unit of {@code document} in a part: {@code <folder>/<slug>.json}. */
+    static String entry(Document document) {
+        return document.folder() + "/" + document.slug() + ".json";
     }
 
     /**
-     * The unit of {@code document} of the scope whose address begins with
-     * {@code prefix}, {@code <scheme>://<scope>/}, with its sections in the
-     * order of the outline, the tokens attached to the document and to each
-     * section by the identity of their owner, and the machine fields of the
-     * document and of its sections.
+     * The head of the unit of {@code document} of the scope whose address
+     * begins with {@code prefix}: {@code {address, conflict_token, fields}},
+     * {@code tags} the tokens attached to the document, {@code machineFields}
+     * its machine fields.
      */
-    static ExportUnit of(String prefix, Document document, List<Section> sections, Map<UUID, List<String>> tags,
-                         List<MachineField> machineFields) {
-        String address = prefix + document.folder() + "/" + document.slug();
+    static Map<String, Object> head(String prefix, Document document, List<String> tags,
+                                    List<MachineField> machineFields) {
+        String address = address(prefix, document);
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("title", document.title());
         fields.put("purpose", document.purpose());
@@ -78,23 +85,25 @@ public record ExportUnit(String address, String entry, Map<String, Object> conte
         fields.put("updated_at", instant(document.updatedAt()));
         document.creator().ifPresent(subject -> fields.put("creator", subject));
         document.contributor().ifPresent(subject -> fields.put("contributor", subject));
-        fields.put("tags", TagAttachment.inByteOrder(tags.getOrDefault(document.id(), List.of())));
+        fields.put("tags", TagAttachment.inByteOrder(tags));
         derived(machineFields.stream().filter(field -> field.documentId().filter(document.id()::equals).isPresent())
             .toList()).ifPresent(derived -> fields.put("derived", derived));
-        List<Object> outline = new ArrayList<>();
-        for (Section section : sections) {
-            outline.add(section(address, section, tags, machineFields));
-        }
-        Map<String, Object> content = new LinkedHashMap<>();
-        content.put("address", address);
-        content.put("conflict_token", instant(document.conflictToken()));
-        content.put("fields", fields);
-        content.put("sections", outline);
-        return new ExportUnit(address, document.folder() + "/" + document.slug() + ".json", content);
+        Map<String, Object> head = new LinkedHashMap<>();
+        head.put("address", address);
+        head.put("conflict_token", instant(document.conflictToken()));
+        head.put("fields", fields);
+        return head;
     }
 
-    private static Map<String, Object> section(String document, Section section, Map<UUID, List<String>> tags,
-                                               List<MachineField> machineFields) {
+    /**
+     * The piece of the unit of {@code section} of the document at
+     * {@code document}, its complete address: {@code {address,
+     * conflict_token, fields}}, {@code tags} the tokens attached to the
+     * sections by the identity of their owner, {@code machineFields} machine
+     * fields of which those of the section are taken.
+     */
+    static Map<String, Object> section(String document, Section section, Map<UUID, List<String>> tags,
+                                       List<MachineField> machineFields) {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("slug", section.slug());
         fields.put("title", section.title());

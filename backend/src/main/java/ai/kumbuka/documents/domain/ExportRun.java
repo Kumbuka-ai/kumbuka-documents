@@ -17,11 +17,10 @@ import ai.kumbuka.documents.repository.TagAttachmentRepository;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import jakarta.enterprise.context.ApplicationScoped;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Base64;
-import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +31,8 @@ import java.util.UUID;
  * The steps of the run of an export job (REA-0001 S13), which the run in the
  * background takes one by one, each read or change of the store a transaction
  * of its own that the caller opens, and none of them across a request to the
- * attachment store or the writing of a file. No call of a person reaches this
+ * attachment store, and none across the writing of a file but the one a unit
+ * is written into while it is read (see below). No call of a person reaches this
  * class: it is no gate, and it checks no permission, since the run carries no
  * identity; the start that laid the job down checked it.
  *
@@ -41,8 +41,9 @@ import java.util.UUID;
  * the tenant bound on the thread is another ({@link #requireBound}): the run
  * binds the tenant of the job itself, and a step called without that binding
  * reads nothing. Every statement binds the scope of the job besides, which
- * comes from the row of the job; the tenant is bound by the ORM and by the
- * tenant policies.
+ * comes from the row of the job, but the first read of the job by its
+ * identity ({@link #job}), which learns the scope from that row; the tenant
+ * is bound by the ORM and by the tenant policies.
  *
  * <p><strong>The changes of the job</strong> are conditional on the state
  * they expect ({@link ExportJobRepository#begin}, {@link
@@ -59,15 +60,26 @@ import java.util.UUID;
  *
  * <p><strong>A unit</strong> is read in one transaction, the document under a
  * shared lock ({@link DocumentRepository#shareById}), as the full text of a
- * document is read, and its sections, its tags and its machine fields after
- * it: a call that changes the document waits until the unit is read, so that
- * the unit is consistent in itself. The export as a whole is no snapshot:
+ * document is read, and its sections after it in pages of at most
+ * {@value #SECTION_PAGE} in the order of the outline, the tags and the machine
+ * fields of each page read with it: a call that changes the document waits
+ * until the unit is read, so that the unit is consistent in itself. The
+ * pieces of the unit are handed to an {@link ExportUnitWriter} as they are
+ * read -- the head, then each section -- and the sections of a page are
+ * detached from the persistence context once read, so that no more than one
+ * page of sections is held at a time, whatever the length of the document.
+ * The writer of the run writes them into the local temporary file of the open
+ * part of the archive, within the transaction of the unit; it sends nothing
+ * to the store there. The export as a whole is no snapshot:
  * a document laid down, changed or deleted while the run goes on is in the
  * archive or not, and as it stood, by the moment the run reads its page and
  * its unit.
  */
 @ApplicationScoped
 public class ExportRun {
+
+    /** The most sections one page of a unit reads. */
+    public static final int SECTION_PAGE = 50;
 
     /** The most heads of documents one page of the selection reads. */
     public static final int PAGE_SIZE = 50;
@@ -158,26 +170,59 @@ public class ExportRun {
     }
 
     /**
-     * The unit of the document of {@code head} in the scope of {@code job},
-     * read as the class says, the address beginning with {@code prefix},
-     * {@code <scheme>://<scope>/}; empty where the document no longer stands.
-     * The caller runs it in one transaction.
+     * Reads the unit of the document of {@code head} in the scope of
+     * {@code job} as the class says, its address beginning with
+     * {@code prefix}, {@code <scheme>://<scope>/}, and hands its pieces to
+     * {@code writer} as they are read; answers whether it wrote the unit,
+     * found the document gone, or the writer stopped it. The caller runs it
+     * in one transaction.
      */
-    public Optional<ExportUnit> unit(UUID tenant, ExportJobView job, ExportHead head, String prefix) {
+    public UnitOutcome unit(UUID tenant, ExportJobView job, ExportHead head, String prefix, ExportUnitWriter writer)
+            throws IOException {
         requireBound(tenant);
-        Optional<Document> shared = documents.shareById(job.scopeId(), head.id());
+        UUID scopeId = job.scopeId();
+        Optional<Document> shared = documents.shareById(scopeId, head.id());
         if (shared.isEmpty()) {
-            return Optional.empty();
+            return UnitOutcome.GONE;
         }
         Document document = shared.get();
-        List<Section> outline = sections.ofDocument(job.scopeId(), document.id());
-        List<UUID> sectionIds = outline.stream().map(Section::id).toList();
-        Map<UUID, List<String>> attached = new HashMap<>(tags.ofDocuments(job.scopeId(), List.of(document.id())));
-        if (!sectionIds.isEmpty()) {
-            attached.putAll(tags.ofSections(job.scopeId(), sectionIds));
+        String address = ExportUnit.address(prefix, document);
+        List<String> documentTags = tags.ofDocuments(scopeId, List.of(document.id()))
+            .getOrDefault(document.id(), List.of());
+        if (!writer.begin(address, ExportUnit.entry(document), ExportUnit.head(prefix, document, documentTags,
+                machineFields.ofDocumentIn(scopeId, document.id())))) {
+            return UnitOutcome.STOPPED;
         }
-        List<MachineField> fields = new ArrayList<>(machineFields.ofUnit(job.scopeId(), document.id(), sectionIds));
-        return Optional.of(ExportUnit.of(prefix, document, outline, attached, fields));
+        long after = 0;
+        boolean more = true;
+        while (more) {
+            if (!writer.proceed()) {
+                return UnitOutcome.STOPPED;
+            }
+            List<Section> page = sections.pageOfDocument(scopeId, document.id(), after, SECTION_PAGE);
+            List<UUID> ids = page.stream().map(Section::id).toList();
+            Map<UUID, List<String>> attached = ids.isEmpty() ? Map.of() : tags.ofSections(scopeId, ids);
+            List<MachineField> fields = machineFields.ofSectionsIn(scopeId, ids);
+            for (Section section : page) {
+                if (!writer.section(ExportUnit.section(address, section, attached, fields))) {
+                    return UnitOutcome.STOPPED;
+                }
+            }
+            more = page.size() == SECTION_PAGE;
+            after = page.isEmpty() ? after : page.get(page.size() - 1).ordinal();
+        }
+        writer.end();
+        return UnitOutcome.WRITTEN;
+    }
+
+    /** What became of a unit. */
+    public enum UnitOutcome {
+        /** The unit was written in full. */
+        WRITTEN,
+        /** The document no longer stands; nothing was written. */
+        GONE,
+        /** The writer stopped the unit before its end. */
+        STOPPED
     }
 
     /** Lays down the bucket of the scope of {@code job} where it is absent. */

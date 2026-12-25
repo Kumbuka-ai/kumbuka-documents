@@ -1708,21 +1708,25 @@ Both calls answer the job in one form:
 `archive_digest` where it is done; a member without a value is absent. No
 answer carries a number of documents, sections or parts: the filter may name
 a person, and there is no figure per person. The state goes `queued`,
-`running`, then `done` or `failed`. `error` holds one of two fixed values,
-`DEADLINE_EXCEEDED` or `UNEXPECTED_FAILURE`, never the message of an
-exception and never a value a caller sent.
+`running`, then `done` or `failed`. `error` holds one of three fixed values,
+`DEADLINE_EXCEEDED`, `UNEXPECTED_FAILURE` or `UNIT_OVERSIZE`, never the
+message of an exception and never a value a caller sent.
 
 ### The run
 
 - **In the background** of the instance that took the start: at most two runs
-  at a time per instance; a further job waits `queued` in the instance's
-  queue. There is no scheduler, and nothing takes waiting or running jobs
-  over when the service starts, since another instance may be running them.
+  at a time per instance, and at most 100 waiting `queued` in the instance's
+  queue; a start beyond that is answered with its job already `failed`
+  (`UNEXPECTED_FAILURE`), never left `queued`. There is no scheduler, and
+  nothing takes waiting or running jobs over when the service starts, since
+  another instance may be running them.
 - **The deadline.** A job still `queued` 60 minutes after its `created_at`,
   or still `running` 60 minutes after its `started_at`, counts as aborted.
-  The run reads its clock before every page and before every request to the
-  store that writes the archive, and ends itself as `failed` with
-  `DEADLINE_EXCEEDED` once its 60 minutes have passed. A start or a read that
+  The run reads its clock before every page, before every document, between
+  two pages of the sections of a document, before every request to the store
+  that writes the archive, and once more after the manifest is stored, before
+  it moves the job to `done`; once its 60 minutes have passed it ends itself
+  as `failed` with `DEADLINE_EXCEEDED`. A start or a read that
   finds an overdue job -- its run is gone, with a restart for instance --
   fails it first with `DEADLINE_EXCEEDED`, so that a restart holds a scope for
   an hour at most. A failed job that waited is started and finished at the
@@ -1745,16 +1749,37 @@ exception and never a value a caller sent.
 - **Consistency.** Each unit is consistent in itself: the document, its
   sections, its tags and its machine-maintained fields are read in one
   transaction under a shared lock of the row of the document, as the full text
-  of a document is read. The export as a whole is no snapshot: a document laid
-  down, changed or deleted while the run goes on is in the archive or not, and
-  as it stood, by the moment the run reads its page and its unit. No database
-  connection is held across a request to the store or the writing of a file.
+  of a document is read; the sections in pages of at most 50, the tags and the
+  machine-maintained fields of each page with it. The export as a whole is no
+  snapshot: a document laid down, changed or deleted while the run goes on is
+  in the archive or not, and as it stood, by the moment the run reads its page
+  and its unit. No database connection is held across a request to the store.
+  The one place where a transaction spans the writing of a file is a unit:
+  while its transaction holds the lock, the unit is written piece by piece
+  into the local temporary file of the open part, never to the store.
 - **A failure.** A failure nobody foresaw -- the store out of reach, a
   statement refused -- is logged once with its reference and the class names
-  of its causes, and the job fails with `UNEXPECTED_FAILURE`. A failed run
-  deletes the objects it laid down as far as it can; where that fails too, the
-  job stays `failed`, and what is left in the bucket goes with the deletion of
-  the job, which is not built yet.
+  of its causes, and the job fails with `UNEXPECTED_FAILURE`: also where it
+  falls before the archive is begun, in the first read of the job or its move
+  to `running`, where the job is read again and failed by a change on the
+  state it then stands in, `queued` or `running`. A failed run -- by such a
+  failure, by its deadline or by a unit past its bound -- sets the job to
+  `failed` first and then deletes the objects it laid down as far as it can,
+  also where setting the state fails or finds no row; the key of an object is
+  noted before the request that writes it, so that an object the store took
+  before the request failed is deleted as well. The deletion starts no new
+  request once five minutes have passed since it began, so that a store that
+  hangs holds no place of the instance for long. Where the deletion fails,
+  the job stays `failed`, and what is left in the bucket goes with the
+  deletion of the job, which is not built yet. Where setting the job to
+  `failed` fails itself, or the binding or the release of the tenant, that
+  failure is logged once, and the job stays as it is and becomes overdue.
+- **The bound of a unit.** A unit that grows past 1 GiB before compression
+  ends the run as `failed` with `UNIT_OVERSIZE`, its objects deleted and its
+  temporary file deleted, and nothing is logged: a single document has no
+  bound on its sections, and without this one a document could fill the
+  temporary directory of the instance and keep its run busy until the
+  deadline.
 
 ### The archive
 
@@ -1769,9 +1794,15 @@ such a key. The attachments themselves are not in the archive, only their
 references in the texts of the sections.
 
 - **Parts.** A part is closed as soon as its units reach 64 MiB before
-  compression; a unit is never split, so a part may end above that bound by
-  its last unit. A part is written into a temporary file, which is deleted in
-  every exit; at most one unit is held in memory at a time.
+  compression, or 10000 units; a unit is never split, so a part may end above
+  64 MiB by its last unit. A part is written into a temporary file, a unit in
+  pieces as it is read, so that no unit is held in memory whole, and only the
+  list of the units of the open part is; the units of a stored part go to a
+  temporary file of their own, from which the manifest is written into a file
+  as well. Every temporary file is readable by its owner alone and is deleted
+  in every exit of the run. A process that is killed hard leaves its
+  temporary files behind until the temporary directory of the container goes,
+  and they hold content of a scope.
 - **A unit** is one entry per document, `<folder>/<slug>.json`, in the
   canonical form of RFC 8785 (members ordered by the scheme, no white space).
   It holds every stored field of the document and of its sections under the
@@ -1873,9 +1904,9 @@ references in the texts of the sections.
 }
 ```
 
-The bound of a part, the deadline and the two runs at a time per instance
-are provisional constants until a measurement sets them; there is no limit of
-starts per day.
+The bounds of a part, the deadline, the two runs at a time and the 100
+waiting runs per instance and the bound of a unit are provisional constants
+until a measurement sets them; there is no limit of starts per day.
 
 ## Quick start
 

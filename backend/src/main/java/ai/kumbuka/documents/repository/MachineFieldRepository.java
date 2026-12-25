@@ -11,7 +11,6 @@ import ai.kumbuka.documents.domain.MachineField;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
 import java.util.Collection;
@@ -48,19 +47,34 @@ public class MachineFieldRepository {
 
     /**
      * The fields of the document {@code documentId} of the scope
-     * {@code scopeId}, and those of the sections {@code sectionIds} of that
-     * scope, with one statement: the machine fields of one unit of an export.
+     * {@code scopeId}, with one statement: the machine fields of the head of
+     * a unit of an export, detached from the persistence context once read.
      */
     @Transactional
-    public List<MachineField> ofUnit(UUID scopeId, UUID documentId, Collection<UUID> sectionIds) {
-        String sections = sectionIds.isEmpty() ? "" : " OR f.sectionId IN :sections";
-        TypedQuery<MachineField> query = entities.createQuery("SELECT f FROM MachineField f WHERE f.scopeId = :scope"
-                + " AND (f.documentId = :document" + sections + ")", MachineField.class)
-            .setParameter("scope", scopeId).setParameter("document", documentId);
-        if (!sectionIds.isEmpty()) {
-            query.setParameter("sections", sectionIds);
+    public List<MachineField> ofDocumentIn(UUID scopeId, UUID documentId) {
+        List<MachineField> fields = entities.createQuery("SELECT f FROM MachineField f WHERE f.scopeId = :scope"
+                + " AND f.documentId = :document", MachineField.class)
+            .setParameter("scope", scopeId).setParameter("document", documentId).getResultList();
+        fields.forEach(entities::detach);
+        return fields;
+    }
+
+    /**
+     * The fields of the sections {@code sectionIds} of the scope
+     * {@code scopeId}, with one statement: the machine fields of one page of
+     * the sections of a unit of an export, detached from the persistence
+     * context once read; none without a section.
+     */
+    @Transactional
+    public List<MachineField> ofSectionsIn(UUID scopeId, Collection<UUID> sectionIds) {
+        if (sectionIds.isEmpty()) {
+            return List.of();
         }
-        return query.getResultList();
+        List<MachineField> fields = entities.createQuery("SELECT f FROM MachineField f WHERE f.scopeId = :scope"
+                + " AND f.sectionId IN :sections", MachineField.class)
+            .setParameter("scope", scopeId).setParameter("sections", sectionIds).getResultList();
+        fields.forEach(entities::detach);
+        return fields;
     }
 
     /** The fields of the document {@code documentId}; empty where it carries none. */

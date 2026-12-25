@@ -39,7 +39,11 @@ import java.util.UUID;
  * looked for under the lock. A job found overdue ({@link ExportJob#LIMIT}) is
  * failed first with {@code DEADLINE_EXCEEDED}, by a change on the state it
  * was found in; any other refuses the start with {@code EXPORT_RUNNING},
- * naming that job. Only then is the new job laid down, {@code queued}, its
+ * naming that job. Where that change finds no row -- the run of the job moved
+ * it from {@code queued} to {@code running} meanwhile, which the lock of the
+ * scope does not hold back --, the waiting or running job is read again under
+ * the lock: where one stands, the start is refused with {@code EXPORT_RUNNING}
+ * naming it; where none does, the job is laid down. Only then is the new job laid down, {@code queued}, its
  * filter stored as it was sent. The partial unique index
  * {@code uq_export_job_one_running} stands behind the lock as the last wall
  * and is never the way a start is refused.
@@ -94,7 +98,12 @@ public class ExportService {
             if (!found.overdue(now)) {
                 throw DocumentsException.running(scope, found);
             }
-            jobs.fail(scopeId, found.id(), found.state(), ExportFailure.DEADLINE_EXCEEDED.name(), now);
+            if (!jobs.fail(scopeId, found.id(), found.state(), ExportFailure.DEADLINE_EXCEEDED.name(), now)) {
+                Optional<ExportJobView> moved = jobs.standing(scopeId).map(ExportJobView::of);
+                if (moved.isPresent()) {
+                    throw DocumentsException.running(scope, moved.get());
+                }
+            }
         }
         return ExportJobView.of(jobs.insert(new ExportJob(UUID.randomUUID(), scopeId,
             selection.map(ExportSelection::text), caller, now)));

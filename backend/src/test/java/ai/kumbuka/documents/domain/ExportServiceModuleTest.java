@@ -39,8 +39,13 @@ import static org.mockito.Mockito.when;
  * {@code DEADLINE_EXCEEDED}, any other refusing the start with
  * {@code EXPORT_RUNNING} and naming itself -- and only then the new job,
  * {@code queued}, its filter as sent. The deadline, 60 minutes, is written
- * here from the order. The paths through a real database are the integration
- * tests'.
+ * here from the order. Where the failing of an overdue job finds no row --
+ * its run moved it from {@code queued} to {@code running} between the read
+ * and the change, which the lock of the scope does not hold back --, the job
+ * is read again under the lock; that interleaving cannot be brought about on
+ * a real database without a hook into the run, so both of its ways are held
+ * here against the mocked store. The paths through a real database are the
+ * integration tests'.
  */
 class ExportServiceModuleTest {
 
@@ -132,6 +137,7 @@ class ExportServiceModuleTest {
             ExportJob standing = job(state, NOW.minus(Duration.ofMinutes(state.equals("queued") ? 60 : 90)),
                 state.equals("running") ? Optional.of(NOW.minus(Duration.ofMinutes(60))) : Optional.empty());
             when(store.standing(SCOPE_ID)).thenReturn(Optional.of(standing));
+            when(store.fail(SCOPE_ID, STANDING, state, "DEADLINE_EXCEEDED", NOW)).thenReturn(true);
 
             ExportJobView started = service.start(SCOPE, SCOPE_ID, WRITER, Optional.empty(), DIRECT);
 
@@ -145,6 +151,38 @@ class ExportServiceModuleTest {
             assertThat(laid.getValue().selection()).isEmpty();
             assertThat(started.id()).isNotEqualTo(STANDING);
         }
+    }
+
+    @Test
+    void an_overdue_waiting_job_its_run_moved_to_running_meanwhile_refuses_the_start_and_is_named() {
+        ExportJob waiting = job("queued", NOW.minus(Duration.ofMinutes(61)), Optional.empty());
+        ExportJob running = job("running", NOW.minus(Duration.ofMinutes(61)), Optional.of(NOW.minusSeconds(1)));
+        when(jobs.standing(SCOPE_ID)).thenReturn(Optional.of(waiting), Optional.of(running));
+        when(jobs.fail(SCOPE_ID, STANDING, "queued", "DEADLINE_EXCEEDED", NOW)).thenReturn(false);
+
+        assertThatThrownBy(() -> exports.start(SCOPE, SCOPE_ID, WRITER, Optional.empty(), DIRECT))
+            .isInstanceOfSatisfying(DocumentsException.class, refused -> {
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.EXPORT_RUNNING);
+                assertThat(refused.runningJob()).contains(new RunningExport(SCOPE, STANDING));
+            });
+        InOrder order = inOrder(jobs);
+        order.verify(jobs).lockScope(SCOPE_ID);
+        order.verify(jobs).fail(SCOPE_ID, STANDING, "queued", "DEADLINE_EXCEEDED", NOW);
+        order.verify(jobs).standing(SCOPE_ID);
+        verify(jobs, never()).insert(any());
+    }
+
+    @Test
+    void an_overdue_job_gone_from_the_scope_meanwhile_lets_the_start_lay_its_job_down() {
+        ExportJob waiting = job("queued", NOW.minus(Duration.ofMinutes(61)), Optional.empty());
+        when(jobs.standing(SCOPE_ID)).thenReturn(Optional.of(waiting), Optional.empty());
+        when(jobs.fail(SCOPE_ID, STANDING, "queued", "DEADLINE_EXCEEDED", NOW)).thenReturn(false);
+
+        ExportJobView started = exports.start(SCOPE, SCOPE_ID, WRITER, Optional.empty(), DIRECT);
+
+        assertThat(started.state()).isEqualTo("queued");
+        assertThat(started.id()).isNotEqualTo(STANDING);
+        verify(jobs).insert(any());
     }
 
     @Test

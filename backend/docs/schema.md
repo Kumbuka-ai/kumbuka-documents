@@ -456,7 +456,8 @@ filter in the form of the query filter, exactly as the start was sent it,
 `idempotency_key.caller` is. The entity `domain.ExportJob` maps the table;
 the start lays a job down `queued`, and every later change of its state is
 a conditional `UPDATE` on the state it expects (`repository.ExportJobRepository`).
-`error` holds `DEADLINE_EXCEEDED` or `UNEXPECTED_FAILURE` alone, and
+`error` holds `DEADLINE_EXCEEDED`, `UNEXPECTED_FAILURE` or `UNIT_OVERSIZE` alone -- the
+column has no list of values, so the third needs no migration --, and
 `archive_digest` the SHA-256 of the manifest of the archive.
 
 | Column | Type | Null |

@@ -30,10 +30,12 @@ exceptions:
   # The run of an export job in the background (REA-0001 S13) has no adapter
   # in front of it: no caller waits for an answer, so the failure of a run is
   # caught where the run begins, logged once by UnexpectedFailures (C8.3) and
-  # written into the job as UNEXPECTED_FAILURE, never answered.
+  # written into the job as UNEXPECTED_FAILURE, never answered; where writing
+  # it fails, or binding or releasing the tenant, that is logged and the job
+  # stays as it is until it is overdue.
   - guard: RefusalCatchProbe
     target: ai.kumbuka.documents.surface.ExportRunner
-    reason: The run of an export job is the outermost edge of work no request carries, as RefusalMapper and McpAdapter are of a request (C8.2, C8.3). Its catch of Exception takes every failure of the run -- the store out of reach, a statement refused, the release of the tenant binding, whose AutoCloseable.close declares Exception -- logs it once with its reference and the class names of its causes, and fails the job with the fixed error UNEXPECTED_FAILURE; a failed deletion of the objects of a failed run is taken without a second log line. No refusal of a caller passes through it, since no call of a caller reaches the run. Permanent while exports run in the background; it falls when C8.2 names the edge of a background run beside the two edges of a request.
+    reason: The run of an export job is the outermost edge of work no request carries, as RefusalMapper and McpAdapter are of a request (C8.2, C8.3). Its catch of Exception takes every failure of the run -- the store out of reach, a statement refused, the release of the tenant binding, whose AutoCloseable.close declares Exception -- logs it once with its reference and the class names of its causes, and fails the job with the fixed error UNEXPECTED_FAILURE by a conditional change on the state the job then stands in, queued or running (where the failure fell before the archive was begun, the job is read again for that state); a failed deletion of the objects of a failed run is taken without a second log line. Where that change fails itself, or binding or releasing the tenant fails, the failure is logged once by itself and the job stays as it is and becomes overdue. No refusal of a caller passes through it, since no call of a caller reaches the run. Permanent while exports run in the background; it falls when C8.2 names the edge of a background run beside the two edges of a request.
   - guard: PersistenceBoundaryProbe
     target: ai.kumbuka.documents.tenancy.StringUuidConverter
     reason: The tenant converter is a class of the tenancy template (C19.1), which C17.1 does not name; a known gap of the contract. Permanent until C17.1 names the converter of the tenancy template beside TenantDatabaseBinding and TenantMigrationCallback, which falls this line.

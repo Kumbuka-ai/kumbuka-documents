@@ -16,6 +16,7 @@ import ai.kumbuka.documents.repository.TagAttachmentRepository;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -24,6 +25,10 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -66,7 +71,7 @@ class ExportRunModuleTest {
         List<Runnable> steps = List.of(() -> run.job(TENANT, JOB), () -> run.begin(TENANT, QUEUED, NOW),
             () -> run.finish(TENANT, QUEUED, "0".repeat(64), NOW),
             () -> run.fail(TENANT, QUEUED, "running", ExportFailure.UNEXPECTED_FAILURE, NOW),
-            () -> run.page(TENANT, QUEUED, Optional.empty()), () -> run.unit(TENANT, QUEUED, HEAD, "documents://p/"));
+            () -> run.page(TENANT, QUEUED, Optional.empty()), () -> unit(mock(ExportUnitWriter.class)));
         for (Runnable step : steps) {
             assertThatThrownBy(step::run).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("tenant of the export job");
@@ -95,8 +100,32 @@ class ExportRunModuleTest {
         when(tenants.current()).thenReturn(TENANT);
         when(documents.shareById(SCOPE_ID, HEAD.id())).thenReturn(Optional.empty());
 
-        assertThat(run.unit(TENANT, QUEUED, HEAD, "documents://p/")).isEmpty();
-        verify(sections, never()).ofDocument(any(), any());
-        verifyNoInteractions(tags, machineFields);
+        ExportUnitWriter writer = mock(ExportUnitWriter.class);
+        assertThat(unit(writer)).isEqualTo(ExportRun.UnitOutcome.GONE);
+        verify(sections, never()).pageOfDocument(any(), any(), anyLong(), anyInt());
+        verifyNoInteractions(tags, machineFields, writer);
+    }
+
+    @Test
+    void a_writer_that_stops_the_unit_before_a_page_of_sections_stops_its_reading() throws IOException {
+        when(tenants.current()).thenReturn(TENANT);
+        Document document = new Document(HEAD.id(), SCOPE_ID, new DocumentDraft("default", "a", "t", "p", "en"),
+            new Stamp("probe-writer", NOW));
+        when(documents.shareById(SCOPE_ID, HEAD.id())).thenReturn(Optional.of(document));
+        ExportUnitWriter writer = mock(ExportUnitWriter.class);
+        when(writer.begin(anyString(), anyString(), anyMap())).thenReturn(true);
+        when(writer.proceed()).thenReturn(false);
+
+        assertThat(unit(writer)).isEqualTo(ExportRun.UnitOutcome.STOPPED);
+        verify(sections, never()).pageOfDocument(any(), any(), anyLong(), anyInt());
+        verify(writer, never()).end();
+    }
+
+    private ExportRun.UnitOutcome unit(ExportUnitWriter writer) {
+        try {
+            return run.unit(TENANT, QUEUED, HEAD, "documents://p/", writer);
+        } catch (IOException unwritten) {
+            throw new IllegalStateException(unwritten);
+        }
     }
 }
