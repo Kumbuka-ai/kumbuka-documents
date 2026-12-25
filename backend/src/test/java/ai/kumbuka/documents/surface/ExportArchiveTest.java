@@ -39,8 +39,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * its address, its entry and the SHA-256 of its bytes, all computed here over
  * the bytes the test reads back; a writer stops a unit past its bound; the
  * manifest, written from the directory of the stored parts into a file, is
- * the literal written by hand, with no sum and no number in it; and every
- * temporary file is its owner's alone and is deleted by discard.
+ * the literal written by hand, with no sum and no number in it; the file of a
+ * part and of the manifest is its owner's alone; and discard deletes the file
+ * of the part still open and the directory, while the files of closed parts
+ * and of the manifest are the caller's to delete.
  */
 class ExportArchiveTest {
 

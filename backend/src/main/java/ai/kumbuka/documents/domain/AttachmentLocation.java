@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
  * chose: {@code scope-} and the identity in lower case, 42 characters, a valid
  * S3 bucket name. The key is the kind and the digest, {@code image/<sha256>}
  * or {@code file/<sha256>}. The objects of an export lie in the same bucket
- * under {@code export/<job>/}, formed by {@link #export} alone: {@code export}
+ * under {@code export/<job>/}, which the service forms by {@link #export}: {@code export}
  * is no kind, and {@link #object} reads such a key as no object.
  *
  * @param bucket the bucket of the scope

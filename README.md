@@ -1674,7 +1674,9 @@ while the job of the first waits or runs it is refused with
 - **The answer** is `202` with the job as it stands. The job is handed to its
   run only once the transaction that laid it down has committed; where the
   instance does not take it, the job is failed with `UNEXPECTED_FAILURE` at
-  once and answered so, never left `queued`. Each start that lays a job down
+  once and answered so, not left `queued` -- unless failing it fails itself,
+  which is logged, the start is answered with `UNEXPECTED_FAILURE` and the job
+  stays `queued` until it is overdue. Each start that lays a job down
   writes one log line (a refused start writes none),
   with the technical address `export_job/<job>` and the identity of the scope.
 
@@ -1717,7 +1719,8 @@ message of an exception and never a value a caller sent.
 - **In the background** of the instance that took the start: at most two runs
   at a time per instance, and at most 100 waiting `queued` in the instance's
   queue; a start beyond that is answered with its job already `failed`
-  (`UNEXPECTED_FAILURE`), never left `queued`. There is no scheduler, and
+  (`UNEXPECTED_FAILURE`), not left `queued` (but where failing it fails
+  itself, as said under [Start](#start)). There is no scheduler, and
   nothing takes waiting or running jobs over when the service starts, since
   another instance may be running them.
 - **The deadline.** A job still `queued` 60 minutes after its `created_at`,

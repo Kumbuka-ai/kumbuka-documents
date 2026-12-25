@@ -192,8 +192,10 @@ public class ExportRunner {
      * where the executor took it; else, the refusal of the executor logged
      * once as a failure nobody foresaw, failed with
      * {@code UNEXPECTED_FAILURE} by a change on {@code queued}, in a
-     * transaction of its own, so that a job the executor did not take never
-     * stays {@code queued}.
+     * transaction of its own, so that a job the executor did not take does not
+     * stay {@code queued}; where that transaction fails itself, the failure
+     * reaches the caller, which answers it as a failure nobody foresaw, and
+     * the job stays {@code queued} until it is overdue.
      */
     public ExportJobView handOver(ExportTicket ticket, ExportJobView job) {
         try {

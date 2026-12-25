@@ -35,8 +35,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * the read of a job, on REST, the one surface that carries them -- and what
  * they read of the store and the database around them: the job as it ends,
  * the objects of its archive, the entries of a part, and rows laid down past
- * every policy. Every helper fails loudly where a call it needs is refused or
- * a job does not end in time; it holds no test.
+ * every policy. The helpers that need a call to succeed -- {@code started},
+ * {@code ended}, the seeding -- fail loudly where it is refused or a job does
+ * not end in time; {@code start} and {@code read} answer what the service
+ * answers, refusals among them. It holds no test.
  */
 final class ExportCalls {
 
