@@ -17,6 +17,7 @@ import ai.kumbuka.documents.domain.Expanded;
 import ai.kumbuka.documents.domain.Hit;
 import ai.kumbuka.documents.domain.Moved;
 import ai.kumbuka.documents.domain.Outline;
+import ai.kumbuka.documents.domain.RunningExport;
 import ai.kumbuka.documents.domain.SectionHit;
 import ai.kumbuka.documents.domain.SectionView;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -116,6 +117,17 @@ public class AnswerShape {
         return new Answer(render(moved.scope(), moved.former()), fields, Optional.empty(),
             List.of(new Step(caller.name(Verb.READ), Optional.of(current), texts.readCurrent())),
             Optional.of(current));
+    }
+
+    /**
+     * The one call a refusal {@code EXPORT_RUNNING} names under {@code next}:
+     * the read of the job that waits or runs, its path as the address, the
+     * same name on every surface, since no assistant reaches it (REA-0001 S13,
+     * A3).
+     */
+    public Step exportRead(RunningExport running) {
+        return new Step(ExportCall.READ.callName(), Optional.of(ExportCall.path(running.scope(), running.job())),
+            texts.readExport());
     }
 
     /**

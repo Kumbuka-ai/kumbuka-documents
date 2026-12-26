@@ -680,9 +680,11 @@ public final class ArgumentForm {
     /**
      * The filter {@code text} spells for {@code target}, or
      * {@code ARGUMENT_INVALID} naming {@code filter}, never the filter: where
-     * the parser stopped, the message names the character.
+     * the parser stopped, the message names the character. The form of the
+     * filter of a query, and of the start of an export, which takes the
+     * filter of query for the target {@code document}.
      */
-    private static Filter filter(String text, QueryModel.Target target) {
+    static Filter filter(String text, QueryModel.Target target) {
         return switch (QueryModel.parse(text, target)) {
             case Filter read -> read;
             case QueryModel.Unreadable(int position) when position > 0 ->

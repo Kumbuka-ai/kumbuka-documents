@@ -72,6 +72,9 @@ public interface RefusalRemedies {
     String attachmentReferenced();
 
     @Message
+    String exportRunning();
+
+    @Message
     String scopeReadOnly();
 
     @Message

@@ -27,6 +27,16 @@ exceptions:
   - guard: RefusalCatchProbe
     target: ai.kumbuka.documents.tenancy.TenantRequestFilter
     reason: AutoCloseable.close declares Exception; a failed unbind is turned into a failure of the request, not swallowed. Since kit 0.1.7 the template also catches a RuntimeException of the tenant resolver, rethrows a WebApplicationException unchanged and binds nothing on a technical failure, which the next access to the tenant meets again and the adapter answers as UNEXPECTED_FAILURE (C8.3). Permanent; it falls when the kit's template unbinds through a handle whose close declares no checked exception, or C8.2 admits this catch by name.
+  # The run of an export job in the background (REA-0001 S13) has no adapter
+  # in front of it: no caller waits for an answer, so the failure of a run is
+  # caught where the run begins, logged once by UnexpectedFailures (C8.3) and
+  # written into the job as UNEXPECTED_FAILURE, never answered; where writing
+  # it fails, or binding or releasing the tenant, that is logged and the job
+  # stays as it is, and becomes overdue only where it still stands queued or
+  # running (the release of the tenant comes after the run).
+  - guard: RefusalCatchProbe
+    target: ai.kumbuka.documents.surface.ExportRunner
+    reason: The run of an export job is the outermost edge of work no request carries, as RefusalMapper and McpAdapter are of a request (C8.2, C8.3). Its catch of Exception takes every failure of the run -- the store out of reach, a statement refused, the release of the tenant binding, whose AutoCloseable.close declares Exception -- logs it once with its reference and the class names of its causes, and fails the job with the fixed error UNEXPECTED_FAILURE by a conditional change on the state the job then stands in, queued or running (where the failure fell before the archive was begun, the job is read again for that state); a failed deletion of the objects of a failed run is taken without a second log line. Where that change fails itself, or binding or releasing the tenant fails, the failure is logged once by itself and the job stays as it is; it becomes overdue only where it still stands queued or running, since the release of the tenant comes after the run, when the job may already be done or failed. No refusal of a caller passes through it, since no call of a caller reaches the run. Permanent while exports run in the background; it falls when C8.2 names the edge of a background run beside the two edges of a request.
   - guard: PersistenceBoundaryProbe
     target: ai.kumbuka.documents.tenancy.StringUuidConverter
     reason: The tenant converter is a class of the tenancy template (C19.1), which C17.1 does not name; a known gap of the contract. Permanent until C17.1 names the converter of the tenancy template beside TenantDatabaseBinding and TenantMigrationCallback, which falls this line.
@@ -44,6 +54,9 @@ exceptions:
   - guard: RawSqlArchitectureProbe
     target: ai.kumbuka.documents.repository.IdempotencyRepository native 1
     reason: The use of an idempotency key is serialised by pg_advisory_xact_lock over the tenant, the caller and the key, since no row exists to lock before the first call has laid it down (C10.4); JPQL has no form for the function (C17.2). Permanent while the ledger is the service's own; it falls when the contract names a shared idempotency mechanism that serialises the use of a key without native SQL in the service.
+  - guard: RawSqlArchitectureProbe
+    target: ai.kumbuka.documents.repository.ExportJobRepository native 1
+    reason: Two starts of an export in one scope are serialised by pg_advisory_xact_lock over the scope, taken before the waiting or running job of the scope is looked for, since no row exists to lock while the scope has none (REA-0001 S13, EXPORT_RUNNING); the partial unique index uq_export_job_one_running stays the last wall and is never the regular way of the refusal. JPQL has no form for the function (C17.2). Permanent while a start decides EXPORT_RUNNING itself; it falls when the contract or a later step answers a broken uq_export_job_one_running as EXPORT_RUNNING without a lock, which would replace this statement.
   - guard: RawSqlArchitectureProbe
     target: ai.kumbuka.documents.repository.DocumentRepository native 1
     reason: Two creates on one free address are serialised by pg_advisory_xact_lock over the scope, the folder and the slug, since no row exists to lock before the first has laid it down (REA-0001 S4, DEC-0013); JPQL has no form for the function (C17.2). Permanent while an address is allocated by the writer; it falls when the contract or a later step answers a broken uq_document_address as ADDRESS_OCCUPIED without a lock, which would replace this statement.
@@ -126,7 +139,7 @@ exceptions:
     reason: No call draws. Permanent by design of the service, which hands out no next object of a queue (REA-0001); it falls only with a drawing verb, which the concept would have to introduce first.
   - guard: SharedCodeTableProbe
     target: ROLE_INSUFFICIENT not carried
-    reason: Measured again with unreferenced and erase and their permission documents.attachment.erase (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all fourteen (documents.content.read, documents.document.create, documents.document.edit, documents.section.write, documents.section.curate, documents.section.protect, documents.document.trash, documents.content.tag, documents.derived.write, documents.document.restore, documents.section.unprotect, documents.trash.empty, documents.attachment.upload, documents.attachment.erase) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty, upload, unreferenced and erase (C8.7), an upload into a locked or archived scope with SCOPE_LOCKED, since the upload decides the lock first; a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. The reserved path of restore, unprotect, empty, unreferenced and erase is no permission and answers ACTOR_DELEGATED. Falls with the first role that grants a write permission without another, such as a role that holds documents.section.write without documents.section.curate (REA-0001 A2), which the platform's catalogue does not name yet.
+    reason: Measured again with export and export_read and their permission documents.scope.export (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all fifteen (documents.content.read, documents.document.create, documents.document.edit, documents.section.write, documents.section.curate, documents.section.protect, documents.document.trash, documents.content.tag, documents.derived.write, documents.document.restore, documents.section.unprotect, documents.trash.empty, documents.attachment.upload, documents.attachment.erase, documents.scope.export) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty, upload, unreferenced, erase, export and export_read (C8.7), an upload into a locked or archived scope with SCOPE_LOCKED, since the upload decides the lock first; a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. The reserved path of restore, unprotect, empty, unreferenced, erase, export and export_read is no permission and answers ACTOR_DELEGATED. Falls with the first role that grants a write permission without another, such as a role that holds documents.section.write without documents.section.curate (REA-0001 A2), which the platform's catalogue does not name yet.
   - guard: SharedCodeTableProbe
     target: PROCESS_RULE_VIOLATED not carried
     reason: The service carries no process rule (DEC-0054). Permanent, since process rules are the process engine's and this service decides none; it falls only if the contract gives a documents verb a process rule of the instance.
@@ -140,7 +153,7 @@ settings:
   # schema guards under schema (named *GuardIT, so the gate word finds them),
   # each with its red state observed on every build (C22.4).
   RedStateAnnotationProbe:
-    minimumGates: 34
+    minimumGates: 35
   RefusalCoverageProbe:
     marked: contract/RefusalMarkIT.java
     marker: MARK
@@ -152,36 +165,43 @@ settings:
   # machine fields of the object, and empty before it deletes, and
   # SectionRepository.lock and lockOutline, which write, remove, curate, protect,
   # unprotect, tag_attach, tag_detach and derive on a section and the edit of the
-  # order take after it; each reads its rows again under the lock (C11.1).
+  # order take after it; and DocumentRepository.shareById, the shared lock under
+  # which a unit of an export is read; each reads its rows again under the lock
+  # (C11.1).
   LockedReadRefreshProbe:
     minimumLocking: 1
   # The gates of the calls and the rows of the permission catalogue for them
   # (REA-0001 A2), and the community edition's role source, platform.SystemRoles:
-  # owner, which holds every permission of the platform's registry, grants the fourteen
+  # owner, which holds every permission of the platform's registry, grants the fifteen
   # of this service, documents.content.tag of tag_attach and tag_detach,
-  # documents.derived.write of derive and the five of the administration surface
-  # among them, documents.attachment.upload of the upload into the attachment store
-  # and documents.attachment.erase, of the class destroy, of the query of its
-  # unreferenced objects and of the erasure of one;
+  # documents.derived.write of derive and the six of the administration surface
+  # among them, documents.attachment.upload of the upload into the attachment store,
+  # documents.attachment.erase, of the class destroy, of the query of its
+  # unreferenced objects and of the erasure of one, and documents.scope.export, of
+  # the class export, of the start of an export and of the read of an export job;
   # domain.AttachmentService is the gate of the attachment store, its upload under
   # documents.attachment.upload, its locate, the lookup of a delivery, under
   # documents.content.read, and its unreferenced and its erase under
-  # documents.attachment.erase (REA-0001 S11); DocumentService.vocabulary, the read of
+  # documents.attachment.erase (REA-0001 S11); domain.ExportService is the gate of
+  # the export, its start and its read under documents.scope.export (REA-0001 S13);
+  # domain.ExportRun, the steps of the run of a job in the background, which no
+  # call of a person reaches and which carries no identity, is no gate;
+  # DocumentService.vocabulary, the read of
   # a scope's vocabulary that tag_attach and tag_detach decide before the object, is
   # a read under documents.content.read, as DocumentService.moved is, and so is DocumentService.digest, the
   # catalogue of a scope; documents-reader grants documents.content.read alone, so that
   # a caller who reads and never writes exists (REA-0001 S9); every other system
   # role of the platform grants none of them.
   PermissionConformanceProbe:
-    gates: domain.DocumentService, domain.AttachmentService
-    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.querySections=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash, DocumentService.restore=documents.document.restore, DocumentService.unprotect=documents.section.unprotect, DocumentService.empty=documents.trash.empty, DocumentService.vocabulary=documents.content.read, DocumentService.tagAttach=documents.content.tag, DocumentService.tagDetach=documents.content.tag, DocumentService.digest=documents.content.read, DocumentService.derive=documents.derived.write, AttachmentService.upload=documents.attachment.upload, AttachmentService.locate=documents.content.read, AttachmentService.unreferenced=documents.attachment.erase, AttachmentService.erase=documents.attachment.erase
+    gates: domain.DocumentService, domain.AttachmentService, domain.ExportService
+    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.querySections=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash, DocumentService.restore=documents.document.restore, DocumentService.unprotect=documents.section.unprotect, DocumentService.empty=documents.trash.empty, DocumentService.vocabulary=documents.content.read, DocumentService.tagAttach=documents.content.tag, DocumentService.tagDetach=documents.content.tag, DocumentService.digest=documents.content.read, DocumentService.derive=documents.derived.write, AttachmentService.upload=documents.attachment.upload, AttachmentService.locate=documents.content.read, AttachmentService.unreferenced=documents.attachment.erase, AttachmentService.erase=documents.attachment.erase, ExportService.start=documents.scope.export, ExportService.read=documents.scope.export
     roleSource: platform.SystemRoles
-    roles: owner=documents.content.read documents.document.create documents.document.edit documents.section.write documents.section.curate documents.section.protect documents.document.trash documents.content.tag documents.derived.write documents.document.restore documents.section.unprotect documents.trash.empty documents.attachment.upload documents.attachment.erase; documents-reader=documents.content.read
+    roles: owner=documents.content.read documents.document.create documents.document.edit documents.section.write documents.section.curate documents.section.protect documents.document.trash documents.content.tag documents.derived.write documents.document.restore documents.section.unprotect documents.trash.empty documents.attachment.upload documents.attachment.erase documents.scope.export; documents-reader=documents.content.read
     rolesWithoutPermission: administration, memory-reader, memory-author, memory-curator, worklist-reader, worklist-item-author, worklist-planner, dispatch-reader, dispatch-commissioner, dispatch-decider, dispatch-executor, platform-tag-steward
   # The service keeps the administration surface of the lifecycle (C1.6, C3.5):
   # restore, unprotect, empty, the upload into the attachment store, the query
-  # of its unreferenced objects and the erasure of one under
-  # /api/{scope}/admin, closed against
+  # of its unreferenced objects, the erasure of one, the start of an export and
+  # the read of an export job under /api/{scope}/admin, closed against
   # verb-surface.tsv and administration-surface.tsv in the test resources, both
   # written by hand. The binding and the literal paths of the verb file are its
   # routes; its rows of the class carried are the verbs they route.

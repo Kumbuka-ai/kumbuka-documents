@@ -58,7 +58,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * that a section names, called from the console, raises
  * {@code ATTACHMENT_REFERENCED} with the marked value in the headers it sends
  * and does not read; its answer names the section, whose address does not
- * carry the value.
+ * carry the value. The start of an export from the console in a scope whose
+ * job runs raises {@code EXPORT_RUNNING} with the marked value in its filter
+ * and in a header it does not read; its answer names the read of the running
+ * job, whose path does not carry the value.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -224,6 +227,21 @@ class RefusalMarkIT {
 
         refused(RefusalCode.ATTACHMENT_REFERENCED, json().header("If-Match", "\"" + MARK + "\"")
             .header("Idempotency-Key", MARK).post(AttachmentCalls.erasePath(DatabaseResource.VISIBLE, "file", digest)));
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
+    void no_refusal_of_a_start_of_an_export_gives_the_marked_value_back() {
+        String scope = "mark-export";
+        String scopeId = DatabaseResource.scope(scope);
+        String running = UUID.randomUUID().toString();
+        DatabaseResource.execute("INSERT INTO documents.export_job (id, tenant_id, scope_id, state, requested_by, "
+            + "created_at, started_at) VALUES ('" + running + "', '" + DatabaseResource.TENANT + "', '" + scopeId
+            + "', 'running', '" + DatabaseResource.WRITER + "', now(), now())");
+
+        refused(RefusalCode.EXPORT_RUNNING, json().header("Idempotency-Key", MARK).body("{\"filter\":\"slug eq '"
+            + MARK + "'\"}").post("/api/" + scope + "/admin/exports"));
     }
 
     /** Lays down a document as the caller, and answers its REST path. */

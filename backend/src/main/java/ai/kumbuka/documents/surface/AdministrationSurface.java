@@ -15,6 +15,8 @@ import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.DocumentsException;
+import ai.kumbuka.documents.domain.ExportJobView;
+import ai.kumbuka.documents.domain.ExportService;
 import ai.kumbuka.documents.domain.Moved;
 import ai.kumbuka.documents.domain.Page;
 import ai.kumbuka.documents.domain.SectionView;
@@ -36,12 +38,14 @@ import java.util.function.Supplier;
 /**
  * The administration surface of the lifecycle (C1.6, REA-0001 S10, S12, D10):
  * the second entry class beside {@link VerbSurface}, reached by the REST
- * adapter alone and never by the MCP adapter (C3.5, C4.8). Its six calls --
+ * adapter alone and never by the MCP adapter (C3.5, C4.8). Its eight calls --
  * restore a document from the trash, lift the protection of a section, empty
  * the trash of a list of documents, upload an object into the attachment
  * store of a scope, list the objects of that store no section names, erase
- * one of them -- are no verbs, and none of them is declared, listed as a tool
- * or named under {@code next} (C5.7).
+ * one of them, start the export of a scope, read an export job -- are no
+ * verbs, and none of them is declared or listed as a tool (C5.7); none is
+ * named under {@code next} but the read of an export job, which the refusal
+ * {@code EXPORT_RUNNING} of a start names (REA-0001 S13, A3).
  *
  * <p>It holds the check order of its calls (C1.3) and calls the domain
  * service; it writes nothing itself. The adapter has closed the form of the
@@ -79,6 +83,22 @@ import java.util.function.Supplier;
  * opens a transaction, as an upload opens none: every read of a table is a
  * transaction of its own, and none spans a request to the store. An erasure
  * writes one log line.
+ *
+ * <p>The start of an export and the read of an export job (REA-0001 S13) are
+ * calls of the reserved path and of the class export, under
+ * {@code documents.scope.export}, the read too. The adapter has closed their
+ * arguments, the form of the filter among them; then, in this order: the
+ * scope's visibility ({@code NOT_FOUND}); then the gate of the export
+ * ({@code domain.ExportService}), the permission before its body
+ * ({@code SCOPE_READ_ONLY}), and its body, which holds the reserved path
+ * first ({@code ACTOR_DELEGATED}), then the resolution of the filter and the
+ * job that waits or runs in the scope ({@code EXPORT_RUNNING}) for a start, the
+ * job for a read. A locked or a retired scope is exported. A start opens no
+ * transaction of the request: it lays the job down in a transaction of its
+ * own, which has committed before the job is handed to its run
+ * ({@link ExportRunner}); a start that laid a job down writes one log line,
+ * a refused one none. A read runs in the
+ * transaction of the call.
  */
 @ApplicationScoped
 @Transactional
@@ -91,15 +111,21 @@ public class AdministrationSurface {
     private final CallFactsSource facts;
     private final AttachmentService attachments;
     private final TenantContext tenants;
+    private final ExportService exports;
+    private final ExportRunner runner;
+    private final Transactions transactions = new Transactions();
 
     public AdministrationSurface(DocumentService documents, ScopeDirectory directory, AnswerShape shape,
-                                 CallFactsSource facts, AttachmentService attachments, TenantContext tenants) {
+                                 CallFactsSource facts, AttachmentService attachments, TenantContext tenants,
+                                 ExportService exports, ExportRunner runner) {
         this.documents = documents;
         this.directory = directory;
         this.shape = shape;
         this.facts = facts;
         this.attachments = attachments;
         this.tenants = tenants;
+        this.exports = exports;
+        this.runner = runner;
     }
 
     /**
@@ -208,6 +234,30 @@ public class AdministrationSurface {
         PlatformLog.written(AdministrationCall.ERASE.callName(), PlatformLog.TechnicalAddress.of(erased),
             PlatformLog.ScopeId.of(target));
         return erased;
+    }
+
+    /**
+     * Starts the export of the scope of {@code exporting} (REA-0001 S13): the
+     * job is laid down in a transaction of its own, which has committed
+     * before the job is handed to its run ({@link ExportRunner#handOver}), and
+     * answered as it then stands; one log line per job laid down.
+     */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
+    public ExportJobView export(Exporting exporting, Caller caller) {
+        ScopeDirectory.VisibleScope target = visible(exporting.scope(), caller);
+        Optional<CallFacts> call = facts.facts();
+        ExportJobView job = transactions.inOne(() -> permitted(() -> exports.start(target.slug(), target.id(),
+            caller.subject(), exporting.selection(), call)));
+        PlatformLog.written(ExportCall.START.callName(), PlatformLog.TechnicalAddress.of(job),
+            PlatformLog.ScopeId.of(target));
+        return runner.handOver(new ExportTicket(tenants.current(), job.id(), target.slug()), job);
+    }
+
+    /** The export job of {@code reading} as it stands (REA-0001 S13); an overdue job is failed first. */
+    public ExportJobView exported(ExportReading reading, Caller caller) {
+        ScopeDirectory.VisibleScope target = visible(reading.scope(), caller);
+        Optional<CallFacts> call = facts.facts();
+        return permitted(() -> exports.read(target.slug(), target.id(), reading.job(), call));
     }
 
     /** The redirect at {@code path}, where it is a former address of the scope. */

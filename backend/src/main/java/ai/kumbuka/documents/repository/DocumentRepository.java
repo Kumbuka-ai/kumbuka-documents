@@ -114,6 +114,22 @@ public class DocumentRepository {
             .findFirst().map(this::underLock);
     }
 
+    /**
+     * The document {@code id} of the scope {@code scopeId}, live or in the
+     * trash, its row under a shared lock for the transaction
+     * ({@code PESSIMISTIC_READ}) and read again under it (C11.1), as
+     * {@link #share} reads it by its address: a unit of an export reads the
+     * document, its sections, its tags and its machine fields under it, so
+     * that a call that changes them waits until the unit is read.
+     */
+    @Transactional
+    public Optional<Document> shareById(UUID scopeId, UUID id) {
+        return entities.createQuery("SELECT d FROM Document d WHERE d.scopeId = :scope AND d.id = :id",
+                Document.class)
+            .setParameter(SCOPE, scopeId).setParameter("id", id).setLockMode(LockModeType.PESSIMISTIC_READ)
+            .getResultStream().findFirst().map(this::underLock);
+    }
+
     /** Writes the changes of a document this transaction holds. */
     @Transactional
     public void save(Document document) {

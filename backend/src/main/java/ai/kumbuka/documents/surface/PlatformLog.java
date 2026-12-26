@@ -10,6 +10,7 @@ package ai.kumbuka.documents.surface;
 import ai.kumbuka.documents.domain.AttachmentObject;
 import ai.kumbuka.documents.domain.AttachmentView;
 import ai.kumbuka.documents.domain.DocumentView;
+import ai.kumbuka.documents.domain.ExportJobView;
 import ai.kumbuka.documents.domain.SectionView;
 import ai.kumbuka.documents.platform.ScopeDirectory;
 import org.jboss.logging.Logger;
@@ -82,6 +83,11 @@ public final class PlatformLog {
          */
         public static TechnicalAddress of(AttachmentView attachment) {
             return new TechnicalAddress("attachment/" + attachment.kind().spelled() + "/" + attachment.sha256());
+        }
+
+        /** The technical address of an export job: {@code export_job/<id>}. */
+        public static TechnicalAddress of(ExportJobView job) {
+            return new TechnicalAddress("export_job/" + job.id());
         }
 
         /** The technical address of an object of the attachment store named by its kind and its digest. */

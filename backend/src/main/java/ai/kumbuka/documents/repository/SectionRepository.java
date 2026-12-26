@@ -83,6 +83,24 @@ public class SectionRepository {
         return bySlug(documentId, slug).getResultStream().findFirst();
     }
 
+    /**
+     * At most {@code limit} sections of the document {@code documentId} of
+     * the scope {@code scopeId} after the ordinal {@code after}, with their
+     * bodies, in the order of the outline: one page of the sections of a unit
+     * of an export, read in the transaction that holds the shared lock of
+     * their document. The sections are detached from the persistence context
+     * once read, so that the pages of a long document do not gather in it.
+     */
+    @Transactional
+    public List<Section> pageOfDocument(UUID scopeId, UUID documentId, long after, int limit) {
+        List<Section> page = entities.createQuery("SELECT s FROM Section s WHERE s.scopeId = :scope"
+                + " AND s.documentId = :document AND s.ordinal > :after ORDER BY s.ordinal", Section.class)
+            .setParameter(SCOPE, scopeId).setParameter(DOCUMENT, documentId).setParameter(AFTER, after)
+            .setMaxResults(limit).getResultList();
+        page.forEach(entities::detach);
+        return page;
+    }
+
     /** The section {@code id}. */
     @Transactional
     public Optional<Section> find(UUID id) {
