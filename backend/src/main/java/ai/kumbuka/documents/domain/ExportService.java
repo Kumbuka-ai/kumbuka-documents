@@ -79,7 +79,7 @@ import java.util.UUID;
  * request to the store: {@link #delete} reads the job, an overdue one failed
  * first, and refuses one that then waits or runs with {@code EXPORT_RUNNING},
  * naming it, which is never aborted; {@link #purge} deletes every object
- * under {@code export/<job>/}, listed, within {@link #PURGE}; {@link #forget}
+ * under {@code export/<job>/}, listed, within {@link #DELETION_BOUND}; {@link #forget}
  * deletes the row, conditional on a state of {@code done} or {@code failed}.
  * Where the second step fails, the third never runs: the row never goes
  * before its objects, and a further deletion goes on with what is left. No
@@ -98,10 +98,10 @@ public class ExportService {
      * its first: five minutes, as long as the run of a job deletes what it
      * laid down after a failure.
      */
-    public static final Duration PURGE = Duration.ofMinutes(5);
+    public static final Duration DELETION_BOUND = Duration.ofMinutes(5);
 
     /** The bound of the request that opens an object of an archive for its fetch, until the store answers. */
-    public static final Duration OPEN = Duration.ofSeconds(30);
+    public static final Duration OPENING_BOUND = Duration.ofSeconds(30);
 
     private final ExportJobRepository jobs;
     private final ScopeAccessRepository scopes;
@@ -231,7 +231,7 @@ public class ExportService {
      * Opens the object {@code file} of the archive of the done job
      * {@code job}, which {@link #fetch} answered, in the bucket of the scope
      * {@code scope} of identity {@code scopeId}, with one request bounded by
-     * {@link #OPEN} until the store answers; the store alone decides whether
+     * {@link #OPENING_BOUND} until the store answers; the store alone decides whether
      * the object stands, and the manifest is not read for it.
      *
      * @param scope   the slug of the scope, as the call addresses it
@@ -247,7 +247,7 @@ public class ExportService {
                              Optional<CallFacts> facts) {
         DocumentService.requireDirect(facts);
         AttachmentRepository.Opened opened = objects.open(AttachmentLocation.export(scopeId, job.id(), file.name()),
-                OPEN)
+                OPENING_BOUND)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
         return new ExportObject(file, opened.content(), opened.size(), opened::abort);
     }
@@ -278,7 +278,7 @@ public class ExportService {
      * {@code export/<job>/}, listed page by page, each listing after the last
      * key of the one before, never derived from the manifest, so that what a
      * failed run left goes as well; an absent bucket holds nothing to delete.
-     * Every request is bounded by the time left of {@link #PURGE}, counted
+     * Every request is bounded by the time left of {@link #DELETION_BOUND}, counted
      * from the first, and none is sent once less than
      * {@link AttachmentRepository#SHORTEST} is left: the deletion then fails
      * with an {@link IllegalStateException}, as it fails with the exception of
@@ -293,7 +293,7 @@ public class ExportService {
         params = "scope")
     public void purge(String scope, UUID scopeId, ExportJobView job, Optional<CallFacts> facts) {
         DocumentService.requireDirect(facts);
-        Instant until = clock.instant().plus(PURGE);
+        Instant until = clock.instant().plus(DELETION_BOUND);
         String bucket = AttachmentLocation.bucket(scopeId);
         String prefix = AttachmentLocation.exportPrefix(job.id());
         Optional<String> after = Optional.empty();

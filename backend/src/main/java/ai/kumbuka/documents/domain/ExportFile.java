@@ -22,10 +22,10 @@ import java.util.regex.Pattern;
 public final class ExportFile {
 
     /** The name of the manifest. */
-    public static final String MANIFEST = "manifest.json";
+    public static final String MANIFEST_NAME = "manifest.json";
 
     /** The form of the name of a part: at most ten digits, the first not 0. */
-    private static final Pattern PART = Pattern.compile("part-([1-9][0-9]{0,9})\\.zip");
+    private static final Pattern PART = Pattern.compile("part-([1-9]\\d{0,9})\\.zip");
 
     private final String name;
     private final boolean manifest;
@@ -42,8 +42,8 @@ public final class ExportFile {
      * past 2147483647, a slash or nothing among them.
      */
     public static Optional<ExportFile> parse(String text) {
-        if (text.equals(MANIFEST)) {
-            return Optional.of(new ExportFile(MANIFEST, true));
+        if (text.equals(MANIFEST_NAME)) {
+            return Optional.of(new ExportFile(MANIFEST_NAME, true));
         }
         Matcher part = PART.matcher(text);
         if (!part.matches()) {
