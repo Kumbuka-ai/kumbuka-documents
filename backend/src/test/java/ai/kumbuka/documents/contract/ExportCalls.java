@@ -31,13 +31,15 @@ import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The calls on the export of a scope the contract tests make -- the start and
- * the read of a job, on REST, the one surface that carries them -- and what
+ * The calls on the export of a scope the contract tests make -- the start, the
+ * listing, the read, the fetch of an object of an archive and the deletion of
+ * a job, on REST, the one surface that carries them -- and what
  * they read of the store and the database around them: the job as it ends,
  * the objects of its archive, the entries of a part, and rows laid down past
  * every policy. The helpers that need a call to succeed -- {@code started},
- * {@code ended}, the seeding -- fail loudly where it is refused or a job does
- * not end in time; {@code start} and {@code read} answer what the service
+ * {@code ended}, {@code listed}, the seeding -- fail loudly where it is
+ * refused or a job does not end in time; {@code start}, {@code read},
+ * {@code list}, {@code fetch} and {@code delete} answer what the service
  * answers, refusals among them. It holds no test.
  */
 final class ExportCalls {
@@ -187,6 +189,81 @@ final class ExportCalls {
             values.append(", ").append(value);
         });
         DatabaseResource.execute("INSERT INTO documents." + table + " (" + names + ") VALUES (" + values + ")");
+    }
+
+    /** A listing of the export jobs of {@code scope} with {@code parameters} in its query. */
+    static Response list(String scope, Map<String, ?> parameters) {
+        return given().queryParams(parameters).get(exports(scope));
+    }
+
+    /** The path of the object {@code file} of the archive of the job {@code job} of {@code scope}. */
+    static String filePath(String scope, String job, String file) {
+        return exports(scope) + "/" + job + "/" + file;
+    }
+
+    /** A fetch of the object {@code file} of the archive of the job {@code job} of {@code scope}, no redirect followed. */
+    static Response fetch(String scope, String job, String file) {
+        return given().redirects().follow(false).get(filePath(scope, job, file));
+    }
+
+    /** A deletion of the job {@code job} of {@code scope}, without a body. */
+    static Response delete(String scope, String job) {
+        return given().delete(exports(scope) + "/" + job);
+    }
+
+    /**
+     * The jobs of {@code scope} the listing hands out, following its cursors
+     * with {@code pageSize}, each page answered 200 and of exactly
+     * {@code {objects, next_cursor}}; answers the identities in their order.
+     */
+    static List<String> listed(String scope, int pageSize) {
+        List<String> jobs = new java.util.ArrayList<>();
+        String after = null;
+        for (int page = 0; page < 100; page++) {
+            Map<String, Object> parameters = new LinkedHashMap<>();
+            parameters.put("page_size", pageSize);
+            if (after != null) {
+                parameters.put("after", after);
+            }
+            Response listed = list(scope, parameters);
+            assertThat(listed.statusCode()).as(listed.asString()).isEqualTo(200);
+            assertThat(listed.jsonPath().getMap("$").keySet()).as("a page is objects and its cursor, nothing more")
+                .isSubsetOf("objects", "next_cursor").contains("objects");
+            jobs.addAll(listed.jsonPath().getList("objects.job"));
+            after = listed.jsonPath().getString("next_cursor");
+            if (after == null) {
+                return jobs;
+            }
+        }
+        throw new AssertionError("the listing of " + scope + " did not end within 100 pages");
+    }
+
+    /**
+     * Lays down, past every policy, the export job {@code job} of the scope
+     * {@code scopeId} of {@code tenant} that ended: {@code done} with the
+     * digest {@code digest}, or {@code failed} with the fixed error
+     * {@code UNEXPECTED_FAILURE}, created at {@code created}, started a second
+     * and finished two seconds after it: for a test that needs an ended job no
+     * run carried.
+     */
+    static void seedEnded(String tenant, String scopeId, String job, String state, String created, String digest) {
+        boolean done = "done".equals(state);
+        DatabaseResource.execute("INSERT INTO documents.export_job (id, tenant_id, scope_id, state, selection, "
+            + "requested_by, created_at, started_at, finished_at, error, archive_digest) VALUES ('" + job + "', '"
+            + tenant + "', '" + scopeId + "', '" + state + "', NULL, '" + DatabaseResource.WRITER + "', '" + created
+            + "', timestamptz '" + created + "' + interval '1 second', timestamptz '" + created
+            + "' + interval '2 seconds', " + (done ? "NULL" : "'UNEXPECTED_FAILURE'") + ", "
+            + (done ? "'" + digest + "'" : "NULL") + ")");
+    }
+
+    /** How many rows of {@code export_job} carry the identity {@code job}, whatever their tenant, read past every policy. */
+    static long rows(String job) {
+        return DatabaseResource.countPastPolicies("SELECT count(*) FROM documents.export_job WHERE id = '" + job + "'");
+    }
+
+    /** The keys of the bucket of the scope {@code scopeId} under {@code export/<job>/}. */
+    static List<String> jobKeys(String scopeId, String job) {
+        return exportKeys(scopeId).stream().filter(key -> key.startsWith("export/" + job + "/")).toList();
     }
 
     /** The keys of the bucket of the scope {@code scopeId} under {@code export/}. */

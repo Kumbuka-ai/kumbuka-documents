@@ -9,11 +9,14 @@ package ai.kumbuka.documents.adapter.payload;
 
 import ai.kumbuka.documents.domain.AttachmentKind;
 import ai.kumbuka.documents.domain.DigestCursor;
+import ai.kumbuka.documents.domain.ExportCursor;
 import ai.kumbuka.documents.domain.UnreferencedCursor;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Emptying;
 import ai.kumbuka.documents.surface.Erasure;
+import ai.kumbuka.documents.surface.ExportFetching;
+import ai.kumbuka.documents.surface.ExportPaging;
 import ai.kumbuka.documents.surface.ExportReading;
 import ai.kumbuka.documents.surface.Exporting;
 import ai.kumbuka.documents.surface.Unreferencing;
@@ -22,6 +25,7 @@ import ai.kumbuka.documents.surface.SurfaceException;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -277,6 +281,104 @@ class AdministrationFormTest {
                 Map.of("verbose", List.of("1"))))
             .isInstanceOfSatisfying(SurfaceException.class,
                 refused -> assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_UNKNOWN));
+    }
+
+    @Test
+    void the_listing_of_the_export_jobs_reads_its_page_size_and_its_cursor_from_the_query() {
+        ExportCursor written = new ExportCursor(TENANT, SCOPE, Instant.parse("2026-12-24T10:00:00.123456Z"),
+            UUID.fromString("0b1c2d3e-4f50-4617-8899-aabbccddeeff"));
+
+        ExportPaging first = AdministrationForm.exportList(SCOPE, Map.of());
+        assertThat(first.size()).as("50 where the call names none").isEqualTo(50);
+        assertThat(first.after()).isEmpty();
+        ExportPaging next = AdministrationForm.exportList(SCOPE, Map.of("page_size", List.of("200"),
+            "after", List.of(written.write())));
+        assertThat(next.size()).isEqualTo(200);
+        assertThat(next.after()).contains(written);
+        assertThat(next.scope()).isEqualTo(SCOPE);
+        assertThat(AdministrationForm.exportList(SCOPE, Map.of("page_size", List.of("1"))).size()).isEqualTo(1);
+    }
+
+    @Test
+    void the_listing_of_the_export_jobs_refuses_a_page_size_outside_its_bounds_and_another_argument() {
+        for (String size : List.of("0", "201", "-1", "1.5", "fifty", "")) {
+            refused(() -> AdministrationForm.exportList(SCOPE, Map.of("page_size", List.of(size))),
+                RefusalCode.PAGE_SIZE_REJECTED, "page_size");
+        }
+        for (String other : List.of("state", "sort", "count", "total")) {
+            assertThatThrownBy(() -> AdministrationForm.exportList(SCOPE, Map.of(other, List.of("1"))))
+                .isInstanceOfSatisfying(SurfaceException.class, refused -> {
+                    assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_UNKNOWN);
+                    assertThat(refused.accepts()).containsExactly("page_size", "after");
+                });
+        }
+        refused(() -> AdministrationForm.exportList("Probe", Map.of()), RefusalCode.ADDRESS_MALFORMED, "scope");
+    }
+
+    @Test
+    void the_listing_refuses_a_cursor_of_another_call_as_foreign_and_a_forged_text_as_malformed() {
+        String unreferenced = new UnreferencedCursor(TENANT, SCOPE, "file/" + DIGEST).write();
+        String catalogue = new DigestCursor(TENANT, SCOPE, "default", "guide").write();
+        for (String other : List.of(unreferenced, catalogue)) {
+            refused(() -> AdministrationForm.exportList(SCOPE, Map.of("after", List.of(other))),
+                RefusalCode.CURSOR_FOREIGN, "after");
+        }
+        String head = "x1|" + TENANT + "|" + SCOPE + "|";
+        for (String text : List.of("not a cursor", encode(head + "2026-12-24T10:00:00Z"),
+                encode(head + "yesterday|0b1c2d3e-4f50-4617-8899-aabbccddeeff"),
+                encode(head + "2026-12-24T10:00:00Z|job"),
+                encode("x2|" + TENANT + "|" + SCOPE + "|2026-12-24T10:00:00Z|0b1c2d3e-4f50-4617-8899-aabbccddeeff"))) {
+            refused(() -> AdministrationForm.exportList(SCOPE, Map.of("after", List.of(text))),
+                RefusalCode.CURSOR_MALFORMED, "after");
+        }
+        String listing = new ExportCursor(TENANT, SCOPE, Instant.parse("2026-12-24T10:00:00Z"),
+            UUID.fromString("0b1c2d3e-4f50-4617-8899-aabbccddeeff")).write();
+        refused(() -> AdministrationForm.unreferenced(SCOPE, Map.of("after", List.of(listing))),
+            RefusalCode.CURSOR_FOREIGN, "after");
+    }
+
+    @Test
+    void the_fetch_takes_the_job_as_its_read_and_exactly_the_manifest_or_a_part_and_nothing_in_the_query() {
+        String job = "0b1c2d3e-4f50-4617-8899-aabbccddeeff";
+
+        ExportFetching manifest = AdministrationForm.exportFetch(SCOPE, job, "manifest.json", Map.of());
+        assertThat(manifest.scope()).isEqualTo(SCOPE);
+        assertThat(manifest.job()).isEqualTo(UUID.fromString(job));
+        assertThat(manifest.file().name()).isEqualTo("manifest.json");
+        for (String part : List.of("part-1.zip", "part-2147483647.zip")) {
+            assertThat(AdministrationForm.exportFetch(SCOPE, job, part, Map.of()).file().name()).isEqualTo(part);
+        }
+        for (String file : List.of("part-0.zip", "part-01.zip", "part-2147483648.zip", "PART-1.zip", "part-1.ZIP",
+                "manifest.JSON", "part-1.zip/", "")) {
+            refused(() -> AdministrationForm.exportFetch(SCOPE, job, file, Map.of()), RefusalCode.ADDRESS_MALFORMED,
+                "file");
+        }
+        refused(() -> AdministrationForm.exportFetch(SCOPE, job.toUpperCase(java.util.Locale.ROOT), "manifest.json",
+            Map.of()), RefusalCode.ADDRESS_MALFORMED, "job");
+        refused(() -> AdministrationForm.exportFetch("Upper", job, "manifest.json", Map.of()),
+            RefusalCode.ADDRESS_MALFORMED, "scope");
+        assertThatThrownBy(() -> AdministrationForm.exportFetch(SCOPE, job, "manifest.json",
+                Map.of("download", List.of("1"))))
+            .isInstanceOfSatisfying(SurfaceException.class,
+                refused -> assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_UNKNOWN));
+    }
+
+    @Test
+    void the_deletion_takes_the_job_as_its_read_an_empty_body_and_nothing_in_the_query() {
+        String job = "0b1c2d3e-4f50-4617-8899-aabbccddeeff";
+
+        assertThat(AdministrationForm.exportDelete(SCOPE, job, Map.of(), null).job()).isEqualTo(UUID.fromString(job));
+        assertThat(AdministrationForm.exportDelete(SCOPE, job, Map.of(), "").scope()).isEqualTo(SCOPE);
+        for (String body : List.of("{}", "{\"force\":true}", " ")) {
+            assertThatThrownBy(() -> AdministrationForm.exportDelete(SCOPE, job, Map.of(), body)).as(body)
+                .isInstanceOfSatisfying(SurfaceException.class,
+                    refused -> assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_UNKNOWN));
+        }
+        assertThatThrownBy(() -> AdministrationForm.exportDelete(SCOPE, job, Map.of("force", List.of("1")), null))
+            .isInstanceOfSatisfying(SurfaceException.class,
+                refused -> assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_UNKNOWN));
+        refused(() -> AdministrationForm.exportDelete(SCOPE, "job", Map.of(), null), RefusalCode.ADDRESS_MALFORMED,
+            "job");
     }
 
     private static String encode(String text) {

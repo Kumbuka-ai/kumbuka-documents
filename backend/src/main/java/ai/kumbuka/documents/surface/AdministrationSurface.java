@@ -16,6 +16,8 @@ import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.domain.ExportJobView;
+import ai.kumbuka.documents.domain.ExportListing;
+import ai.kumbuka.documents.domain.ExportObject;
 import ai.kumbuka.documents.domain.ExportService;
 import ai.kumbuka.documents.domain.Moved;
 import ai.kumbuka.documents.domain.Page;
@@ -29,6 +31,7 @@ import ai.kumbuka.documents.tenancy.TenantBound;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import io.quarkus.security.ForbiddenException;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 
 import java.util.List;
@@ -38,14 +41,16 @@ import java.util.function.Supplier;
 /**
  * The administration surface of the lifecycle (C1.6, REA-0001 S10, S12, D10):
  * the second entry class beside {@link VerbSurface}, reached by the REST
- * adapter alone and never by the MCP adapter (C3.5, C4.8). Its eight calls --
+ * adapter alone and never by the MCP adapter (C3.5, C4.8). Its eleven calls --
  * restore a document from the trash, lift the protection of a section, empty
  * the trash of a list of documents, upload an object into the attachment
  * store of a scope, list the objects of that store no section names, erase
- * one of them, start the export of a scope, read an export job -- are no
- * verbs, and none of them is declared or listed as a tool (C5.7); none is
- * named under {@code next} but the read of an export job, which the refusal
- * {@code EXPORT_RUNNING} of a start names (REA-0001 S13, A3).
+ * one of them, start the export of a scope, list its export jobs, read one,
+ * fetch an object of its archive, delete it with its archive -- are no verbs,
+ * and none of them is declared or listed as a tool (C5.7); none is named
+ * under {@code next} but the read of an export job, which the refusal
+ * {@code EXPORT_RUNNING} of a start, a fetch and a deletion names (REA-0001
+ * S13, A3).
  *
  * <p>It holds the check order of its calls (C1.3) and calls the domain
  * service; it writes nothing itself. The adapter has closed the form of the
@@ -84,21 +89,30 @@ import java.util.function.Supplier;
  * transaction of its own, and none spans a request to the store. An erasure
  * writes one log line.
  *
- * <p>The start of an export and the read of an export job (REA-0001 S13) are
+ * <p>The start of an export, the listing of the export jobs, the read of one,
+ * the fetch of an object of its archive and its deletion (REA-0001 S13) are
  * calls of the reserved path and of the class export, under
- * {@code documents.scope.export}, the read too. The adapter has closed their
- * arguments, the form of the filter among them; then, in this order: the
- * scope's visibility ({@code NOT_FOUND}); then the gate of the export
+ * {@code documents.scope.export}, the listing, the read and the fetch too. The
+ * adapter has closed their arguments, the form of the filter, of the cursor
+ * and of the object of an archive among them; then, in this order: for the
+ * listing, a cursor of another tenant or scope ({@code CURSOR_FOREIGN}),
+ * decided before the scope is looked at (C1.3); the scope's visibility
+ * ({@code NOT_FOUND}); then the gate of the export
  * ({@code domain.ExportService}), the permission before its body
  * ({@code SCOPE_READ_ONLY}), and its body, which holds the reserved path
  * first ({@code ACTOR_DELEGATED}), then the resolution of the filter and the
  * job that waits or runs in the scope ({@code EXPORT_RUNNING}) for a start, the
- * job for a read. A locked or a retired scope is exported. A start opens no
+ * job for a read, a fetch and a deletion. A locked or a retired scope is
+ * exported, listed, fetched from and deleted from. A start opens no
  * transaction of the request: it lays the job down in a transaction of its
  * own, which has committed before the job is handed to its run
  * ({@link ExportRunner}); a start that laid a job down writes one log line,
- * a refused one none. A read runs in the
- * transaction of the call.
+ * a refused one none. A read and a listing run in the transaction of the
+ * call. A fetch and a deletion open no transaction of the request: each step
+ * that reads or writes the table is a transaction of its own, committed also
+ * where it refuses, so that an overdue job failed before the refusal stays
+ * failed, and none spans a request to the store; a fetch writes one log line
+ * per object it opened, a deletion one per job it deleted.
  */
 @ApplicationScoped
 @Transactional
@@ -113,11 +127,20 @@ public class AdministrationSurface {
     private final TenantContext tenants;
     private final ExportService exports;
     private final ExportRunner runner;
-    private final Transactions transactions = new Transactions();
+    private final Transactions transactions;
 
+    @Inject
     public AdministrationSurface(DocumentService documents, ScopeDirectory directory, AnswerShape shape,
                                  CallFactsSource facts, AttachmentService attachments, TenantContext tenants,
                                  ExportService exports, ExportRunner runner) {
+        this(documents, directory, shape, facts, attachments, tenants, exports, runner, new Transactions());
+    }
+
+    /** A surface whose own transactions {@code transactions} runs: for the tests of the order of its steps. */
+    AdministrationSurface(DocumentService documents, ScopeDirectory directory, AnswerShape shape,
+                          CallFactsSource facts, AttachmentService attachments, TenantContext tenants,
+                          ExportService exports, ExportRunner runner, Transactions transactions) {
+        this.transactions = transactions;
         this.documents = documents;
         this.directory = directory;
         this.shape = shape;
@@ -258,6 +281,70 @@ public class AdministrationSurface {
         ScopeDirectory.VisibleScope target = visible(reading.scope(), caller);
         Optional<CallFacts> call = facts.facts();
         return permitted(() -> exports.read(target.slug(), target.id(), reading.job(), call));
+    }
+
+    /**
+     * One page of the export jobs of the scope of {@code paging}, the newest
+     * first (REA-0001 S13), and the cursor of the next page where one
+     * follows; the waiting or running job of the scope is failed first where
+     * it is overdue. A cursor of another tenant or scope is refused before the
+     * scope is looked at.
+     */
+    public Page<ExportJobView> exports(ExportPaging paging, Caller caller) {
+        if (paging.after().filter(cursor -> !cursor.belongsTo(tenants.current(), paging.scope())).isPresent()) {
+            throw SurfaceException.offenders(RefusalCode.CURSOR_FOREIGN, List.of("after"));
+        }
+        ScopeDirectory.VisibleScope target = visible(paging.scope(), caller);
+        Optional<CallFacts> call = facts.facts();
+        return permitted(() -> exports.list(target.slug(), target.id(),
+            new ExportListing(tenants.current(), paging.size(), paging.after()), call));
+    }
+
+    /**
+     * Opens the object of the archive of the done export job of
+     * {@code fetching} in the bucket of its scope (REA-0001 S13), for the
+     * adapter to stream; one log line per object opened. The job is read and
+     * checked in a transaction of its own, an overdue job failed first, which
+     * has ended before the one request to the store is sent; the call holds no
+     * transaction while it waits for the store, nor while the bytes travel.
+     */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
+    public ExportFetched fetch(ExportFetching fetching, Caller caller) {
+        ScopeDirectory.VisibleScope target = visible(fetching.scope(), caller);
+        Optional<CallFacts> call = facts.facts();
+        ExportJobView job = transactions.inOneKeepingRefusals(() -> permitted(() -> exports.fetch(target.slug(),
+            target.id(), fetching.job(), call)));
+        ExportObject opened = permitted(() -> exports.open(target.slug(), target.id(), job, fetching.file(), call));
+        PlatformLog.delivered(ExportCall.FETCH.callName(), PlatformLog.TechnicalAddress.of(job),
+            PlatformLog.TechnicalAddress.of(opened.file()), PlatformLog.ScopeId.of(target));
+        return new ExportFetched(job, opened);
+    }
+
+    /**
+     * Deletes the export job of {@code deleting} with every object of its
+     * archive (REA-0001 S13) and answers the job as its row stood just before
+     * it was deleted; one log line. Three steps, no transaction across a
+     * request to the store: the job read, an overdue job failed first, and
+     * its state checked in a transaction of its own; every object under
+     * {@code export/<job>/} deleted outside any transaction; then the row
+     * deleted in a transaction of its own. Where the second step fails, the
+     * row stays and a further deletion goes on with what is left.
+     */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
+    public ExportJobView delete(ExportReading deleting, Caller caller) {
+        ScopeDirectory.VisibleScope target = visible(deleting.scope(), caller);
+        Optional<CallFacts> call = facts.facts();
+        ExportJobView job = transactions.inOneKeepingRefusals(() -> permitted(() -> exports.delete(target.slug(),
+            target.id(), deleting.job(), call)));
+        permitted(() -> {
+            exports.purge(target.slug(), target.id(), job, call);
+            return job;
+        });
+        ExportJobView deleted = transactions.inOne(() -> permitted(() -> exports.forget(target.slug(), target.id(),
+            job, call)));
+        PlatformLog.written(ExportCall.DELETE.callName(), PlatformLog.TechnicalAddress.of(deleted),
+            PlatformLog.ScopeId.of(target));
+        return deleted;
     }
 
     /** The redirect at {@code path}, where it is a former address of the scope. */

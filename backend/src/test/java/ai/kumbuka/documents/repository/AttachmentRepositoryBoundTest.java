@@ -46,7 +46,12 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
  * put, no delete and no request of a bucket either, each under a deadline of
  * the test's own, since the SDK would send it unbounded; a put of 32 MiB that
  * the store never reads is cut off at two seconds under a deadline of 30; and
- * the laying down of a bucket is cut off at its bound like a put.
+ * the laying down of a bucket is cut off at its bound like a put. The
+ * opening of an object of an archive for its fetch and the listing of the
+ * deletion are cut off at their bound alike and send nothing below one
+ * millisecond, failing instead; and an object whose store answered within the
+ * bound of one second is read to its end past it, five bytes one every 600
+ * milliseconds.
  */
 class AttachmentRepositoryBoundTest {
 
@@ -180,6 +185,101 @@ class AttachmentRepositoryBoundTest {
         assertThat(accepted).as("no connection was opened").isEmpty();
     }
 
+    @Test
+    void the_opening_of_an_object_at_a_store_that_accepts_and_never_answers_fails_at_its_bound() throws IOException {
+        AttachmentRepository store = store(false);
+
+        long started = System.nanoTime();
+        assertThatThrownBy(() -> assertTimeoutPreemptively(Duration.ofSeconds(30),
+            () -> store.open(location(), BOUND))).isInstanceOf(ApiCallTimeoutException.class);
+        long took = (System.nanoTime() - started) / 1_000_000;
+
+        assertThat(took).as("cut off at one second, not at the socket timeout of 60").isLessThan(WITHIN_MILLIS);
+    }
+
+    @Test
+    void an_object_whose_store_answered_in_time_is_read_to_its_end_past_the_bound_of_its_opening() throws Exception {
+        AttachmentRepository store = slowBody();
+
+        AttachmentRepository.Opened opened = store.open(location(), BOUND).orElseThrow();
+        byte[] read;
+        try (InputStream content = opened.content()) {
+            read = assertTimeoutPreemptively(Duration.ofSeconds(30), () -> content.readAllBytes());
+        }
+
+        assertThat(opened.size()).isEqualTo(5);
+        assertThat(new String(read, StandardCharsets.US_ASCII)).as("five bytes over two and a half seconds, "
+            + "past the bound of one second that held until the store answered").isEqualTo("probe");
+    }
+
+    @Test
+    void a_listing_at_a_store_that_accepts_and_never_answers_fails_at_its_bound() throws IOException {
+        AttachmentRepository store = store(false);
+
+        long started = System.nanoTime();
+        assertThatThrownBy(() -> assertTimeoutPreemptively(Duration.ofSeconds(30),
+            () -> store.list("probe-bucket", "export/", java.util.Optional.empty(), BOUND)))
+            .isInstanceOf(ApiCallTimeoutException.class);
+        long took = (System.nanoTime() - started) / 1_000_000;
+
+        assertThat(took).isLessThan(WITHIN_MILLIS);
+    }
+
+    @Test
+    void a_listing_or_an_opening_bound_below_one_millisecond_sends_no_request_and_fails() throws IOException {
+        AttachmentRepository store = store(false);
+
+        for (Duration below : List.of(Duration.ofNanos(999_000), Duration.ofNanos(1), Duration.ZERO)) {
+            assertThatThrownBy(() -> assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> store.list("probe-bucket", "export/", java.util.Optional.empty(), below)))
+                .as("a listing bounded by " + below + " is taken for no absent bucket")
+                .isInstanceOf(ApiCallTimeoutException.class);
+            assertThatThrownBy(() -> assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> store.open(location(), below)))
+                .as(below.toString()).isInstanceOf(ApiCallTimeoutException.class);
+        }
+
+        assertThat(accepted).as("no connection was opened").isEmpty();
+    }
+
+    /**
+     * A repository against a local socket that answers every request at once
+     * with the head of an object of five bytes, and then its bytes one every
+     * 600 milliseconds.
+     */
+    private AttachmentRepository slowBody() throws IOException {
+        server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+        serving.submit(() -> {
+            while (!server.isClosed()) {
+                Socket socket = server.accept();
+                synchronized (accepted) {
+                    accepted.add(socket);
+                }
+                serving.submit(() -> slowly(socket));
+            }
+            return null;
+        });
+        return repository(URI.create("http://127.0.0.1:" + server.getLocalPort()));
+    }
+
+    /** Reads what comes, answers the head of an object of five bytes and then its bytes one every 600 ms. */
+    private static void slowly(Socket socket) {
+        try (InputStream in = socket.getInputStream(); OutputStream out = socket.getOutputStream()) {
+            in.read(new byte[8192]);
+            out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 5\r\n\r\n")
+                .getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            for (byte b : "probe".getBytes(StandardCharsets.US_ASCII)) {
+                LockSupport.parkNanos(Duration.ofMillis(600).toNanos());
+                out.write(b);
+                out.flush();
+            }
+            in.read(new byte[8192]);
+        } catch (IOException ended) {
+            // The socket was closed by the test or the client: the answer ends.
+        }
+    }
+
     /** A repository against a local socket that never answers, or that answers a byte every half second. */
     private AttachmentRepository store(boolean dripping) throws IOException {
         server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
@@ -195,7 +295,11 @@ class AttachmentRepositoryBoundTest {
             }
             return null;
         });
-        URI endpoint = URI.create("http://127.0.0.1:" + server.getLocalPort());
+        return repository(URI.create("http://127.0.0.1:" + server.getLocalPort()));
+    }
+
+    /** A repository against {@code endpoint}. */
+    private static AttachmentRepository repository(URI endpoint) {
         return new AttachmentRepository(new StoreSettings() {
             @Override
             public URI endpoint() {

@@ -10,6 +10,7 @@ package ai.kumbuka.documents.surface;
 import ai.kumbuka.documents.domain.AttachmentObject;
 import ai.kumbuka.documents.domain.AttachmentView;
 import ai.kumbuka.documents.domain.DocumentView;
+import ai.kumbuka.documents.domain.ExportFile;
 import ai.kumbuka.documents.domain.ExportJobView;
 import ai.kumbuka.documents.domain.SectionView;
 import ai.kumbuka.documents.platform.ScopeDirectory;
@@ -37,6 +38,15 @@ public final class PlatformLog {
     /** INFO: one line per completed write, with the verb, the object's technical address and the scope's id (C13.3). */
     public static void written(VerbName verb, TechnicalAddress object, ScopeId scope) {
         LOG.infof("write completed: %s %s scope %s", verb, object, scope);
+    }
+
+    /**
+     * INFO: one line per object of the archive of an export job opened for its
+     * fetch, with the call, the job's technical address, the name of the
+     * object in the archive and the scope's id (C13.3).
+     */
+    public static void delivered(VerbName call, TechnicalAddress job, TechnicalAddress object, ScopeId scope) {
+        LOG.infof("delivered: %s %s %s scope %s", call, job, object, scope);
     }
 
     /** DEBUG: every refusal, by its code (C13.3). */
@@ -88,6 +98,16 @@ public final class PlatformLog {
         /** The technical address of an export job: {@code export_job/<id>}. */
         public static TechnicalAddress of(ExportJobView job) {
             return new TechnicalAddress("export_job/" + job.id());
+        }
+
+        /**
+         * The technical address of an object of the archive of an export job:
+         * its name in the archive, {@code manifest.json} or
+         * {@code part-<n>.zip}, as the service forms it ({@link ExportFile}),
+         * never as a caller sent it; beside the address of its job.
+         */
+        public static TechnicalAddress of(ExportFile file) {
+            return new TechnicalAddress(file.name());
         }
 
         /** The technical address of an object of the attachment store named by its kind and its digest. */

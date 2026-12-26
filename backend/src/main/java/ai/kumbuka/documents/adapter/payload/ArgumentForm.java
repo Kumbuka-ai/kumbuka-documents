@@ -17,6 +17,7 @@ import ai.kumbuka.documents.domain.Derivation;
 import ai.kumbuka.documents.domain.DigestCursor;
 import ai.kumbuka.documents.domain.DocumentEdit;
 import ai.kumbuka.documents.domain.EdgeCursor;
+import ai.kumbuka.documents.domain.ExportCursor;
 import ai.kumbuka.documents.domain.Filter;
 import ai.kumbuka.documents.domain.Folders;
 import ai.kumbuka.documents.domain.MachineField;
@@ -115,11 +116,11 @@ public final class ArgumentForm {
     private static final int LANGUAGE_MAXIMUM = 35;
     /**
      * The forms of the cursors the service hands out: of a query, a view, the
-     * edges, a digest and the query of the unreferenced objects of the
-     * attachment store.
+     * edges, a digest, the query of the unreferenced objects of the
+     * attachment store and the listing of the export jobs.
      */
     private static final List<Function<String, ?>> CURSOR_FORMS = List.of(PageCursor::read, OutlineCursor::read,
-        EdgeCursor::read, DigestCursor::read, UnreferencedCursor::read);
+        EdgeCursor::read, DigestCursor::read, UnreferencedCursor::read, ExportCursor::read);
 
     private ArgumentForm() {
     }
@@ -255,7 +256,8 @@ public final class ArgumentForm {
     /**
      * Refuses {@code text} with {@code CURSOR_MALFORMED} naming {@code after}
      * where it spells no cursor of this service: of a query, a view, the
-     * edges, a digest or the query of the unreferenced objects.
+     * edges, a digest, the query of the unreferenced objects or the listing of
+     * the export jobs.
      */
     static void requireReadable(String text) {
         for (Function<String, ?> form : CURSOR_FORMS) {
@@ -714,8 +716,9 @@ public final class ArgumentForm {
     }
 
     /**
-     * The page size of a query, of a digest and of the query of the
-     * unreferenced objects of the attachment store, the one rule of all
+     * The page size of a query, of a digest, of the query of the
+     * unreferenced objects of the attachment store and of the listing of the
+     * export jobs, the one rule of all
      * (ADR-0049 C3, C4): a whole number from 1 to 200, 50 where the call
      * leaves it out; anything else -- a text, a fraction, a number out of the
      * bounds -- is refused with {@code PAGE_SIZE_REJECTED} and never capped.

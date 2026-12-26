@@ -9,6 +9,8 @@ package ai.kumbuka.documents.adapter.payload;
 
 import ai.kumbuka.documents.domain.AttachmentKind;
 import ai.kumbuka.documents.domain.DocumentService;
+import ai.kumbuka.documents.domain.ExportCursor;
+import ai.kumbuka.documents.domain.ExportFile;
 import ai.kumbuka.documents.domain.ExportSelection;
 import ai.kumbuka.documents.domain.QueryModel;
 import ai.kumbuka.documents.domain.UnreferencedCursor;
@@ -16,11 +18,14 @@ import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Emptying;
 import ai.kumbuka.documents.surface.Erasure;
+import ai.kumbuka.documents.surface.ExportFetching;
+import ai.kumbuka.documents.surface.ExportPaging;
 import ai.kumbuka.documents.surface.ExportReading;
 import ai.kumbuka.documents.surface.Exporting;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.Unreferencing;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -65,7 +70,12 @@ import java.util.regex.Pattern;
  * parameter in the query of its request is {@code ARGUMENT_UNKNOWN}. The read
  * of an export job takes the job from its path, a UUID in lower case with its
  * hyphens, else {@code ADDRESS_MALFORMED} naming {@code job}, and no
- * parameter in the query.
+ * parameter in the query; so does its deletion, whose body is empty, and the
+ * fetch of an object of its archive, which takes the object from its path as
+ * well, {@code manifest.json} or {@code part-<n>.zip}, else
+ * {@code ADDRESS_MALFORMED} naming {@code file}. The listing of the export
+ * jobs takes {@code page_size} and {@code after} as the query of the
+ * unreferenced objects takes them, the cursor in its own form.
  */
 public final class AdministrationForm {
 
@@ -83,6 +93,12 @@ public final class AdministrationForm {
 
     /** The arguments of the query of the unreferenced objects, in the query of its request. */
     public static final List<String> UNREFERENCED_ARGUMENTS = List.of(PAGE_SIZE, AFTER);
+
+    /** The arguments of the listing of the export jobs, in the query of its request. */
+    public static final List<String> LIST_ARGUMENTS = List.of(PAGE_SIZE, AFTER);
+
+    /** The part of the path of a fetch that names the object of the archive. */
+    private static final String FILE = "file";
 
     private AdministrationForm() {
     }
@@ -229,6 +245,84 @@ public final class AdministrationForm {
             throw malformed("job");
         }
         return new ExportReading(target, UUID.fromString(job));
+    }
+
+    /**
+     * The arguments of the listing of the export jobs of {@code scope}
+     * (REA-0001 S13), from the parameters of the query of its request, each
+     * named once, as for the query of the unreferenced objects: the page size
+     * by the rule of a query ({@code PAGE_SIZE_REJECTED}), the cursor in its
+     * own form, a cursor of another call of the service {@code CURSOR_FOREIGN}
+     * and any other text {@code CURSOR_MALFORMED}; every other parameter is
+     * {@code ARGUMENT_UNKNOWN}, naming the two under {@code accepts}.
+     */
+    public static ExportPaging exportList(String scope, Map<String, List<String>> parameters) {
+        Map<String, Object> arguments = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> parameter : parameters.entrySet()) {
+            if (!LIST_ARGUMENTS.contains(parameter.getKey())) {
+                throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, LIST_ARGUMENTS);
+            }
+            String value = parameter.getValue().get(0);
+            arguments.put(parameter.getKey(), parameter.getKey().equals(AFTER) ? value : number(value));
+        }
+        String target = AddressParser.scope(scope);
+        int size = ArgumentForm.pageSize(arguments);
+        Optional<ExportCursor> after = Optional.ofNullable((String) arguments.get(AFTER))
+            .map(AdministrationForm::exportCursor);
+        return new ExportPaging(target, size, after);
+    }
+
+    /**
+     * The arguments of the fetch of the object {@code file} of the archive of
+     * the export job {@code job} of {@code scope} (REA-0001 S13): no parameter
+     * in the query of the request ({@code ARGUMENT_UNKNOWN}), the scope in its
+     * grammar, the job as for its read, and the object exactly
+     * {@code manifest.json} or {@code part-<n>.zip} ({@link ExportFile#parse}),
+     * else {@code ADDRESS_MALFORMED} naming {@code file}.
+     */
+    public static ExportFetching exportFetch(String scope, String job, String file,
+                                             Map<String, List<String>> parameters) {
+        ExportReading reading = exportRead(scope, job, parameters);
+        ExportFile object = exportFile(file);
+        return new ExportFetching(reading.scope(), reading.job(), object);
+    }
+
+    /**
+     * The object of an archive {@code text} names, {@code manifest.json} or
+     * {@code part-<n>.zip}; else {@code ADDRESS_MALFORMED} naming
+     * {@code file}, never the text.
+     */
+    public static ExportFile exportFile(String text) {
+        return ExportFile.parse(text).orElseThrow(() -> malformed(FILE));
+    }
+
+    /**
+     * The arguments of the deletion of the export job {@code job} of
+     * {@code scope} (REA-0001 S13): no parameter in the query of the request
+     * and an empty body, else {@code ARGUMENT_UNKNOWN}; the scope in its
+     * grammar and the job as for its read.
+     */
+    public static ExportReading exportDelete(String scope, String job, Map<String, List<String>> parameters,
+                                             @Nullable String body) {
+        if (body != null && !body.isEmpty()) {
+            throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, List.of());
+        }
+        return exportRead(scope, job, parameters);
+    }
+
+    /**
+     * The cursor of the listing of the export jobs {@code text} spells;
+     * {@code CURSOR_FOREIGN} where it spells a cursor of another call of the
+     * service, else {@code CURSOR_MALFORMED}, each naming {@code after}, never
+     * the cursor.
+     */
+    private static ExportCursor exportCursor(String text) {
+        try {
+            return ExportCursor.read(text);
+        } catch (IllegalArgumentException notOfThisListing) {
+            ArgumentForm.requireReadable(text);
+            throw SurfaceException.offenders(RefusalCode.CURSOR_FOREIGN, List.of(AFTER));
+        }
     }
 
     /**

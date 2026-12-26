@@ -13,6 +13,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import org.jspecify.annotations.Nullable;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
 import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
@@ -22,10 +23,12 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.BucketAlreadyExistsException;
 import software.amazon.awssdk.services.s3.model.BucketAlreadyOwnedByYouException;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
+import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -283,6 +286,70 @@ public class AttachmentRepository {
         }
     }
 
+    /**
+     * One listing of {@code bucket} as {@link #list(String, String, Optional)}
+     * reads it, the whole request -- its connection, its answer and every
+     * retry -- cut off once {@code within} has passed ({@code apiCallTimeout}),
+     * which fails it with the exception of the SDK; for the deletion of the
+     * archive of an export job alone. Where {@code within} is shorter than
+     * {@link #SHORTEST}, no request is sent and it fails the same way, so that
+     * a listing never sent is never taken for an absent bucket.
+     */
+    public Optional<Listing> list(String bucket, String prefix, Optional<String> startAfter, Duration within) {
+        if (spent(within)) {
+            throw ApiCallTimeoutException.create(within.toMillis());
+        }
+        try {
+            ListObjectsV2Response listed = client.listObjectsV2(request -> {
+                request.bucket(bucket).prefix(prefix).maxKeys(LISTING_MAXIMUM)
+                    .overrideConfiguration(call -> call.apiCallTimeout(within));
+                startAfter.ifPresent(request::startAfter);
+            });
+            return Optional.of(new Listing(listed.contents().stream()
+                .map(object -> new Listed(object.key(), object.size(), object.lastModified())).toList(),
+                Boolean.TRUE.equals(listed.isTruncated())));
+        } catch (S3Exception failed) {
+            if (failed.statusCode() == ABSENT) {
+                return Optional.empty();
+            }
+            throw failed;
+        }
+    }
+
+    /**
+     * Opens the object at {@code location} for reading ({@code GetObject}):
+     * its bytes as the store sends them and their number, as the store
+     * answered it; empty where its bucket or the object is absent. The
+     * request is cut off once {@code within} has passed until the store has
+     * answered ({@code apiCallTimeout}), which fails it with the exception of
+     * the SDK, as it does where {@code within} is shorter than
+     * {@link #SHORTEST}; the bytes are then read without a bound of their
+     * whole, each read bounded by the socket timeout of the client (60
+     * seconds). For the fetch of the archive of an export alone: the
+     * attachments are delivered through the redirect ({@link #target}).
+     */
+    public Optional<Opened> open(AttachmentLocation location, Duration within) {
+        if (spent(within)) {
+            throw ApiCallTimeoutException.create(within.toMillis());
+        }
+        try {
+            ResponseInputStream<GetObjectResponse> stream = client.getObject(request -> request
+                .bucket(location.bucket()).key(location.key())
+                .overrideConfiguration(call -> call.apiCallTimeout(within)));
+            Long size = stream.response().contentLength();
+            if (size == null) {
+                stream.abort();
+                throw new IllegalStateException("the store answered an object without its number of bytes");
+            }
+            return Optional.of(new Opened(stream, size));
+        } catch (S3Exception failed) {
+            if (failed.statusCode() == ABSENT) {
+                return Optional.empty();
+            }
+            throw failed;
+        }
+    }
+
     /** Deletes the object at {@code location} ({@code DeleteObject}); its bucket stays. */
     public void delete(AttachmentLocation location) {
         client.deleteObject(request -> request.bucket(location.bucket()).key(location.key()));
@@ -301,6 +368,38 @@ public class AttachmentRepository {
         STANDING,
         /** The request was cut off at its bound, or never sent: whether the store wrote the object is open. */
         OVERDUE
+    }
+
+    /**
+     * An object opened for reading: its bytes, read once, and their number.
+     * Read to its end, {@link #content} is closed; a read that ends before
+     * calls {@link #abort} first, which drops the connection instead of
+     * reading the rest of the bytes, and closes it after.
+     */
+    public static final class Opened {
+
+        private final ResponseInputStream<GetObjectResponse> stream;
+        private final long size;
+
+        Opened(ResponseInputStream<GetObjectResponse> stream, long size) {
+            this.stream = stream;
+            this.size = size;
+        }
+
+        /** The bytes of the object as the store sends them. */
+        public InputStream content() {
+            return stream;
+        }
+
+        /** Their number, as the store answered it ({@code Content-Length}). */
+        public long size() {
+            return size;
+        }
+
+        /** Drops the connection of a read that ends before the end of the bytes. */
+        public void abort() {
+            stream.abort();
+        }
     }
 
     /**

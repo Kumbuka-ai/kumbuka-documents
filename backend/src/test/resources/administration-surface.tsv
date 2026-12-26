@@ -14,9 +14,10 @@
 # that is in neither this file nor verb-surface.tsv is a defect (C3.5). None
 # of these calls is a verb: no tool of tools/list names one, the declaration
 # of GET /api/declaration carries none (C4.8, C5.7), and no answer or refusal
-# names one under next but one: the refusal EXPORT_RUNNING of a start of an
-# export names the read of the job that waits or runs (REA-0001 S13, A3). The
-# MCP adapter never reaches them (D10).
+# names one under next but one, export_read: the refusal EXPORT_RUNNING of a
+# start of an export, of a fetch and of a deletion names the read of the job
+# that waits or runs (REA-0001 S13, A3). The MCP adapter never reaches them
+# (D10).
 #
 # Columns, tab-separated:
 #   call        the call of the administration surface; - for a route that
@@ -24,9 +25,10 @@
 #   method      the HTTP method
 #   path        the route, exactly as it must be registered
 #   permission  the permission of the call (REA-0001 A2); restore, unprotect,
-#               empty, unreferenced, erase, export and export_read are reserved
-#               besides for a person acting directly, a call from the console
-#               without a delegated identity, and any other is refused with
+#               empty, unreferenced, erase, export, export_read, export_list,
+#               export_fetch and export_delete are reserved besides for a
+#               person acting directly, a call from the console without a
+#               delegated identity, and any other is refused with
 #               ACTOR_DELEGATED (REA-0001 S9); upload is a write and admits a
 #               delegated call
 
@@ -44,20 +46,27 @@ upload	POST	/api/{scope}/admin/attachments	documents.attachment.upload
 # segments the colon segment alone decides.
 unreferenced	GET	/api/{scope}/admin/attachments:unreferenced	documents.attachment.erase
 erase	POST	/api/{scope}/admin/attachments/{kind}/{sha256}:erase	documents.attachment.erase
-# The start of the export of the scope and the read of an export job of it
-# (REA-0001 S13, A2: class export, S9: the read is reserved as well, since its
-# class is export). The segment exports is no reserved folder: a restore and an
-# unprotect of a folder of that name keep their routes; only a path of two
-# segments without a colon is the read of a job.
+# The start of the export of the scope, the listing of its export jobs, the
+# read of one, its deletion with its archive, and the fetch of an object of its
+# archive (REA-0001 S13, A2: class export, S9: the listing, the read, the fetch
+# and the deletion are reserved as well, since their class is export). The
+# segment exports is no reserved folder: a restore and an unprotect of a folder
+# of that name keep their routes; only a path of two segments without a colon
+# is the path of a job, and a path of three segments without a colon the path
+# of an object of its archive.
 export	POST	/api/{scope}/admin/exports	documents.scope.export
+export_list	GET	/api/{scope}/admin/exports	documents.scope.export
 export_read	GET	/api/{scope}/admin/exports/{job}	documents.scope.export
+export_delete	DELETE	/api/{scope}/admin/exports/{job}	documents.scope.export
+export_fetch	GET	/api/{scope}/admin/exports/{job}/{file}	documents.scope.export
 # Every other method and path under the segment admin: VERB_NOT_CARRIED with
-# Allow naming the one method of the call where the path is the path of one of
-# the calls a colon segment carries with another method or another colon verb
-# (GET for unreferenced, POST for the others), the path of the upload or of the
-# start of an export with another method (POST), or the path of the read of an
-# export job with another method (GET), else NOT_FOUND (C3.3, C8.4). No path
-# under admin falls through to the verbs.
+# Allow naming the methods of the calls of the path where the path is the path
+# of one of the calls a colon segment carries with another method or another
+# colon verb (GET for unreferenced, POST for the others), the path of the
+# upload with another method (POST), the path exports with another method
+# (GET, POST), the path of an export job with another method (GET, DELETE), or
+# the path of an object of its archive with another method (GET), else
+# NOT_FOUND (C3.3, C8.4). No path under admin falls through to the verbs.
 -	GET	/api/{scope}/admin/{path}	-
 -	POST	/api/{scope}/admin/{path}	-
 -	PATCH	/api/{scope}/admin/{path}	-

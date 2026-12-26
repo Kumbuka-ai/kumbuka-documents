@@ -10,8 +10,9 @@ package ai.kumbuka.documents.surface;
 import java.util.UUID;
 
 /**
- * The arguments of the read of an export job (REA-0001 S13), as the adapter
- * closed their form: the scope, in its grammar, and the job.
+ * The arguments of the read of an export job and of its deletion (REA-0001
+ * S13), as the adapter closed their form: the scope, in its grammar, and the
+ * job.
  *
  * @param scope the name of the scope
  * @param job   the job

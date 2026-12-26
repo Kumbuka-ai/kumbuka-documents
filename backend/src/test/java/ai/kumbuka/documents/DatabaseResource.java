@@ -287,6 +287,18 @@ public class DatabaseResource implements QuarkusTestResourceLifecycleManager {
         }
     }
 
+    /** The number the query {@code statement} answers first, run as the superuser of the container, past every policy. */
+    public static long countPastPolicies(String statement) {
+        try (Connection connection = DriverManager.getConnection(database.getJdbcUrl(), database.getUsername(),
+                database.getPassword());
+             Statement run = connection.createStatement();
+             ResultSet rows = run.executeQuery(statement)) {
+            return rows.next() ? rows.getLong(1) : 0L;
+        } catch (SQLException e) {
+            throw new IllegalStateException("a statement of the test failed: " + e.getMessage(), e);
+        }
+    }
+
     /** Runs {@code statements} as the superuser of the container, past every policy. */
     public static void execute(String... statements) {
         run(database.getUsername(), database.getPassword(), statements);

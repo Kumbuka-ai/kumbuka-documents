@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.domain;
 
+import ai.kumbuka.documents.repository.AttachmentRepository;
 import ai.kumbuka.documents.repository.ExportJobRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -58,8 +59,10 @@ class ExportServiceModuleTest {
 
     private final ExportJobRepository jobs = mock(ExportJobRepository.class);
     private final ScopeAccessRepository scopes = mock(ScopeAccessRepository.class);
+    private final AttachmentRepository objects = mock(AttachmentRepository.class);
     private final Scope scope = mock(Scope.class);
-    private final ExportService exports = new ExportService(jobs, scopes, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final ExportService exports = new ExportService(jobs, scopes, objects,
+        Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
     void setUp() {
@@ -133,7 +136,7 @@ class ExportServiceModuleTest {
         for (String state : java.util.List.of("queued", "running")) {
             ExportJobRepository store = mock(ExportJobRepository.class);
             when(store.insert(any())).thenAnswer(call -> call.getArgument(0));
-            ExportService service = new ExportService(store, scopes, Clock.fixed(NOW, ZoneOffset.UTC));
+            ExportService service = new ExportService(store, scopes, objects, Clock.fixed(NOW, ZoneOffset.UTC));
             ExportJob standing = job(state, NOW.minus(Duration.ofMinutes(state.equals("queued") ? 60 : 90)),
                 state.equals("running") ? Optional.of(NOW.minus(Duration.ofMinutes(60))) : Optional.empty());
             when(store.standing(SCOPE_ID)).thenReturn(Optional.of(standing));

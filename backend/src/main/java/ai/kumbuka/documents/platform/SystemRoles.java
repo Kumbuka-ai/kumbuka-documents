@@ -37,11 +37,12 @@ import java.util.TreeSet;
  * trash, uploading an object into the attachment store of a scope,
  * querying the objects of that store no section names and erasing one of
  * them ({@code documents.attachment.erase}, of the class destroy), and
- * starting the export of a scope and reading its export jobs
+ * starting the export of a scope, listing and reading its export jobs,
+ * fetching the objects of the archive of one and deleting it with its archive
  * ({@code documents.scope.export}, of the class export, REA-0001 S13);
  * restore, unprotect, empty, the query of the unreferenced objects, the
- * erasure, and the start and the read of an export admit a call only on the
- * reserved path besides, which no role grants (REA-0001 S9), and the upload,
+ * erasure, and the start, the listing, the read, the fetch and the deletion of
+ * an export admit a call only on the reserved path besides, which no role grants (REA-0001 S9), and the upload,
  * a write, admits a delegated call as every write of the content surface
  * does. {@code documents-reader} holds
  * {@code documents.content.read} alone: it reads, lists and reads the
@@ -49,7 +50,8 @@ import java.util.TreeSet;
  * attempts in a scope it sees is refused with {@code SCOPE_READ_ONLY}
  * (REA-0001 S9, C8.7) -- the query of the unreferenced objects of the
  * attachment store and an erasure among them, whatever the object, the
- * start of an export and the read of an export job, whatever the job, and an
+ * start of an export and the listing, the read, the fetch and the deletion of
+ * export jobs, whatever the job, and an
  * upload into it, which decides the lock of the scope first and so answers a
  * locked or archived scope with {@code SCOPE_LOCKED} --,
  * except where the target of the write is absent: the
