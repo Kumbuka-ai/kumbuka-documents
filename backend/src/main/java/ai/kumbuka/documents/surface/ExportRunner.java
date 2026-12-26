@@ -361,28 +361,41 @@ public class ExportRunner {
                     return Ending.failed(unstored.get());
                 }
             }
-            Optional<ExportArchive.Manifest> written = archive.manifest(new ExportArchive.ManifestHead(ticket.scope(),
-                job.id(), job.filter(), steps.trashIncluded(job), job.createdAt(), now()), () -> late(deadline));
-            if (written.isEmpty()) {
-                return Ending.LATE;
-            }
-            ExportArchive.Manifest manifest = written.get();
-            try {
-                if (late(deadline)) {
-                    return Ending.LATE;
-                }
-                laid.manifest = true;
-                if (!laidDown(steps.put(job, ExportArchive.MANIFEST_NAME, manifest.file(), manifest.sha256(),
-                        ExportRun.JSON, until(deadline)))) {
-                    return Ending.LATE;
-                }
-            } finally {
-                Files.deleteIfExists(manifest.file());
-            }
-            return late(deadline) ? Ending.LATE : Ending.done(manifest.sha256());
+            return manifested(writing);
         } finally {
             archive.discard();
         }
+    }
+
+    /**
+     * Writes the manifest of the archive of {@code writing} and stores it
+     * last, its file deleted in every exit, the deadline asked before the
+     * file, before every line, before the request and after it; answers the
+     * SHA-256 of the manifest, or the deadline.
+     */
+    private Ending manifested(Writing writing) throws IOException {
+        ExportJobView job = writing.job();
+        Instant deadline = writing.deadline();
+        Optional<ExportArchive.Manifest> written = writing.archive().manifest(new ExportArchive.ManifestHead(
+            writing.ticket().scope(), job.id(), job.filter(), steps.trashIncluded(job), job.createdAt(), now()),
+            () -> late(deadline));
+        if (written.isEmpty()) {
+            return Ending.LATE;
+        }
+        ExportArchive.Manifest manifest = written.get();
+        try {
+            if (late(deadline)) {
+                return Ending.LATE;
+            }
+            writing.laid().manifest = true;
+            if (!laidDown(steps.put(job, ExportArchive.MANIFEST_NAME, manifest.file(), manifest.sha256(),
+                    ExportRun.JSON, until(deadline)))) {
+                return Ending.LATE;
+            }
+        } finally {
+            Files.deleteIfExists(manifest.file());
+        }
+        return late(deadline) ? Ending.LATE : Ending.done(manifest.sha256());
     }
 
     /**
