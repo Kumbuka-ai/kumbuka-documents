@@ -517,14 +517,33 @@ public class ExportRunner {
      */
     void remove(ExportJobView job, Laid laid) {
         Instant until = now().plus(limits.cleanup());
-        for (int number = 1; number <= laid.parts; number++) {
-            if (!now().isBefore(until)) {
-                return;
-            }
-            delete(job, ExportArchive.partName(number), until);
+        if (!removeParts(job, 1, laid.parts, until)) {
+            return;
         }
         if (laid.manifest && now().isBefore(until)) {
             delete(job, ExportArchive.MANIFEST_NAME, until);
+        }
+    }
+
+    /**
+     * Deletes the parts {@code part-<first>.zip} to {@code part-<last>.zip} of
+     * the archive of {@code job}, each request cut off at {@code until};
+     * answers whether the time was left for every one of them. The loop asks
+     * before it counts on, so that it ends at {@code last} without overflow,
+     * {@link Integer#MAX_VALUE} among them.
+     */
+    boolean removeParts(ExportJobView job, int first, int last, Instant until) {
+        if (first > last) {
+            return true;
+        }
+        for (int number = first; ; number++) {
+            if (!now().isBefore(until)) {
+                return false;
+            }
+            delete(job, ExportArchive.partName(number), until);
+            if (number == last) {
+                return true;
+            }
         }
     }
 

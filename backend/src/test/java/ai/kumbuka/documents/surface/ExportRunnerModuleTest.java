@@ -552,6 +552,21 @@ class ExportRunnerModuleTest {
     }
 
     @Test
+    void the_deletion_of_the_parts_ends_at_the_last_number_an_int_holds_without_counting_past_it() {
+        ExportRunner runner = runner(1);
+        ExportJobView job = job("failed");
+
+        boolean left = assertTimeoutPreemptively(Duration.ofSeconds(10),
+            () -> runner.removeParts(job, Integer.MAX_VALUE - 1, Integer.MAX_VALUE, BEGUN.plus(Duration.ofMinutes(5))),
+            "the count of the parts ends at 2147483647 and does not run over into the negative numbers");
+
+        assertThat(left).isTrue();
+        verify(steps).delete(eq(job), eq("part-2147483646.zip"), any());
+        verify(steps).delete(eq(job), eq("part-2147483647.zip"), any());
+        verify(steps, org.mockito.Mockito.times(2)).delete(eq(job), anyString(), any());
+    }
+
+    @Test
     void a_failure_whose_change_finds_the_job_no_longer_running_ends_the_run_without_a_further_change() {
         ExportJobView job = begun();
         when(steps.page(TENANT, job, Optional.empty())).thenThrow(new IllegalStateException("probe"));
