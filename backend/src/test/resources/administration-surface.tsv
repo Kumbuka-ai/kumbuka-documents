@@ -7,14 +7,16 @@
 #
 # THIS FILE IS THE EXPECTATION, beside verb-surface.tsv and apart from it. It
 # is written by hand from the order that builds the surface and from the
-# specification of the service (REA-0001 S9, S10, S12, D10, A1, A2), and it is
-# NOT derived from the built code.
+# specification of the service (REA-0001 S9, S10, S11, S12, S13, D10, A1, A2),
+# and it is NOT derived from the built code.
 #
 # Every route under /api/{scope}/admin/... is a row here, and a JAX-RS route
 # that is in neither this file nor verb-surface.tsv is a defect (C3.5). None
 # of these calls is a verb: no tool of tools/list names one, the declaration
-# of GET /api/declaration carries none, and no answer or refusal names one
-# under next (C4.8, C5.7). The MCP adapter never reaches them (D10).
+# of GET /api/declaration carries none (C4.8, C5.7), and no answer or refusal
+# names one under next but one: the refusal EXPORT_RUNNING of a start of an
+# export names the read of the job that waits or runs (REA-0001 S13, A3). The
+# MCP adapter never reaches them (D10).
 #
 # Columns, tab-separated:
 #   call        the call of the administration surface; - for a route that
@@ -22,10 +24,11 @@
 #   method      the HTTP method
 #   path        the route, exactly as it must be registered
 #   permission  the permission of the call (REA-0001 A2); restore, unprotect,
-#               empty, unreferenced and erase are reserved besides for a person
-#               acting directly, a call from the console without a delegated
-#               identity, and any other is refused with ACTOR_DELEGATED
-#               (REA-0001 S9); upload is a write and admits a delegated call
+#               empty, unreferenced, erase, export and export_read are reserved
+#               besides for a person acting directly, a call from the console
+#               without a delegated identity, and any other is refused with
+#               ACTOR_DELEGATED (REA-0001 S9); upload is a write and admits a
+#               delegated call
 
 call	method	path	permission
 restore	POST	/api/{scope}/admin/{folder}/{document}:restore	documents.document.restore
@@ -41,12 +44,20 @@ upload	POST	/api/{scope}/admin/attachments	documents.attachment.upload
 # segments the colon segment alone decides.
 unreferenced	GET	/api/{scope}/admin/attachments:unreferenced	documents.attachment.erase
 erase	POST	/api/{scope}/admin/attachments/{kind}/{sha256}:erase	documents.attachment.erase
+# The start of the export of the scope and the read of an export job of it
+# (REA-0001 S13, A2: class export, S9: the read is reserved as well, since its
+# class is export). The segment exports is no reserved folder: a restore and an
+# unprotect of a folder of that name keep their routes; only a path of two
+# segments without a colon is the read of a job.
+export	POST	/api/{scope}/admin/exports	documents.scope.export
+export_read	GET	/api/{scope}/admin/exports/{job}	documents.scope.export
 # Every other method and path under the segment admin: VERB_NOT_CARRIED with
 # Allow naming the one method of the call where the path is the path of one of
 # the calls a colon segment carries with another method or another colon verb
-# (GET for unreferenced, POST for the others), or the path of the upload with
-# another method (POST), else NOT_FOUND (C3.3, C8.4). No path under admin falls
-# through to the verbs.
+# (GET for unreferenced, POST for the others), the path of the upload or of the
+# start of an export with another method (POST), or the path of the read of an
+# export job with another method (GET), else NOT_FOUND (C3.3, C8.4). No path
+# under admin falls through to the verbs.
 -	GET	/api/{scope}/admin/{path}	-
 -	POST	/api/{scope}/admin/{path}	-
 -	PATCH	/api/{scope}/admin/{path}	-

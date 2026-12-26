@@ -42,8 +42,10 @@ repository root for the full licence text.
 > [!NOTE]
 > This service is young (latest release `v0.0.1`). This README describes what
 > is on `main` today: documents and their sections, in one folder per scope,
-> with thirteen calls, an administration surface of five calls reserved for
-> a person acting directly, and the upload and delivery of attachments.
+> with thirteen calls, an administration surface of eight calls (seven of
+> them reserved for a person acting directly, among them the start of the
+> export of a scope and the read of an export job; the eighth, the upload of
+> attachments, admits a delegated call), and the delivery of attachments.
 
 ## What it is
 
@@ -101,6 +103,7 @@ by it on every build.
 | **A catalogue of each scope** | `digest` answers what there is in a scope -- its folders, and its live documents with their title, purpose and tags, a page at a time, with the number that follows -- so that an assistant can look before it loads a text. |
 | **An administration surface for people** | `restore`, `unprotect` and `empty` under `/api/{scope}/admin`, on REST alone, no tool and no verb; only a call from the console without a delegated identity is admitted. |
 | **Attachments, delivered without bytes through the service** | An upload under `/api/{scope}/admin/attachments` puts an image or a file into the bucket of its scope, one object per kind and content; a delivery on `/attachments/...` answers without a body and hands the proxy an internal redirect to the store, with the cache and security headers. |
+| **Export of a scope** | `POST /api/{scope}/admin/exports`, from the console alone, writes every stored field of the documents of a scope, or of what a `query` filter selects, as canonical JSON into ZIP parts with a manifest in the bucket of the scope, in the background; `GET /api/{scope}/admin/exports/{job}` reads the state of the job. |
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
 | **Scopes and tags from the platform** | Scopes are read from the platform's view `platform.scope_access`, the tag vocabulary of a scope from `platform.tag_access`; the service keeps no scope table and no copy of the vocabulary. |
 | **Machine-maintained fields with provenance** | `derive` stores a summary and tag suggestions a model derived from a document or a section, with who wrote them, the model, the node and the version of the text read; `read` with `include=meta` shows them under `derived` and marks each `stale` once its object has moved on. |
@@ -144,8 +147,8 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 
 | Role | Grants | Effect |
 |---|---|---|
-| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.derived.write`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty`, `documents.attachment.upload`, `documents.attachment.erase` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; writes the machine-maintained fields of documents and sections (`derive`); on the administration surface, from the console alone, restores documents, lifts protections, empties the trash, lists the attachments no section names and erases one of them, and, from any client, uploads attachments. |
-| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope, the machine-maintained fields of an object and their provenance among what it reads; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty, upload, unreferenced or erase in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent (and, for an upload, where the scope is locked or archived: `SCOPE_LOCKED`): an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach, tag_detach or derive of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
+| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.derived.write`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty`, `documents.attachment.upload`, `documents.attachment.erase`, `documents.scope.export` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; writes the machine-maintained fields of documents and sections (`derive`); on the administration surface, from the console alone, restores documents, lifts protections, empties the trash, lists the attachments no section names and erases one of them, starts the export of a scope and reads its export jobs, and, from any client, uploads attachments. |
+| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope, the machine-maintained fields of an object and their provenance among what it reads; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty, upload, unreferenced, erase, export or export_read in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent (and, for an upload, where the scope is locked or archived: `SCOPE_LOCKED`): an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach, tag_detach or derive of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
@@ -1253,10 +1256,13 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 ## The administration surface
 
 Three calls change the lifecycle the other way round, a fourth uploads an
-attachment, and two more list the attachments no section names and erase one
-of them; none of them is a verb: they are not in the declaration, not in
-`tools/list`, and no answer or refusal names one under `next`. They stand
-under `/api/{scope}/admin`, on REST alone; the MCP surface never reaches them.
+attachment, two more list the attachments no section names and erase one of
+them, and the last two start the export of a scope and read an export job;
+none of them is a verb: they are not in the declaration and not in
+`tools/list`, and no answer or refusal names one under `next` but one: the
+refusal `EXPORT_RUNNING` of a start names the read of the job that waits or
+runs ([Export](#export)). They stand under `/api/{scope}/admin`, on REST
+alone; the MCP surface never reaches them.
 
 | Call | REST | Permission |
 |---|---|---|
@@ -1266,8 +1272,10 @@ under `/api/{scope}/admin`, on REST alone; the MCP surface never reaches them.
 | upload | `POST /api/{scope}/admin/attachments` | `documents.attachment.upload` |
 | unreferenced | `GET /api/{scope}/admin/attachments:unreferenced` | `documents.attachment.erase` |
 | erase | `POST /api/{scope}/admin/attachments/{kind}/{sha256}:erase` | `documents.attachment.erase` |
+| export | `POST /api/{scope}/admin/exports` | `documents.scope.export` |
+| export_read | `GET /api/{scope}/admin/exports/{job}` | `documents.scope.export` |
 
-**Who may call restore, unprotect, empty, unreferenced and erase.** A person acting directly, and nobody else: the call
+**Who may call restore, unprotect, empty, unreferenced, erase, export and export_read.** A person acting directly, and nobody else: the call
 must come from the console's client, without a delegated identity. The
 service reads both facts from the verified token: the claim `azp` must equal
 `DOCUMENTS_CONSOLE_CLIENT_ID`, and the name `act` must be absent from the
@@ -1287,7 +1295,10 @@ the content surface, and a delegated call is admitted
 ([Attachments](#attachments)). The query of the unreferenced attachments and
 the erasure are of the class destroy, under `documents.attachment.erase`, and
 both take the reserved path, the query too, though it only reads
-([Unreferenced objects](#unreferenced-objects), [Erasure](#erasure)).
+([Unreferenced objects](#unreferenced-objects), [Erasure](#erasure)). The
+start of an export and the read of an export job are of the class export,
+under `documents.scope.export`, and both take the reserved path, the read
+too ([Export](#export)).
 
 **The order of the checks of restore, unprotect and empty.** The challenge to a call without a token, the
 header `Kumbuka-Surface`, the route, the form of the arguments; a scope the
@@ -1298,16 +1309,22 @@ lock of the scope (`SCOPE_LOCKED`); the conflict token (`CONFLICT_TOKEN_MISSING`
 and the idempotency key; the object under its lock (`NOT_FOUND`,
 `ADDRESS_MOVED`); its state (`TRANSITION_REFUSED`); the token
 (`CONFLICT_TOKEN_STALE`). Every other method or colon verb on the path of one
-of the calls a colon segment carries, and `GET`, `PUT`, `PATCH` and `DELETE`
-on the path of the upload, are refused with `VERB_NOT_CARRIED` and `Allow`
-naming the one method of the call -- `GET` on `attachments:...`, `POST` on
-every other --; every other path under `/api/{scope}/admin` is `NOT_FOUND`. A
+of the calls a colon segment carries, `GET`, `PUT`, `PATCH` and `DELETE`
+on the path of the upload and on `exports`, and `POST`, `PUT`, `PATCH` and
+`DELETE` on `exports/{job}`, are refused with `VERB_NOT_CARRIED` and `Allow`
+naming the one method of the call -- `GET` on `attachments:...` and on
+`exports/{job}`, `POST` on every other --; every other path under
+`/api/{scope}/admin` is `NOT_FOUND`. A
 query parameter, and a member of the body a call does not take, is refused
 with `ARGUMENT_UNKNOWN`. The segment `attachments` is no reserved folder: a
 document of a folder of that name is restored at
 `attachments/{document}:restore` and its sections unprotected at
 `attachments/{document}/{section}:unprotect`; on a path of three segments
-the colon segment alone decides, and only `:erase` makes it an erasure.
+the colon segment alone decides, and only `:erase` makes it an erasure. The
+segment `exports` is no reserved folder either: `exports/{document}:restore`
+and `exports/{document}/{section}:unprotect` are a restore and an unprotect,
+and only a path of two segments without a colon, `exports/{job}`, is the read
+of an export job.
 
 - **restore** takes the document's conflict token in `If-Match`, an optional
   `Idempotency-Key`, and no member in the body. The document's `existence`
@@ -1371,9 +1388,11 @@ service keeps no table of attachments. A section names an object by its path,
 and the reference index `attachment_reference` holds which section names
 which object. The store is no part of the readiness of the service:
 `/q/health/ready` does not ask it, and a store that cannot be reached fails
-the four routes below alone, with `UNEXPECTED_FAILURE` and its reference;
-the answer names nothing of the object, the store or its identity, and the
-service's log line of the failure names the classes of its causes alone.
+the four routes below alone, with `UNEXPECTED_FAILURE` and its reference,
+and the run of an export, whose job fails with `UNEXPECTED_FAILURE`
+([Export](#export)); the answer names nothing of the object, the store or its
+identity, and the service's log line of the failure names the classes of its
+causes alone.
 
 The service asks the store with `HEAD` whether the bucket of a scope stands
 and lays it down only where it is absent. Where the bucket stands, the one
@@ -1598,6 +1617,346 @@ one `HEAD`), the references, then `DeleteObject`.
   `attachment/<kind>/<sha256>` and the identity of the scope; the community
   edition keeps no record, no reason and no tombstone of it.
 
+## Export
+
+The export of a scope writes everything the service stores of its documents
+into an archive in the bucket of the scope, in the background (REA-0001 S13).
+Two calls of the administration surface carry it, both under
+`documents.scope.export` (of the class export) and both on the reserved path
+-- the read too, since its class is export: a call that is no console call
+without a delegated identity is refused with `ACTOR_DELEGATED`
+([The administration surface](#the-administration-surface)). Neither is in
+the declaration or in `tools/list`, and the MCP surface never reaches them.
+Fetching an archive, deleting a job with its archive and listing the jobs of
+a scope are not built yet.
+
+| Call | REST | Answer |
+|---|---|---|
+| export | `POST /api/{scope}/admin/exports` | `202` and the job |
+| export_read | `GET /api/{scope}/admin/exports/{job}` | `200` and the job |
+
+### Start
+
+The body is empty, `{}` or `{"filter": "<text>"}`. Any other member that
+carries a value, and any parameter in the query, is refused with
+`ARGUMENT_UNKNOWN`; `null` is an absent member. `If-Match` and
+`Idempotency-Key` are not read: a repeated start is a start of its own, and
+while the job of the first waits or runs it is refused with
+`EXPORT_RUNNING`, which names that job.
+
+- **The filter** is the filter of `query` for the target `document` over the
+  folder `*`: the same parser, the same fields, bounds and refusals --
+  `ARGUMENT_INVALID` naming `filter` for a text the parser does not take or
+  that is no text, `PREDICATE_UNKNOWN` for a field it does not know --, and no
+  second way. A field naming a person (`creator`, `contributor`,
+  `trashed_by`) is admitted as `query` admits it without `count`. The filter
+  is resolved completely before the job is laid down, so no job is laid down
+  with a filter that cannot be read, and it is stored in `selection` exactly as
+  sent; without a filter `selection` is `NULL`.
+- **The order of the checks:** the challenge, `Kumbuka-Surface`, the route,
+  the arguments and the form of the filter (`ARGUMENT_UNKNOWN`,
+  `PAYLOAD_MALFORMED`, `ARGUMENT_INVALID`, `ADDRESS_MALFORMED` for the scope),
+  a scope the caller does not see (`NOT_FOUND`), the permission
+  (`SCOPE_READ_ONLY`), the reserved path (`ACTOR_DELEGATED`), the resolution
+  of the filter (`PREDICATE_UNKNOWN`, and the other refusals `query` decides
+  where it resolves the fields of a filter), the job that waits or runs in the
+  scope (`EXPORT_RUNNING`). A locked or archived scope is exported: the export only
+  reads.
+- **One job at a time per scope.** A scope that holds a job in `queued` or
+  `running` refuses a start with `EXPORT_RUNNING` (409), whose `data.next`
+  carries one step, the read of that job, its path in the call:
+  `{"call": "export_read /api/<scope>/admin/exports/<job>", "does": "..."}`.
+  That is the one place where an answer names a call of the administration
+  surface. Two starts at the same time are serialised by a transaction-bound
+  lock over the scope, under which the second finds the job of the first; the
+  partial unique index `uq_export_job_one_running` stands behind it as the
+  last wall.
+- **The answer** is `202` with the job as it stands. The job is handed to its
+  run only once the transaction that laid it down has committed; where the
+  instance does not take it, the job is failed with `UNEXPECTED_FAILURE` at
+  once and answered so, not left `queued` -- unless failing it fails itself,
+  which is logged, the start is answered with `UNEXPECTED_FAILURE` and the job
+  stays `queued` until it is overdue. Each start that lays a job down
+  writes one log line (a refused start writes none),
+  with the technical address `export_job/<job>` and the identity of the scope.
+
+### Read
+
+`{job}` is a UUID in lower case with its hyphens, else `ADDRESS_MALFORMED`
+naming `job`; a parameter in the query is `ARGUMENT_UNKNOWN`. The order of
+the checks is that of the start without a filter, then the job: one this
+scope of this tenant does not hold is `NOT_FOUND`.
+
+### The job
+
+Both calls answer the job in one form:
+
+```json
+{
+  "path": "/api/handbook/admin/exports/0b1c2d3e-4f50-4617-8899-aabbccddeeff",
+  "job": "0b1c2d3e-4f50-4617-8899-aabbccddeeff",
+  "state": "done",
+  "filter": "existence eq 'trashed'",
+  "requested_by": "probe-writer",
+  "created_at": "2026-12-24T09:00:00.512345Z",
+  "started_at": "2026-12-24T09:00:00.733016Z",
+  "finished_at": "2026-12-24T09:00:04.204118Z",
+  "archive_digest": "<64 hexadecimal digits>"
+}
+```
+
+`filter` is there where the start sent one, `started_at` once the run began,
+`finished_at` once the job ended, `error` where it failed and
+`archive_digest` where it is done; a member without a value is absent. No
+answer carries a number of documents, sections or parts: the filter may name
+a person, and there is no figure per person. The state goes `queued`,
+`running`, then `done` or `failed`. `error` holds one of four fixed values,
+`DEADLINE_EXCEEDED`, `UNEXPECTED_FAILURE`, `UNIT_OVERSIZE` or
+`ARCHIVE_OVERSIZE`, never the message of an exception and never a value a
+caller sent.
+
+### The run
+
+- **In the background** of the instance that took the start: at most two runs
+  at a time per instance, and at most 100 waiting `queued` in the instance's
+  queue; a start beyond that is answered with its job already `failed`
+  (`UNEXPECTED_FAILURE`), not left `queued` (but where failing it fails
+  itself, as said under [Start](#start)). There is no scheduler, and
+  nothing takes waiting or running jobs over when the service starts, since
+  another instance may be running them.
+- **The deadline.** A job still `queued` 60 minutes after its `created_at`,
+  or still `running` 60 minutes after its `started_at`, counts as aborted.
+  The run reads its clock before every page, before every document, between
+  two pages of the sections of a document, before every request to the store
+  that writes the archive, before the file of the manifest is created and
+  before every line of the directory is copied into it, and once more after
+  the manifest is stored, before it moves the job to `done`; once its 60
+  minutes have passed it ends itself as `failed` with `DEADLINE_EXCEEDED`,
+  a manifest begun deleted and not sent. Each request that lays down the
+  bucket or writes the archive is bounded as a whole -- its connection, the
+  transfer of its bytes and every retry -- by the time left until the
+  deadline; a request cut off at it ends the run with `DEADLINE_EXCEEDED` as
+  well, and the key of a part or the manifest cut off is deleted. A time left
+  below one millisecond counts as passed: the request is not sent, since the
+  timer of the store's client counts whole milliseconds and runs none for a
+  bound of none. A start or a read that
+  finds an overdue job -- its run is gone, with a restart for instance --
+  fails it first with `DEADLINE_EXCEEDED`, so that a restart holds a scope for
+  an hour at most. A failed job that waited is started and finished at the
+  same moment.
+- **Each change of the job** is conditional on the state it expects. Where
+  moving it to `running` finds it in another state, the run stops before it
+  writes anything; where moving it to `done` does, the run stops and deletes
+  what it laid down.
+- **The tenant.** The run carries no identity and no fact of the call that
+  started it. It binds the tenant of the job itself and releases it in every
+  exit; every step that reads or writes a table fails loudly where the tenant
+  bound on its thread is another, and the scope comes from the row of the job.
+  Every statement of the run names the scope of the job, but its reads of the
+  job by its identity (the first, and those after a failure or a refusal of
+  the executor), which learn the scope from the row.
+- **The selection.** Without a filter every live document of every folder of
+  the scope; with a filter exactly what `query` selects with the same filter
+  over `*`. A document in the trash is in the archive only where the filter
+  names `existence`, the rule of `query`. The documents are read page by
+  page, by keyset, never as one list.
+- **Consistency.** Each unit is consistent in itself: the document, its
+  sections, its tags and its machine-maintained fields are read in one
+  transaction under a shared lock of the row of the document, as the full text
+  of a document is read; the sections in pages of at most 50, the tags and the
+  machine-maintained fields of each page with it. The export as a whole is no
+  snapshot: a document laid down, changed or deleted while the run goes on is
+  in the archive or not, and as it stood, by the moment the run reads its page
+  and its unit. No database connection is held across a request to the store.
+  The one place where a transaction spans the writing of a file is a unit:
+  while its transaction holds the lock, the unit is written piece by piece
+  into the local temporary file of the open part, never to the store.
+- **A failure.** A failure nobody foresaw -- the store out of reach, a
+  statement refused -- is logged once with its reference and the class names
+  of its causes, and the job fails with `UNEXPECTED_FAILURE`: also where it
+  falls before the archive is begun, in the first read of the job or its move
+  to `running`, where the job is read again and failed by a change on the
+  state it then stands in, `queued` or `running`. A failed run -- by such a
+  failure, by its deadline, by a unit past its bound or by the directory past
+  its bound -- sets the job to
+  `failed` first and then deletes the objects it laid down as far as it can,
+  also where setting the state fails or finds no row; the key of an object is
+  noted before the request that writes it, so that an object the store took
+  before the request failed is deleted as well. The deletion starts no new
+  request once five minutes have passed since it began, and each of its
+  requests is bounded as a whole by the time left of those five minutes (one
+  below a millisecond is not sent), so that a store that hangs holds no place
+  of the instance for long; the name of each object is formed only when its
+  request is about to be sent. Where the deletion fails,
+  the job stays `failed`, and what is left in the bucket goes with the
+  deletion of the job, which is not built yet. Where setting the job to
+  `failed` fails itself, or the binding or the release of the tenant, that
+  failure is logged once, and the job stays as it is; it becomes overdue only
+  where it still stands `queued` or `running` -- the release of the tenant
+  comes after the run, when the job may already be `done` or `failed`.
+- **The bound of a unit.** A unit that grows past 1 GiB before compression --
+  its closing bytes counted, so a unit of exactly 1 GiB is written and one of
+  a byte more is not -- ends the run as `failed` with `UNIT_OVERSIZE`, its
+  objects deleted and its temporary files deleted, the unit in no part, and
+  nothing is logged: a single document has no
+  bound on its sections, and without this one a document could fill the
+  temporary directory of the instance and keep its run busy until the
+  deadline. A document or a section that carries more than 10000 tags ends
+  the run the same way, since `tag_attach` sets no bound per object: the run
+  reads the tags of a document, and those of a page of sections, with one
+  statement each that answers at most 10001 rows; where a page answers more
+  than 10000, they are dropped and read section by section, so that the run
+  holds at most 10001 tags of the document and, beside them, at most 10001
+  of a page or of one section at a time.
+- **The bound of the directory.** The directory of the stored parts, from
+  which the manifest is written, holds at most 256 MiB: the bytes of each line,
+  its line end counted, are counted before it is written, and a line that would
+  pass the bound is not written, so a directory of exactly 256 MiB is written.
+  The run then ends as `failed` with `ARCHIVE_OVERSIZE`, nothing is logged, its
+  objects, the part just stored among them, and its temporary files are
+  deleted. So a run holds at most this in the temporary directory at a time:
+  the file of the open part, whose units before its last are below 64 MiB
+  before compression, plus that last unit of at most 1 GiB and at most one
+  piece of it more, a head or a section, with which it passed the bound, plus
+  the directory of at most 256 MiB -- below 1344 MiB and one piece; while the
+  manifest is written, the directory and the manifest, which holds the lines
+  of the directory without their line ends, the commas between them and its
+  head -- at most 512 MiB and the head. The bytes of a part are counted before
+  compression; its file holds them compressed, which for data that does not
+  compress can be slightly more, and the management data of ZIP comes on top.
+  With two runs at a time an instance holds at most twice that. The two runs
+  share no counter, so the bound of one run never ends another; they do share
+  the temporary directory and its disk.
+
+### The archive
+
+The archive lies in the bucket of the scope, which the run lays down where it
+is absent: `export/<job>/part-<n>.zip`, `n` from 1, and last
+`export/<job>/manifest.json`. The job is `done` only once the manifest lies
+in the store, and `archive_digest` is the SHA-256 of the bytes of
+`manifest.json`, in lower-case hexadecimal digits. No key under `export/` is
+an object of the attachment store: the delivery refuses the kind `export`
+with `ADDRESS_MALFORMED`, and the query of unreferenced objects never shows
+such a key. The attachments themselves are not in the archive, only their
+references in the texts of the sections.
+
+- **Parts.** A part is closed as soon as its units reach 64 MiB before
+  compression, or 10000 units; a unit is never split, so a part may end above
+  64 MiB by its last unit. A part is written into a temporary file, a unit in
+  pieces as it is read, so that no unit is held in memory whole, and only the
+  list of the units of the open part is; the units of a stored part go to a
+  temporary file of their own, from which the manifest is written into a file
+  as well. Every temporary file is readable by its owner alone, and the run
+  deletes it in every exit as far as the deletion succeeds; one that fails is
+  not retried. A process that is killed hard leaves its
+  temporary files behind until the temporary directory of the container goes,
+  and they hold content of a scope.
+- **A unit** is one entry per document, `<folder>/<slug>.json`, in the
+  canonical form of RFC 8785 (members ordered by the scheme, no white space).
+  It holds every stored field of the document and of its sections under the
+  names `read` uses, the complete address, the tags and the
+  machine-maintained fields with their provenance; the sections in the order
+  of the outline, their texts exactly as stored -- nothing normalised,
+  trimmed or changed in its line ends. A field without a value is absent. Not
+  in a unit: the technical identities of the rows, the number of the order of
+  a section (the order of `sections` states it), the `stale` of a
+  machine-maintained field (computed on read from `input_version` and
+  `version`, both in the unit), and the index of the edges and of the
+  attachment references, which are derived from the texts. The stored
+  `availability` of a section is written as stored; `read` computes
+  `expired` from it and the validity window. Shown indented here:
+
+```json
+{
+  "address": "documents://handbook/default/notes",
+  "conflict_token": "2026-12-24T08:30:00.123456Z",
+  "fields": {
+    "contributor": "probe-second",
+    "created_at": "2026-12-24T08:00:00Z",
+    "creator": "probe-writer",
+    "derived": {
+      "summary": {
+        "provenance": {
+          "input_version": 1,
+          "model": "model-a",
+          "witnessed": false,
+          "written_at": "2026-12-24T08:40:00Z",
+          "written_by": "probe-agent"
+        },
+        "value": "Auto summary."
+      }
+    },
+    "existence": "live",
+    "language": "en",
+    "purpose": "Notes of the team.",
+    "tags": ["team"],
+    "title": "Notes",
+    "updated_at": "2026-12-24T08:30:00.123456Z",
+    "version": 2
+  },
+  "sections": [
+    {
+      "address": "documents://handbook/default/notes/intro",
+      "conflict_token": "2026-12-24T08:10:00Z",
+      "fields": {
+        "availability": "active",
+        "body": "Line one\r\nLine two  \r\n",
+        "created_at": "2026-12-24T08:10:00Z",
+        "existence": "live",
+        "language_effective": "en",
+        "protected": false,
+        "slug": "intro",
+        "tags": [],
+        "title": "Intro",
+        "updated_at": "2026-12-24T08:10:00Z",
+        "valid_until": "2027-01-01T00:00:00Z",
+        "version": 1
+      }
+    }
+  ]
+}
+```
+
+- **The manifest** is canonical JSON as well: `format`
+  (`kumbuka-documents-export/1`), the name of the scope, `job`, `filter` as
+  sent (absent without one), `trash_included` (whether the filter names
+  `existence`), `created_at` of the job, `finished_at` of the archive, and
+  `parts`, each with its name, size and SHA-256 and its units, each with the
+  address of its document, its entry and the SHA-256 of its bytes. It carries
+  no sum and no number. An empty selection gives a manifest without a part,
+  and the job is `done`. Shown indented here:
+
+```json
+{
+  "created_at": "2026-12-24T09:00:00.512345Z",
+  "filter": "existence eq 'trashed'",
+  "finished_at": "2026-12-24T09:00:04.204118Z",
+  "format": "kumbuka-documents-export/1",
+  "job": "0b1c2d3e-4f50-4617-8899-aabbccddeeff",
+  "parts": [
+    {
+      "name": "part-1.zip",
+      "sha256": "<64 hexadecimal digits>",
+      "size": 1873,
+      "units": [
+        {
+          "address": "documents://handbook/default/notes",
+          "entry": "default/notes.json",
+          "sha256": "<64 hexadecimal digits>"
+        }
+      ]
+    }
+  ],
+  "scope": "handbook",
+  "trash_included": true
+}
+```
+
+The bounds of a part, the deadline, the two runs at a time and the 100
+waiting runs per instance, the bound of a unit, the bound of the tags of a
+document or a section and the bound of the directory are provisional constants
+until a measurement sets them; there is no limit of starts per day.
+
 ## Quick start
 
 The image is published on GHCR. It needs:
@@ -1658,7 +2017,7 @@ another client and admitted to the console's, trash again, empty and read.
 | `DOCUMENTS_MIGRATOR_PASSWORD` | `change-me-documents-migrator` | The migrating role's password. |
 | `DOCUMENTS_OIDC_ISSUER` | none, **required** | The issuer whose tokens are accepted. |
 | `DOCUMENTS_OIDC_AUDIENCE` | none, **required** | The audience a token must carry. |
-| `DOCUMENTS_CONSOLE_CLIENT_ID` | none, **required** | The client the console's tokens are issued to (claim `azp`); restore, unprotect, empty, unreferenced and erase admit a call from this client without `act` alone. The service does not start without it. |
+| `DOCUMENTS_CONSOLE_CLIENT_ID` | none, **required** | The client the console's tokens are issued to (claim `azp`); restore, unprotect, empty, unreferenced, erase, export and export_read admit a call from this client without `act` alone. The service does not start without it. |
 | `DOCUMENTS_STORE_ENDPOINT` | `http://localhost:8333` | The S3 API of the attachment store, addressed path-style. |
 | `DOCUMENTS_STORE_REGION` | `us-east-1` | The region the requests to the store are signed for. |
 | `DOCUMENTS_STORE_ACCESS_KEY` | `documents` | The access key of the service's one identity at the store. |
@@ -1748,7 +2107,7 @@ backend/
     │   ├── docker/Dockerfile        image from target/quarkus-app, used by the probes
     │   ├── java/ai/kumbuka/documents/
     │   │   ├── adapter/             REST (rest/), MCP (mcp/) and their payloads
-    │   │   ├── surface/             verbs, administration surface, declaration, refusal catalogue, start guards
+    │   │   ├── surface/             verbs, administration surface, the run of exports, declaration, refusal catalogue, start guards
     │   │   ├── domain/              the document, the section, their tags, their service, paging
     │   │   ├── repository/          persistence
     │   │   ├── platform/            scope directory, role mapping, facts of a call

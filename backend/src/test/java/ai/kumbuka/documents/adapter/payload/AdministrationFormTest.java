@@ -14,6 +14,8 @@ import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Emptying;
 import ai.kumbuka.documents.surface.Erasure;
+import ai.kumbuka.documents.surface.ExportReading;
+import ai.kumbuka.documents.surface.Exporting;
 import ai.kumbuka.documents.surface.Unreferencing;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
@@ -49,8 +51,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * here from the order that builds the two calls; the form of the key of the
  * cursor from the first review of that order, which widened it from the key
  * of an object to any key under the two kinds so that every call moves on
- * unless the last key it considers holds U+0000, in which case the call
- * fails.
+ * unless a cursor would be written after a key that holds U+0000, in which
+ * case the call fails. The start of an export takes {@code filter} alone, a text the parser
+ * of query reads for the target {@code document}, as sent, a field it does
+ * not know kept for the resolution, and refuses a parameter in the query and
+ * every other member; the read of an export job takes the job as a UUID in
+ * lower case with its hyphens, else {@code ADDRESS_MALFORMED} naming
+ * {@code job} -- written from the order that builds the export.
  */
 class AdministrationFormTest {
 
@@ -216,6 +223,60 @@ class AdministrationFormTest {
                 "sha256");
         }
         refused(() -> AdministrationForm.erasure("Probe", "file", DIGEST), RefusalCode.ADDRESS_MALFORMED, "scope");
+    }
+
+    @Test
+    void the_start_of_an_export_takes_a_filter_alone_read_as_query_reads_it_and_stored_as_sent() {
+        assertThat(AdministrationForm.export(SCOPE, Map.of(), Map.of()).selection()).as("an empty body").isEmpty();
+        Map<String, Object> nulled = new HashMap<>();
+        nulled.put("filter", null);
+        assertThat(AdministrationForm.export(SCOPE, Map.of(), nulled).selection()).as("null is absent (C7.4)")
+            .isEmpty();
+        String text = "existence eq 'trashed' and  author eq 'x'";
+        Exporting exporting = AdministrationForm.export(SCOPE, Map.of(), Map.of("filter", text));
+        assertThat(exporting.scope()).isEqualTo(SCOPE);
+        assertThat(exporting.selection()).hasValueSatisfying(selection -> {
+            assertThat(selection.text()).as("as sent, its spaces among it").isEqualTo(text);
+            assertThat(selection.filter().refusal()).as("a field query does not know is kept for the resolution")
+                .hasValueSatisfying(refusal -> assertThat(refusal.reason().name()).isEqualTo("PREDICATE_UNKNOWN"));
+        });
+    }
+
+    @Test
+    void the_start_of_an_export_refuses_every_other_argument_and_a_filter_query_refuses() {
+        assertThatThrownBy(() -> AdministrationForm.export(SCOPE, Map.of("filter", List.of("slug eq 'a'")), Map.of()))
+            .isInstanceOfSatisfying(SurfaceException.class, refused -> {
+                assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_UNKNOWN);
+                assertThat(refused.accepts()).containsExactly("filter");
+            });
+        assertThatThrownBy(() -> AdministrationForm.export(SCOPE, Map.of(), Map.of("folder", "default")))
+            .isInstanceOfSatisfying(SurfaceException.class, refused -> {
+                assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_UNKNOWN);
+                assertThat(refused.accepts()).containsExactly("filter");
+            });
+        refused(() -> AdministrationForm.export(SCOPE, Map.of(), Map.of("filter", 7)), RefusalCode.ARGUMENT_INVALID,
+            "filter");
+        refused(() -> AdministrationForm.export(SCOPE, Map.of(), Map.of("filter", "slug eq")),
+            RefusalCode.ARGUMENT_INVALID, "filter");
+        refused(() -> AdministrationForm.export(SCOPE, Map.of(), Map.of("filter", "x".repeat(2001))),
+            RefusalCode.ARGUMENT_INVALID, "filter");
+        refused(() -> AdministrationForm.export("Upper", Map.of(), Map.of()), RefusalCode.ADDRESS_MALFORMED, "scope");
+    }
+
+    @Test
+    void the_read_of_an_export_job_takes_a_uuid_in_lower_case_with_its_hyphens_and_nothing_in_the_query() {
+        ExportReading reading = AdministrationForm.exportRead(SCOPE, "0b1c2d3e-4f50-4617-8899-aabbccddeeff", Map.of());
+        assertThat(reading.job()).isEqualTo(UUID.fromString("0b1c2d3e-4f50-4617-8899-aabbccddeeff"));
+
+        for (String malformed : List.of("0B1C2D3E-4F50-4617-8899-AABBCCDDEEFF", "0b1c2d3e4f5046178899aabbccddeeff",
+                "{0b1c2d3e-4f50-4617-8899-aabbccddeeff}", "0b1c2d3e-4f50-4617-8899-aabbccddeef", "job")) {
+            refused(() -> AdministrationForm.exportRead(SCOPE, malformed, Map.of()), RefusalCode.ADDRESS_MALFORMED,
+                "job");
+        }
+        assertThatThrownBy(() -> AdministrationForm.exportRead(SCOPE, "0b1c2d3e-4f50-4617-8899-aabbccddeeff",
+                Map.of("verbose", List.of("1"))))
+            .isInstanceOfSatisfying(SurfaceException.class,
+                refused -> assertThat(refused.code()).isEqualTo(RefusalCode.ARGUMENT_UNKNOWN));
     }
 
     private static String encode(String text) {

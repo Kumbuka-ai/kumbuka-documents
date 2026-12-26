@@ -34,7 +34,12 @@ import java.util.UUID;
  * {@link #ofSections} for its sections, never one per row of a page. A query
  * reads them bound to the scope it reads as well, where its selection names
  * {@code tags} ({@link #ofDocuments(UUID, Collection)},
- * {@link #ofSections(UUID, Collection)}).
+ * {@link #ofSections(UUID, Collection)}). The export reads them bound to the
+ * scope and cut at a number of rows ({@link #ofDocumentUpTo},
+ * {@link #ofSectionUpTo}, {@link #ofSectionsUpTo}), so that it never holds
+ * more of them than that number; where a page of sections carries more, it
+ * reads them section by section, one statement per section, which is no
+ * answer of a call.
  * The order of the tokens is the domain's ({@link TagAttachment#BYTE_ORDER}),
  * not the collation's, so no statement here sorts.
  */
@@ -43,6 +48,9 @@ import java.util.UUID;
 public class TagAttachmentRepository {
 
     private static final String TOKEN = "token";
+    private static final String SCOPE = "scope";
+    private static final String OWNER = "owner";
+    private static final String OWNERS = "owners";
 
     private final EntityManager entities;
 
@@ -84,12 +92,57 @@ public class TagAttachmentRepository {
             + " AND t.sectionId IN :owners", scopeId, sectionIds);
     }
 
+    /**
+     * At most {@code rows} of the tokens attached to the document
+     * {@code documentId} of the scope {@code scopeId}, the statement bound to
+     * the scope and cut at {@code rows}, in no order: for the export, which
+     * takes them only where fewer than {@code rows} come and orders them
+     * itself.
+     */
+    @Transactional
+    public List<String> ofDocumentUpTo(UUID scopeId, UUID documentId, int rows) {
+        return entities.createQuery("SELECT t.token FROM TagAttachment t WHERE t.scopeId = :scope"
+                + " AND t.documentId = :owner", String.class)
+            .setParameter(SCOPE, scopeId).setParameter(OWNER, documentId).setMaxResults(rows).getResultList();
+    }
+
+    /**
+     * At most {@code rows} of the tokens attached to the section
+     * {@code sectionId} of the scope {@code scopeId}, as
+     * {@link #ofDocumentUpTo} reads those of a document.
+     */
+    @Transactional
+    public List<String> ofSectionUpTo(UUID scopeId, UUID sectionId, int rows) {
+        return entities.createQuery("SELECT t.token FROM TagAttachment t WHERE t.scopeId = :scope"
+                + " AND t.sectionId = :owner", String.class)
+            .setParameter(SCOPE, scopeId).setParameter(OWNER, sectionId).setMaxResults(rows).getResultList();
+    }
+
+    /**
+     * At most {@code rows} attachments of the sections {@code sectionIds} of
+     * the scope {@code scopeId}, their tokens by section, the statement bound
+     * to the scope and cut at {@code rows}, in no order; one section without
+     * any is absent: for the export, which takes them only where fewer than
+     * {@code rows} come.
+     */
+    @Transactional
+    public Map<UUID, List<String>> ofSectionsUpTo(UUID scopeId, Collection<UUID> sectionIds, int rows) {
+        Map<UUID, List<String>> tokens = new HashMap<>();
+        if (sectionIds.isEmpty()) {
+            return tokens;
+        }
+        collect(entities.createQuery("SELECT t.sectionId, t.token FROM TagAttachment t WHERE t.scopeId = :scope"
+                + " AND t.sectionId IN :owners", Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter(OWNERS, sectionIds).setMaxResults(rows), tokens);
+        return tokens;
+    }
+
     /** The attachment of {@code token} to the document {@code documentId}, where it stands. */
     @Transactional
     public Optional<TagAttachment> onDocument(UUID documentId, String token) {
         return entities.createQuery("SELECT t FROM TagAttachment t WHERE t.documentId = :owner AND t.token = :token",
                 TagAttachment.class)
-            .setParameter("owner", documentId).setParameter(TOKEN, token).getResultStream().findFirst();
+            .setParameter(OWNER, documentId).setParameter(TOKEN, token).getResultStream().findFirst();
     }
 
     /** The attachment of {@code token} to the section {@code sectionId}, where it stands. */
@@ -97,7 +150,7 @@ public class TagAttachmentRepository {
     public Optional<TagAttachment> onSection(UUID sectionId, String token) {
         return entities.createQuery("SELECT t FROM TagAttachment t WHERE t.sectionId = :owner AND t.token = :token",
                 TagAttachment.class)
-            .setParameter("owner", sectionId).setParameter(TOKEN, token).getResultStream().findFirst();
+            .setParameter(OWNER, sectionId).setParameter(TOKEN, token).getResultStream().findFirst();
     }
 
     /** Stores a new attachment. */
@@ -123,7 +176,7 @@ public class TagAttachmentRepository {
         if (owners.isEmpty()) {
             return tokens;
         }
-        collect(entities.createQuery(statement, Object[].class).setParameter("owners", owners), tokens);
+        collect(entities.createQuery(statement, Object[].class).setParameter(OWNERS, owners), tokens);
         return tokens;
     }
 
@@ -132,8 +185,8 @@ public class TagAttachmentRepository {
         if (owners.isEmpty()) {
             return tokens;
         }
-        collect(entities.createQuery(statement, Object[].class).setParameter("scope", scopeId)
-            .setParameter("owners", owners), tokens);
+        collect(entities.createQuery(statement, Object[].class).setParameter(SCOPE, scopeId)
+            .setParameter(OWNERS, owners), tokens);
         return tokens;
     }
 

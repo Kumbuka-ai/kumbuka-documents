@@ -13,6 +13,7 @@ import ai.kumbuka.documents.domain.AttachmentService;
 import ai.kumbuka.documents.domain.AttachmentUpload;
 import ai.kumbuka.documents.domain.AttachmentView;
 import ai.kumbuka.documents.domain.DocumentService;
+import ai.kumbuka.documents.domain.ExportService;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.domain.Page;
 import ai.kumbuka.documents.domain.UnreferencedCursor;
@@ -86,7 +87,7 @@ class AttachmentSurfaceModuleTest {
         tenants = mock(TenantContext.class);
         when(tenants.current()).thenReturn(TENANT);
         administration = new AdministrationSurface(documents, directory, shape, mock(CallFactsSource.class),
-            attachments, tenants);
+            attachments, tenants, mock(ExportService.class), mock(ExportRunner.class));
         verbs = new VerbSurface(documents, directory, shape, tenants, attachments);
     }
 

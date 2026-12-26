@@ -18,8 +18,9 @@ import java.util.regex.Pattern;
  * of the scope, which never changes, and never after its name, which a caller
  * chose: {@code scope-} and the identity in lower case, 42 characters, a valid
  * S3 bucket name. The key is the kind and the digest, {@code image/<sha256>}
- * or {@code file/<sha256>}; the key {@code export/...} of the export is no
- * kind and is never formed here, and {@link #object} reads it as no object.
+ * or {@code file/<sha256>}. The objects of an export lie in the same bucket
+ * under {@code export/<job>/}, which the service forms by {@link #export}: {@code export}
+ * is no kind, and {@link #object} reads such a key as no object.
  *
  * @param bucket the bucket of the scope
  * @param key    the key of the object in it
@@ -29,12 +30,25 @@ public record AttachmentLocation(String bucket, String key) {
     /** What the name of every bucket of a scope begins with. */
     public static final String BUCKET_PREFIX = "scope-";
 
+    /** What the key of every object of the archive of an export begins with. */
+    public static final String EXPORT_PREFIX = "export/";
+
     /** The form of a digest in a key: 64 lower-case hexadecimal digits. */
     private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
 
     /** The location of the object of {@code kind} and digest {@code sha256} in the scope of identity {@code scope}. */
     public static AttachmentLocation of(UUID scope, AttachmentKind kind, String sha256) {
         return new AttachmentLocation(bucket(scope), kind.spelled() + "/" + sha256);
+    }
+
+    /**
+     * The location of the object {@code name} of the archive of the export job
+     * {@code job} in the bucket of the scope of identity {@code scope}:
+     * {@code export/<job>/<name>} (REA-0001 S13), {@code name} a part
+     * {@code part-<n>.zip} or the manifest {@code manifest.json}.
+     */
+    public static AttachmentLocation export(UUID scope, UUID job, String name) {
+        return new AttachmentLocation(bucket(scope), EXPORT_PREFIX + job.toString().toLowerCase(Locale.ROOT) + "/" + name);
     }
 
     /**

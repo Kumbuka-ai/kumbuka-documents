@@ -12,7 +12,7 @@ import ai.kumbuka.documents.domain.DocumentsException;
 /**
  * The catalogue of the codes the service answers with, each with its HTTP
  * status (C8.5): the rows of the shared table of C8.7 whose condition the
- * service has, and the six codes of its own beside the table, declared by the
+ * service has, and the seven codes of its own beside the table, declared by the
  * service (C8.7): {@code BODY_OVERSIZE}, {@code BODY_MALFORMED} and
  * {@code REFERENCE_MALFORMED}, the refusals of a section body,
  * {@code ADDRESS_MOVED}, the refusal of a change on a former address
@@ -21,7 +21,9 @@ import ai.kumbuka.documents.domain.DocumentsException;
  * C13), 422 as the decisions against the vocabulary of a visible scope are
  * (C8.7), and {@code ATTACHMENT_REFERENCED}, the refusal of an erasure of an
  * object of the attachment store that sections still name, 409 (REA-0001
- * A3). {@code VALUE_UNDECLARED} is the row of the shared table a token
+ * A3), and {@code EXPORT_RUNNING}, the refusal of the start of an export in a
+ * scope where a job waits or runs, 409, which names the read of that job under
+ * {@code next} (REA-0001 S13, A3). {@code VALUE_UNDECLARED} is the row of the shared table a token
  * the scope does not declare answers. {@code ACTOR_DELEGATED} is the row of the shared table
  * the reserved path of the administration surface answers (REA-0001 S9,
  * C8.7). {@code PREDICATE_UNKNOWN} is the row of the shared table a filter of
@@ -47,6 +49,7 @@ public enum RefusalCode {
     IDEMPOTENCY_KEY_REUSED,
     TRANSITION_REFUSED,
     ATTACHMENT_REFERENCED,
+    EXPORT_RUNNING,
     SCOPE_READ_ONLY,
     ACTOR_DELEGATED,
     SCOPE_LOCKED,
@@ -74,7 +77,7 @@ public enum RefusalCode {
             case SELECTOR_UNDECLARED, VALUE_UNDECLARED, VALUE_WITHDRAWN, PREDICATE_UNKNOWN -> 422;
             case ADDRESS_TRUNCATED, VERB_NOT_CARRIED -> 405;
             case ADDRESS_OCCUPIED, ADDRESS_MOVED, IDEMPOTENCY_KEY_REUSED, TRANSITION_REFUSED, ATTACHMENT_REFERENCED,
-                SCOPE_LOCKED -> 409;
+                EXPORT_RUNNING, SCOPE_LOCKED -> 409;
             case CONFLICT_TOKEN_STALE -> 412;
             case CONFLICT_TOKEN_MISSING -> 428;
             case UNEXPECTED_FAILURE -> 500;
@@ -102,6 +105,7 @@ public enum RefusalCode {
             case VALUE_UNDECLARED -> VALUE_UNDECLARED;
             case VALUE_WITHDRAWN -> VALUE_WITHDRAWN;
             case PREDICATE_UNKNOWN -> PREDICATE_UNKNOWN;
+            case EXPORT_RUNNING -> EXPORT_RUNNING;
         };
     }
 }
