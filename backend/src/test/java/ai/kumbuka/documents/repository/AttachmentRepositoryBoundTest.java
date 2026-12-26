@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -159,13 +160,13 @@ class AttachmentRepositoryBoundTest {
         try (InputStream in = socket.getInputStream(); OutputStream out = socket.getOutputStream()) {
             in.read(new byte[8192]);
             byte[] head = "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n".getBytes(StandardCharsets.US_ASCII);
-            for (int n = 0; !socket.isClosed(); n++) {
+            for (int n = 0; !socket.isClosed() && !Thread.currentThread().isInterrupted(); n++) {
                 out.write(n < head.length ? head[n] : 'x');
                 out.flush();
-                Thread.sleep(500);
+                LockSupport.parkNanos(Duration.ofMillis(500).toNanos());
             }
-        } catch (IOException | InterruptedException ended) {
-            Thread.currentThread().interrupt();
+        } catch (IOException ended) {
+            // The socket was closed by the test or the client: the drip ends.
         }
     }
 

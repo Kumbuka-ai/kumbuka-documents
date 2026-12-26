@@ -394,24 +394,32 @@ public class ExportRunner {
                 return Optional.of(ExportFailure.DEADLINE_EXCEEDED);
             }
             CanonicalUnit unit = writing.archive().unit(limits.unitBytes(), () -> late(writing.deadline()));
-            ExportRun.UnitOutcome outcome = unit(writing, head, unit);
-            if (outcome == ExportRun.UnitOutcome.OVERSIZE) {
-                return Optional.of(ExportFailure.UNIT_OVERSIZE);
-            }
-            if (outcome == ExportRun.UnitOutcome.STOPPED) {
-                return Optional.of(unit.oversize() ? ExportFailure.UNIT_OVERSIZE : ExportFailure.DEADLINE_EXCEEDED);
-            }
-            if (outcome == ExportRun.UnitOutcome.WRITTEN) {
-                Optional<ExportArchive.Part> closed = writing.archive().written(unit);
-                if (closed.isPresent()) {
-                    Optional<ExportFailure> unstored = stored(writing, closed.get());
-                    if (unstored.isPresent()) {
-                        return unstored;
-                    }
-                }
+            Optional<ExportFailure> stopped = ended(writing, unit, unit(writing, head, unit));
+            if (stopped.isPresent()) {
+                return stopped;
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * What a unit read into {@code unit} with {@code outcome} stops: the bound
+     * of a unit, the deadline, or, for a unit written in full that closes a
+     * part, what stopped the storing of that part; nothing where the run goes
+     * on.
+     */
+    private Optional<ExportFailure> ended(Writing writing, CanonicalUnit unit, ExportRun.UnitOutcome outcome)
+            throws IOException {
+        return switch (outcome) {
+            case OVERSIZE -> Optional.of(ExportFailure.UNIT_OVERSIZE);
+            case STOPPED -> Optional.of(unit.oversize() ? ExportFailure.UNIT_OVERSIZE
+                : ExportFailure.DEADLINE_EXCEEDED);
+            case GONE -> Optional.empty();
+            case WRITTEN -> {
+                Optional<ExportArchive.Part> closed = writing.archive().written(unit);
+                yield closed.isPresent() ? stored(writing, closed.get()) : Optional.empty();
+            }
+        };
     }
 
     /** Reads the unit of {@code head} into {@code unit}, in a transaction of its own. */

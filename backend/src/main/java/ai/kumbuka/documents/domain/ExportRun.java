@@ -249,17 +249,15 @@ public class ExportRun {
         if (page.isEmpty()) {
             return Optional.empty();
         }
-        Map<UUID, List<String>> attached = tags.ofSectionsUpTo(scopeId, page.stream().map(Section::id).toList(),
-            TAG_MAXIMUM + 1);
-        if (attached.values().stream().mapToInt(List::size).sum() <= TAG_MAXIMUM) {
+        Optional<Map<UUID, List<String>>> attached = pageTags(scopeId, page);
+        if (attached.isPresent()) {
             for (Section section : page) {
-                if (!writer.section(ExportUnit.section(address, section, attached, fields))) {
+                if (!writer.section(ExportUnit.section(address, section, attached.get(), fields))) {
                     return Optional.of(UnitOutcome.STOPPED);
                 }
             }
             return Optional.empty();
         }
-        attached = Map.of();
         for (Section section : page) {
             if (!writer.proceed()) {
                 return Optional.of(UnitOutcome.STOPPED);
@@ -273,6 +271,18 @@ public class ExportRun {
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * The tags of the sections of {@code page}, by section, read with one
+     * statement cut at {@value #TAG_MAXIMUM} + 1 rows; nothing where it
+     * answers more than {@value #TAG_MAXIMUM}, which are then dropped.
+     */
+    private Optional<Map<UUID, List<String>>> pageTags(UUID scopeId, List<Section> page) {
+        Map<UUID, List<String>> attached = tags.ofSectionsUpTo(scopeId, page.stream().map(Section::id).toList(),
+            TAG_MAXIMUM + 1);
+        return attached.values().stream().mapToInt(List::size).sum() <= TAG_MAXIMUM ? Optional.of(attached)
+            : Optional.empty();
     }
 
     /** What became of a unit. */

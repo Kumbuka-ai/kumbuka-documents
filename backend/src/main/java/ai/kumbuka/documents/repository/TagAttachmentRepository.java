@@ -48,6 +48,9 @@ import java.util.UUID;
 public class TagAttachmentRepository {
 
     private static final String TOKEN = "token";
+    private static final String SCOPE = "scope";
+    private static final String OWNER = "owner";
+    private static final String OWNERS = "owners";
 
     private final EntityManager entities;
 
@@ -100,7 +103,7 @@ public class TagAttachmentRepository {
     public List<String> ofDocumentUpTo(UUID scopeId, UUID documentId, int rows) {
         return entities.createQuery("SELECT t.token FROM TagAttachment t WHERE t.scopeId = :scope"
                 + " AND t.documentId = :owner", String.class)
-            .setParameter("scope", scopeId).setParameter("owner", documentId).setMaxResults(rows).getResultList();
+            .setParameter(SCOPE, scopeId).setParameter(OWNER, documentId).setMaxResults(rows).getResultList();
     }
 
     /**
@@ -112,7 +115,7 @@ public class TagAttachmentRepository {
     public List<String> ofSectionUpTo(UUID scopeId, UUID sectionId, int rows) {
         return entities.createQuery("SELECT t.token FROM TagAttachment t WHERE t.scopeId = :scope"
                 + " AND t.sectionId = :owner", String.class)
-            .setParameter("scope", scopeId).setParameter("owner", sectionId).setMaxResults(rows).getResultList();
+            .setParameter(SCOPE, scopeId).setParameter(OWNER, sectionId).setMaxResults(rows).getResultList();
     }
 
     /**
@@ -130,7 +133,7 @@ public class TagAttachmentRepository {
         }
         collect(entities.createQuery("SELECT t.sectionId, t.token FROM TagAttachment t WHERE t.scopeId = :scope"
                 + " AND t.sectionId IN :owners", Object[].class)
-            .setParameter("scope", scopeId).setParameter("owners", sectionIds).setMaxResults(rows), tokens);
+            .setParameter(SCOPE, scopeId).setParameter(OWNERS, sectionIds).setMaxResults(rows), tokens);
         return tokens;
     }
 
@@ -139,7 +142,7 @@ public class TagAttachmentRepository {
     public Optional<TagAttachment> onDocument(UUID documentId, String token) {
         return entities.createQuery("SELECT t FROM TagAttachment t WHERE t.documentId = :owner AND t.token = :token",
                 TagAttachment.class)
-            .setParameter("owner", documentId).setParameter(TOKEN, token).getResultStream().findFirst();
+            .setParameter(OWNER, documentId).setParameter(TOKEN, token).getResultStream().findFirst();
     }
 
     /** The attachment of {@code token} to the section {@code sectionId}, where it stands. */
@@ -147,7 +150,7 @@ public class TagAttachmentRepository {
     public Optional<TagAttachment> onSection(UUID sectionId, String token) {
         return entities.createQuery("SELECT t FROM TagAttachment t WHERE t.sectionId = :owner AND t.token = :token",
                 TagAttachment.class)
-            .setParameter("owner", sectionId).setParameter(TOKEN, token).getResultStream().findFirst();
+            .setParameter(OWNER, sectionId).setParameter(TOKEN, token).getResultStream().findFirst();
     }
 
     /** Stores a new attachment. */
@@ -173,7 +176,7 @@ public class TagAttachmentRepository {
         if (owners.isEmpty()) {
             return tokens;
         }
-        collect(entities.createQuery(statement, Object[].class).setParameter("owners", owners), tokens);
+        collect(entities.createQuery(statement, Object[].class).setParameter(OWNERS, owners), tokens);
         return tokens;
     }
 
@@ -182,8 +185,8 @@ public class TagAttachmentRepository {
         if (owners.isEmpty()) {
             return tokens;
         }
-        collect(entities.createQuery(statement, Object[].class).setParameter("scope", scopeId)
-            .setParameter("owners", owners), tokens);
+        collect(entities.createQuery(statement, Object[].class).setParameter(SCOPE, scopeId)
+            .setParameter(OWNERS, owners), tokens);
         return tokens;
     }
 
