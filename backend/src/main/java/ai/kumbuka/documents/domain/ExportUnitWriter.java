@@ -35,7 +35,10 @@ public interface ExportUnitWriter {
      */
     boolean begin(String address, String entry, Map<String, Object> head) throws IOException;
 
-    /** Whether the unit may go on with its next page of sections. */
+    /**
+     * Whether the unit may go on with its next page of sections, or with its
+     * next section where the tags of a page are read section by section.
+     */
     boolean proceed();
 
     /** Writes the next section of the unit, {@code {address, conflict_token, fields}}; whether the unit may go on. */

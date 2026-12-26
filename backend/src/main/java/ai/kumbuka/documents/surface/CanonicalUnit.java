@@ -34,7 +34,8 @@ import java.util.function.BooleanSupplier;
  *
  * <p>The writer stops the unit -- answers {@code false} -- once the unit has
  * passed {@code maximum} bytes, the closing bytes of {@link #end} counted, or
- * before a page of sections once the deadline of the run has passed
+ * where it is asked whether the unit may go on ({@link #proceed}), before a
+ * page of sections or a section, once the deadline of the run has passed
  * ({@code late}); {@link #oversize} tells the two apart. A unit of exactly
  * {@code maximum} bytes stays within its bound. A unit is held in memory no larger than its largest piece.
  */
@@ -69,8 +70,8 @@ public final class CanonicalUnit implements ExportUnitWriter {
 
     /**
      * A writer into {@code entries} that stops a unit once it has passed
-     * {@code maximum} bytes, or once {@code late} answers {@code true} before
-     * a page of sections.
+     * {@code maximum} bytes, or once {@code late} answers {@code true} where
+     * it is asked whether the unit may go on.
      */
     public CanonicalUnit(Entries entries, long maximum, BooleanSupplier late) {
         this.entries = entries;

@@ -145,7 +145,7 @@ class ExportRunModuleTest {
     }
 
     @Test
-    void a_page_read_section_by_section_asks_the_writer_before_every_section_and_holds_one_at_a_time()
+    void a_page_read_section_by_section_asks_the_writer_before_every_section_and_reads_no_further_one()
             throws IOException {
         when(tenants.current()).thenReturn(TENANT);
         Document document = new Document(HEAD.id(), SCOPE_ID, new DocumentDraft("default", "a", "t", "p", "en"),

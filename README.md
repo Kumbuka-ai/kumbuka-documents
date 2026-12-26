@@ -1800,7 +1800,8 @@ caller sent.
   reads the tags of a document, and those of a page of sections, with one
   statement each that answers at most 10001 rows; where a page answers more
   than 10000, they are dropped and read section by section, so that the run
-  never holds more than 10000 tags of a page or of one section.
+  holds at most 10001 tags of the document and, beside them, at most 10001
+  of a page or of one section at a time.
 - **The bound of the directory.** The directory of the stored parts, from
   which the manifest is written, holds at most 256 MiB: the bytes of each line,
   its line end counted, are counted before it is written, and a line that would

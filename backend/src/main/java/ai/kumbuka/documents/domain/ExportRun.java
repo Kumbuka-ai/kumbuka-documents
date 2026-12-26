@@ -74,8 +74,9 @@ import java.util.UUID;
  * The tags are read cut at {@value #TAG_MAXIMUM} + 1 rows, never more: those
  * of the document with one statement, those of a page of sections with one,
  * and, where that one answers more than {@value #TAG_MAXIMUM}, section by
- * section, so that no more than {@value #TAG_MAXIMUM} tags of a page, or of
- * one section, are held at a time; a document or a section that carries more
+ * section, so that at most {@value #TAG_MAXIMUM} + 1 tags of the document
+ * and, beside them, at most {@value #TAG_MAXIMUM} + 1 of a page or of one
+ * section are held at a time; a document or a section that carries more
  * ends its unit as {@link UnitOutcome#OVERSIZE}. The tags are put in the order
  * of their bytes by {@link ExportUnit}, not by the statement, whose collation
  * is not that order.
