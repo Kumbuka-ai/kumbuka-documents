@@ -135,11 +135,15 @@ class ExportArchiveGuardIT {
         }
     }
 
-    /** Lays down, past every policy, the live document default/shared of {@code scopeId} of {@code tenant}. */
+    /**
+     * Lays down, past every policy, the live document default/twin of
+     * {@code scopeId} of {@code tenant}: a slug of its own, so that no other
+     * guard that counts the documents of the tenant at its slug meets it.
+     */
     private static void document(String tenant, String scopeId, String title) {
         DatabaseResource.execute("INSERT INTO documents.document (id, tenant_id, scope_id, folder, slug, title, "
             + "purpose, language, existence, version, conflict_token, created_at, updated_at) VALUES "
-            + "(gen_random_uuid(), '" + tenant + "', '" + scopeId + "', 'default', 'shared', '" + title + "', 'p', "
+            + "(gen_random_uuid(), '" + tenant + "', '" + scopeId + "', 'default', 'twin', '" + title + "', 'p', "
             + "'en', 'live', 1, now(), now(), now())");
     }
 
