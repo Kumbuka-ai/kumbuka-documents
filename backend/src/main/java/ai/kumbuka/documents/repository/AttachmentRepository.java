@@ -54,6 +54,9 @@ public class AttachmentRepository {
     /** The most keys one listing of a bucket answers, the most S3 answers with one {@code ListObjectsV2}. */
     public static final int LISTING_MAXIMUM = 1000;
 
+    /** The shortest bound a request of the export is sent with: one millisecond, the unit of the SDK's timer. */
+    public static final Duration SHORTEST = Duration.ofMillis(1);
+
     private static final int ABSENT = 404;
     private static final int STANDING = 412;
     private static final Duration CONNECT = Duration.ofSeconds(3);
@@ -153,6 +156,64 @@ public class AttachmentRepository {
     }
 
     /**
+     * Lays down {@code bucket} where it is absent, as
+     * {@link #createBucket(String)} does, its requests -- the {@code HEAD}
+     * and, where the bucket is absent, the {@code CreateBucket} -- cut off
+     * together once {@code within} has passed ({@code apiCallTimeout}, each
+     * request bounded by what is left of it); for the archive of an export
+     * alone. Answers {@link Bounded#WRITTEN} where the bucket stands, and
+     * {@link Bounded#OVERDUE} where a request was cut off or what was left was
+     * shorter than {@link #SHORTEST} and no request was sent.
+     */
+    public Bounded createBucket(String bucket, Duration within) {
+        long end = System.nanoTime() + within.toNanos();
+        try {
+            if (spent(within)) {
+                return Bounded.OVERDUE;
+            }
+            if (standsWithin(bucket, within)) {
+                return Bounded.WRITTEN;
+            }
+            Duration left = Duration.ofNanos(end - System.nanoTime());
+            if (spent(left)) {
+                return Bounded.OVERDUE;
+            }
+            client.createBucket(request -> request.bucket(bucket)
+                .overrideConfiguration(call -> call.apiCallTimeout(left)));
+            return Bounded.WRITTEN;
+        } catch (BucketAlreadyOwnedByYouException | BucketAlreadyExistsException laidDownMeanwhile) {
+            return Bounded.WRITTEN;
+        } catch (ApiCallTimeoutException cutOff) {
+            return Bounded.OVERDUE;
+        }
+    }
+
+    /** Whether {@code bucket} stands, asked with one {@code HEAD} cut off once {@code within} has passed. */
+    private boolean standsWithin(String bucket, Duration within) {
+        try {
+            client.headBucket(request -> request.bucket(bucket)
+                .overrideConfiguration(call -> call.apiCallTimeout(within)));
+            return true;
+        } catch (S3Exception failed) {
+            if (failed.statusCode() == ABSENT) {
+                return false;
+            }
+            throw failed;
+        }
+    }
+
+    /**
+     * Whether {@code within} is too short to bound a request: shorter than
+     * {@link #SHORTEST}. The SDK cuts {@code apiCallTimeout} to whole
+     * milliseconds and runs no timer at all for a bound of none, so a bound
+     * below one millisecond would leave the request unbounded; it counts as
+     * passed instead, and is never rounded up.
+     */
+    private static boolean spent(Duration within) {
+        return within.compareTo(SHORTEST) < 0;
+    }
+
+    /**
      * Writes the bytes of {@code bytes} to {@code location} as {@link #put}
      * does, without metadata, the whole request -- its connection, the
      * transfer of its bytes and every retry -- cut off once {@code within}
@@ -160,11 +221,11 @@ public class AttachmentRepository {
      * the attachments keep {@link #put}. Answers {@link Bounded#WRITTEN},
      * {@link Bounded#STANDING} where an object stood at the location already,
      * or {@link Bounded#OVERDUE} where the request was cut off, or
-     * {@code within} was not positive and no request was sent; a request cut
-     * off leaves open whether the store wrote the object.
+     * {@code within} was shorter than {@link #SHORTEST} and no request was
+     * sent; a request cut off leaves open whether the store wrote the object.
      */
     public Bounded put(AttachmentLocation location, Path bytes, String sha256, String contentType, Duration within) {
-        if (!within.isPositive()) {
+        if (spent(within)) {
             return Bounded.OVERDUE;
         }
         try {
@@ -186,11 +247,11 @@ public class AttachmentRepository {
      * Deletes the object at {@code location} as {@link #delete(AttachmentLocation)}
      * does, the whole request cut off once {@code within} has passed
      * ({@code apiCallTimeout}), which fails it with the exception of the SDK;
-     * for the archive of an export alone. Where {@code within} is not
-     * positive, no request is sent and nothing is deleted.
+     * for the archive of an export alone. Where {@code within} is shorter
+     * than {@link #SHORTEST}, no request is sent and nothing is deleted.
      */
     public void delete(AttachmentLocation location, Duration within) {
-        if (!within.isPositive()) {
+        if (spent(within)) {
             return;
         }
         client.deleteObject(request -> request.bucket(location.bucket()).key(location.key())

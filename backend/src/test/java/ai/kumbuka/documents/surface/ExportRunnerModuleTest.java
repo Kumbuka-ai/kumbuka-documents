@@ -44,6 +44,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -136,7 +137,7 @@ class ExportRunnerModuleTest {
 
         runner(1_000).run(TICKET);
 
-        verify(steps, never()).bucket(any());
+        verify(steps, never()).bucket(any(), any());
         verify(steps, never()).page(any(), any(), any());
         verify(steps, never()).put(any(), anyString(), any(), anyString(), anyString(), any());
         verify(steps, never()).fail(any(), any(), anyString(), any(), any());
@@ -173,7 +174,7 @@ class ExportRunnerModuleTest {
         runner(1_000).run(TICKET);
 
         verify(steps).fail(eq(TENANT), eq(running), eq("running"), eq(ExportFailure.UNEXPECTED_FAILURE), any());
-        verify(steps, never()).bucket(any());
+        verify(steps, never()).bucket(any(), any());
     }
 
     @Test
@@ -194,7 +195,7 @@ class ExportRunnerModuleTest {
 
         assertThat(stored).as("one part per unit at a bound of one byte, the manifest last")
             .containsExactly("part-1.zip", "part-2.zip", "manifest.json");
-        verify(steps).bucket(job);
+        verify(steps).bucket(eq(job), any());
         verify(steps).finish(eq(TENANT), eq(job), eq(sha256(manifests.get(0))), any());
         verify(steps, never()).delete(any(), anyString(), any());
         verify(steps, never()).fail(any(), any(), anyString(), any(), any());
@@ -245,6 +246,7 @@ class ExportRunnerModuleTest {
         ExportJobView second = queued();
         when(other.job(TENANT, JOB)).thenReturn(Optional.of(second));
         when(other.begin(any(), any(), any())).thenReturn(true);
+        when(other.bucket(any(), any())).thenReturn(true);
         when(other.page(TENANT, second, Optional.empty())).thenReturn(List.of(FIRST, SECOND));
         when(other.unit(eq(TENANT), eq(second), eq(FIRST), eq(PREFIX), any())).thenAnswer(writes("a"));
         when(other.unit(eq(TENANT), eq(second), eq(SECOND), eq(PREFIX), any()))
@@ -520,6 +522,36 @@ class ExportRunnerModuleTest {
     }
 
     @Test
+    void a_bucket_whose_requests_are_cut_off_at_the_deadline_ends_the_run_with_it_and_reads_no_page() {
+        ExportJobView job = begun();
+        when(steps.bucket(eq(job), any())).thenReturn(false);
+        org.mockito.ArgumentCaptor<Duration> within = org.mockito.ArgumentCaptor.forClass(Duration.class);
+
+        runner(1).run(TICKET);
+
+        verify(steps).bucket(eq(job), within.capture());
+        assertThat(within.getValue()).as("the time left until the deadline, sixty minutes after the begin")
+            .isEqualTo(Duration.ofMinutes(60));
+        verify(steps, never()).page(any(), any(), any());
+        verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.DEADLINE_EXCEEDED), any());
+        verify(steps, never()).put(any(), anyString(), any(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void a_deletion_whose_five_minutes_have_passed_before_its_first_name_sends_no_request_and_forms_no_names() {
+        when(tenants.bind(any())).thenReturn(() -> { });
+        ExportRunner runner = new ExportRunner(steps, tenants, clock, executor(), direct(),
+            new ExportRunner.Limits(1, 10, ExportRunner.UNIT_MAXIMUM, ExportArchive.DIRECTORY_MAXIMUM, Duration.ZERO));
+        ExportJobView job = job("failed");
+
+        assertTimeoutPreemptively(Duration.ofSeconds(10),
+            () -> runner.remove(job, new ExportRunner.Laid(Integer.MAX_VALUE, true)),
+            "no name of the 2147483647 parts is formed once the time of the deletion has passed");
+
+        verify(steps, never()).delete(any(), anyString(), any());
+    }
+
+    @Test
     void a_failure_whose_change_finds_the_job_no_longer_running_ends_the_run_without_a_further_change() {
         ExportJobView job = begun();
         when(steps.page(TENANT, job, Optional.empty())).thenThrow(new IllegalStateException("probe"));
@@ -538,6 +570,7 @@ class ExportRunnerModuleTest {
         ExportJobView job = queued();
         found(job);
         when(steps.begin(any(), eq(job), any())).thenReturn(true);
+        when(steps.bucket(eq(job), any())).thenReturn(true);
         List<ExportHead> full = new ArrayList<>();
         for (int n = 0; n < ExportRun.PAGE_SIZE; n++) {
             full.add(new ExportHead(new UUID(0xD0, n), "default", "d" + n, CREATED));
@@ -645,6 +678,7 @@ class ExportRunnerModuleTest {
         ExportJobView job = queued();
         found(job);
         when(steps.begin(any(), eq(job), any())).thenReturn(true);
+        when(steps.bucket(eq(job), any())).thenReturn(true);
         when(steps.page(TENANT, job, Optional.empty())).thenReturn(List.of(FIRST, SECOND));
         try {
             when(steps.unit(eq(TENANT), eq(job), eq(FIRST), eq(PREFIX), any())).thenAnswer(writes("a"));

@@ -54,7 +54,9 @@ import java.util.zip.ZipOutputStream;
  * of a unit is {@code <folder>/<slug>.json}, and every entry carries the one
  * time the archive was begun, not the time it was written. A part whose file
  * is opened, but which fails to open or to close, deletes its file, whatever
- * the failure, which stays the one thrown. No unit is held in memory whole:
+ * the failure, which stays the one thrown, a failure of the deletion added to
+ * it as suppressed ({@link Left}); the stream of the file of a part is closed
+ * also where finishing or closing its ZIP fails. No unit is held in memory whole:
  * each is written as its pieces come.
  *
  * <p><strong>The directory.</strong> Only the units of the open part are held
@@ -218,8 +220,7 @@ final class ExportArchive {
             return Optional.empty();
         }
         Path file = temporary(".json");
-        boolean handed = false;
-        try {
+        try (Left left = new Left(file)) {
             MessageDigest digest = digest();
             boolean complete;
             try (OutputStream out = new DigestOutputStream(new BufferedOutputStream(Files.newOutputStream(file)),
@@ -234,15 +235,9 @@ final class ExportArchive {
                 }
             }
             if (!complete) {
-                return Optional.empty();
+                return left.ended(Optional.empty());
             }
-            Optional<Manifest> manifest = Optional.of(new Manifest(file, HexFormat.of().formatHex(digest.digest())));
-            handed = true;
-            return manifest;
-        } finally {
-            if (!handed) {
-                deleteLeft(file);
-            }
+            return left.handedOn(Optional.of(new Manifest(file, HexFormat.of().formatHex(digest.digest()))));
         }
     }
 
@@ -255,7 +250,7 @@ final class ExportArchive {
         try {
             if (writing != null) {
                 try {
-                    writing.zip.close();
+                    writing.closeStreams();
                 } finally {
                     Files.deleteIfExists(writing.file);
                 }
@@ -327,15 +322,50 @@ final class ExportArchive {
     }
 
     /**
-     * Deletes {@code file}, which no exit hands on, while the failure that
-     * left it, where there is one, is thrown: a deletion that fails itself
-     * does not take its place.
+     * A temporary file that the block of a {@code try} with resources hands on
+     * or leaves: closed, it deletes the file unless it was handed on. Where
+     * the block left with a failure, a failure of the deletion, of whatever
+     * kind, does not take its place: the {@code try} adds it to that failure
+     * as suppressed. Where the block ended without one and handed nothing on,
+     * a failure of the deletion is swallowed.
      */
-    private static void deleteLeft(Path file) {
-        try {
-            Files.deleteIfExists(file);
-        } catch (IOException undeleted) {
-            // The failure that left the file is the one thrown; the file lies in the temporary directory.
+    private static final class Left implements AutoCloseable {
+
+        private final Path file;
+        private boolean handed;
+        private boolean ended;
+
+        Left(Path file) {
+            this.file = file;
+        }
+
+        /** Answers {@code result}, which holds the file: the file is handed on and not deleted. */
+        <T> T handedOn(T result) {
+            handed = true;
+            ended = true;
+            return result;
+        }
+
+        /** Answers {@code result}, which does not hold the file: the block ends without a failure. */
+        <T> T ended(T result) {
+            ended = true;
+            return result;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (handed) {
+                return;
+            }
+            if (!ended) {
+                Files.deleteIfExists(file);
+                return;
+            }
+            try {
+                Files.deleteIfExists(file);
+            } catch (IOException | SecurityException undeleted) {
+                // No failure to keep: the file lies in the temporary directory, which only its owner reads.
+            }
         }
     }
 
@@ -400,16 +430,10 @@ final class ExportArchive {
         private Writing begin() throws IOException {
             partCount++;
             Path file = temporary(".zip");
-            boolean opened = false;
-            try {
+            try (Left left = new Left(file)) {
                 Writing writing = new Writing(partName(partCount), file);
                 open = writing;
-                opened = true;
-                return writing;
-            } finally {
-                if (!opened) {
-                    deleteLeft(file);
-                }
+                return left.handedOn(writing);
             }
         }
     }
@@ -468,6 +492,7 @@ final class ExportArchive {
 
         private final String name;
         private final Path file;
+        private final OutputStream stream;
         private final DigestOutputStream hashed;
         private final ZipOutputStream zip;
         private final List<Unit> units = new ArrayList<>();
@@ -476,23 +501,29 @@ final class ExportArchive {
         Writing(String name, Path file) throws IOException {
             this.name = name;
             this.file = file;
-            this.hashed = new DigestOutputStream(new BufferedOutputStream(Files.newOutputStream(file)), digest());
+            this.stream = Files.newOutputStream(file);
+            this.hashed = new DigestOutputStream(new BufferedOutputStream(stream), digest());
             this.zip = new ZipOutputStream(hashed, StandardCharsets.UTF_8);
         }
 
         /** Closes the part and answers it; a part that fails to close deletes its file, whatever the failure. */
         Part close() throws IOException {
-            boolean closed = false;
-            try {
+            try (Left left = new Left(file)) {
+                closeStreams();
+                return left.handedOn(new Part(name, file, Files.size(file),
+                    HexFormat.of().formatHex(hashed.getMessageDigest().digest()), units));
+            }
+        }
+
+        /**
+         * Finishes and closes the ZIP, and closes the stream of its file in
+         * any case, also where finishing or closing the ZIP fails: the first
+         * failure is the one thrown, a failure of closing the file is added to
+         * it as suppressed.
+         */
+        void closeStreams() throws IOException {
+            try (stream) {
                 zip.close();
-                Part part = new Part(name, file, Files.size(file),
-                    HexFormat.of().formatHex(hashed.getMessageDigest().digest()), units);
-                closed = true;
-                return part;
-            } finally {
-                if (!closed) {
-                    deleteLeft(file);
-                }
             }
         }
     }

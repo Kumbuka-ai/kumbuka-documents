@@ -297,9 +297,14 @@ public class ExportRun {
         OVERSIZE
     }
 
-    /** Lays down the bucket of the scope of {@code job} where it is absent. */
-    public void bucket(ExportJobView job) {
-        objects.createBucket(AttachmentLocation.bucket(job.scopeId()));
+    /**
+     * Lays down the bucket of the scope of {@code job} where it is absent, its
+     * requests cut off together once {@code within} has passed; whether the
+     * bucket stands, false where they were cut off or none was sent.
+     */
+    public boolean bucket(ExportJobView job, Duration within) {
+        return objects.createBucket(AttachmentLocation.bucket(job.scopeId()), within)
+            == AttachmentRepository.Bounded.WRITTEN;
     }
 
     /**

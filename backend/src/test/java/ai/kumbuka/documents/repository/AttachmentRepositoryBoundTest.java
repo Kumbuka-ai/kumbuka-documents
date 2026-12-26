@@ -10,6 +10,7 @@ package ai.kumbuka.documents.repository;
 import ai.kumbuka.documents.domain.AttachmentLocation;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
 
 import java.io.IOException;
@@ -32,6 +33,7 @@ import java.util.concurrent.locks.LockSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
  * The requests of the archive of an export are bounded in their whole
@@ -39,7 +41,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * store: one that accepts and never answers, and one that answers a byte every
  * half second, which the socket timeout of 60 seconds never ends. A put bounded
  * by one second answers {@code OVERDUE} within ten seconds, a delete bounded so
- * fails within ten seconds, and a bound that is not positive sends nothing.
+ * fails within ten seconds, and a bound that is not positive sends nothing; a
+ * bound below one millisecond -- 999 microseconds, one nanosecond -- sends no
+ * put, no delete and no request of a bucket either, each under a deadline of
+ * the test's own, since the SDK would send it unbounded; a put of 32 MiB that
+ * the store never reads is cut off at two seconds under a deadline of 30; and
+ * the laying down of a bucket is cut off at its bound like a put.
  */
 class AttachmentRepositoryBoundTest {
 
@@ -101,12 +108,74 @@ class AttachmentRepositoryBoundTest {
     }
 
     @Test
+    void a_put_whose_upload_stalls_because_the_store_never_reads_is_cut_off_at_its_bound(@TempDir Path directory)
+            throws IOException {
+        AttachmentRepository store = store(false);
+        Path large = directory.resolve("large.zip");
+        try (OutputStream out = Files.newOutputStream(large)) {
+            byte[] block = new byte[1024 * 1024];
+            for (int n = 0; n < 32; n++) {
+                out.write(block);
+            }
+        }
+
+        AttachmentRepository.Bounded answered = assertTimeoutPreemptively(Duration.ofSeconds(30),
+            () -> store.put(location(), large, sha256(), "application/zip", Duration.ofSeconds(2)),
+            "32 MiB that the store never reads, cut off at two seconds, not left writing");
+
+        assertThat(answered).isEqualTo(AttachmentRepository.Bounded.OVERDUE);
+    }
+
+    @Test
     void a_bound_that_is_not_positive_sends_no_request() throws IOException {
         AttachmentRepository store = store(false);
 
         assertThat(store.put(location(), file(), sha256(), "application/zip", Duration.ZERO))
             .isEqualTo(AttachmentRepository.Bounded.OVERDUE);
         store.delete(location(), Duration.ofMillis(-1));
+
+        assertThat(accepted).as("no connection was opened").isEmpty();
+    }
+
+    @Test
+    void a_bound_below_one_millisecond_sends_no_put_and_no_delete() throws IOException {
+        AttachmentRepository store = store(false);
+        Path bytes = file();
+
+        for (Duration below : List.of(Duration.ofNanos(999_000), Duration.ofNanos(1))) {
+            assertThat(assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> store.put(location(), bytes, sha256(), "application/zip", below),
+                "a put bounded by " + below + " is not sent unbounded"))
+                .as(below.toString()).isEqualTo(AttachmentRepository.Bounded.OVERDUE);
+            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> store.delete(location(), below),
+                "a delete bounded by " + below + " is not sent unbounded");
+        }
+
+        assertThat(accepted).as("no connection was opened").isEmpty();
+    }
+
+    @Test
+    void a_bucket_laid_down_at_a_store_that_accepts_and_never_answers_is_cut_off_at_its_bound() throws IOException {
+        AttachmentRepository store = store(false);
+
+        long started = System.nanoTime();
+        AttachmentRepository.Bounded answered = assertTimeoutPreemptively(Duration.ofSeconds(30),
+            () -> store.createBucket("probe-bucket", BOUND));
+        long took = (System.nanoTime() - started) / 1_000_000;
+
+        assertThat(answered).isEqualTo(AttachmentRepository.Bounded.OVERDUE);
+        assertThat(took).isLessThan(WITHIN_MILLIS);
+    }
+
+    @Test
+    void a_bucket_bound_below_one_millisecond_sends_no_request() throws IOException {
+        AttachmentRepository store = store(false);
+
+        for (Duration below : List.of(Duration.ofNanos(999_000), Duration.ofNanos(1), Duration.ZERO)) {
+            assertThat(assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> store.createBucket("probe-bucket", below), "a bucket bounded by " + below + " is not asked"))
+                .as(below.toString()).isEqualTo(AttachmentRepository.Bounded.OVERDUE);
+        }
 
         assertThat(accepted).as("no connection was opened").isEmpty();
     }

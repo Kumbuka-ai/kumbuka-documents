@@ -26,7 +26,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -90,10 +89,12 @@ import java.util.function.Supplier;
  * the manifest is stored, before the job is moved to {@code done}, the run
  * reads its clock: once {@link ExportJob#LIMIT} has passed since the job
  * started, it ends itself as {@code failed} with {@code DEADLINE_EXCEEDED}, a
- * manifest begun deleted and not sent. Every request that writes the archive
- * is bounded as a whole -- its connection, the transfer of its bytes and every
- * retry -- by the time left until the deadline; a request cut off at it ends
- * the run with {@code DEADLINE_EXCEEDED} as well.
+ * manifest begun deleted and not sent. Every request that lays down the
+ * bucket or writes the archive is bounded as a whole -- its connection, the
+ * transfer of its bytes and every retry -- by the time left until the
+ * deadline; a request cut off at it ends the run with {@code DEADLINE_EXCEEDED}
+ * as well, and a time left below one millisecond counts as passed, no request
+ * sent ({@code AttachmentRepository.SHORTEST}).
  *
  * <p><strong>The bound of a unit.</strong> A unit that grows past
  * {@value #UNIT_MAXIMUM} bytes before compression, its closing bytes counted,
@@ -130,8 +131,9 @@ import java.util.function.Supplier;
  * marked before its request --, also where that change throws or finds no
  * row. The deletion starts no new request once {@code CLEANUP} (five minutes)
  * has passed since it began, and bounds each of its requests as a whole by
- * the time left of it, so that a store that hangs holds no place of the
- * executor for long; a deletion that fails is not logged again; the job stays
+ * the time left of it, one below a millisecond not sent, so that a store that
+ * hangs holds no place of the executor for long; it forms the name of each
+ * object only once the time is asked, and no list of them; a deletion that fails is not logged again; the job stays
  * {@code failed}, and what is left goes with the deletion of the job. The
  * {@code error} of a job is one of the four values of {@link ExportFailure},
  * never the message of an exception. Where the failing of the job itself fails, or the binding or
@@ -333,7 +335,9 @@ public class ExportRunner {
             if (late(deadline)) {
                 return Ending.LATE;
             }
-            steps.bucket(job);
+            if (!steps.bucket(job, until(deadline))) {
+                return Ending.LATE;
+            }
             Writing writing = new Writing(ticket, job, deadline, archive, laid);
             Optional<ExportHead> after = Optional.empty();
             boolean more = true;
@@ -493,28 +497,38 @@ public class ExportRunner {
     /**
      * Deletes the objects {@code laid} of the archive of {@code job} --
      * {@code part-1.zip} to {@code part-<n>.zip}, then the manifest --, as far
-     * as the store lets it, each request cut off where the time for the
-     * deletion has passed, and starts no new request once it has passed.
+     * as the store lets it, each name formed only once the time for the
+     * deletion is asked and has not passed, each request cut off where it
+     * passes; starts no new request once it has passed, and forms no list of
+     * names.
      */
-    private void remove(ExportJobView job, Laid laid) {
+    void remove(ExportJobView job, Laid laid) {
         Instant until = now().plus(limits.cleanup());
-        List<String> names = new ArrayList<>();
         for (int number = 1; number <= laid.parts; number++) {
-            names.add(ExportArchive.partName(number));
-        }
-        if (laid.manifest) {
-            names.add(ExportArchive.MANIFEST_NAME);
-        }
-        for (String name : names) {
-            if (!now().isBefore(until)) {
+            if (!deleted(job, ExportArchive.partName(number), until)) {
                 return;
             }
-            try {
-                steps.delete(job, name, until(until));
-            } catch (Exception left) {
-                // Logged no second time: the failure of the run was logged, and what is left goes with the job.
-            }
         }
+        if (laid.manifest) {
+            deleted(job, ExportArchive.MANIFEST_NAME, until);
+        }
+    }
+
+    /**
+     * Deletes the object {@code name} of the archive of {@code job}, its
+     * request cut off at {@code until}; false, and no request sent, where
+     * {@code until} has passed. A deletion that fails is no reason to stop.
+     */
+    private boolean deleted(ExportJobView job, String name, Instant until) {
+        if (!now().isBefore(until)) {
+            return false;
+        }
+        try {
+            steps.delete(job, name, until(until));
+        } catch (Exception left) {
+            // Logged no second time: the failure of the run was logged, and what is left goes with the job.
+        }
+        return true;
     }
 
     /** Whether the deadline of the run has passed. */
@@ -551,10 +565,20 @@ public class ExportRunner {
      * What a run laid down, each counted before the request that writes it:
      * the parts begun, numbered from 1, and whether the manifest was.
      */
-    private static final class Laid {
+    static final class Laid {
 
         private int parts;
         private boolean manifest;
+
+        /** Nothing laid down yet. */
+        Laid() {
+        }
+
+        /** {@code parts} parts begun, and the manifest where {@code manifest}: for the tests of the deletion. */
+        Laid(int parts, boolean manifest) {
+            this.parts = parts;
+            this.manifest = manifest;
+        }
     }
 
     /** A job the run moved to {@code running}, and when. */

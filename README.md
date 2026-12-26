@@ -1732,10 +1732,14 @@ caller sent.
   before every line of the directory is copied into it, and once more after
   the manifest is stored, before it moves the job to `done`; once its 60
   minutes have passed it ends itself as `failed` with `DEADLINE_EXCEEDED`,
-  a manifest begun deleted and not sent. Each request that writes the archive
-  is bounded as a whole -- its connection, the transfer of its bytes and every
-  retry -- by the time left until the deadline; a request cut off at it ends
-  the run with `DEADLINE_EXCEEDED` as well, and its key is deleted. A start or a read that
+  a manifest begun deleted and not sent. Each request that lays down the
+  bucket or writes the archive is bounded as a whole -- its connection, the
+  transfer of its bytes and every retry -- by the time left until the
+  deadline; a request cut off at it ends the run with `DEADLINE_EXCEEDED` as
+  well, and the key of a part or the manifest cut off is deleted. A time left
+  below one millisecond counts as passed: the request is not sent, since the
+  timer of the store's client counts whole milliseconds and runs none for a
+  bound of none. A start or a read that
   finds an overdue job -- its run is gone, with a restart for instance --
   fails it first with `DEADLINE_EXCEEDED`, so that a restart holds a scope for
   an hour at most. A failed job that waited is started and finished at the
@@ -1780,8 +1784,10 @@ caller sent.
   noted before the request that writes it, so that an object the store took
   before the request failed is deleted as well. The deletion starts no new
   request once five minutes have passed since it began, and each of its
-  requests is bounded as a whole by the time left of those five minutes, so
-  that a store that hangs holds no place of the instance for long. Where the deletion fails,
+  requests is bounded as a whole by the time left of those five minutes (one
+  below a millisecond is not sent), so that a store that hangs holds no place
+  of the instance for long; the name of each object is formed only when its
+  request is about to be sent. Where the deletion fails,
   the job stays `failed`, and what is left in the bucket goes with the
   deletion of the job, which is not built yet. Where setting the job to
   `failed` fails itself, or the binding or the release of the tenant, that
