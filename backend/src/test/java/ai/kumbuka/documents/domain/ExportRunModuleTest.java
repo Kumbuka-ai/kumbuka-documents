@@ -18,7 +18,9 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -42,8 +44,9 @@ import static org.mockito.Mockito.when;
  * store: no step reads or writes a table where the tenant bound on the thread
  * is not the tenant of the job, and each fails loudly instead; each
  * conditional change of the job answers whether it found the job in the state
- * it expects, a change that finds no row answering false; and a document gone
- * since its page was read is no unit.
+ * it expects, a change that finds no row answering false; a document gone
+ * since its page was read is no unit; and a page of sections whose tags are
+ * read section by section asks the writer before every section.
  */
 class ExportRunModuleTest {
 
@@ -139,6 +142,34 @@ class ExportRunModuleTest {
 
         assertThat(unit(writer)).isEqualTo(ExportRun.UnitOutcome.WRITTEN);
         verify(writer, times(1)).end();
+    }
+
+    @Test
+    void a_page_read_section_by_section_asks_the_writer_before_every_section_and_holds_one_at_a_time()
+            throws IOException {
+        when(tenants.current()).thenReturn(TENANT);
+        Document document = new Document(HEAD.id(), SCOPE_ID, new DocumentDraft("default", "a", "t", "p", "en"),
+            new Stamp("probe-writer", NOW));
+        when(documents.shareById(SCOPE_ID, HEAD.id())).thenReturn(Optional.of(document));
+        Section first = new Section(UUID.fromString("00000000-0000-4000-8000-0000000000e1"), document, "one", 1,
+            "One", "Body", new Stamp("probe-writer", NOW));
+        Section second = new Section(UUID.fromString("00000000-0000-4000-8000-0000000000e2"), document, "two", 2,
+            "Two", "Body", new Stamp("probe-writer", NOW));
+        when(sections.pageOfDocument(eq(SCOPE_ID), eq(HEAD.id()), anyLong(), anyInt()))
+            .thenReturn(List.of(first, second));
+        when(tags.ofSectionsUpTo(SCOPE_ID, List.of(first.id(), second.id()), 10_001))
+            .thenReturn(Map.of(first.id(), Collections.nCopies(10_001, "x")));
+        ExportUnitWriter writer = mock(ExportUnitWriter.class);
+        when(writer.begin(anyString(), anyString(), anyMap())).thenReturn(true);
+        when(writer.proceed()).thenReturn(true, true, false);
+        when(writer.section(anyMap())).thenReturn(true);
+
+        assertThat(unit(writer)).as("the page goes on, the first section goes on, the second does not")
+            .isEqualTo(ExportRun.UnitOutcome.STOPPED);
+        verify(tags).ofSectionUpTo(SCOPE_ID, first.id(), 10_001);
+        verify(tags, never()).ofSectionUpTo(SCOPE_ID, second.id(), 10_001);
+        verify(writer, times(1)).section(anyMap());
+        verify(writer, never()).end();
     }
 
     @Test

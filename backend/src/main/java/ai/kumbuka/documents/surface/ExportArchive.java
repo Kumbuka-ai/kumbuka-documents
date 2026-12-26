@@ -52,15 +52,23 @@ import java.util.zip.ZipOutputStream;
  * a unit is never split, so a part may end above its bound in bytes by its
  * last unit. The parts are numbered from 1, {@code part-<n>.zip}; the entry
  * of a unit is {@code <folder>/<slug>.json}, and every entry carries the one
- * time the archive was begun, not the time it was written. A part that fails
- * to close deletes its file. No unit is held in memory whole: each is written
- * as its pieces come.
+ * time the archive was begun, not the time it was written. A part whose file
+ * is opened, but which fails to open or to close, deletes its file, whatever
+ * the failure, which stays the one thrown. No unit is held in memory whole:
+ * each is written as its pieces come.
  *
  * <p><strong>The directory.</strong> Only the units of the open part are held
  * in memory. Once a part is stored, its member of the manifest -- its name,
  * its size, its SHA-256 and its units -- is written in canonical form as one
  * line of a temporary file ({@link #recorded}), and the manifest is written
- * from that file into a file of its own ({@link #manifest(ManifestHead)}), its SHA-256 running along.
+ * from that file into a file of its own ({@link #manifest(ManifestHead, BooleanSupplier)}), its SHA-256 running
+ * along. The directory holds at most the bytes it is given, 256 MiB in the
+ * service ({@link #DIRECTORY_MAXIMUM}), each line counted with its line end
+ * before it is written: a line that would pass the bound is not written, and
+ * {@link #recorded} answers so. The deadline of the run is asked before
+ * the file of the manifest is created and before every line of the directory
+ * is copied into it; once it has passed, the file is deleted and no manifest
+ * answered.
  *
  * <p><strong>The manifest</strong> is canonical JSON: {@code format}
  * ({@value #FORMAT}), {@code scope} (its name), {@code job}, {@code filter}
@@ -78,9 +86,10 @@ import java.util.zip.ZipOutputStream;
  *
  * <p>Every temporary file is readable and writable by its owner alone, since
  * it holds content of a scope. The file of a closed part and of the manifest
- * is the caller's to delete once stored; the file of a part still open and
- * the directory are deleted by {@link #discard}, which the caller calls in
- * every exit.
+ * is the caller's to delete once stored; the file of the manifest is deleted
+ * here where it is not answered, whatever the failure; the file of a part
+ * still open and the directory are deleted by {@link #discard}, which the
+ * caller calls in every exit.
  */
 final class ExportArchive {
 
@@ -89,6 +98,9 @@ final class ExportArchive {
 
     /** The units at which a part is closed, so that the units of the open part held in memory stay bounded. */
     static final int PART_UNITS = 10_000;
+
+    /** The most bytes of the directory of the stored parts, every line with its line end: 256 MiB. */
+    static final long DIRECTORY_MAXIMUM = 256L * 1024 * 1024;
 
     /** The format the manifest names. */
     static final String FORMAT = "kumbuka-documents-export/1";
@@ -104,23 +116,33 @@ final class ExportArchive {
 
     private final long partBytes;
     private final int partUnits;
+    private final long directoryBytes;
     private final FileTime begun;
     private int partCount;
+    private long recordedBytes;
     private @Nullable Writing open;
     private @Nullable Path directory;
 
     /**
      * An archive whose parts close at {@code partBytes} bytes of units before
-     * compression or at {@code partUnits} units, its entries carrying the time
+     * compression or at {@code partUnits} units, whose directory holds at most
+     * {@code directoryBytes} bytes, its entries carrying the time
      * {@code begun}.
      */
-    ExportArchive(long partBytes, int partUnits, Instant begun) {
-        if (partBytes < 1 || partUnits < 1) {
-            throw new IllegalArgumentException("a part closes at a positive number of bytes and of units");
+    ExportArchive(long partBytes, int partUnits, long directoryBytes, Instant begun) {
+        if (partBytes < 1 || partUnits < 1 || directoryBytes < 1) {
+            throw new IllegalArgumentException("a part closes at a positive number of bytes and of units, and the "
+                + "directory holds a positive number of bytes");
         }
         this.partBytes = partBytes;
         this.partUnits = partUnits;
+        this.directoryBytes = directoryBytes;
         this.begun = FileTime.from(begun);
+    }
+
+    /** The name of the part numbered {@code number}, counted from 1: {@code part-<number>.zip}. */
+    static String partName(int number) {
+        return "part-" + number + ".zip";
     }
 
     /**
@@ -163,44 +185,63 @@ final class ExportArchive {
 
     /**
      * Writes the member of the manifest of {@code part}, which is stored, as
-     * one line of the directory, so that its units no longer stand in memory.
+     * one line of the directory, so that its units no longer stand in memory;
+     * whether it wrote it. A line whose bytes, its line end counted, would
+     * take the directory past its bound is not written; exactly the bound is
+     * written.
      */
-    void recorded(Part part) throws IOException {
+    boolean recorded(Part part) throws IOException {
+        byte[] line = (CanonicalJson.write(member(part)) + "\n").getBytes(StandardCharsets.UTF_8);
+        if (line.length > directoryBytes - recordedBytes) {
+            return false;
+        }
         Path lines = directory;
         if (lines == null) {
             lines = temporary(".parts");
             directory = lines;
         }
-        Files.writeString(lines, CanonicalJson.write(member(part)) + "\n", StandardCharsets.UTF_8,
-            StandardOpenOption.APPEND);
+        Files.write(lines, line, StandardOpenOption.APPEND);
+        recordedBytes += line.length;
+        return true;
     }
 
     /**
      * Writes the manifest of the archive of {@code head} into a temporary
      * file, the parts recorded so far in their order, and answers the file and
-     * the SHA-256 of its bytes.
+     * the SHA-256 of its bytes; nothing where {@code late} answers
+     * {@code true}, asked before the file is created and before every line of
+     * the directory, the file then deleted. Every exit that answers no
+     * manifest deletes the file, a failure too, which stays the one thrown.
      */
-    Manifest manifest(ManifestHead head) throws IOException {
+    Optional<Manifest> manifest(ManifestHead head, BooleanSupplier late) throws IOException {
+        if (late.getAsBoolean()) {
+            return Optional.empty();
+        }
         Path file = temporary(".json");
-        boolean written = false;
+        boolean handed = false;
         try {
             MessageDigest digest = digest();
+            boolean complete;
             try (OutputStream out = new DigestOutputStream(new BufferedOutputStream(Files.newOutputStream(file)),
                     digest)) {
                 Path lines = directory;
                 if (lines == null) {
-                    writeManifest(out, head, List.<String>of().iterator());
+                    complete = writeManifest(out, head, List.<String>of().iterator(), late);
                 } else {
                     try (BufferedReader reader = Files.newBufferedReader(lines, StandardCharsets.UTF_8)) {
-                        writeManifest(out, head, reader.lines().iterator());
+                        complete = writeManifest(out, head, reader.lines().iterator(), late);
                     }
                 }
             }
-            written = true;
-            return new Manifest(file, HexFormat.of().formatHex(digest.digest()));
+            if (!complete) {
+                return Optional.empty();
+            }
+            Optional<Manifest> manifest = Optional.of(new Manifest(file, HexFormat.of().formatHex(digest.digest())));
+            handed = true;
+            return manifest;
         } finally {
-            if (!written) {
-                Files.deleteIfExists(file);
+            if (!handed) {
+                deleteLeft(file);
             }
         }
     }
@@ -237,12 +278,13 @@ final class ExportArchive {
     /**
      * The canonical bytes of the manifest of the archive of {@code head}, with
      * the parts {@code parts} in their order: the manifest
-     * {@link #manifest(ManifestHead)} writes into its file, by the same way,
-     * held in memory here.
+     * {@link #manifest(ManifestHead, BooleanSupplier)} writes into its file,
+     * by the same way, held in memory here.
      */
     static byte[] manifest(ManifestHead head, List<Part> parts) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        writeManifest(out, head, parts.stream().map(part -> CanonicalJson.write(member(part))).iterator());
+        writeManifest(out, head, parts.stream().map(part -> CanonicalJson.write(member(part))).iterator(),
+            () -> false);
         return out.toByteArray();
     }
 
@@ -251,10 +293,11 @@ final class ExportArchive {
      * {@code parts} without the closing brace, {@code ,"parts":[}, the
      * canonical members of the parts {@code lines} joined by commas,
      * {@code ]}, and the canonical members after {@code parts} without the
-     * opening brace.
+     * opening brace; whether it wrote it whole. It stops where {@code late}
+     * answers {@code true} before a line.
      */
-    private static void writeManifest(OutputStream out, ManifestHead head, Iterator<String> lines)
-            throws IOException {
+    private static boolean writeManifest(OutputStream out, ManifestHead head, Iterator<String> lines,
+                                         BooleanSupplier late) throws IOException {
         Map<String, Object> before = new LinkedHashMap<>();
         before.put("format", FORMAT);
         before.put("job", head.job().toString());
@@ -273,10 +316,27 @@ final class ExportArchive {
         out.write((opening.substring(0, opening.length() - 1) + ",\"" + PARTS_MEMBER + "\":[").getBytes(StandardCharsets.UTF_8));
         boolean first = true;
         while (lines.hasNext()) {
+            if (late.getAsBoolean()) {
+                return false;
+            }
             out.write(((first ? "" : ",") + lines.next()).getBytes(StandardCharsets.UTF_8));
             first = false;
         }
         out.write(("]," + tail.substring(1)).getBytes(StandardCharsets.UTF_8));
+        return true;
+    }
+
+    /**
+     * Deletes {@code file}, which no exit hands on, while the failure that
+     * left it, where there is one, is thrown: a deletion that fails itself
+     * does not take its place.
+     */
+    private static void deleteLeft(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException undeleted) {
+            // The failure that left the file is the one thrown; the file lies in the temporary directory.
+        }
     }
 
     /** The member of the manifest of {@code part}: its name, size and SHA-256, and its units. */
@@ -336,18 +396,21 @@ final class ExportArchive {
             writing.zip.closeEntry();
         }
 
+        /** Opens the next part; a part that fails to open deletes its file, whatever the failure. */
         private Writing begin() throws IOException {
             partCount++;
             Path file = temporary(".zip");
-            Writing writing;
+            boolean opened = false;
             try {
-                writing = new Writing("part-" + partCount + ".zip", file);
-            } catch (IOException unopened) {
-                Files.deleteIfExists(file);
-                throw unopened;
+                Writing writing = new Writing(partName(partCount), file);
+                open = writing;
+                opened = true;
+                return writing;
+            } finally {
+                if (!opened) {
+                    deleteLeft(file);
+                }
             }
-            open = writing;
-            return writing;
         }
     }
 
@@ -417,15 +480,19 @@ final class ExportArchive {
             this.zip = new ZipOutputStream(hashed, StandardCharsets.UTF_8);
         }
 
-        /** Closes the part and answers it; a part that fails to close deletes its file before it fails. */
+        /** Closes the part and answers it; a part that fails to close deletes its file, whatever the failure. */
         Part close() throws IOException {
+            boolean closed = false;
             try {
                 zip.close();
-                return new Part(name, file, Files.size(file),
+                Part part = new Part(name, file, Files.size(file),
                     HexFormat.of().formatHex(hashed.getMessageDigest().digest()), units);
-            } catch (IOException unclosed) {
-                Files.deleteIfExists(file);
-                throw unclosed;
+                closed = true;
+                return part;
+            } finally {
+                if (!closed) {
+                    deleteLeft(file);
+                }
             }
         }
     }

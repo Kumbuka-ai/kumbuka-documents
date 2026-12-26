@@ -65,7 +65,13 @@ import static org.mockito.Mockito.when;
  * failing the job on the state it is found in; a failed run setting the state
  * first and deleting what it laid down after, the key of an object named
  * before the request that writes it, and starting no new deletion once five
- * minutes have passed; a unit past its bound ending as {@code UNIT_OVERSIZE};
+ * minutes have passed; a unit past its bound ending as {@code UNIT_OVERSIZE},
+ * and so a unit of too many tags; a part whose line passes the bound of the
+ * directory ending as {@code ARCHIVE_OVERSIZE}, the part just stored deleted
+ * and no temporary file left; a deadline passed before the manifest is
+ * written storing no manifest; a request cut off at the deadline ending with
+ * it, its key deleted, the bound of a request the time left until the
+ * deadline and that of a deletion the time left of its five minutes;
  * a job the executor does not take failed rather than left waiting, unless
  * failing it fails itself, when it stays queued until overdue, the real
  * executor refusing beyond its queue; and the tenant of the job bound during
@@ -132,7 +138,7 @@ class ExportRunnerModuleTest {
 
         verify(steps, never()).bucket(any());
         verify(steps, never()).page(any(), any(), any());
-        verify(steps, never()).put(any(), anyString(), any(), anyString(), anyString());
+        verify(steps, never()).put(any(), anyString(), any(), anyString(), anyString(), any());
         verify(steps, never()).fail(any(), any(), anyString(), any(), any());
     }
 
@@ -175,12 +181,12 @@ class ExportRunnerModuleTest {
         ExportJobView job = begun();
         List<String> stored = new ArrayList<>();
         List<byte[]> manifests = new ArrayList<>();
-        when(steps.put(eq(job), anyString(), any(), anyString(), anyString())).thenAnswer(call -> {
+        when(steps.put(eq(job), anyString(), any(), anyString(), anyString(), any())).thenAnswer(call -> {
             stored.add(call.getArgument(1));
             if (ExportArchive.MANIFEST_NAME.equals(call.getArgument(1))) {
                 manifests.add(Files.readAllBytes(call.<Path>getArgument(2)));
             }
-            return true;
+            return ExportRun.Stored.WRITTEN;
         });
         when(steps.finish(eq(TENANT), eq(job), anyString(), any())).thenReturn(true);
 
@@ -190,7 +196,7 @@ class ExportRunnerModuleTest {
             .containsExactly("part-1.zip", "part-2.zip", "manifest.json");
         verify(steps).bucket(job);
         verify(steps).finish(eq(TENANT), eq(job), eq(sha256(manifests.get(0))), any());
-        verify(steps, never()).delete(any(), anyString());
+        verify(steps, never()).delete(any(), anyString(), any());
         verify(steps, never()).fail(any(), any(), anyString(), any(), any());
     }
 
@@ -202,9 +208,9 @@ class ExportRunnerModuleTest {
 
         runner(1).run(TICKET);
 
-        verify(steps).delete(job, "part-1.zip");
-        verify(steps).delete(job, "part-2.zip");
-        verify(steps).delete(job, "manifest.json");
+        verify(steps).delete(eq(job), eq("part-1.zip"), any());
+        verify(steps).delete(eq(job), eq("part-2.zip"), any());
+        verify(steps).delete(eq(job), eq("manifest.json"), any());
         verify(steps, never()).fail(any(), any(), anyString(), any(), any());
     }
 
@@ -219,7 +225,7 @@ class ExportRunnerModuleTest {
 
         InOrder order = inOrder(steps);
         order.verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.UNEXPECTED_FAILURE), any());
-        order.verify(steps).delete(job, "part-1.zip");
+        order.verify(steps).delete(eq(job), eq("part-1.zip"), any());
         verify(steps, never()).finish(any(), any(), anyString(), any());
     }
 
@@ -233,7 +239,7 @@ class ExportRunnerModuleTest {
 
         runner(1).run(TICKET);
 
-        verify(steps).delete(job, "part-1.zip");
+        verify(steps).delete(eq(job), eq("part-1.zip"), any());
 
         ExportRun other = mock(ExportRun.class);
         ExportJobView second = queued();
@@ -243,12 +249,13 @@ class ExportRunnerModuleTest {
         when(other.unit(eq(TENANT), eq(second), eq(FIRST), eq(PREFIX), any())).thenAnswer(writes("a"));
         when(other.unit(eq(TENANT), eq(second), eq(SECOND), eq(PREFIX), any()))
             .thenThrow(new IllegalStateException("probe"));
-        when(other.put(eq(second), anyString(), any(), anyString(), anyString())).thenReturn(true);
+        when(other.put(eq(second), anyString(), any(), anyString(), anyString(), any()))
+            .thenReturn(ExportRun.Stored.WRITTEN);
         when(other.fail(any(), any(), anyString(), any(), any())).thenReturn(false);
         when(tenants.bind(any())).thenReturn(() -> { });
         new ExportRunner(other, tenants, clock, executor(), direct(), limits(1)).run(TICKET);
 
-        verify(other).delete(second, "part-1.zip");
+        verify(other).delete(eq(second), eq("part-1.zip"), any());
     }
 
     @Test
@@ -256,7 +263,7 @@ class ExportRunnerModuleTest {
         ExportJobView job = begun();
         stores(job);
         when(steps.unit(eq(TENANT), eq(job), eq(SECOND), eq(PREFIX), any())).thenThrow(new IllegalStateException("probe"));
-        doThrow(new IllegalStateException("store down")).when(steps).delete(job, "part-1.zip");
+        doThrow(new IllegalStateException("store down")).when(steps).delete(eq(job), eq("part-1.zip"), any());
 
         runner(1).run(TICKET);
 
@@ -272,39 +279,39 @@ class ExportRunnerModuleTest {
 
         runner(1).run(TICKET);
 
-        verify(steps).delete(job, "part-1.zip");
-        verify(steps, never()).delete(job, "part-2.zip");
-        verify(steps, never()).delete(job, "manifest.json");
+        verify(steps).delete(eq(job), eq("part-1.zip"), any());
+        verify(steps, never()).delete(eq(job), eq("part-2.zip"), any());
+        verify(steps, never()).delete(eq(job), eq("manifest.json"), any());
         assertThat(ExportRunner.CLEANUP).as("five minutes, from the change list of the review").isEqualTo(Duration.ofMinutes(5));
     }
 
     @Test
     void the_key_of_a_part_whose_request_fails_is_deleted_all_the_same() {
         ExportJobView job = begun();
-        when(steps.put(eq(job), eq("part-1.zip"), any(), anyString(), anyString()))
+        when(steps.put(eq(job), eq("part-1.zip"), any(), anyString(), anyString(), any()))
             .thenThrow(new IllegalStateException("accepted, then the answer was lost"));
 
         runner(1).run(TICKET);
 
-        verify(steps).delete(job, "part-1.zip");
+        verify(steps).delete(eq(job), eq("part-1.zip"), any());
         verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.UNEXPECTED_FAILURE), any());
     }
 
     @Test
     void the_key_of_the_manifest_whose_request_fails_is_deleted_all_the_same() {
         ExportJobView job = begun();
-        when(steps.put(eq(job), anyString(), any(), anyString(), anyString())).thenAnswer(call -> {
+        when(steps.put(eq(job), anyString(), any(), anyString(), anyString(), any())).thenAnswer(call -> {
             if (ExportArchive.MANIFEST_NAME.equals(call.getArgument(1))) {
                 throw new IllegalStateException("accepted, then the answer was lost");
             }
-            return true;
+            return ExportRun.Stored.WRITTEN;
         });
 
         runner(1).run(TICKET);
 
-        verify(steps).delete(job, "manifest.json");
-        verify(steps).delete(job, "part-1.zip");
-        verify(steps).delete(job, "part-2.zip");
+        verify(steps).delete(eq(job), eq("manifest.json"), any());
+        verify(steps).delete(eq(job), eq("part-1.zip"), any());
+        verify(steps).delete(eq(job), eq("part-2.zip"), any());
     }
 
     @Test
@@ -335,7 +342,7 @@ class ExportRunnerModuleTest {
 
         verify(steps, never()).unit(eq(TENANT), eq(job), eq(SECOND), eq(PREFIX), any());
         verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.DEADLINE_EXCEEDED), any());
-        verify(steps, never()).put(any(), anyString(), any(), anyString(), anyString());
+        verify(steps, never()).put(any(), anyString(), any(), anyString(), anyString(), any());
     }
 
     @Test
@@ -361,11 +368,11 @@ class ExportRunnerModuleTest {
     @Test
     void a_run_whose_sixty_minutes_pass_while_its_manifest_is_stored_ends_with_its_deadline_and_not_done() {
         ExportJobView job = begun();
-        when(steps.put(eq(job), anyString(), any(), anyString(), anyString())).thenAnswer(call -> {
+        when(steps.put(eq(job), anyString(), any(), anyString(), anyString(), any())).thenAnswer(call -> {
             if (ExportArchive.MANIFEST_NAME.equals(call.getArgument(1))) {
                 clock.at(DEADLINE);
             }
-            return true;
+            return ExportRun.Stored.WRITTEN;
         });
 
         runner(1).run(TICKET);
@@ -373,7 +380,7 @@ class ExportRunnerModuleTest {
         verify(steps, never()).finish(any(), any(), anyString(), any());
         InOrder order = inOrder(steps);
         order.verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.DEADLINE_EXCEEDED), any());
-        order.verify(steps).delete(job, "manifest.json");
+        order.verify(steps).delete(eq(job), eq("manifest.json"), any());
     }
 
     @Test
@@ -388,7 +395,7 @@ class ExportRunnerModuleTest {
 
         runner(1).run(TICKET);
 
-        verify(steps, never()).put(any(), anyString(), any(), anyString(), anyString());
+        verify(steps, never()).put(any(), anyString(), any(), anyString(), anyString(), any());
         verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.DEADLINE_EXCEEDED), any());
     }
 
@@ -406,10 +413,10 @@ class ExportRunnerModuleTest {
         when(tenants.bind(any())).thenReturn(() -> { });
 
         new ExportRunner(steps, tenants, clock, executor(), direct(),
-            new ExportRunner.Limits(1, 10, 100, ExportRunner.CLEANUP)).run(TICKET);
+            new ExportRunner.Limits(1, 10, 100, ExportArchive.DIRECTORY_MAXIMUM, ExportRunner.CLEANUP)).run(TICKET);
 
         verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.UNIT_OVERSIZE), any());
-        verify(steps).delete(job, "part-1.zip");
+        verify(steps).delete(eq(job), eq("part-1.zip"), any());
     }
 
     @Test
@@ -429,13 +436,87 @@ class ExportRunnerModuleTest {
         when(tenants.bind(any())).thenReturn(() -> { });
 
         new ExportRunner(steps, tenants, clock, executor(), direct(),
-            new ExportRunner.Limits(1, 10, 31, ExportRunner.CLEANUP)).run(TICKET);
+            new ExportRunner.Limits(1, 10, 31, ExportArchive.DIRECTORY_MAXIMUM, ExportRunner.CLEANUP)).run(TICKET);
 
         verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.UNIT_OVERSIZE), any());
         verify(steps, never()).finish(any(), any(), anyString(), any());
-        verify(steps).delete(job, "part-1.zip");
-        verify(steps, never()).put(eq(job), eq("part-2.zip"), any(), anyString(), anyString());
-        verify(steps, never()).put(eq(job), eq("manifest.json"), any(), anyString(), anyString());
+        verify(steps).delete(eq(job), eq("part-1.zip"), any());
+        verify(steps, never()).put(eq(job), eq("part-2.zip"), any(), anyString(), anyString(), any());
+        verify(steps, never()).put(eq(job), eq("manifest.json"), any(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void a_unit_whose_document_or_section_carries_too_many_tags_ends_the_run_as_unit_oversize() throws IOException {
+        ExportJobView job = begun();
+        stores(job);
+        when(steps.unit(eq(TENANT), eq(job), eq(SECOND), eq(PREFIX), any()))
+            .thenReturn(ExportRun.UnitOutcome.OVERSIZE);
+
+        runner(1).run(TICKET);
+
+        verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.UNIT_OVERSIZE), any());
+        verify(steps, never()).finish(any(), any(), anyString(), any());
+        verify(steps).delete(eq(job), eq("part-1.zip"), any());
+        verify(steps, never()).put(eq(job), eq("manifest.json"), any(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void a_part_whose_line_would_pass_the_bound_of_the_directory_ends_the_run_as_archive_oversize()
+            throws IOException {
+        ExportJobView job = begun();
+        stores(job);
+        when(tenants.bind(any())).thenReturn(() -> { });
+        List<Path> before = temporaryFiles();
+
+        new ExportRunner(steps, tenants, clock, executor(), direct(),
+            new ExportRunner.Limits(1, 10, ExportRunner.UNIT_MAXIMUM, 1, ExportRunner.CLEANUP)).run(TICKET);
+
+        verify(steps).put(eq(job), eq("part-1.zip"), any(), anyString(), anyString(), any());
+        verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.ARCHIVE_OVERSIZE), any());
+        verify(steps).delete(eq(job), eq("part-1.zip"), any());
+        verify(steps, never()).put(eq(job), eq("part-2.zip"), any(), anyString(), anyString(), any());
+        verify(steps, never()).put(eq(job), eq("manifest.json"), any(), anyString(), anyString(), any());
+        verify(steps, never()).finish(any(), any(), anyString(), any());
+        assertThat(temporaryFiles()).as("no temporary file of the run is left").isEqualTo(before);
+    }
+
+    @Test
+    void a_run_whose_sixty_minutes_pass_before_its_manifest_is_written_stores_no_manifest_and_leaves_no_file() {
+        ExportJobView job = begun();
+        stores(job);
+        when(steps.trashIncluded(job)).thenAnswer(call -> {
+            clock.at(DEADLINE);
+            return false;
+        });
+        List<Path> before = temporaryFiles();
+
+        runner(1).run(TICKET);
+
+        verify(steps, never()).put(eq(job), eq("manifest.json"), any(), anyString(), anyString(), any());
+        verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.DEADLINE_EXCEEDED), any());
+        verify(steps, never()).delete(eq(job), eq("manifest.json"), any());
+        verify(steps).delete(eq(job), eq("part-2.zip"), any());
+        assertThat(temporaryFiles()).isEqualTo(before);
+    }
+
+    @Test
+    void a_request_cut_off_at_the_deadline_ends_the_run_with_its_deadline_and_its_key_is_deleted() {
+        ExportJobView job = begun();
+        when(steps.put(eq(job), eq("part-1.zip"), any(), anyString(), anyString(), any()))
+            .thenReturn(ExportRun.Stored.OVERDUE);
+        org.mockito.ArgumentCaptor<Duration> within = org.mockito.ArgumentCaptor.forClass(Duration.class);
+        org.mockito.ArgumentCaptor<Duration> deletion = org.mockito.ArgumentCaptor.forClass(Duration.class);
+
+        runner(1).run(TICKET);
+
+        verify(steps).put(eq(job), eq("part-1.zip"), any(), anyString(), anyString(), within.capture());
+        assertThat(within.getValue()).as("the time left until the deadline, sixty minutes after the begin")
+            .isEqualTo(Duration.ofMinutes(60));
+        verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.DEADLINE_EXCEEDED), any());
+        verify(steps).delete(eq(job), eq("part-1.zip"), deletion.capture());
+        assertThat(deletion.getValue()).as("the time left of the five minutes of the deletion")
+            .isEqualTo(Duration.ofMinutes(5));
+        verify(steps, never()).put(eq(job), eq("part-2.zip"), any(), anyString(), anyString(), any());
     }
 
     @Test
@@ -448,8 +529,8 @@ class ExportRunnerModuleTest {
 
         verify(steps).fail(eq(TENANT), eq(job), eq("running"), eq(ExportFailure.UNEXPECTED_FAILURE), any());
         verify(steps, never()).finish(any(), any(), anyString(), any());
-        verify(steps, never()).delete(any(), anyString());
-        verify(steps, never()).put(any(), anyString(), any(), anyString(), anyString());
+        verify(steps, never()).delete(any(), anyString(), any());
+        verify(steps, never()).put(any(), anyString(), any(), anyString(), anyString(), any());
     }
 
     @Test
@@ -471,7 +552,7 @@ class ExportRunnerModuleTest {
         runner(1_000).run(TICKET);
 
         verify(steps).page(TENANT, job, Optional.of(full.get(full.size() - 1)));
-        verify(steps).put(eq(job), eq("part-1.zip"), any(), anyString(), anyString());
+        verify(steps).put(eq(job), eq("part-1.zip"), any(), anyString(), anyString(), any());
         verify(steps).finish(eq(TENANT), eq(job), anyString(), any());
         assertThat(ExportRun.PAGE_SIZE).as("a full page is 50 heads").isEqualTo(50);
     }
@@ -555,7 +636,8 @@ class ExportRunnerModuleTest {
     }
 
     private static ExportRunner.Limits limits(long partBytes) {
-        return new ExportRunner.Limits(partBytes, 10_000, ExportRunner.UNIT_MAXIMUM, ExportRunner.CLEANUP);
+        return new ExportRunner.Limits(partBytes, 10_000, ExportRunner.UNIT_MAXIMUM, ExportArchive.DIRECTORY_MAXIMUM,
+            ExportRunner.CLEANUP);
     }
 
     /** A waiting job found by the run, which begins, reads one page of two documents, each a unit. */
@@ -574,14 +656,15 @@ class ExportRunnerModuleTest {
     }
 
     private void stores(ExportJobView job) {
-        when(steps.put(eq(job), anyString(), any(), anyString(), anyString())).thenReturn(true);
+        when(steps.put(eq(job), anyString(), any(), anyString(), anyString(), any()))
+            .thenReturn(ExportRun.Stored.WRITTEN);
     }
 
     private void advanceOnDelete(ExportJobView job, String name, Duration by) {
         org.mockito.Mockito.doAnswer(call -> {
             clock.at(clock.instant().plus(by));
             return null;
-        }).when(steps).delete(job, name);
+        }).when(steps).delete(eq(job), eq(name), any());
     }
 
     /** A unit {@code {"n": slug}} without sections, written in full through the writer the run hands over. */
@@ -623,6 +706,16 @@ class ExportRunnerModuleTest {
                 return work.get();
             }
         };
+    }
+
+    /** The temporary files of export runs, {@code kumbuka-export-*}, standing now. */
+    private static List<Path> temporaryFiles() {
+        try (var listed = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+            return listed.filter(path -> path.getFileName().toString().startsWith("kumbuka-export-")).sorted()
+                .toList();
+        } catch (IOException unlisted) {
+            throw new IllegalStateException(unlisted);
+        }
     }
 
     private static String sha256(byte[] bytes) {

@@ -15,6 +15,7 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
+import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
@@ -152,6 +153,51 @@ public class AttachmentRepository {
     }
 
     /**
+     * Writes the bytes of {@code bytes} to {@code location} as {@link #put}
+     * does, without metadata, the whole request -- its connection, the
+     * transfer of its bytes and every retry -- cut off once {@code within}
+     * has passed ({@code apiCallTimeout}); for the archive of an export alone,
+     * the attachments keep {@link #put}. Answers {@link Bounded#WRITTEN},
+     * {@link Bounded#STANDING} where an object stood at the location already,
+     * or {@link Bounded#OVERDUE} where the request was cut off, or
+     * {@code within} was not positive and no request was sent; a request cut
+     * off leaves open whether the store wrote the object.
+     */
+    public Bounded put(AttachmentLocation location, Path bytes, String sha256, String contentType, Duration within) {
+        if (!within.isPositive()) {
+            return Bounded.OVERDUE;
+        }
+        try {
+            client.putObject(request -> request.bucket(location.bucket()).key(location.key()).ifNoneMatch("*")
+                .checksumSHA256(sha256).contentType(contentType)
+                .overrideConfiguration(call -> call.apiCallTimeout(within)), RequestBody.fromFile(bytes));
+            return Bounded.WRITTEN;
+        } catch (ApiCallTimeoutException cutOff) {
+            return Bounded.OVERDUE;
+        } catch (S3Exception refused) {
+            if (refused.statusCode() == STANDING) {
+                return Bounded.STANDING;
+            }
+            throw refused;
+        }
+    }
+
+    /**
+     * Deletes the object at {@code location} as {@link #delete(AttachmentLocation)}
+     * does, the whole request cut off once {@code within} has passed
+     * ({@code apiCallTimeout}), which fails it with the exception of the SDK;
+     * for the archive of an export alone. Where {@code within} is not
+     * positive, no request is sent and nothing is deleted.
+     */
+    public void delete(AttachmentLocation location, Duration within) {
+        if (!within.isPositive()) {
+            return;
+        }
+        client.deleteObject(request -> request.bucket(location.bucket()).key(location.key())
+            .overrideConfiguration(call -> call.apiCallTimeout(within)));
+    }
+
+    /**
      * One listing of {@code bucket} ({@code ListObjectsV2}): at most
      * {@value #LISTING_MAXIMUM} keys that begin with {@code prefix}, in the
      * order of the store, the order of their bytes in UTF-8, each after
@@ -184,6 +230,16 @@ public class AttachmentRepository {
     /** Where the read access of the store serves the object at {@code location}: its base URL, the bucket, the key. */
     public URI target(AttachmentLocation location) {
         return URI.create(readUrl + "/" + location.bucket() + "/" + location.key());
+    }
+
+    /** What became of a write of the archive of an export whose whole request is bounded in time. */
+    public enum Bounded {
+        /** The store wrote the object. */
+        WRITTEN,
+        /** An object stood at the location already, which keeps its bytes. */
+        STANDING,
+        /** The request was cut off at its bound, or never sent: whether the store wrote the object is open. */
+        OVERDUE
     }
 
     /**

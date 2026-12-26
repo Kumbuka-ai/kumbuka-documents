@@ -27,9 +27,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -45,7 +47,11 @@ import static org.mockito.Mockito.when;
  * outline, the texts exactly as stored -- a line end CR LF, white space at the
  * end of a title and a line, a letter with a combining accent beside the same
  * letter precomposed --, a field without a value absent, and nothing of the
- * technical identities, the number of the order or the derived indexes.
+ * technical identities, the number of the order or the derived indexes. A
+ * document or a section of exactly 10000 tags is written, one of 10001 ends
+ * its unit as {@code OVERSIZE}, the tags read cut at 10001 rows; and a page
+ * whose sections carry more than 10000 tags together is read section by
+ * section and written as the same tree, byte for byte.
  */
 class ExportUnitModuleTest {
 
@@ -82,9 +88,8 @@ class ExportUnitModuleTest {
 
         when(sections.pageOfDocument(SCOPE_ID, document.id(), 0, ExportRun.SECTION_PAGE))
             .thenReturn(List.of(intro, after));
-        when(tags.ofDocuments(SCOPE_ID, List.of(document.id()))).thenReturn(Map.of(document.id(),
-            List.of("zeta", "alpha")));
-        when(tags.ofSections(SCOPE_ID, List.of(intro.id(), after.id()))).thenReturn(Map.of(intro.id(),
+        when(tags.ofDocumentUpTo(SCOPE_ID, document.id(), 10_001)).thenReturn(List.of("zeta", "alpha"));
+        when(tags.ofSectionsUpTo(SCOPE_ID, List.of(intro.id(), after.id()), 10_001)).thenReturn(Map.of(intro.id(),
             List.of("beta")));
         when(machineFields.ofDocumentIn(SCOPE_ID, document.id())).thenReturn(List.of(summary));
         when(machineFields.ofSectionsIn(SCOPE_ID, List.of(intro.id(), after.id()))).thenReturn(List.of(suggestions));
@@ -157,6 +162,78 @@ class ExportUnitModuleTest {
         verify(sections).pageOfDocument(any(), any(), eq(50L), eq(ExportRun.SECTION_PAGE));
     }
 
+    @Test
+    void a_document_of_exactly_ten_thousand_tags_is_written_and_one_of_ten_thousand_and_one_is_oversize() {
+        Document document = document("tagged");
+        when(sections.pageOfDocument(SCOPE_ID, document.id(), 0, ExportRun.SECTION_PAGE)).thenReturn(List.of());
+        when(tags.ofDocumentUpTo(SCOPE_ID, document.id(), 10_001)).thenReturn(tokens("t", 10_000));
+
+        assertThat(written(document).text()).contains("\"tags\":" + array(tokens("t", 10_000)) + ",\"title\"");
+
+        when(tags.ofDocumentUpTo(SCOPE_ID, document.id(), 10_001)).thenReturn(tokens("t", 10_001));
+        Attempt over = attempted(document);
+        assertThat(over.outcome()).isEqualTo(ExportRun.UnitOutcome.OVERSIZE);
+        assertThat(over.opened()).as("no entry opened").isEmpty();
+    }
+
+    @Test
+    void a_section_of_exactly_ten_thousand_tags_is_written_and_one_of_ten_thousand_and_one_is_oversize() {
+        Document document = document("tagged");
+        Section only = new Section(new UUID(0xE0, 1), document, "s1", 1, "T1", "B1", new Stamp("probe-writer", LAID));
+        when(sections.pageOfDocument(SCOPE_ID, document.id(), 0, ExportRun.SECTION_PAGE)).thenReturn(List.of(only));
+        when(tags.ofSectionsUpTo(SCOPE_ID, List.of(only.id()), 10_001))
+            .thenReturn(Map.of(only.id(), tokens("t", 10_000)));
+
+        assertThat(written(document).text())
+            .contains("\"slug\":\"s1\",\"tags\":" + array(tokens("t", 10_000)) + ",\"title\"");
+        verify(tags, never()).ofSectionUpTo(any(), any(), anyInt());
+
+        when(tags.ofSectionsUpTo(SCOPE_ID, List.of(only.id()), 10_001))
+            .thenReturn(Map.of(only.id(), tokens("t", 10_001)));
+        when(tags.ofSectionUpTo(SCOPE_ID, only.id(), 10_001)).thenReturn(tokens("t", 10_001));
+        assertThat(attempted(document).outcome()).isEqualTo(ExportRun.UnitOutcome.OVERSIZE);
+    }
+
+    @Test
+    void a_page_whose_sections_carry_more_than_ten_thousand_tags_together_is_read_section_by_section_as_one_tree() {
+        Document document = document("many");
+        List<Section> outline = new ArrayList<>();
+        List<String> prefixes = List.of("a", "b", "c");
+        for (int n = 1; n <= 3; n++) {
+            outline.add(new Section(new UUID(0xE0, n), document, "s" + n, n, "T" + n, "B" + n,
+                new Stamp("probe-writer", LAID)));
+        }
+        List<UUID> ids = outline.stream().map(Section::id).toList();
+        when(sections.pageOfDocument(SCOPE_ID, document.id(), 0, ExportRun.SECTION_PAGE)).thenReturn(outline);
+        when(tags.ofSectionsUpTo(SCOPE_ID, ids, 10_001)).thenReturn(Map.of(ids.get(0), tokens("a", 4_000),
+            ids.get(1), tokens("b", 4_000), ids.get(2), tokens("c", 2_001)));
+        for (int n = 0; n < 3; n++) {
+            when(tags.ofSectionUpTo(SCOPE_ID, ids.get(n), 10_001)).thenReturn(tokens(prefixes.get(n), 4_000));
+        }
+
+        String text = written(document).text();
+
+        StringBuilder expected = new StringBuilder("{\"address\":\"documents://probe/default/many\","
+            + "\"conflict_token\":\"2026-12-24T08:00:00.123456Z\",\"fields\":{\"contributor\":\"probe-writer\","
+            + "\"created_at\":\"2026-12-24T08:00:00.123456Z\",\"creator\":\"probe-writer\",\"existence\":\"live\","
+            + "\"language\":\"en\",\"purpose\":\"p\",\"tags\":[],\"title\":\"T\",\"updated_at\":"
+            + "\"2026-12-24T08:00:00.123456Z\",\"version\":1},\"sections\":[");
+        for (int n = 1; n <= 3; n++) {
+            expected.append(n == 1 ? "" : ",").append("{\"address\":\"documents://probe/default/many/s").append(n)
+                .append("\",\"conflict_token\":\"2026-12-24T08:00:00.123456Z\",\"fields\":{\"availability\":"
+                    + "\"active\",\"body\":\"B").append(n).append("\",\"contributor\":\"probe-writer\","
+                    + "\"created_at\":\"2026-12-24T08:00:00.123456Z\",\"creator\":\"probe-writer\",\"existence\":"
+                    + "\"live\",\"language_effective\":\"en\",\"protected\":false,\"slug\":\"s").append(n)
+                .append("\",\"tags\":").append(array(tokens(prefixes.get(n - 1), 4_000))).append(",\"title\":\"T")
+                .append(n).append("\",\"updated_at\":\"2026-12-24T08:00:00.123456Z\",\"version\":1}}");
+        }
+        expected.append("]}");
+        assertThat(text).isEqualTo(expected.toString());
+        for (UUID id : ids) {
+            verify(tags).ofSectionUpTo(SCOPE_ID, id, 10_001);
+        }
+    }
+
     /**
      * Writes a document of {@code count} sections, served in pages of 50 as
      * the store serves them, and compares the unit with the text the test
@@ -174,7 +251,7 @@ class ExportUnitModuleTest {
             when(sections.pageOfDocument(SCOPE_ID, document.id(), first, ExportRun.SECTION_PAGE))
                 .thenReturn(outline.subList(first, Math.min(count, first + ExportRun.SECTION_PAGE)));
         }
-        when(tags.ofSections(any(), anyList())).thenReturn(Map.of());
+        when(tags.ofSectionsUpTo(any(), anyList(), anyInt())).thenReturn(Map.of());
         when(machineFields.ofSectionsIn(any(), anyList())).thenReturn(List.of());
 
         Written unit = written(document);
@@ -196,6 +273,56 @@ class ExportUnitModuleTest {
         expected.append("]}");
         assertThat(unit.text()).isEqualTo(expected.toString());
         assertThat(unit.writer().bytes()).isEqualTo(unit.bytes().length);
+    }
+
+    /** A document of the scope without tags or sections of its own, titled {@code T}. */
+    private static Document document(String slug) {
+        return new Document(UUID.fromString("00000000-0000-4000-8000-0000000000d4"), SCOPE_ID,
+            new DocumentDraft("default", slug, "T", "p", "en"), new Stamp("probe-writer", LAID));
+    }
+
+    /** {@code count} tokens {@code <prefix>00000} upwards, in the order of their bytes. */
+    private static List<String> tokens(String prefix, int count) {
+        List<String> tokens = new ArrayList<>();
+        for (int n = 0; n < count; n++) {
+            tokens.add(prefix + String.format("%05d", n));
+        }
+        return tokens;
+    }
+
+    /** {@code tokens} as a JSON array of strings, in their order. */
+    private static String array(List<String> tokens) {
+        return tokens.stream().map(token -> "\"" + token + "\"").collect(Collectors.joining(",", "[", "]"));
+    }
+
+    /** What became of a unit and the entries it opened. */
+    private record Attempt(ExportRun.UnitOutcome outcome, List<String> opened) {
+    }
+
+    /** Reads the unit of {@code document} through the run into a writer of the archive, whatever its outcome. */
+    private Attempt attempted(Document document) {
+        when(tenants.current()).thenReturn(TENANT);
+        when(documents.shareById(SCOPE_ID, HEAD.id())).thenReturn(Optional.of(document));
+        List<String> opened = new ArrayList<>();
+        CanonicalUnit writer = new CanonicalUnit(new CanonicalUnit.Entries() {
+            @Override
+            public OutputStream open(String entry) {
+                opened.add(entry);
+                return OutputStream.nullOutputStream();
+            }
+
+            @Override
+            public void close() {
+                opened.add("closed");
+            }
+        }, Long.MAX_VALUE, () -> false);
+        ExportJobView job = new ExportJobView(UUID.randomUUID(), SCOPE_ID, "running", Optional.empty(), "probe-writer",
+            LAID, Optional.of(LAID), Optional.empty(), Optional.empty(), Optional.empty());
+        try {
+            return new Attempt(run.unit(TENANT, job, HEAD, PREFIX, writer), opened);
+        } catch (IOException unwritten) {
+            throw new IllegalStateException(unwritten);
+        }
     }
 
     /** What a unit wrote: its writer, the entry it opened and its bytes. */

@@ -1710,9 +1710,10 @@ Both calls answer the job in one form:
 `archive_digest` where it is done; a member without a value is absent. No
 answer carries a number of documents, sections or parts: the filter may name
 a person, and there is no figure per person. The state goes `queued`,
-`running`, then `done` or `failed`. `error` holds one of three fixed values,
-`DEADLINE_EXCEEDED`, `UNEXPECTED_FAILURE` or `UNIT_OVERSIZE`, never the
-message of an exception and never a value a caller sent.
+`running`, then `done` or `failed`. `error` holds one of four fixed values,
+`DEADLINE_EXCEEDED`, `UNEXPECTED_FAILURE`, `UNIT_OVERSIZE` or
+`ARCHIVE_OVERSIZE`, never the message of an exception and never a value a
+caller sent.
 
 ### The run
 
@@ -1727,9 +1728,14 @@ message of an exception and never a value a caller sent.
   or still `running` 60 minutes after its `started_at`, counts as aborted.
   The run reads its clock before every page, before every document, between
   two pages of the sections of a document, before every request to the store
-  that writes the archive, and once more after the manifest is stored, before
-  it moves the job to `done`; once its 60 minutes have passed it ends itself
-  as `failed` with `DEADLINE_EXCEEDED`. A start or a read that
+  that writes the archive, before the file of the manifest is created and
+  before every line of the directory is copied into it, and once more after
+  the manifest is stored, before it moves the job to `done`; once its 60
+  minutes have passed it ends itself as `failed` with `DEADLINE_EXCEEDED`,
+  a manifest begun deleted and not sent. Each request that writes the archive
+  is bounded as a whole -- its connection, the transfer of its bytes and every
+  retry -- by the time left until the deadline; a request cut off at it ends
+  the run with `DEADLINE_EXCEEDED` as well, and its key is deleted. A start or a read that
   finds an overdue job -- its run is gone, with a restart for instance --
   fails it first with `DEADLINE_EXCEEDED`, so that a restart holds a scope for
   an hour at most. A failed job that waited is started and finished at the
@@ -1767,13 +1773,15 @@ message of an exception and never a value a caller sent.
   falls before the archive is begun, in the first read of the job or its move
   to `running`, where the job is read again and failed by a change on the
   state it then stands in, `queued` or `running`. A failed run -- by such a
-  failure, by its deadline or by a unit past its bound -- sets the job to
+  failure, by its deadline, by a unit past its bound or by the directory past
+  its bound -- sets the job to
   `failed` first and then deletes the objects it laid down as far as it can,
   also where setting the state fails or finds no row; the key of an object is
   noted before the request that writes it, so that an object the store took
   before the request failed is deleted as well. The deletion starts no new
-  request once five minutes have passed since it began, so that a store that
-  hangs holds no place of the instance for long. Where the deletion fails,
+  request once five minutes have passed since it began, and each of its
+  requests is bounded as a whole by the time left of those five minutes, so
+  that a store that hangs holds no place of the instance for long. Where the deletion fails,
   the job stays `failed`, and what is left in the bucket goes with the
   deletion of the job, which is not built yet. Where setting the job to
   `failed` fails itself, or the binding or the release of the tenant, that
@@ -1787,7 +1795,30 @@ message of an exception and never a value a caller sent.
   nothing is logged: a single document has no
   bound on its sections, and without this one a document could fill the
   temporary directory of the instance and keep its run busy until the
-  deadline.
+  deadline. A document or a section that carries more than 10000 tags ends
+  the run the same way, since `tag_attach` sets no bound per object: the run
+  reads the tags of a document, and those of a page of sections, with one
+  statement each that answers at most 10001 rows; where a page answers more
+  than 10000, they are dropped and read section by section, so that the run
+  never holds more than 10000 tags of a page or of one section.
+- **The bound of the directory.** The directory of the stored parts, from
+  which the manifest is written, holds at most 256 MiB: the bytes of each line,
+  its line end counted, are counted before it is written, and a line that would
+  pass the bound is not written, so a directory of exactly 256 MiB is written.
+  The run then ends as `failed` with `ARCHIVE_OVERSIZE`, nothing is logged, its
+  objects, the part just stored among them, and its temporary files are
+  deleted. So a run holds at most this in the temporary directory at a time:
+  the file of the open part, whose units before its last are below 64 MiB
+  before compression, plus that last unit of at most 1 GiB and at most one
+  piece of it more, a head or a section, with which it passed the bound, plus
+  the directory of at most 256 MiB -- below 1344 MiB and one piece; while the
+  manifest is written, the directory and the manifest, which holds the lines
+  of the directory without their line ends, the commas between them and its
+  head -- at most 512 MiB and the head. The bytes of a part are counted before
+  compression; its file holds them compressed, which for data that does not
+  compress can be slightly more, and the management data of ZIP comes on top.
+  With two runs at a time an instance holds at most twice that. The two runs
+  share no counter: the export of one scope never fails by that of another.
 
 ### The archive
 
@@ -1913,7 +1944,8 @@ references in the texts of the sections.
 ```
 
 The bounds of a part, the deadline, the two runs at a time and the 100
-waiting runs per instance and the bound of a unit are provisional constants
+waiting runs per instance, the bound of a unit, the bound of the tags of a
+document or a section and the bound of the directory are provisional constants
 until a measurement sets them; there is no limit of starts per day.
 
 ## Quick start

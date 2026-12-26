@@ -25,10 +25,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The archive of an export (REA-0001 S13) as it is written, against
@@ -40,9 +42,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  * the bytes the test reads back; a writer stops a unit past its bound; the
  * manifest, written from the directory of the stored parts into a file, is
  * the literal written by hand, with no sum and no number in it; the file of a
- * part and of the manifest is its owner's alone; and discard deletes the file
- * of the part still open and the directory, while the files of closed parts
- * and of the manifest are the caller's to delete.
+ * part and of the manifest is its owner's alone; discard deletes the file of
+ * the part still open and the directory, while the files of closed parts and
+ * of the manifest are the caller's to delete; the directory takes lines up to
+ * exactly its bound, set small here, and not one that passes it by a byte;
+ * and a manifest whose deadline passes before its file or before a line, or
+ * whose writing fails, is not answered and leaves no file.
  */
 class ExportArchiveTest {
 
@@ -51,7 +56,7 @@ class ExportArchiveTest {
 
     @Test
     void a_part_closes_once_its_units_reach_the_bound_in_bytes_and_never_splits_a_unit() throws IOException {
-        ExportArchive archive = new ExportArchive(40, 1_000, BEGUN);
+        ExportArchive archive = new ExportArchive(40, 1_000, ExportArchive.DIRECTORY_MAXIMUM, BEGUN);
         List<ExportArchive.Part> parts = new ArrayList<>();
         try {
             assertThat(write(archive, "a", "aaaa")).as("26 bytes, below 40").isEmpty();
@@ -97,7 +102,8 @@ class ExportArchiveTest {
 
     @Test
     void a_part_closes_once_its_units_reach_their_number() throws IOException {
-        ExportArchive archive = new ExportArchive(ExportArchive.PART_MAXIMUM, 2, BEGUN);
+        ExportArchive archive = new ExportArchive(ExportArchive.PART_MAXIMUM, 2,
+            ExportArchive.DIRECTORY_MAXIMUM, BEGUN);
         List<ExportArchive.Part> parts = new ArrayList<>();
         try {
             assertThat(write(archive, "a", "a")).isEmpty();
@@ -118,7 +124,8 @@ class ExportArchiveTest {
 
     @Test
     void a_unit_of_sections_is_one_canonical_tree_and_a_writer_stops_it_past_its_bound() throws IOException {
-        ExportArchive archive = new ExportArchive(ExportArchive.PART_MAXIMUM, 10, BEGUN);
+        ExportArchive archive = new ExportArchive(ExportArchive.PART_MAXIMUM, 10,
+            ExportArchive.DIRECTORY_MAXIMUM, BEGUN);
         List<ExportArchive.Part> parts = new ArrayList<>();
         try {
             CanonicalUnit unit = archive.unit(1_000, () -> false);
@@ -154,10 +161,11 @@ class ExportArchiveTest {
 
     @Test
     void discard_deletes_the_file_of_a_part_still_open_and_the_directory() throws IOException {
-        ExportArchive empty = new ExportArchive(ExportArchive.PART_MAXIMUM, 10, BEGUN);
+        ExportArchive empty = new ExportArchive(ExportArchive.PART_MAXIMUM, 10,
+            ExportArchive.DIRECTORY_MAXIMUM, BEGUN);
         assertThat(empty.finish()).isEmpty();
 
-        ExportArchive archive = new ExportArchive(1_000, 10, BEGUN);
+        ExportArchive archive = new ExportArchive(1_000, 10, ExportArchive.DIRECTORY_MAXIMUM, BEGUN);
         List<Path> before = temporaryFiles();
         ExportArchive.Part stored = write(archive, "first", "x").orElseGet(() -> finish(archive));
         archive.recorded(stored);
@@ -202,11 +210,11 @@ class ExportArchiveTest {
             + "\"finished_at\":\"2026-12-24T09:00:01Z\",\"format\":\"kumbuka-documents-export/1\",\"job\":"
             + "\"0b1c2d3e-4f50-4617-8899-aabbccddeeff\",\"parts\":[],\"scope\":\"probe\",\"trash_included\":false}");
 
-        ExportArchive archive = new ExportArchive(1_000, 10, BEGUN);
+        ExportArchive archive = new ExportArchive(1_000, 10, ExportArchive.DIRECTORY_MAXIMUM, BEGUN);
         try {
             archive.recorded(part);
             archive.recorded(part);
-            ExportArchive.Manifest written = archive.manifest(head);
+            ExportArchive.Manifest written = archive.manifest(head, () -> false).orElseThrow();
             try {
                 byte[] bytes = Files.readAllBytes(written.file());
                 String member = literal.substring(literal.indexOf("[{\"name\"") + 1, literal.indexOf("],\"scope\""));
@@ -220,6 +228,106 @@ class ExportArchiveTest {
             }
         } finally {
             archive.discard();
+        }
+    }
+
+    @Test
+    void the_directory_takes_lines_up_to_exactly_its_bound_and_not_a_line_one_byte_over() throws IOException {
+        ExportArchive.Part part = literalPart();
+        String line = "{\"name\":\"part-1.zip\",\"sha256\":"
+            + "\"1111111111111111111111111111111111111111111111111111111111111111\",\"size\":321,\"units\":["
+            + "{\"address\":\"documents://probe/default/a\",\"entry\":\"default/a.json\",\"sha256\":"
+            + "\"2222222222222222222222222222222222222222222222222222222222222222\"}]}\n";
+        long bytes = line.getBytes(StandardCharsets.UTF_8).length;
+        ExportArchive.ManifestHead head = new ExportArchive.ManifestHead("probe", JOB, Optional.empty(), false,
+            Instant.parse("2026-12-24T09:00:00Z"), Instant.parse("2026-12-24T09:00:01Z"));
+
+        ExportArchive exact = new ExportArchive(1_000, 10, 2 * bytes, BEGUN);
+        ExportArchive over = new ExportArchive(1_000, 10, 2 * bytes - 1, BEGUN);
+        try {
+            assertThat(exact.recorded(part)).isTrue();
+            assertThat(exact.recorded(part)).as("two lines are exactly the bound").isTrue();
+            assertThat(exact.recorded(part)).as("a third passes it").isFalse();
+            assertThat(over.recorded(part)).isTrue();
+            assertThat(over.recorded(part)).as("the second line passes the bound by one byte").isFalse();
+
+            assertThat(members(exact, head)).as("the line that passed is not written").isEqualTo(2);
+            assertThat(members(over, head)).isEqualTo(1);
+            assertThat(ExportArchive.DIRECTORY_MAXIMUM).as("256 MiB, from the change list of the review")
+                .isEqualTo(268_435_456L);
+        } finally {
+            exact.discard();
+            over.discard();
+        }
+    }
+
+    @Test
+    void a_deadline_that_passes_while_the_manifest_is_written_answers_no_manifest_and_leaves_no_file()
+            throws IOException {
+        ExportArchive archive = new ExportArchive(1_000, 10, ExportArchive.DIRECTORY_MAXIMUM, BEGUN);
+        ExportArchive.ManifestHead head = new ExportArchive.ManifestHead("probe", JOB, Optional.empty(), false,
+            Instant.parse("2026-12-24T09:00:00Z"), Instant.parse("2026-12-24T09:00:01Z"));
+        try {
+            archive.recorded(literalPart());
+            archive.recorded(literalPart());
+            List<Path> before = temporaryFiles();
+            AtomicInteger asked = new AtomicInteger();
+
+            assertThat(archive.manifest(head, () -> asked.incrementAndGet() > 2))
+                .as("in time before the file and before the first line, late before the second").isEmpty();
+            assertThat(asked.get()).isEqualTo(3);
+            assertThat(temporaryFiles()).as("the begun manifest is deleted")
+                .containsExactlyInAnyOrderElementsOf(before);
+
+            asked.set(0);
+            assertThat(archive.manifest(head, () -> asked.incrementAndGet() > 0)).isEmpty();
+            assertThat(asked.get()).as("late before the file is created").isEqualTo(1);
+            assertThat(temporaryFiles()).containsExactlyInAnyOrderElementsOf(before);
+        } finally {
+            archive.discard();
+        }
+    }
+
+    @Test
+    void a_failure_nobody_foresaw_while_the_manifest_is_written_leaves_no_file_and_stays_the_one_thrown()
+            throws IOException {
+        ExportArchive archive = new ExportArchive(1_000, 10, ExportArchive.DIRECTORY_MAXIMUM, BEGUN);
+        ExportArchive.ManifestHead head = new ExportArchive.ManifestHead("probe", JOB, Optional.empty(), false,
+            Instant.parse("2026-12-24T09:00:00Z"), Instant.parse("2026-12-24T09:00:01Z"));
+        IllegalStateException probe = new IllegalStateException("probe");
+        try {
+            archive.recorded(literalPart());
+            List<Path> before = temporaryFiles();
+            AtomicInteger asked = new AtomicInteger();
+
+            assertThatThrownBy(() -> archive.manifest(head, () -> {
+                if (asked.incrementAndGet() > 1) {
+                    throw probe;
+                }
+                return false;
+            })).isSameAs(probe);
+            assertThat(temporaryFiles()).containsExactlyInAnyOrderElementsOf(before);
+        } finally {
+            archive.discard();
+        }
+    }
+
+    /** The part of the literal of the manifest: one unit, size 321, both digests written out. */
+    private static ExportArchive.Part literalPart() {
+        return new ExportArchive.Part("part-1.zip", Path.of("unused"), 321,
+            "1111111111111111111111111111111111111111111111111111111111111111", List.of(
+                new ExportArchive.Unit("documents://probe/default/a", "default/a.json",
+                    "2222222222222222222222222222222222222222222222222222222222222222")));
+    }
+
+    /** The number of parts the manifest of {@code archive} names, written into its file and read back. */
+    private static int members(ExportArchive archive, ExportArchive.ManifestHead head) throws IOException {
+        ExportArchive.Manifest written = archive.manifest(head, () -> false).orElseThrow();
+        try {
+            String text = Files.readString(written.file(), StandardCharsets.UTF_8);
+            return text.split("\"name\":\"part-1.zip\"", -1).length - 1;
+        } finally {
+            Files.deleteIfExists(written.file());
         }
     }
 

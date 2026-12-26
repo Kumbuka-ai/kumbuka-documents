@@ -85,17 +85,30 @@ import java.util.function.Supplier;
  *
  * <p><strong>The deadline.</strong> Before every page, before every document,
  * between two pages of the sections of a document, before every request to
- * the store that writes the archive, and after the manifest is stored, before
- * the job is moved to {@code done}, the run reads its clock: once
- * {@link ExportJob#LIMIT} has passed since the job started, it ends itself as
- * {@code failed} with {@code DEADLINE_EXCEEDED}.
+ * the store that writes the archive, before the file of the manifest is
+ * created and before every line of the directory is copied into it, and after
+ * the manifest is stored, before the job is moved to {@code done}, the run
+ * reads its clock: once {@link ExportJob#LIMIT} has passed since the job
+ * started, it ends itself as {@code failed} with {@code DEADLINE_EXCEEDED}, a
+ * manifest begun deleted and not sent. Every request that writes the archive
+ * is bounded as a whole -- its connection, the transfer of its bytes and every
+ * retry -- by the time left until the deadline; a request cut off at it ends
+ * the run with {@code DEADLINE_EXCEEDED} as well.
  *
  * <p><strong>The bound of a unit.</strong> A unit that grows past
  * {@value #UNIT_MAXIMUM} bytes before compression, its closing bytes counted,
  * ends the run as {@code failed} with {@code UNIT_OVERSIZE}, whether it passes
- * the bound in a section or only with its end; the unit is recorded in no
- * part and no directory, and that is no failure nobody foresaw and is not
- * logged.
+ * the bound in a section or only with its end, and so does a unit whose
+ * document or one of whose sections carries more than
+ * {@value ExportRun#TAG_MAXIMUM} tags ({@link ExportRun.UnitOutcome#OVERSIZE});
+ * the unit is recorded in no part and no directory, and that is no failure
+ * nobody foresaw and is not logged.
+ *
+ * <p><strong>The bound of the directory.</strong> A part whose line would take
+ * the directory of the stored parts past {@value ExportArchive#DIRECTORY_MAXIMUM}
+ * bytes, its line end counted, ends the run as {@code failed} with
+ * {@code ARCHIVE_OVERSIZE}; the line is not written, the part just stored is
+ * deleted with the other objects, and that is not logged either.
  *
  * <p><strong>A change that finds no row.</strong> Every change of the job is
  * conditional on the state it expects. Where moving it to {@code running}
@@ -110,16 +123,18 @@ import java.util.function.Supplier;
  * an overdue waiting job or the move to {@code running} --, the job is read
  * again and failed with {@code UNEXPECTED_FAILURE} by a change on the state it
  * then stands in, {@code queued} or {@code running}. Where it falls later, or
- * the deadline passes, or a unit passes its bound, the job is failed first,
- * by a change on {@code running}, and the run then deletes every object it
- * laid down -- the key of an object named before the request that writes it
- * --, also where that change throws or finds no row. The deletion starts no
- * new request once {@code CLEANUP} (five minutes) has passed since it began,
- * so that a store that hangs holds no place of the executor for long; a
- * deletion that fails is not logged again; the job stays {@code failed}, and
- * what is left goes with the deletion of the job. The {@code error} of a job
- * is one of the three values of {@link ExportFailure}, never the message of
- * an exception. Where the failing of the job itself fails, or the binding or
+ * the deadline passes, or a unit or the directory passes its bound, the job is
+ * failed first, by a change on {@code running}, and the run then deletes every
+ * object it laid down -- the parts begun, counted before the request that
+ * writes each, {@code part-1.zip} to {@code part-<n>.zip}, and the manifest,
+ * marked before its request --, also where that change throws or finds no
+ * row. The deletion starts no new request once {@code CLEANUP} (five minutes)
+ * has passed since it began, and bounds each of its requests as a whole by
+ * the time left of it, so that a store that hangs holds no place of the
+ * executor for long; a deletion that fails is not logged again; the job stays
+ * {@code failed}, and what is left goes with the deletion of the job. The
+ * {@code error} of a job is one of the four values of {@link ExportFailure},
+ * never the message of an exception. Where the failing of the job itself fails, or the binding or
  * the release of the tenant, that failure is logged once by itself, and the
  * job stays as it is; it becomes overdue only where it still stands
  * {@code queued} or {@code running}, since the release of the tenant comes
@@ -243,7 +258,7 @@ public class ExportRunner {
         }
         ExportJobView job = begun.get().job();
         Instant deadline = begun.get().at().plus(ExportJob.LIMIT);
-        List<String> laid = new ArrayList<>();
+        Laid laid = new Laid();
         ExportFailure failure;
         try {
             Ending ending = archived(ticket, job, begun.get().at(), deadline, laid);
@@ -305,14 +320,15 @@ public class ExportRunner {
 
     /**
      * Writes the archive of {@code job} and answers the SHA-256 of its
-     * manifest; else the failure that stopped it, the deadline or the bound
-     * of a unit. Every object it lays down is named in {@code laid} before the
-     * request that writes it.
+     * manifest; else the failure that stopped it, the deadline, the bound of
+     * a unit or the bound of the directory. Every object it lays down is
+     * counted in {@code laid} before the request that writes it.
      */
     private Ending archived(ExportTicket ticket, ExportJobView job, Instant begun, Instant deadline,
-                            List<String> laid) throws IOException {
+                            Laid laid) throws IOException {
         UUID tenant = ticket.tenant();
-        ExportArchive archive = new ExportArchive(limits.partBytes(), limits.partUnits(), begun);
+        ExportArchive archive = new ExportArchive(limits.partBytes(), limits.partUnits(), limits.directoryBytes(),
+            begun);
         try {
             if (late(deadline)) {
                 return Ending.LATE;
@@ -335,18 +351,27 @@ public class ExportRunner {
                 after = page.isEmpty() ? after : Optional.of(page.get(page.size() - 1));
             }
             Optional<ExportArchive.Part> rest = archive.finish();
-            if (rest.isPresent() && !stored(writing, rest.get())) {
+            if (rest.isPresent()) {
+                Optional<ExportFailure> unstored = stored(writing, rest.get());
+                if (unstored.isPresent()) {
+                    return Ending.failed(unstored.get());
+                }
+            }
+            Optional<ExportArchive.Manifest> written = archive.manifest(new ExportArchive.ManifestHead(ticket.scope(),
+                job.id(), job.filter(), steps.trashIncluded(job), job.createdAt(), now()), () -> late(deadline));
+            if (written.isEmpty()) {
                 return Ending.LATE;
             }
-            ExportArchive.Manifest manifest = archive.manifest(new ExportArchive.ManifestHead(ticket.scope(), job.id(),
-                job.filter(), steps.trashIncluded(job), job.createdAt(), now()));
+            ExportArchive.Manifest manifest = written.get();
             try {
                 if (late(deadline)) {
                     return Ending.LATE;
                 }
-                laid.add(ExportArchive.MANIFEST_NAME);
-                laidDown(steps.put(job, ExportArchive.MANIFEST_NAME, manifest.file(), manifest.sha256(),
-                    ExportRun.JSON));
+                laid.manifest = true;
+                if (!laidDown(steps.put(job, ExportArchive.MANIFEST_NAME, manifest.file(), manifest.sha256(),
+                        ExportRun.JSON, until(deadline)))) {
+                    return Ending.LATE;
+                }
             } finally {
                 Files.deleteIfExists(manifest.file());
             }
@@ -360,7 +385,8 @@ public class ExportRunner {
      * Writes the unit of every document of {@code page} that still stands into
      * the archive of {@code writing}, each read in a transaction of its own,
      * and stores every part that closes; answers what stopped it, the
-     * deadline or the bound of a unit, and nothing where it wrote them all.
+     * deadline, the bound of a unit or the bound of the directory, and
+     * nothing where it wrote them all.
      */
     private Optional<ExportFailure> written(Writing writing, List<ExportHead> page) throws IOException {
         for (ExportHead head : page) {
@@ -369,13 +395,19 @@ public class ExportRunner {
             }
             CanonicalUnit unit = writing.archive().unit(limits.unitBytes(), () -> late(writing.deadline()));
             ExportRun.UnitOutcome outcome = unit(writing, head, unit);
+            if (outcome == ExportRun.UnitOutcome.OVERSIZE) {
+                return Optional.of(ExportFailure.UNIT_OVERSIZE);
+            }
             if (outcome == ExportRun.UnitOutcome.STOPPED) {
                 return Optional.of(unit.oversize() ? ExportFailure.UNIT_OVERSIZE : ExportFailure.DEADLINE_EXCEEDED);
             }
             if (outcome == ExportRun.UnitOutcome.WRITTEN) {
                 Optional<ExportArchive.Part> closed = writing.archive().written(unit);
-                if (closed.isPresent() && !stored(writing, closed.get())) {
-                    return Optional.of(ExportFailure.DEADLINE_EXCEEDED);
+                if (closed.isPresent()) {
+                    Optional<ExportFailure> unstored = stored(writing, closed.get());
+                    if (unstored.isPresent()) {
+                        return unstored;
+                    }
                 }
             }
         }
@@ -401,19 +433,29 @@ public class ExportRunner {
 
     /**
      * Stores the closed part {@code part}, where the deadline has not passed,
-     * its key named among the objects laid down before the request, records
-     * it in the directory of the archive, and deletes its file in every exit;
-     * whether it stored it.
+     * counted among the objects laid down before the request, the request cut
+     * off at the deadline, records it in the directory of the archive, and
+     * deletes its file in every exit; answers what stopped it, the deadline
+     * or the bound of the directory, and nothing where it stored and recorded
+     * it.
      */
-    private boolean stored(Writing writing, ExportArchive.Part part) throws IOException {
+    private Optional<ExportFailure> stored(Writing writing, ExportArchive.Part part) throws IOException {
         try {
             if (late(writing.deadline())) {
-                return false;
+                return Optional.of(ExportFailure.DEADLINE_EXCEEDED);
             }
-            writing.laid().add(part.name());
-            laidDown(steps.put(writing.job(), part.name(), part.file(), part.sha256(), ExportRun.ZIP));
-            writing.archive().recorded(part);
-            return true;
+            writing.laid().parts++;
+            if (!part.name().equals(ExportArchive.partName(writing.laid().parts))) {
+                throw new IllegalStateException("the parts of an archive are stored in the order of their numbers");
+            }
+            if (!laidDown(steps.put(writing.job(), part.name(), part.file(), part.sha256(), ExportRun.ZIP,
+                    until(writing.deadline())))) {
+                return Optional.of(ExportFailure.DEADLINE_EXCEEDED);
+            }
+            if (!writing.archive().recorded(part)) {
+                return Optional.of(ExportFailure.ARCHIVE_OVERSIZE);
+            }
+            return Optional.empty();
         } finally {
             Files.deleteIfExists(part.file());
         }
@@ -428,29 +470,39 @@ public class ExportRunner {
     }
 
     /**
-     * Holds that the store wrote an object of the archive: no object stands
-     * at the key of the archive of a job before its run writes it, so one that
-     * does is a failure nobody foresaw.
+     * Whether the store wrote an object of the archive: false where its
+     * request was cut off at the deadline. No object stands at the key of the
+     * archive of a job before its run writes it, so one that does is a failure
+     * nobody foresaw.
      */
-    private static void laidDown(boolean written) {
-        if (!written) {
+    private static boolean laidDown(ExportRun.Stored stored) {
+        if (stored == ExportRun.Stored.STANDING) {
             throw new IllegalStateException("an object stood at a key of the archive before the run wrote it");
         }
+        return stored == ExportRun.Stored.WRITTEN;
     }
 
     /**
-     * Deletes the objects {@code laid} of the archive of {@code job}, as far
-     * as the store lets it, and starts no new request once the time for it
-     * has passed.
+     * Deletes the objects {@code laid} of the archive of {@code job} --
+     * {@code part-1.zip} to {@code part-<n>.zip}, then the manifest --, as far
+     * as the store lets it, each request cut off where the time for the
+     * deletion has passed, and starts no new request once it has passed.
      */
-    private void remove(ExportJobView job, List<String> laid) {
+    private void remove(ExportJobView job, Laid laid) {
         Instant until = now().plus(limits.cleanup());
-        for (String name : laid) {
+        List<String> names = new ArrayList<>();
+        for (int number = 1; number <= laid.parts; number++) {
+            names.add(ExportArchive.partName(number));
+        }
+        if (laid.manifest) {
+            names.add(ExportArchive.MANIFEST_NAME);
+        }
+        for (String name : names) {
             if (!now().isBefore(until)) {
                 return;
             }
             try {
-                steps.delete(job, name);
+                steps.delete(job, name, until(until));
             } catch (Exception left) {
                 // Logged no second time: the failure of the run was logged, and what is left goes with the job.
             }
@@ -462,6 +514,11 @@ public class ExportRunner {
         return !now().isBefore(deadline);
     }
 
+    /** The time left until {@code end}; not positive once it has passed. */
+    private Duration until(Instant end) {
+        return Duration.between(now(), end);
+    }
+
     private Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MICROS);
     }
@@ -471,14 +528,25 @@ public class ExportRunner {
      *
      * @param partBytes the bytes of units at which a part closes
      * @param partUnits the units at which a part closes
-     * @param unitBytes the most bytes of one unit
-     * @param cleanup   how long the deletion of the objects of a failed run starts new requests
+     * @param unitBytes      the most bytes of one unit
+     * @param directoryBytes the most bytes of the directory of the stored parts
+     * @param cleanup        how long the deletion of the objects of a failed run starts new requests
      */
-    record Limits(long partBytes, int partUnits, long unitBytes, Duration cleanup) {
+    record Limits(long partBytes, int partUnits, long unitBytes, long directoryBytes, Duration cleanup) {
 
         /** The bounds of the service. */
         static final Limits SERVICE = new Limits(ExportArchive.PART_MAXIMUM, ExportArchive.PART_UNITS, UNIT_MAXIMUM,
-            CLEANUP);
+            ExportArchive.DIRECTORY_MAXIMUM, CLEANUP);
+    }
+
+    /**
+     * What a run laid down, each counted before the request that writes it:
+     * the parts begun, numbered from 1, and whether the manifest was.
+     */
+    private static final class Laid {
+
+        private int parts;
+        private boolean manifest;
     }
 
     /** A job the run moved to {@code running}, and when. */
@@ -504,6 +572,6 @@ public class ExportRunner {
 
     /** What a run writes the archive with: its ticket and job, its deadline, the archive, the objects laid down. */
     private record Writing(ExportTicket ticket, ExportJobView job, Instant deadline, ExportArchive archive,
-                           List<String> laid) {
+                           Laid laid) {
     }
 }

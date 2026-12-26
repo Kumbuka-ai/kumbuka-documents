@@ -19,6 +19,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -70,6 +71,14 @@ import java.util.UUID;
  * read -- the head, then each section -- and the sections of a page are
  * detached from the persistence context once read, so that no more than one
  * page of sections is held at a time, whatever the length of the document.
+ * The tags are read cut at {@value #TAG_MAXIMUM} + 1 rows, never more: those
+ * of the document with one statement, those of a page of sections with one,
+ * and, where that one answers more than {@value #TAG_MAXIMUM}, section by
+ * section, so that no more than {@value #TAG_MAXIMUM} tags of a page, or of
+ * one section, are held at a time; a document or a section that carries more
+ * ends its unit as {@link UnitOutcome#OVERSIZE}. The tags are put in the order
+ * of their bytes by {@link ExportUnit}, not by the statement, whose collation
+ * is not that order.
  * The writer of the run writes them into the local temporary file of the open
  * part of the archive, within the transaction of the unit; it sends nothing
  * to the store there. The export as a whole is no snapshot:
@@ -82,6 +91,12 @@ public class ExportRun {
 
     /** The most sections one page of a unit reads. */
     public static final int SECTION_PAGE = 50;
+
+    /**
+     * The most tags of one document or one section an export writes: one that
+     * carries more ends its unit as {@link UnitOutcome#OVERSIZE}.
+     */
+    public static final int TAG_MAXIMUM = 10_000;
 
     /** The most heads of documents one page of the selection reads. */
     public static final int PAGE_SIZE = 50;
@@ -176,9 +191,10 @@ public class ExportRun {
      * {@code job} as the class says, its address beginning with
      * {@code prefix}, {@code <scheme>://<scope>/}, and hands its pieces to
      * {@code writer} as they are read; answers whether it wrote the unit,
-     * found the document gone, or the writer stopped it, before its end or
-     * at its end, where the closing bytes passed the bound. The caller runs it
-     * in one transaction.
+     * found the document gone, found the document or one of its sections
+     * carrying more than {@value #TAG_MAXIMUM} tags, or the writer stopped it,
+     * before its end or at its end, where the closing bytes passed the bound.
+     * The caller runs it in one transaction.
      */
     public UnitOutcome unit(UUID tenant, ExportJobView job, ExportHead head, String prefix, ExportUnitWriter writer)
             throws IOException {
@@ -190,8 +206,10 @@ public class ExportRun {
         }
         Document document = shared.get();
         String address = ExportUnit.address(prefix, document);
-        List<String> documentTags = tags.ofDocuments(scopeId, List.of(document.id()))
-            .getOrDefault(document.id(), List.of());
+        List<String> documentTags = tags.ofDocumentUpTo(scopeId, document.id(), TAG_MAXIMUM + 1);
+        if (documentTags.size() > TAG_MAXIMUM) {
+            return UnitOutcome.OVERSIZE;
+        }
         if (!writer.begin(address, ExportUnit.entry(document), ExportUnit.head(prefix, document, documentTags,
                 machineFields.ofDocumentIn(scopeId, document.id())))) {
             return UnitOutcome.STOPPED;
@@ -204,17 +222,56 @@ public class ExportRun {
             }
             List<Section> page = sections.pageOfDocument(scopeId, document.id(), after, SECTION_PAGE);
             List<UUID> ids = page.stream().map(Section::id).toList();
-            Map<UUID, List<String>> attached = ids.isEmpty() ? Map.of() : tags.ofSections(scopeId, ids);
             List<MachineField> fields = machineFields.ofSectionsIn(scopeId, ids);
-            for (Section section : page) {
-                if (!writer.section(ExportUnit.section(address, section, attached, fields))) {
-                    return UnitOutcome.STOPPED;
-                }
+            Optional<UnitOutcome> stopped = sectionsWritten(scopeId, address, page, fields, writer);
+            if (stopped.isPresent()) {
+                return stopped.get();
             }
             more = page.size() == SECTION_PAGE;
             after = page.isEmpty() ? after : page.get(page.size() - 1).ordinal();
         }
         return writer.end() ? UnitOutcome.WRITTEN : UnitOutcome.STOPPED;
+    }
+
+    /**
+     * Writes the sections of {@code page} into {@code writer}, their tags read
+     * for the page with one statement cut at {@value #TAG_MAXIMUM} + 1 rows;
+     * where it answers more than {@value #TAG_MAXIMUM}, they are dropped and
+     * read section by section, each cut so, {@code writer} asked before every
+     * section whether the unit may go on, so that the tags of no more than one
+     * section are held at a time. Answers what stopped the unit, and nothing
+     * where every section was written.
+     */
+    private Optional<UnitOutcome> sectionsWritten(UUID scopeId, String address, List<Section> page,
+                                                  List<MachineField> fields, ExportUnitWriter writer)
+            throws IOException {
+        if (page.isEmpty()) {
+            return Optional.empty();
+        }
+        Map<UUID, List<String>> attached = tags.ofSectionsUpTo(scopeId, page.stream().map(Section::id).toList(),
+            TAG_MAXIMUM + 1);
+        if (attached.values().stream().mapToInt(List::size).sum() <= TAG_MAXIMUM) {
+            for (Section section : page) {
+                if (!writer.section(ExportUnit.section(address, section, attached, fields))) {
+                    return Optional.of(UnitOutcome.STOPPED);
+                }
+            }
+            return Optional.empty();
+        }
+        attached = Map.of();
+        for (Section section : page) {
+            if (!writer.proceed()) {
+                return Optional.of(UnitOutcome.STOPPED);
+            }
+            List<String> sectionTags = tags.ofSectionUpTo(scopeId, section.id(), TAG_MAXIMUM + 1);
+            if (sectionTags.size() > TAG_MAXIMUM) {
+                return Optional.of(UnitOutcome.OVERSIZE);
+            }
+            if (!writer.section(ExportUnit.section(address, section, Map.of(section.id(), sectionTags), fields))) {
+                return Optional.of(UnitOutcome.STOPPED);
+            }
+        }
+        return Optional.empty();
     }
 
     /** What became of a unit. */
@@ -224,7 +281,9 @@ public class ExportRun {
         /** The document no longer stands; nothing was written. */
         GONE,
         /** The writer stopped the unit: before its end, or at its end where its closing bytes passed the bound. */
-        STOPPED
+        STOPPED,
+        /** The document or one of its sections carries more than {@value ExportRun#TAG_MAXIMUM} tags. */
+        OVERSIZE
     }
 
     /** Lays down the bucket of the scope of {@code job} where it is absent. */
@@ -236,16 +295,36 @@ public class ExportRun {
      * Writes the file {@code file} as the object {@code name} of the archive
      * of {@code job}, where no object stands there, with {@code sha256}, its
      * SHA-256 in hexadecimal, as its S3 checksum, which the store checks it
-     * against; whether it wrote it.
+     * against, the whole request cut off once {@code within} has passed;
+     * answers whether it wrote it, found an object standing there, or was cut
+     * off, which leaves open whether the store wrote it.
      */
-    public boolean put(ExportJobView job, String name, Path file, String sha256, String contentType) {
-        return objects.put(AttachmentLocation.export(job.scopeId(), job.id(), name), file,
-            Base64.getEncoder().encodeToString(HexFormat.of().parseHex(sha256)), contentType, Map.of());
+    public Stored put(ExportJobView job, String name, Path file, String sha256, String contentType,
+                      Duration within) {
+        return switch (objects.put(AttachmentLocation.export(job.scopeId(), job.id(), name), file,
+                Base64.getEncoder().encodeToString(HexFormat.of().parseHex(sha256)), contentType, within)) {
+            case WRITTEN -> Stored.WRITTEN;
+            case STANDING -> Stored.STANDING;
+            case OVERDUE -> Stored.OVERDUE;
+        };
     }
 
-    /** Deletes the object {@code name} of the archive of {@code job}. */
-    public void delete(ExportJobView job, String name) {
-        objects.delete(AttachmentLocation.export(job.scopeId(), job.id(), name));
+    /** What became of the request that writes an object of the archive. */
+    public enum Stored {
+        /** The store wrote the object. */
+        WRITTEN,
+        /** An object stood at its key already. */
+        STANDING,
+        /** The request was cut off at its bound: whether the store wrote the object is open. */
+        OVERDUE
+    }
+
+    /**
+     * Deletes the object {@code name} of the archive of {@code job}, the whole
+     * request cut off once {@code within} has passed, which fails it.
+     */
+    public void delete(ExportJobView job, String name, Duration within) {
+        objects.delete(AttachmentLocation.export(job.scopeId(), job.id(), name), within);
     }
 
     /**

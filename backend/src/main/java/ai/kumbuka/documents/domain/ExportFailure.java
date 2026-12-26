@@ -8,7 +8,7 @@
 package ai.kumbuka.documents.domain;
 
 /**
- * Why an export job failed: one of three fixed values, stored in
+ * Why an export job failed: one of four fixed values, stored in
  * {@code export_job.error} as the name of the constant and answered so. No
  * message of an exception and no value a caller sent is ever stored there.
  */
@@ -21,8 +21,17 @@ public enum ExportFailure {
     UNEXPECTED_FAILURE,
 
     /**
-     * One unit grew past its bound before compression, 1 GiB in the service:
-     * a document of that size is not exported, and nothing is logged.
+     * One unit grew past its bound before compression, 1 GiB in the service,
+     * or its document or one of its sections carries more than
+     * {@value ExportRun#TAG_MAXIMUM} tags: such a document is not exported,
+     * and nothing is logged.
      */
-    UNIT_OVERSIZE
+    UNIT_OVERSIZE,
+
+    /**
+     * The directory of the stored parts would grow past its bound, 256 MiB in
+     * the service, with the next part: the archive is not finished, and
+     * nothing is logged.
+     */
+    ARCHIVE_OVERSIZE
 }

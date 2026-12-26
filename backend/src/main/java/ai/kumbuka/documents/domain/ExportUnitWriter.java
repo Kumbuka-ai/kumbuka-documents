@@ -17,7 +17,8 @@ import java.util.Map;
  * pieces here as it reads them, so that no more than one page of sections is
  * held at a time. Every method that writes answers whether the unit may go on,
  * the end whether the unit, its closing bytes written, stayed within its
- * bound; {@link #proceed} is asked before every page of sections. A writer
+ * bound; {@link #proceed} is asked before every page of sections, and before
+ * every section of a page whose tags are read section by section. A writer
  * that answers {@code false} has stopped the unit -- its bound was passed, at
  * the latest with its closing bytes, or the deadline of the run -- and is
  * asked nothing more.
