@@ -538,7 +538,7 @@ class ExportRunnerModuleTest {
     }
 
     @Test
-    void a_deletion_whose_five_minutes_have_passed_before_its_first_name_sends_no_request_and_forms_no_names() {
+    void a_deletion_whose_five_minutes_have_passed_before_its_first_name_sends_no_request_and_builds_no_list() {
         when(tenants.bind(any())).thenReturn(() -> { });
         ExportRunner runner = new ExportRunner(steps, tenants, clock, executor(), direct(),
             new ExportRunner.Limits(1, 10, ExportRunner.UNIT_MAXIMUM, ExportArchive.DIRECTORY_MAXIMUM, Duration.ZERO));
@@ -546,7 +546,7 @@ class ExportRunnerModuleTest {
 
         assertTimeoutPreemptively(Duration.ofSeconds(10),
             () -> runner.remove(job, new ExportRunner.Laid(Integer.MAX_VALUE, true)),
-            "no name of the 2147483647 parts is formed once the time of the deletion has passed");
+            "no list of the names of 2147483647 parts is built before the time of the deletion is asked");
 
         verify(steps, never()).delete(any(), anyString(), any());
     }

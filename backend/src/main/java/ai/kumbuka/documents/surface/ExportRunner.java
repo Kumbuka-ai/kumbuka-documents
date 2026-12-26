@@ -505,30 +505,27 @@ public class ExportRunner {
     void remove(ExportJobView job, Laid laid) {
         Instant until = now().plus(limits.cleanup());
         for (int number = 1; number <= laid.parts; number++) {
-            if (!deleted(job, ExportArchive.partName(number), until)) {
+            if (!now().isBefore(until)) {
                 return;
             }
+            delete(job, ExportArchive.partName(number), until);
         }
-        if (laid.manifest) {
-            deleted(job, ExportArchive.MANIFEST_NAME, until);
+        if (laid.manifest && now().isBefore(until)) {
+            delete(job, ExportArchive.MANIFEST_NAME, until);
         }
     }
 
     /**
      * Deletes the object {@code name} of the archive of {@code job}, its
-     * request cut off at {@code until}; false, and no request sent, where
-     * {@code until} has passed. A deletion that fails is no reason to stop.
+     * request cut off at {@code until}; a deletion that fails is no reason to
+     * stop.
      */
-    private boolean deleted(ExportJobView job, String name, Instant until) {
-        if (!now().isBefore(until)) {
-            return false;
-        }
+    private void delete(ExportJobView job, String name, Instant until) {
         try {
             steps.delete(job, name, until(until));
         } catch (Exception left) {
             // Logged no second time: the failure of the run was logged, and what is left goes with the job.
         }
-        return true;
     }
 
     /** Whether the deadline of the run has passed. */

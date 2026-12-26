@@ -1825,7 +1825,8 @@ caller sent.
   compression; its file holds them compressed, which for data that does not
   compress can be slightly more, and the management data of ZIP comes on top.
   With two runs at a time an instance holds at most twice that. The two runs
-  share no counter: the export of one scope never fails by that of another.
+  share no counter, so the bound of one run never ends another; they do share
+  the temporary directory and its disk.
 
 ### The archive
 
@@ -1845,8 +1846,9 @@ references in the texts of the sections.
   pieces as it is read, so that no unit is held in memory whole, and only the
   list of the units of the open part is; the units of a stored part go to a
   temporary file of their own, from which the manifest is written into a file
-  as well. Every temporary file is readable by its owner alone and is deleted
-  in every exit of the run. A process that is killed hard leaves its
+  as well. Every temporary file is readable by its owner alone, and the run
+  deletes it in every exit as far as the deletion succeeds; one that fails is
+  not retried. A process that is killed hard leaves its
   temporary files behind until the temporary directory of the container goes,
   and they hold content of a scope.
 - **A unit** is one entry per document, `<folder>/<slug>.json`, in the
