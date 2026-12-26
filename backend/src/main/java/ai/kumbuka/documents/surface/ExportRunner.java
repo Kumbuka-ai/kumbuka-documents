@@ -516,11 +516,11 @@ public class ExportRunner {
      * names.
      */
     void remove(ExportJobView job, Laid laid) {
-        Instant until = now().plus(limits.cleanup());
+        Instant until = exact().plus(limits.cleanup());
         if (!removeParts(job, 1, laid.parts, until)) {
             return;
         }
-        if (laid.manifest && now().isBefore(until)) {
+        if (laid.manifest && exact().isBefore(until)) {
             delete(job, ExportArchive.MANIFEST_NAME, until);
         }
     }
@@ -537,7 +537,7 @@ public class ExportRunner {
             return true;
         }
         for (int number = first; ; number++) {
-            if (!now().isBefore(until)) {
+            if (!exact().isBefore(until)) {
                 return false;
             }
             delete(job, ExportArchive.partName(number), until);
@@ -560,18 +560,33 @@ public class ExportRunner {
         }
     }
 
-    /** Whether the deadline of the run has passed. */
+    /** Whether the deadline of the run has passed, asked of the clock at its full precision. */
     private boolean late(Instant deadline) {
-        return !now().isBefore(deadline);
+        return !exact().isBefore(deadline);
     }
 
-    /** The time left until {@code end}; not positive once it has passed. */
+    /**
+     * The time left until {@code end}, measured from the clock at its full
+     * precision, so that a rest below a microsecond is not rounded up into
+     * the bound of a request; not positive once it has passed.
+     */
     private Duration until(Instant end) {
-        return Duration.between(now(), end);
+        return Duration.between(exact(), end);
     }
 
+    /**
+     * The time of the clock cut to microseconds, as the database keeps it:
+     * for what is written into a row or compared with a stored time -- the
+     * begin, the end and the failure of a job, whether it is overdue -- and
+     * for the times of the manifest, whose form stays as it is.
+     */
     private Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MICROS);
+    }
+
+    /** The time of the clock at its full precision: for the deadline of the run and the bounds of its requests. */
+    private Instant exact() {
+        return clock.instant();
     }
 
     /**
