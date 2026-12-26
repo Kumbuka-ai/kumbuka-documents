@@ -12,9 +12,10 @@ import java.io.InputStream;
 /**
  * An object of the archive of a done export job, opened in the store for its
  * fetch (REA-0001 S13): the bytes as the store sends them, read once, never
- * held whole, and its number of bytes as the store answered it. Whoever
- * opened it closes it in every exit: {@link #content} closed where it was read
- * to its end, {@link #abort} where the read ends before.
+ * held whole by the service, and its number of bytes as the store answered
+ * it. The adapter closes it: {@link #content} closed where it was read to its
+ * end, {@link #abort} first where the read ends before or the answer cannot
+ * be built.
  */
 public final class ExportObject {
 

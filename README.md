@@ -1750,9 +1750,9 @@ argument (`ARGUMENT_UNKNOWN`).
   service, not handed to the proxy by the internal redirect of a delivery,
   which the proxy evaluates on `/attachments/...` alone: the service reads it
   with one `GetObject` and copies it into the answer through one buffer of
-  64 KiB, so that no more of it than that buffer is held, and it closes the
-  stream of the store in every exit of the copy, also where the client goes
-  away. The job is read and checked in a transaction of its own that has
+  64 KiB, so that the copy holds no more of it than that buffer at a time, and
+  it closes the stream of the store in every exit of the copy, also where the
+  client goes away, and where the answer cannot be built. The job is read and checked in a transaction of its own that has
   ended before the store is asked: no database connection is held while the
   bytes travel. The request that opens the object is bounded by 30 seconds
   until the store answers; each read of its bytes by the socket timeout of
@@ -1771,8 +1771,9 @@ argument (`ARGUMENT_UNKNOWN`).
   `X-Content-Type-Options: nosniff`; `Content-Security-Policy: default-src
   'none'; sandbox`. Never `Kumbuka-Attachment-Redirect`. `If-None-Match` and
   `Range` are not read.
-- Each object handed out is logged once, with the call, the technical address
-  `export_job/<job>`, the name of the object and the identity of the scope.
+- Each object the store opened for a fetch is logged once, before its bytes
+  travel, with the call, the technical address `export_job/<job>`, the name of
+  the object and the identity of the scope.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" -OJ \

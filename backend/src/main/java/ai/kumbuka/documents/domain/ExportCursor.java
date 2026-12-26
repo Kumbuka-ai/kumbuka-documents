@@ -29,10 +29,11 @@ import java.util.UUID;
  * compares it with the stored value as it is.
  *
  * <p>The cursor is opaque, not signed, as the other cursors of the service
- * are: a text of its form -- version {@code x1}, every part in its syntax --
- * reads as a cursor whoever wrote it, and any other text is no cursor of this
- * listing. Whether a readable cursor belongs to the call is decided by its
- * bindings ({@code CURSOR_FOREIGN}).
+ * are: a text of its form -- version {@code x1}, five parts, the tenant and
+ * the job read by {@link UUID#fromString}, the time by {@link Instant#parse},
+ * the scope not empty -- reads as a cursor whoever wrote it, and any other
+ * text is no cursor of this listing. Whether a readable cursor belongs to the
+ * call is decided by its bindings ({@code CURSOR_FOREIGN}).
  *
  * @param tenant    the tenant of the scope
  * @param scope     the name of the scope

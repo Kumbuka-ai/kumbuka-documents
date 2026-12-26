@@ -434,20 +434,42 @@ public class AdministrationResource {
         ExportFetching fetching = AdministrationForm.exportFetch(scope, job, file, uri.getQueryParameters());
         ExportFetched fetched = administration.fetch(fetching, caller);
         ExportObject object = fetched.object();
-        Response.ResponseBuilder answer = Response.ok(new ExportDelivery(object, response::reset,
-                UnexpectedFailures::report))
-            .header(HttpHeaders.CONTENT_TYPE, object.file().mediaType())
-            .header(HttpHeaders.CONTENT_LENGTH, object.size())
-            .header("Content-Disposition", "attachment; filename=\"" + fetching.scope() + "-export-"
-                + fetched.job().id() + "-" + object.file().name() + "\"")
-            .header(HttpHeaders.CACHE_CONTROL, NO_STORE)
-            .header("X-Content-Type-Options", AttachmentHeaders.NO_SNIFF)
-            .header("Content-Security-Policy", AttachmentHeaders.CONTENT_SECURITY_POLICY);
-        if (object.file().manifest()) {
-            fetched.job().archiveDigest().ifPresent(digest -> answer.header("Repr-Digest",
-                AttachmentHeaders.reprDigest(digest)));
+        boolean built = false;
+        try {
+            Response.ResponseBuilder answer = Response.ok(new ExportDelivery(object, response::reset,
+                    UnexpectedFailures::report))
+                .header(HttpHeaders.CONTENT_TYPE, object.file().mediaType())
+                .header(HttpHeaders.CONTENT_LENGTH, object.size())
+                .header("Content-Disposition", "attachment; filename=\"" + fetching.scope() + "-export-"
+                    + fetched.job().id() + "-" + object.file().name() + "\"")
+                .header(HttpHeaders.CACHE_CONTROL, NO_STORE)
+                .header("X-Content-Type-Options", AttachmentHeaders.NO_SNIFF)
+                .header("Content-Security-Policy", AttachmentHeaders.CONTENT_SECURITY_POLICY);
+            if (object.file().manifest()) {
+                fetched.job().archiveDigest().ifPresent(digest -> answer.header("Repr-Digest",
+                    AttachmentHeaders.reprDigest(digest)));
+            }
+            Response granted = answer.build();
+            built = true;
+            return granted;
+        } finally {
+            if (!built) {
+                released(object);
+            }
         }
-        return answer.build();
+    }
+
+    /** Drops and closes the bytes of {@code object}, whose answer could not be built. */
+    private static void released(ExportObject object) {
+        try {
+            object.abort();
+        } finally {
+            try {
+                object.content().close();
+            } catch (IOException unclosed) {
+                // The failure that kept the answer from being built is the one answered.
+            }
+        }
     }
 
     /**

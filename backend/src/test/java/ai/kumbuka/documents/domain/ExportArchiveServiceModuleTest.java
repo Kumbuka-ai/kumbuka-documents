@@ -51,9 +51,11 @@ import static org.mockito.Mockito.when;
  * under {@code export/<job>/}, after the last key of the page before, within
  * five minutes and no request after them; the row deleted by a statement on a
  * job that ended, and answered as it stood. The deadline of a job, 60
- * minutes, the bound of the deletion, five minutes, and of the opening of an
- * object, 30 seconds, and the keys are written here from the order. The paths
- * through a real database and a real store are the integration tests'.
+ * minutes, and the keys are written here from the order; the bound of the
+ * deletion, five minutes, and of the opening of an object, 30 seconds, are
+ * the constants the service chose where the order asks for a fixed bound,
+ * restated here as literals so that a change of either turns a test red. The
+ * paths through a real database and a real store are the integration tests'.
  */
 class ExportArchiveServiceModuleTest {
 

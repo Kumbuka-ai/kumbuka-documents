@@ -65,8 +65,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * counts nothing, and shows an overdue job as failed. A locked and an archived
  * scope are listed, fetched from and deleted from. The archive stays out of
  * the delivery of attachments and the query of the unreferenced objects, also
- * after another job of its scope was deleted. Every time, size and identity
- * of a seeded row is a literal written here.
+ * after another job of its scope was deleted. Every identity of a seeded row
+ * is a literal written here, and so is its time where the test does not need
+ * it relative to now, as for a waiting, a running or an overdue job.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

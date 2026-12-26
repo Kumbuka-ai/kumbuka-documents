@@ -66,6 +66,13 @@ class ExportCursorTest {
         }
         assertThatThrownBy(() -> UnreferencedCursor.read(encode(TEXT))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> DigestCursor.read(encode(TEXT))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> PageCursor.read(encode(TEXT))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> OutlineCursor.read(encode(TEXT))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> EdgeCursor.read(encode(TEXT))).isInstanceOf(IllegalArgumentException.class);
+        for (String version : new String[] {"d1", "d2", "d3", "o1", "e1"}) {
+            String other = encode(TEXT.replace("x1|", version + "|"));
+            assertThatThrownBy(() -> ExportCursor.read(other)).as(version).isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test

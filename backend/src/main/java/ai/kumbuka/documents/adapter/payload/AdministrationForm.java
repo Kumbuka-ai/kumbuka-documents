@@ -249,8 +249,9 @@ public final class AdministrationForm {
 
     /**
      * The arguments of the listing of the export jobs of {@code scope}
-     * (REA-0001 S13), from the parameters of the query of its request, each
-     * named once, as for the query of the unreferenced objects: the page size
+     * (REA-0001 S13), from the parameters of the query of its request, the
+     * first value of a parameter named twice read, as for the query of the
+     * unreferenced objects: the page size
      * by the rule of a query ({@code PAGE_SIZE_REJECTED}), the cursor in its
      * own form, a cursor of another call of the service {@code CURSOR_FOREIGN}
      * and any other text {@code CURSOR_MALFORMED}; every other parameter is
