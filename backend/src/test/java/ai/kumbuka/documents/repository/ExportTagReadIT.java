@@ -50,16 +50,17 @@ class ExportTagReadIT {
         scope = UUID.fromString(DatabaseResource.scope("export-tags"));
         otherScope = UUID.fromString(DatabaseResource.scope("export-tags-other"));
         DatabaseResource.execute("INSERT INTO documents.document (id, tenant_id, scope_id, folder, slug, title, "
-            + "purpose, language, existence, version, conflict_token, created_at, updated_at) VALUES ('" + DOCUMENT
+            + "purpose, language, existence, version, conflict_token, created_at, updated_at) SELECT '" + DOCUMENT
             + "', '" + DatabaseResource.TENANT + "', '" + scope + "', 'default', 'tagged', 't', 'p', 'en', 'live', 1, "
-            + "now(), now(), now()) ON CONFLICT DO NOTHING");
+            + "now(), now(), now() WHERE NOT EXISTS (SELECT 1 FROM documents.document WHERE id = '" + DOCUMENT
+            + "')");
         for (UUID section : List.of(FIRST, SECOND)) {
             DatabaseResource.execute("INSERT INTO documents.section (id, tenant_id, scope_id, document_id, slug, "
                 + "ordinal, title, body, language_effective, availability, protected, existence, version, "
-                + "conflict_token, created_at, updated_at) VALUES ('" + section + "', '" + DatabaseResource.TENANT
+                + "conflict_token, created_at, updated_at) SELECT '" + section + "', '" + DatabaseResource.TENANT
                 + "', '" + scope + "', '" + DOCUMENT + "', 's" + (section.equals(FIRST) ? 1 : 2) + "', "
                 + (section.equals(FIRST) ? 1 : 2) + ", 't', 'b', 'en', 'active', false, 'live', 1, now(), now(), "
-                + "now()) ON CONFLICT DO NOTHING");
+                + "now() WHERE NOT EXISTS (SELECT 1 FROM documents.section WHERE id = '" + section + "')");
         }
         attach("document_id", DOCUMENT, "d-one", "d-two", "d-three");
         attach("section_id", FIRST, "s-one", "s-two");
@@ -97,8 +98,9 @@ class ExportTagReadIT {
     private static void attach(String column, UUID owner, String... tokens) {
         for (String token : tokens) {
             DatabaseResource.execute("INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, " + column
-                + ", token, created_at) VALUES (gen_random_uuid(), '" + DatabaseResource.TENANT + "', '" + scope
-                + "', '" + owner + "', '" + token + "', now()) ON CONFLICT DO NOTHING");
+                + ", token, created_at) SELECT gen_random_uuid(), '" + DatabaseResource.TENANT + "', '" + scope
+                + "', '" + owner + "', '" + token + "', now() WHERE NOT EXISTS (SELECT 1 FROM documents.tag_attachment"
+                + " WHERE " + column + " = '" + owner + "' AND token = '" + token + "')");
         }
     }
 }
