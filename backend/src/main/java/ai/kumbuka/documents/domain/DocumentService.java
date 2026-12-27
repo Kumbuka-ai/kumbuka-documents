@@ -1389,13 +1389,19 @@ public class DocumentService {
     }
 
     /**
-     * A withdrawal or a restore of the folder {@code selector}, in this order
-     * after the permission: the reserved path ({@code ACTOR_DELEGATED}); the
+     * A withdrawal or a restore of the folder {@code selector}. The
+     * administration surface has resolved the folder through
+     * {@link #folderRead} before it calls here, as it resolves the document of
+     * a restore, so that a folder the scope has not declared answers
+     * {@code NOT_FOUND} to every caller who sees the scope, before the
+     * permission and the checks below. In this method, in this order after
+     * the permission: the reserved path ({@code ACTOR_DELEGATED}); the
      * lock and the retirement of the scope ({@code SCOPE_LOCKED});
      * {@code default}, which is neither withdrawn nor restored
      * ({@code TRANSITION_REFUSED}); the conflict token required
      * ({@code CONFLICT_TOKEN_MISSING}); the row locked and read again under
-     * the lock, a folder the scope has not declared {@code NOT_FOUND}; a
+     * the lock, a folder the scope has not declared {@code NOT_FOUND} (only
+     * where no resolution came before); a
      * folder not in the state the transition leaves {@code TRANSITION_REFUSED};
      * the token compared under the lock, a stale one refused with the folder
      * as it stands (C10.2). Then its {@code withdrawn} changes, and its time
