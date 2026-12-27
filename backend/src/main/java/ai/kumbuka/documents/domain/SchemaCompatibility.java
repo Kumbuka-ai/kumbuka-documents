@@ -42,8 +42,9 @@ public final class SchemaCompatibility {
 
     /**
      * Stage (c): refuses with {@code ARGUMENT_INVALID} every field that
-     * breaks a rule of {@code meta}, naming both sides of each conflict,
-     * in the order of the fields and of the rules.
+     * breaks a rule of {@code meta}, naming the paths each rule names
+     * ({@link MetaSchema#violations}), in the order of the fields and of the
+     * rules.
      */
     public static void modifiers(SchemaDraft draft, MetaSchema meta) {
         Set<String> offenders = new LinkedHashSet<>();

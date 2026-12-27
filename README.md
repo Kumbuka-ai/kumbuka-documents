@@ -1606,7 +1606,8 @@ never changed or emptied ([backend/docs/schema.md](backend/docs/schema.md)).
   (`title`, `purpose`, `language`, `summary`, `order`, `existence`,
   `trashed_by`, `trashed_at`, `version`, `created_at`, `updated_at`,
   `creator`, `contributor`, `tags`, `derived`, `derived_summary_state`,
-  `folder`, `slug`), each `ARGUMENT_INVALID` naming both sides; these three
+  `folder`, `slug`), each `ARGUMENT_INVALID` naming both sides of the
+  conflict, a reserved name by the path of its field; these three
   are decided before the scope is looked at. Then the scope, the folder, the
   permission, the reserved path and the lock of the scope as above;
   `default` and a withdrawn folder are `TRANSITION_REFUSED` (restore it

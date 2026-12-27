@@ -42,10 +42,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * deletes no row of any of them, and updates none but
  * {@code field_definition.acyclic_from_version}, only in a scope the bound
  * subject sees; and {@code acyclic_from_version}, once set, is neither
- * changed nor emptied. Each guard is observed red on every build -- the row
- * level security switched off, a policy dropped, a DELETE granted, the trigger
- * dropped -- and put back (C22.4). {@link SchemaCatalogueGuardIT} reads the
- * grants back.
+ * changed nor emptied. Observed red on every build and put back (C22.4): the
+ * row level security of each of the five relations switched off, the
+ * restrictive policy for INSERT of each dropped, a DELETE granted on
+ * {@code schema_choice_value}, the one relation of the five whose rows no
+ * other row references, the trigger dropped, and the restrictive policy for
+ * UPDATE of {@code field_definition} dropped. The refusal of a DELETE on the
+ * other four and of an UPDATE of the other columns is observed here without
+ * a red state; {@link SchemaCatalogueGuardIT} reads the grants back, with a
+ * red state for the table privileges of all five and for an UPDATE granted on
+ * {@code field_definition.type} and {@code schema_version.number}.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)

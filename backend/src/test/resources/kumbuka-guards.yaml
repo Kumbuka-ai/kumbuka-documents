@@ -168,9 +168,10 @@ settings:
     floor: 68
   # The gates of the service: the database guards under architecture and the
   # schema guards under schema (named *GuardIT, so the gate word finds them),
-  # each with its red state observed on every build (C22.4).
+  # and the start guard of the meta-schema (surface.MetaSchemaGuardTest), each
+  # with its red state observed on every build (C22.4).
   RedStateAnnotationProbe:
-    minimumGates: 38
+    minimumGates: 39
   RefusalCoverageProbe:
     marked: contract/RefusalMarkIT.java
     marker: MARK

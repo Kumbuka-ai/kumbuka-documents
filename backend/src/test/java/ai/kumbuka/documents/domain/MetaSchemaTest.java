@@ -100,9 +100,9 @@ class MetaSchemaTest {
                 List.of(), List.of(), Optional.empty(), false, false);
             assertThat(meta.violations(field)).as(name)
                 .containsExactly(new MetaSchema.Violation(7, List.of("fields." + name)));
-            assertThat(meta.reserved(name)).as(name).isTrue();
         }
-        assertThat(meta.reserved("status")).isFalse();
+        assertThat(meta.violations(new FieldDeclaration("status", "text", false, false, Optional.empty(), "caller",
+            List.of(), List.of(), Optional.empty(), false, false))).as("a name of no platform field").isEmpty();
     }
 
     @Test

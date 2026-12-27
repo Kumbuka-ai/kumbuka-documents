@@ -43,7 +43,9 @@ import java.util.Set;
  * {@code name_in} (the name of the field in a list of the artefact),
  * {@code anyOf} and {@code not} -- and no rule of its own. A rule that fails
  * names, under offenders, the paths of the parts of its {@code if} that hold
- * and of every part of its {@code then}: both sides of the conflict. An
+ * and of every part of its {@code then}: both sides of the conflict, and, for
+ * a rule on the name of a field, whose {@code then} has no part, the path of
+ * the field alone. An
  * artefact this class cannot read, or that names a modifier the declaration
  * has no place for, fails the start of the service
  * ({@code surface.MetaSchemaGuard}), before any call.
@@ -88,8 +90,15 @@ public final class MetaSchema {
         return CURRENT;
     }
 
-    /** The meta-schema the artefact at {@code resource} on the class path holds. */
-    static MetaSchema read(String resource) {
+    /**
+     * The meta-schema the artefact at {@code resource} on the class path
+     * holds.
+     *
+     * @throws IllegalStateException    where the artefact is absent or names a form this class cannot read
+     * @throws IllegalArgumentException where it names a modifier a field declaration has no place for
+     * @throws UncheckedIOException     where it cannot be read or is no JSON
+     */
+    public static MetaSchema read(String resource) {
         try (InputStream in = MetaSchema.class.getResourceAsStream(resource)) {
             if (in == null) {
                 throw new IllegalStateException("the meta-schema " + resource + " is not on the class path");
