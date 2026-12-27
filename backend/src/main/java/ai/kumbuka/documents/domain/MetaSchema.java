@@ -71,22 +71,15 @@ public final class MetaSchema {
     private static final MetaSchema CURRENT = read(RESOURCE);
 
     private final int version;
-    private final List<String> modifiers;
-    private final Set<String> everywhere;
-    private final Map<String, Set<String>> admittedAt;
-    private final Set<String> required;
+    private final Modifiers modifiers;
     private final Map<String, String> invariants;
     private final Map<String, Set<String>> lists;
     private final List<Rule> rules;
 
-    private MetaSchema(int version, List<String> modifiers, Set<String> everywhere,
-                       Map<String, Set<String>> admittedAt, Set<String> required, Map<String, String> invariants,
+    private MetaSchema(int version, Modifiers modifiers, Map<String, String> invariants,
                        Map<String, Set<String>> lists, List<Rule> rules) {
         this.version = version;
         this.modifiers = modifiers;
-        this.everywhere = everywhere;
-        this.admittedAt = admittedAt;
-        this.required = required;
         this.invariants = invariants;
         this.lists = lists;
         this.rules = rules;
@@ -153,8 +146,8 @@ public final class MetaSchema {
         for (JsonNode rule : root.path("rules")) {
             rules.add(new Rule(rule.path("id").asInt(), condition(rule.path("if")), condition(rule.path("then"))));
         }
-        MetaSchema schema = new MetaSchema(version, List.copyOf(modifiers), Set.copyOf(everywhere),
-            Map.copyOf(admittedAt), Set.copyOf(required), Map.copyOf(invariants), lists, List.copyOf(rules));
+        MetaSchema schema = new MetaSchema(version, new Modifiers(List.copyOf(modifiers), Set.copyOf(everywhere),
+            Map.copyOf(admittedAt), Set.copyOf(required)), Map.copyOf(invariants), lists, List.copyOf(rules));
         schema.verify();
         return schema;
     }
@@ -166,22 +159,23 @@ public final class MetaSchema {
 
     /** Whether the member {@code member} of a field declaration is a modifier of the meta-schema. */
     public boolean known(String member) {
-        return modifiers.contains(member);
+        return modifiers.order().contains(member);
     }
 
     /** Whether the meta-schema admits the modifier {@code member} at the type {@code type}. */
     public boolean admits(String member, String type) {
-        return everywhere.contains(member) || admittedAt.getOrDefault(member, Set.of()).contains(type);
+        return modifiers.everywhere().contains(member)
+            || modifiers.admittedAt().getOrDefault(member, Set.of()).contains(type);
     }
 
     /** The modifiers the meta-schema admits at the type {@code type}, in their declared order. */
     public List<String> members(String type) {
-        return modifiers.stream().filter(member -> admits(member, type)).toList();
+        return modifiers.order().stream().filter(member -> admits(member, type)).toList();
     }
 
     /** Whether a declaration must give the modifier {@code member} at every type it is admitted at. */
     public boolean required(String member) {
-        return required.contains(member);
+        return modifiers.required().contains(member);
     }
 
     /** Whether no declared field may take the name {@code name}: a platform field, or a field the service sets. */
@@ -231,12 +225,12 @@ public final class MetaSchema {
     private void verify() {
         FieldDeclaration probe = new FieldDeclaration("probe", "text", false, false, Optional.empty(),
             FieldDeclaration.CALLER, List.of(), List.of(), Optional.empty(), false, false);
-        modifiers.forEach(probe::set);
+        modifiers.order().forEach(probe::set);
         rules.forEach(rule -> {
             rule.premise().named(probe);
             rule.conclusion().named(probe);
         });
-        if (modifiers.isEmpty() || rules.isEmpty()) {
+        if (modifiers.order().isEmpty() || rules.isEmpty()) {
             throw new IllegalStateException("the meta-schema names no modifier or no rule");
         }
         invariants.keySet().forEach(property -> {
@@ -272,6 +266,15 @@ public final class MetaSchema {
             return new Not(condition(node.get("not")));
         }
         throw new IllegalStateException("the meta-schema holds a condition of no known form: " + node);
+    }
+
+    /**
+     * The modifiers of the artefact: in their declared order, those admitted
+     * at every type, the types each other one is admitted at, and those
+     * required wherever they are admitted.
+     */
+    private record Modifiers(List<String> order, Set<String> everywhere, Map<String, Set<String>> admittedAt,
+                             Set<String> required) {
     }
 
     /** A rule: it holds where its premise does not hold or its conclusion does. */

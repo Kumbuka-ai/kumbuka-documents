@@ -240,13 +240,13 @@ final class FolderSchemas {
             String path = field.path(INVERSE);
             FieldDefinition occupant = named.getOrDefault(into, Map.of()).get(inverse);
             if (occupant != null) {
-                conflicts.add(path, fixedBy(occupant, selectorOf));
+                conflicts.add(path, fixedBy(occupant));
             }
             if (into.equals(home()) && resolved.stream().anyMatch(other -> other.name().equals(inverse))) {
                 conflicts.add(path, Optional.empty());
             }
             paired.stream().filter(other -> !itself(other, field) && pairs(other, inverse, into))
-                .forEach(other -> conflicts.add(path, fixedBy(other, selectorOf)));
+                .forEach(other -> conflicts.add(path, fixedBy(other)));
             if (resolved.stream().anyMatch(sibling -> sibling != field && pairs(sibling, inverse, into))) {
                 conflicts.add(path, Optional.empty());
             }
@@ -259,10 +259,16 @@ final class FolderSchemas {
          */
         void pairedInto(FieldDeclaration field, Conflicts conflicts) {
             paired.stream().filter(other -> pairs(other, field.name(), home()))
-                .forEach(other -> conflicts.add(field.path(), fixedBy(other, selectorOf)));
+                .forEach(other -> conflicts.add(field.path(), fixedBy(other)));
             if (resolved.stream().anyMatch(sibling -> pairs(sibling, field.name(), home()))) {
                 conflicts.add(field.path(), Optional.empty());
             }
+        }
+
+        /** The folder, by its selector after the declaration, and the version that laid down {@code defined}. */
+        private Optional<DocumentsException.FixedBy> fixedBy(FieldDefinition defined) {
+            return Optional.ofNullable(selectorOf.get(defined.folderId()))
+                .map(selector -> new DocumentsException.FixedBy(selector, defined.createdIn()));
         }
 
         /** Whether {@code defined} is the definition of {@code field} in the folder declared. */
@@ -436,13 +442,6 @@ final class FolderSchemas {
     /** The key of a target folder: the identity of its row, or {@code default}. */
     private static String key(SchemaTargetFolder target) {
         return target.folderId().map(UUID::toString).orElse(DEFAULT_KEY);
-    }
-
-    /** The folder, by its selector after the declaration, and the version that laid down {@code defined}. */
-    private static Optional<DocumentsException.FixedBy> fixedBy(FieldDefinition defined,
-                                                                 Map<UUID, String> selectorOf) {
-        return Optional.ofNullable(selectorOf.get(defined.folderId()))
-            .map(folder -> new DocumentsException.FixedBy(folder, defined.createdIn()));
     }
 
     /** A field of a stored schema version with its definition. */
