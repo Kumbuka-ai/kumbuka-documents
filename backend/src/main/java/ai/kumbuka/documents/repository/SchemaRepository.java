@@ -64,9 +64,14 @@ public class SchemaRepository {
     private static final String FOLDER = "folder";
     private static final String VERSION = "version";
 
-    /** The values a check reads of a field definition beside another folder, with the selector of its folder. */
-    private static final String DEFINED = "new ai.kumbuka.documents.domain.DefinedField(d.id, d.folderId, d.name, "
-        + "d.inverse, d.createdIn, f.selector)";
+    /**
+     * The statement a check reads field definitions beside another folder by,
+     * each as values with the selector of its folder, bound to the scope; the
+     * check adds its conditions after it.
+     */
+    private static final String DEFINED = "SELECT new ai.kumbuka.documents.domain.DefinedField(d.id, d.folderId, "
+        + "d.name, d.inverse, d.createdIn, f.selector) FROM FieldDefinition d, Folder f WHERE f.id = d.folderId "
+        + "AND f.scopeId = :scope AND d.scopeId = :scope";
 
     private final EntityManager entities;
 
@@ -109,9 +114,7 @@ public class SchemaRepository {
         if (folderIds.isEmpty()) {
             return List.of();
         }
-        return entities.createQuery("SELECT " + DEFINED + " FROM FieldDefinition d, Folder f WHERE f.id = d.folderId "
-                + "AND f.scopeId = :scope AND d.scopeId = :scope AND d.name = :name AND d.folderId IN :folders",
-                DefinedField.class)
+        return entities.createQuery(DEFINED + " AND d.name = :name AND d.folderId IN :folders", DefinedField.class)
             .setParameter(SCOPE, scopeId).setParameter("name", name).setParameter("folders", folderIds)
             .getResultList();
     }
@@ -129,11 +132,16 @@ public class SchemaRepository {
         if (folderIds.isEmpty() && !intoDefault) {
             return List.of();
         }
-        String into = folderIds.isEmpty() ? "t.targetDefault = true"
-            : intoDefault ? "(t.folderId IN :folders OR t.targetDefault = true)" : "t.folderId IN :folders";
-        TypedQuery<DefinedField> query = entities.createQuery("SELECT " + DEFINED + " FROM FieldDefinition d, "
-                + "Folder f WHERE f.id = d.folderId AND f.scopeId = :scope AND d.scopeId = :scope "
-                + "AND d.inverse = :inverse AND " + pointing(into), DefinedField.class)
+        String into;
+        if (folderIds.isEmpty()) {
+            into = "t.targetDefault = true";
+        } else if (intoDefault) {
+            into = "(t.folderId IN :folders OR t.targetDefault = true)";
+        } else {
+            into = "t.folderId IN :folders";
+        }
+        TypedQuery<DefinedField> query = entities.createQuery(DEFINED + " AND d.inverse = :inverse AND "
+                + pointing(into), DefinedField.class)
             .setParameter(SCOPE, scopeId).setParameter("inverse", inverse);
         if (!folderIds.isEmpty()) {
             query.setParameter("folders", folderIds);
@@ -152,9 +160,8 @@ public class SchemaRepository {
         if (inverses.isEmpty()) {
             return List.of();
         }
-        return entities.createQuery("SELECT " + DEFINED + " FROM FieldDefinition d, Folder f WHERE f.id = d.folderId "
-                + "AND f.scopeId = :scope AND d.scopeId = :scope AND d.inverse IN :inverses AND "
-                + pointing("t.folderId = :folder"), DefinedField.class)
+        return entities.createQuery(DEFINED + " AND d.inverse IN :inverses AND " + pointing("t.folderId = :folder"),
+                DefinedField.class)
             .setParameter(SCOPE, scopeId).setParameter("inverses", inverses).setParameter(FOLDER, folderId)
             .getResultList();
     }

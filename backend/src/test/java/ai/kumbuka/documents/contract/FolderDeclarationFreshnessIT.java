@@ -23,10 +23,12 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static ai.kumbuka.documents.contract.FolderAdministrationIT.refusedFolder;
 import static ai.kumbuka.documents.contract.FolderCalls.declaration;
@@ -165,14 +167,19 @@ class FolderDeclarationFreshnessIT {
     }
 
     /** Waits until another session waits for a lock, the declaration of {@code waiting}, while it runs. */
-    private static void awaitWaiting(Future<Response> waiting) throws InterruptedException {
+    private static void awaitWaiting(Future<Response> waiting) throws InterruptedException, ExecutionException {
         for (int attempt = 0; attempt < 200; attempt++) {
-            assertThat(waiting.isDone()).as("the declaration waits for the lock of the folder row").isFalse();
             if (DatabaseResource.countPastPolicies("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = "
                     + "'Lock' AND pid <> pg_backend_pid()") > 0) {
                 return;
             }
-            Thread.sleep(50);
+            try {
+                Response early = waiting.get(50, TimeUnit.MILLISECONDS);
+                throw new AssertionError("the declaration ended before it waited for the lock of the folder row: "
+                    + early.asString());
+            } catch (TimeoutException stillRunning) {
+                // the declaration runs on and has not reached the lock yet
+            }
         }
         throw new AssertionError("the declaration never waited for the lock of the folder row");
     }

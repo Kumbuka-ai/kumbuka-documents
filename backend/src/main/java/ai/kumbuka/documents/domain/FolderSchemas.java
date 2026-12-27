@@ -185,23 +185,7 @@ final class FolderSchemas {
         List<String> withdrawn = new ArrayList<>();
         List<FieldDeclaration> resolved = new ArrayList<>();
         for (FieldDeclaration field : draft.fields()) {
-            List<String> keys = new ArrayList<>();
-            for (int index = 0; index < field.target().size(); index++) {
-                String target = field.target().get(index);
-                String path = field.path(TARGET) + "[" + index + "]";
-                FolderKey row = bySelector.get(target);
-                if (Folders.DEFAULT.equals(target)) {
-                    keys.add(DEFAULT_KEY);
-                } else if (row == null) {
-                    undeclared.add(path);
-                } else {
-                    if (row.withdrawn()) {
-                        withdrawn.add(path);
-                    }
-                    keys.add(row.id().toString());
-                }
-            }
-            resolved.add(field.withTarget(keys));
+            resolved.add(field.withTarget(keys(field, bySelector, undeclared, withdrawn)));
         }
         if (!undeclared.isEmpty()) {
             throw DocumentsException.offenders(DocumentsException.Reason.VALUE_UNDECLARED, undeclared);
@@ -210,6 +194,33 @@ final class FolderSchemas {
             throw DocumentsException.offenders(DocumentsException.Reason.VALUE_WITHDRAWN, withdrawn);
         }
         return List.copyOf(resolved);
+    }
+
+    /**
+     * The keys of the target folders of {@code field}, each selector resolved
+     * by {@code bySelector} or as {@code default}; the path of a selector of
+     * no folder joins {@code undeclared}, that of a withdrawn folder
+     * {@code withdrawn}.
+     */
+    private static List<String> keys(FieldDeclaration field, Map<String, FolderKey> bySelector,
+                                     List<String> undeclared, List<String> withdrawn) {
+        List<String> keys = new ArrayList<>();
+        for (int index = 0; index < field.target().size(); index++) {
+            String target = field.target().get(index);
+            String path = field.path(TARGET) + "[" + index + "]";
+            FolderKey row = bySelector.get(target);
+            if (Folders.DEFAULT.equals(target)) {
+                keys.add(DEFAULT_KEY);
+            } else if (row == null) {
+                undeclared.add(path);
+            } else {
+                if (row.withdrawn()) {
+                    withdrawn.add(path);
+                }
+                keys.add(row.id().toString());
+            }
+        }
+        return keys;
     }
 
     /**
@@ -227,23 +238,12 @@ final class FolderSchemas {
         Conflicts conflicts = new Conflicts();
         for (FieldDeclaration field : resolved) {
             field.inverse().ifPresent(inverse -> {
-                String path = field.path(INVERSE);
                 if (meta.reserved(inverse)) {
-                    conflicts.add(path, Optional.empty());
+                    conflicts.add(field.path(INVERSE), Optional.empty());
                 }
-                Set<String> into = new LinkedHashSet<>(field.target());
-                List<UUID> intoFolders = into.stream().filter(key -> !DEFAULT_KEY.equals(key)).map(UUID::fromString)
-                    .toList();
-                schemas.named(scopeId, inverse, intoFolders)
-                    .forEach(occupant -> conflicts.add(path, fixedBy(occupant, folder, selector)));
-                if (into.contains(home) && names.contains(inverse)) {
-                    conflicts.add(path, Optional.empty());
-                }
-                schemas.pairing(scopeId, inverse, intoFolders, into.contains(DEFAULT_KEY)).stream()
-                    .filter(other -> !other.folderId().equals(folder.id()) || !other.name().equals(field.name()))
-                    .forEach(other -> conflicts.add(path, fixedBy(other, folder, selector)));
-                if (resolved.stream().anyMatch(sibling -> sibling != field && pairs(sibling, inverse, into))) {
-                    conflicts.add(path, Optional.empty());
+                occupied(scopeId, folder, selector, resolved, field, inverse, conflicts);
+                if (field.target().contains(home) && names.contains(inverse)) {
+                    conflicts.add(field.path(INVERSE), Optional.empty());
                 }
             });
         }
@@ -259,6 +259,28 @@ final class FolderSchemas {
             }
         }
         conflicts.refuse();
+    }
+
+    /**
+     * The conflicts of the name {@code inverse} of {@code field} in its target
+     * folders: a definition there under the name, a pairing of the scope under
+     * the name that pointed into one of them -- the definition of the field
+     * itself aside --, another field of the declaration that pairs the name
+     * into one of them.
+     */
+    private void occupied(UUID scopeId, Folder folder, String selector, List<FieldDeclaration> resolved,
+                          FieldDeclaration field, String inverse, Conflicts conflicts) {
+        String path = field.path(INVERSE);
+        Set<String> into = new LinkedHashSet<>(field.target());
+        List<UUID> intoFolders = into.stream().filter(key -> !DEFAULT_KEY.equals(key)).map(UUID::fromString).toList();
+        schemas.named(scopeId, inverse, intoFolders)
+            .forEach(occupant -> conflicts.add(path, fixedBy(occupant, folder, selector)));
+        schemas.pairing(scopeId, inverse, intoFolders, into.contains(DEFAULT_KEY)).stream()
+            .filter(other -> !other.folderId().equals(folder.id()) || !other.name().equals(field.name()))
+            .forEach(other -> conflicts.add(path, fixedBy(other, folder, selector)));
+        if (resolved.stream().anyMatch(sibling -> sibling != field && pairs(sibling, inverse, into))) {
+            conflicts.add(path, Optional.empty());
+        }
     }
 
     /** Whether {@code field} of the declaration pairs {@code inverse} into one of the folders {@code into}. */
