@@ -415,7 +415,9 @@ restrictive policy for INSERT of the common shape.
   `schema_version_child_in_its_transaction`) admits a membership only where its schema version was
   inserted by the inserting transaction (`xmin` of the version is `pg_current_xact_id()`); the same
   function stands as `schema_choice_value_in_its_transaction` and `schema_target_folder_in_its_transaction`
-  before an insert of a value and of a target folder, against their membership.
+  before an insert of a value and of a target folder, against their membership. A parent the
+  inserting session cannot see -- of another tenant, or with no tenant bound -- is left to the
+  policies and the foreign keys, which refuse such a row for that reason.
 - Index: `idx_schema_version_field_definition` (`field_definition_id`), for the foreign key to the
   definition and the read of the memberships of the paired definitions of a scope.
 

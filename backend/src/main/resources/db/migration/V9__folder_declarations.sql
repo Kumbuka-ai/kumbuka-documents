@@ -215,6 +215,11 @@ CREATE TRIGGER field_definition_acyclic_once BEFORE UPDATE ON field_definition
 -- that inserts it -- the transaction id of the parent row (xmin) is the
 -- current top-level transaction id (pg_current_xact_id). Every row of the
 -- three is a child of a row so held, so the rule closes the whole version.
+-- A parent the inserting session cannot see -- of another tenant, or with no
+-- tenant bound -- is left to the policies and the foreign keys, which refuse
+-- the row for that reason: the parent policy that hides it is the tenant
+-- policy, so a row whose parent is hidden lies outside the bound tenant, and
+-- a parent that does not exist is refused by the foreign key.
 -- The service lays a version down in one transaction without savepoints; a
 -- parent row inserted in a subtransaction carries the id of that
 -- subtransaction and closes its children to the rest of the transaction.
@@ -232,7 +237,10 @@ BEGIN
     ELSE
         SELECT m.xmin INTO parent FROM schema_version_field m WHERE m.id = NEW.schema_version_field_id;
     END IF;
-    IF parent IS NULL OR NOT (parent = pg_current_xact_id()::xid) THEN
+    IF parent IS NULL THEN
+        RETURN NEW;
+    END IF;
+    IF NOT (parent = pg_current_xact_id()::xid) THEN
         RAISE EXCEPTION '% is laid down only in the transaction that lays down its schema version', TG_TABLE_NAME
             USING ERRCODE = 'check_violation';
     END IF;
