@@ -20,11 +20,13 @@ import ai.kumbuka.documents.surface.SurfaceException;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -91,6 +93,10 @@ public final class DeclarationForm {
     private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]{0,62}");
 
     private static final String TYPE = "type";
+    private static final String MAINTAINED = "maintained";
+    private static final String CHOICES = "choices";
+    private static final String TARGET = "target";
+    private static final String INVERSE = "inverse";
     private static final String NAME_MEMBER = "name";
     private static final String DESCRIPTION = "description";
     private static final List<String> CHOICE_MEMBERS = List.of(NAME_MEMBER, DESCRIPTION);
@@ -110,26 +116,32 @@ public final class DeclarationForm {
         if (!query.isEmpty()) {
             throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, MEMBERS);
         }
-        for (Map.Entry<String, Object> member : members.entrySet()) {
-            if (!MEMBERS.contains(member.getKey()) && member.getValue() != null) {
-                throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, MEMBERS);
-            }
-        }
+        admitted(members.entrySet(), MEMBERS::contains, MEMBERS);
         List<String> missing = REQUIRED.stream().filter(name -> members.get(name) == null).toList();
         if (!missing.isEmpty()) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, missing);
         }
         String title = bounded(members.get(TITLE), DocumentDraft.TITLE_MAXIMUM, TITLE);
         String purpose = bounded(members.get(PURPOSE), DocumentDraft.PURPOSE_MAXIMUM, PURPOSE);
-        Optional<String> renamed = Optional.empty();
-        if (members.get(SELECTOR) != null) {
-            if (!(members.get(SELECTOR) instanceof String text) || !AddressParser.isFolder(text)
-                    || Folders.reserved(text)) {
-                throw invalid(SELECTOR);
-            }
-            renamed = Optional.of(text);
+        Optional<String> renamed = renamed(members.get(SELECTOR));
+        return new FolderDeclaring(target, selector, new SchemaDraft(title, purpose, renamed,
+            fields(members.get(FIELDS))), conflictToken);
+    }
+
+    /** The new selector of a rename, where the body sends one, in the selector grammar and none of the reserved. */
+    private static Optional<String> renamed(@Nullable Object value) {
+        if (value == null) {
+            return Optional.empty();
         }
-        if (!(members.get(FIELDS) instanceof Map<?, ?> fields) || fields.size() > SchemaDraft.FIELDS_MAXIMUM) {
+        if (!(value instanceof String text) || !AddressParser.isFolder(text) || Folders.reserved(text)) {
+            throw invalid(SELECTOR);
+        }
+        return Optional.of(text);
+    }
+
+    /** The fields of the declaration, {@code value} the member {@code fields} as sent. */
+    private static List<FieldDeclaration> fields(@Nullable Object value) {
+        if (!(value instanceof Map<?, ?> fields) || fields.size() > SchemaDraft.FIELDS_MAXIMUM) {
             throw invalid(FIELDS);
         }
         MetaSchema meta = MetaSchema.current();
@@ -140,8 +152,7 @@ public final class DeclarationForm {
             }
             declared.add(field(name, field.getValue(), meta));
         }
-        return new FolderDeclaring(target, selector, new SchemaDraft(title, purpose, renamed, declared),
-            conflictToken);
+        return declared;
     }
 
     /** The field {@code name} of the declaration, {@code value} its declaration as sent. */
@@ -150,48 +161,70 @@ public final class DeclarationForm {
         if (!(value instanceof Map<?, ?> sent)) {
             throw invalid(path);
         }
-        if (sent.get(TYPE) == null) {
-            throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(path + "." + TYPE));
-        }
-        if (!(sent.get(TYPE) instanceof String type)) {
-            throw invalid(path + "." + TYPE);
-        }
-        for (Map.Entry<?, ?> member : sent.entrySet()) {
-            if (member.getValue() != null && !(member.getKey() instanceof String named && meta.admits(named, type))) {
-                throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN,
-                    meta.members(type).stream().map(admitted -> path + "." + admitted).toList());
-            }
-        }
+        String type = type(sent.get(TYPE), path);
+        admitted(sent.entrySet(), member -> member instanceof String named && meta.admits(named, type),
+            meta.members(type).stream().map(admitted -> path + "." + admitted).toList());
         for (String admitted : meta.members(type)) {
             if (meta.required(admitted) && sent.get(admitted) == null) {
                 throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(path + "." + admitted));
             }
         }
-        boolean many = flag(sent, "many", path);
-        boolean required = flag(sent, "required", path);
         Optional<String> description = sent.get(DESCRIPTION) == null ? Optional.empty()
             : Optional.of(bounded(sent.get(DESCRIPTION), FieldDeclaration.DESCRIPTION_MAXIMUM,
                 path + "." + DESCRIPTION));
-        String maintained = FieldDeclaration.CALLER;
-        if (sent.get("maintained") != null) {
-            if (!FieldDeclaration.CALLER.equals(sent.get("maintained"))
-                    && !FieldDeclaration.MACHINE.equals(sent.get("maintained"))) {
-                throw invalid(path + ".maintained");
-            }
-            maintained = (String) sent.get("maintained");
-        }
-        List<ChoiceValue> choices = sent.get("choices") == null ? List.of() : choices(sent.get("choices"),
-            path + ".choices");
-        List<String> target = sent.get("target") == null ? List.of() : target(sent.get("target"), path + ".target");
-        Optional<String> inverse = Optional.empty();
-        if (sent.get("inverse") != null) {
-            if (!(sent.get("inverse") instanceof String text) || !NAME.matcher(text).matches()) {
-                throw invalid(path + ".inverse");
-            }
-            inverse = Optional.of(text);
-        }
-        return new FieldDeclaration(name, type, many, required, description, maintained, choices, target, inverse,
+        List<ChoiceValue> choices = sent.get(CHOICES) == null ? List.of() : choices(sent.get(CHOICES),
+            path + "." + CHOICES);
+        List<String> target = sent.get(TARGET) == null ? List.of() : target(sent.get(TARGET), path + "." + TARGET);
+        return new FieldDeclaration(name, type, flag(sent, "many", path), flag(sent, "required", path), description,
+            maintained(sent.get(MAINTAINED), path), choices, target, inverse(sent.get(INVERSE), path),
             flag(sent, "acyclic", path), flag(sent, "resolution", path));
+    }
+
+    /** The type of the field at {@code path}: required, a text. */
+    private static String type(@Nullable Object value, String path) {
+        if (value == null) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(path + "." + TYPE));
+        }
+        if (!(value instanceof String type)) {
+            throw invalid(path + "." + TYPE);
+        }
+        return type;
+    }
+
+    /**
+     * Refuses with {@code ARGUMENT_UNKNOWN}, naming {@code accepts}, a member
+     * of {@code members} with a value that {@code admits} does not take; a
+     * member of {@code null} is absent (C7.4).
+     */
+    private static void admitted(Collection<? extends Map.Entry<?, ?>> members, Predicate<Object> admits,
+                                 List<String> accepts) {
+        for (Map.Entry<?, ?> member : members) {
+            if (member.getValue() != null && !admits.test(member.getKey())) {
+                throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, accepts);
+            }
+        }
+    }
+
+    /** Who maintains the value of the field at {@code path}: {@code caller} where absent. */
+    private static String maintained(@Nullable Object value, String path) {
+        if (value == null) {
+            return FieldDeclaration.CALLER;
+        }
+        if (!FieldDeclaration.CALLER.equals(value) && !FieldDeclaration.MACHINE.equals(value)) {
+            throw invalid(path + "." + MAINTAINED);
+        }
+        return (String) value;
+    }
+
+    /** The name of the paired inverse of the field at {@code path}, where it names one: a field name. */
+    private static Optional<String> inverse(@Nullable Object value, String path) {
+        if (value == null) {
+            return Optional.empty();
+        }
+        if (!(value instanceof String text) || !NAME.matcher(text).matches()) {
+            throw invalid(path + "." + INVERSE);
+        }
+        return Optional.of(text);
     }
 
     /** The values of a choice at {@code path}. */
@@ -202,31 +235,32 @@ public final class DeclarationForm {
         List<ChoiceValue> choices = new ArrayList<>();
         Set<String> names = new HashSet<>();
         for (int index = 0; index < sent.size(); index++) {
-            String element = path + "[" + index + "]";
-            if (!(sent.get(index) instanceof Map<?, ?> choice)) {
-                throw invalid(element);
+            ChoiceValue choice = choice(sent.get(index), path + "[" + index + "]");
+            if (!names.add(choice.name())) {
+                throw invalid(path + "[" + index + "]." + NAME_MEMBER);
             }
-            for (Map.Entry<?, ?> member : choice.entrySet()) {
-                if (member.getValue() != null && !CHOICE_MEMBERS.contains(member.getKey())) {
-                    throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN,
-                        CHOICE_MEMBERS.stream().map(admitted -> element + "." + admitted).toList());
-                }
-            }
-            if (choice.get(NAME_MEMBER) == null) {
-                throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(element + "." + NAME_MEMBER));
-            }
-            if (!(choice.get(NAME_MEMBER) instanceof String name) || !choiceName(name)) {
-                throw invalid(element + "." + NAME_MEMBER);
-            }
-            if (!names.add(name)) {
-                throw invalid(element + "." + NAME_MEMBER);
-            }
-            Optional<String> description = choice.get(DESCRIPTION) == null ? Optional.empty()
-                : Optional.of(bounded(choice.get(DESCRIPTION), FieldDeclaration.DESCRIPTION_MAXIMUM,
-                    element + "." + DESCRIPTION));
-            choices.add(new ChoiceValue(name, description));
+            choices.add(choice);
         }
         return List.copyOf(choices);
+    }
+
+    /** The value of a choice at {@code element}, {@code value} as sent. */
+    private static ChoiceValue choice(@Nullable Object value, String element) {
+        if (!(value instanceof Map<?, ?> choice)) {
+            throw invalid(element);
+        }
+        admitted(choice.entrySet(), CHOICE_MEMBERS::contains,
+            CHOICE_MEMBERS.stream().map(admitted -> element + "." + admitted).toList());
+        if (choice.get(NAME_MEMBER) == null) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(element + "." + NAME_MEMBER));
+        }
+        if (!(choice.get(NAME_MEMBER) instanceof String name) || !choiceName(name)) {
+            throw invalid(element + "." + NAME_MEMBER);
+        }
+        Optional<String> description = choice.get(DESCRIPTION) == null ? Optional.empty()
+            : Optional.of(bounded(choice.get(DESCRIPTION), FieldDeclaration.DESCRIPTION_MAXIMUM,
+                element + "." + DESCRIPTION));
+        return new ChoiceValue(name, description);
     }
 
     /** The target folders at {@code path}, by their selectors. */

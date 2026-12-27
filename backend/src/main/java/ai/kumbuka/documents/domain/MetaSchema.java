@@ -14,7 +14,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -66,19 +65,27 @@ public final class MetaSchema {
 
     private static final String EVERY_TYPE = "*";
 
+    /** The list of the artefact that names the fields the service sets. */
+    private static final String RESERVED_NAMES = "reserved_names";
+
     private static final MetaSchema CURRENT = read(RESOURCE);
 
     private final int version;
-    private final Map<String, Optional<Set<String>>> modifiers;
+    private final List<String> modifiers;
+    private final Set<String> everywhere;
+    private final Map<String, Set<String>> admittedAt;
     private final Set<String> required;
     private final Map<String, String> invariants;
     private final Map<String, Set<String>> lists;
     private final List<Rule> rules;
 
-    private MetaSchema(int version, Map<String, Optional<Set<String>>> modifiers, Set<String> required,
-                       Map<String, String> invariants, Map<String, Set<String>> lists, List<Rule> rules) {
+    private MetaSchema(int version, List<String> modifiers, Set<String> everywhere,
+                       Map<String, Set<String>> admittedAt, Set<String> required, Map<String, String> invariants,
+                       Map<String, Set<String>> lists, List<Rule> rules) {
         this.version = version;
         this.modifiers = modifiers;
+        this.everywhere = everywhere;
+        this.admittedAt = admittedAt;
         this.required = required;
         this.invariants = invariants;
         this.lists = lists;
@@ -115,14 +122,20 @@ public final class MetaSchema {
         if (version < 1) {
             throw new IllegalStateException("the meta-schema names no version from 1");
         }
-        Map<String, Optional<Set<String>>> modifiers = new LinkedHashMap<>();
+        List<String> modifiers = new ArrayList<>();
+        Set<String> everywhere = new LinkedHashSet<>();
+        Map<String, Set<String>> admittedAt = new LinkedHashMap<>();
         Set<String> required = new LinkedHashSet<>();
         Iterator<Map.Entry<String, JsonNode>> declared = root.path("modifiers").fields();
         while (declared.hasNext()) {
             Map.Entry<String, JsonNode> modifier = declared.next();
             JsonNode types = modifier.getValue().path("types");
-            modifiers.put(modifier.getKey(), types.isTextual() && EVERY_TYPE.equals(types.asText())
-                ? Optional.empty() : Optional.of(texts(types)));
+            modifiers.add(modifier.getKey());
+            if (types.isTextual() && EVERY_TYPE.equals(types.asText())) {
+                everywhere.add(modifier.getKey());
+            } else {
+                admittedAt.put(modifier.getKey(), texts(types));
+            }
             if (modifier.getValue().path("required").asBoolean(false)) {
                 required.add(modifier.getKey());
             }
@@ -135,13 +148,13 @@ public final class MetaSchema {
             }
             invariants.put(invariant.getKey(), kind);
         });
-        Map<String, Set<String>> lists = Map.of("reserved_names", texts(root.path("reserved_names")));
+        Map<String, Set<String>> lists = Map.of(RESERVED_NAMES, texts(root.path(RESERVED_NAMES)));
         List<Rule> rules = new ArrayList<>();
         for (JsonNode rule : root.path("rules")) {
             rules.add(new Rule(rule.path("id").asInt(), condition(rule.path("if")), condition(rule.path("then"))));
         }
-        MetaSchema schema = new MetaSchema(version, Collections.unmodifiableMap(modifiers), Set.copyOf(required),
-            Map.copyOf(invariants), lists, List.copyOf(rules));
+        MetaSchema schema = new MetaSchema(version, List.copyOf(modifiers), Set.copyOf(everywhere),
+            Map.copyOf(admittedAt), Set.copyOf(required), Map.copyOf(invariants), lists, List.copyOf(rules));
         schema.verify();
         return schema;
     }
@@ -153,18 +166,17 @@ public final class MetaSchema {
 
     /** Whether the member {@code member} of a field declaration is a modifier of the meta-schema. */
     public boolean known(String member) {
-        return modifiers.containsKey(member);
+        return modifiers.contains(member);
     }
 
     /** Whether the meta-schema admits the modifier {@code member} at the type {@code type}. */
     public boolean admits(String member, String type) {
-        Optional<Set<String>> types = modifiers.get(member);
-        return types != null && types.map(admitted -> admitted.contains(type)).orElse(true);
+        return everywhere.contains(member) || admittedAt.getOrDefault(member, Set.of()).contains(type);
     }
 
     /** The modifiers the meta-schema admits at the type {@code type}, in their declared order. */
     public List<String> members(String type) {
-        return modifiers.keySet().stream().filter(member -> admits(member, type)).toList();
+        return modifiers.stream().filter(member -> admits(member, type)).toList();
     }
 
     /** Whether a declaration must give the modifier {@code member} at every type it is admitted at. */
@@ -174,7 +186,7 @@ public final class MetaSchema {
 
     /** Whether no declared field may take the name {@code name}: a platform field, or a field the service sets. */
     public boolean reserved(String name) {
-        return lists.getOrDefault("reserved_names", Set.of()).contains(name);
+        return lists.getOrDefault(RESERVED_NAMES, Set.of()).contains(name);
     }
 
     /**
@@ -219,7 +231,7 @@ public final class MetaSchema {
     private void verify() {
         FieldDeclaration probe = new FieldDeclaration("probe", "text", false, false, Optional.empty(),
             FieldDeclaration.CALLER, List.of(), List.of(), Optional.empty(), false, false);
-        modifiers.keySet().forEach(probe::set);
+        modifiers.forEach(probe::set);
         rules.forEach(rule -> {
             rule.premise().named(probe);
             rule.conclusion().named(probe);

@@ -69,6 +69,9 @@ final class FolderSchemas {
     /** The key of the target folder {@code default}, which has no row; no identity of a row is spelled so. */
     private static final String DEFAULT_KEY = Folders.DEFAULT;
 
+    private static final String INVERSE = "inverse";
+    private static final String TARGET = "target";
+
     private final FolderRepository folders;
     private final SchemaRepository schemas;
 
@@ -160,20 +163,18 @@ final class FolderSchemas {
             List<String> keys = new ArrayList<>();
             for (int index = 0; index < field.target().size(); index++) {
                 String named = field.target().get(index);
-                String path = field.path("target") + "[" + index + "]";
+                String path = field.path(TARGET) + "[" + index + "]";
+                Folder row = bySelector.get(named);
                 if (Folders.DEFAULT.equals(named)) {
                     keys.add(DEFAULT_KEY);
-                    continue;
-                }
-                Folder row = bySelector.get(named);
-                if (row == null) {
+                } else if (row == null) {
                     undeclared.add(path);
-                    continue;
+                } else {
+                    if (row.withdrawn()) {
+                        withdrawn.add(path);
+                    }
+                    keys.add(row.id().toString());
                 }
-                if (row.withdrawn()) {
-                    withdrawn.add(path);
-                }
-                keys.add(row.id().toString());
             }
             resolved.add(field.withTarget(keys));
         }
@@ -189,67 +190,96 @@ final class FolderSchemas {
     /** Stage (e): the freedom of the names of the inverses, both ways. */
     private void inverses(Folder folder, List<FieldDeclaration> resolved, List<FieldDefinition> definitions,
                           Map<UUID, String> selectorOf, UUID scopeId, MetaSchema meta) {
-        String home = folder.id().toString();
         Map<String, Map<String, FieldDefinition>> named = new HashMap<>();
         for (FieldDefinition defined : definitions) {
             named.computeIfAbsent(defined.folderId().toString(), key -> new HashMap<>()).put(defined.name(), defined);
         }
         List<FieldDefinition> paired = definitions.stream().filter(defined -> defined.inverse().isPresent()).toList();
-        Map<UUID, Set<String>> pointedInto = pointedInto(scopeId, paired);
-        Set<String> names = resolved.stream().map(FieldDeclaration::name).collect(Collectors.toSet());
+        InverseCheck check = new InverseCheck(folder, resolved, named, paired, pointedInto(scopeId, paired),
+            selectorOf);
         Conflicts conflicts = new Conflicts();
-
         for (FieldDeclaration field : resolved) {
-            if (field.inverse().isEmpty()) {
-                continue;
+            field.inverse().ifPresent(inverse -> {
+                if (meta.reserved(inverse)) {
+                    conflicts.add(field.path(INVERSE), Optional.empty());
+                }
+                new HashSet<>(field.target()).forEach(into -> check.occupying(field, inverse, into, conflicts));
+            });
+        }
+        Map<String, FieldDefinition> own = named.getOrDefault(check.home(), Map.of());
+        resolved.stream().filter(field -> !own.containsKey(field.name()))
+            .forEach(field -> check.pairedInto(field, conflicts));
+        conflicts.refuse();
+    }
+
+    /**
+     * What stage (e) holds a declaration against: the folder declared, the
+     * fields of the declaration with their targets resolved, the field
+     * definitions of the scope by the key of their folder and their name, the
+     * paired ones among them with the keys of the folders each pointed into,
+     * and the selectors of the folders after the declaration.
+     */
+    private record InverseCheck(Folder folder, List<FieldDeclaration> resolved,
+                                Map<String, Map<String, FieldDefinition>> named,
+                                List<FieldDefinition> paired, Map<UUID, Set<String>> pointedInto,
+                                Map<UUID, String> selectorOf) {
+
+        /** The key of the folder declared. */
+        String home() {
+            return folder.id().toString();
+        }
+
+        /**
+         * The conflicts of the name {@code inverse} of {@code field} in the
+         * target folder {@code into}: a field defined there under the name,
+         * a field name of this declaration where the target is the folder
+         * itself, another paired definition or another field of this
+         * declaration whose inverse of the name points into it.
+         */
+        void occupying(FieldDeclaration field, String inverse, String into, Conflicts conflicts) {
+            String path = field.path(INVERSE);
+            FieldDefinition occupant = named.getOrDefault(into, Map.of()).get(inverse);
+            if (occupant != null) {
+                conflicts.add(path, fixedBy(occupant, selectorOf));
             }
-            String inverse = field.inverse().get();
-            String path = field.path("inverse");
-            if (meta.reserved(inverse)) {
+            if (into.equals(home()) && resolved.stream().anyMatch(other -> other.name().equals(inverse))) {
                 conflicts.add(path, Optional.empty());
             }
-            for (String into : new HashSet<>(field.target())) {
-                FieldDefinition occupant = named.getOrDefault(into, Map.of()).get(inverse);
-                if (occupant != null) {
-                    conflicts.add(path, fixedBy(occupant, selectorOf));
-                }
-                if (into.equals(home) && names.contains(inverse)) {
-                    conflicts.add(path, Optional.empty());
-                }
-                for (FieldDefinition other : paired) {
-                    boolean itself = other.folderId().equals(folder.id()) && other.name().equals(field.name());
-                    if (!itself && other.inverse().orElseThrow().equals(inverse)
-                            && pointedInto.getOrDefault(other.id(), Set.of()).contains(into)) {
-                        conflicts.add(path, fixedBy(other, selectorOf));
-                    }
-                }
-                for (FieldDeclaration sibling : resolved) {
-                    if (sibling != field && sibling.inverse().filter(inverse::equals).isPresent()
-                            && sibling.target().contains(into)) {
-                        conflicts.add(path, Optional.empty());
-                    }
-                }
+            paired.stream().filter(other -> !itself(other, field) && pairs(other, inverse, into))
+                .forEach(other -> conflicts.add(path, fixedBy(other, selectorOf)));
+            if (resolved.stream().anyMatch(sibling -> sibling != field && pairs(sibling, inverse, into))) {
+                conflicts.add(path, Optional.empty());
             }
         }
 
-        Map<String, FieldDefinition> own = named.getOrDefault(home, Map.of());
-        for (FieldDeclaration field : resolved) {
-            if (own.containsKey(field.name())) {
-                continue;
-            }
-            for (FieldDefinition other : paired) {
-                if (other.inverse().orElseThrow().equals(field.name())
-                        && pointedInto.getOrDefault(other.id(), Set.of()).contains(home)) {
-                    conflicts.add(field.path(), fixedBy(other, selectorOf));
-                }
-            }
-            for (FieldDeclaration sibling : resolved) {
-                if (sibling.inverse().filter(field.name()::equals).isPresent() && sibling.target().contains(home)) {
-                    conflicts.add(field.path(), Optional.empty());
-                }
+        /**
+         * The conflicts of the name of {@code field}, which the folder declares
+         * for the first time: an inverse of the name that a paired definition
+         * or a field of this declaration points into the folder.
+         */
+        void pairedInto(FieldDeclaration field, Conflicts conflicts) {
+            paired.stream().filter(other -> pairs(other, field.name(), home()))
+                .forEach(other -> conflicts.add(field.path(), fixedBy(other, selectorOf)));
+            if (resolved.stream().anyMatch(sibling -> pairs(sibling, field.name(), home()))) {
+                conflicts.add(field.path(), Optional.empty());
             }
         }
-        conflicts.refuse();
+
+        /** Whether {@code defined} is the definition of {@code field} in the folder declared. */
+        private boolean itself(FieldDefinition defined, FieldDeclaration field) {
+            return defined.folderId().equals(folder.id()) && defined.name().equals(field.name());
+        }
+
+        /** Whether {@code defined} pairs {@code inverse} into {@code into}, in any schema version. */
+        private boolean pairs(FieldDefinition defined, String inverse, String into) {
+            return defined.inverse().filter(inverse::equals).isPresent()
+                && pointedInto.getOrDefault(defined.id(), Set.of()).contains(into);
+        }
+
+        /** Whether {@code field} of this declaration pairs {@code inverse} into {@code into}. */
+        private static boolean pairs(FieldDeclaration field, String inverse, String into) {
+            return field.inverse().filter(inverse::equals).isPresent() && field.target().contains(into);
+        }
     }
 
     /**
@@ -299,7 +329,7 @@ final class FolderSchemas {
     private static Object fixed(FieldDefinition defined, String property) {
         return switch (property) {
             case "type" -> defined.type();
-            case "inverse" -> defined.inverse();
+            case INVERSE -> defined.inverse();
             default -> throw new IllegalStateException("the meta-schema fixes a property no field definition holds: "
                 + property);
         };
@@ -309,7 +339,7 @@ final class FolderSchemas {
     private static Object declared(FieldDeclaration field, String property) {
         return switch (property) {
             case "type" -> field.type();
-            case "inverse" -> field.inverse();
+            case INVERSE -> field.inverse();
             default -> throw new IllegalStateException("the meta-schema fixes a property no declaration gives: "
                 + property);
         };
@@ -409,7 +439,8 @@ final class FolderSchemas {
     }
 
     /** The folder, by its selector after the declaration, and the version that laid down {@code defined}. */
-    private static Optional<DocumentsException.FixedBy> fixedBy(FieldDefinition defined, Map<UUID, String> selectorOf) {
+    private static Optional<DocumentsException.FixedBy> fixedBy(FieldDefinition defined,
+                                                                 Map<UUID, String> selectorOf) {
         return Optional.ofNullable(selectorOf.get(defined.folderId()))
             .map(folder -> new DocumentsException.FixedBy(folder, defined.createdIn()));
     }
@@ -427,10 +458,7 @@ final class FolderSchemas {
         private final Map<String, Optional<DocumentsException.FixedBy>> found = new LinkedHashMap<>();
 
         void add(String path, Optional<DocumentsException.FixedBy> fixedBy) {
-            Optional<DocumentsException.FixedBy> known = found.get(path);
-            if (known == null || known.isEmpty()) {
-                found.put(path, fixedBy);
-            }
+            found.merge(path, fixedBy, (known, added) -> known.isPresent() ? known : added);
         }
 
         void refuse() {
