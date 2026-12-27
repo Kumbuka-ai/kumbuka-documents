@@ -43,10 +43,12 @@ repository root for the full licence text.
 > This service is young (latest release `v0.0.1`). This README describes what
 > is on `main` today: documents and their sections, in the folders a scope
 > declares beside `default`, with thirteen calls, an administration surface of
-> fifteen calls (thirteen of them reserved for a person acting directly, among
-> them the calls of the export and the declaration, the withdrawal and the
-> restore of a folder; the upload of attachments and the read of a folder
-> admit a delegated call), and the delivery of attachments.
+> sixteen calls (fourteen of them reserved for a person acting directly, among
+> them the calls of the export and the creation, the withdrawal, the restore
+> and the declaration of a folder; the upload of attachments and the read of a
+> folder admit a delegated call), and the delivery of attachments. A folder
+> declares its fields as schema versions; no value of a document is checked
+> against them yet.
 
 ## What it is
 
@@ -104,8 +106,8 @@ by it on every build.
 |---|---|
 | **Thirteen calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, `tag_attach`, `tag_detach`, `digest`, `derive`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
 | **A catalogue of each scope** | `digest` answers what there is in a scope -- its folders, and its live documents with their title, purpose and tags, a page at a time, with the number that follows -- so that an assistant can look before it loads a text. |
-| **An administration surface for people** | `restore`, `unprotect` and `empty`, the calls of the attachments, of the export and of the folders under `/api/{scope}/admin`, on REST alone, no tool and no verb; restore, unprotect, empty, the query and the erasure of unreferenced attachments, the calls of the export, and the declaration, the withdrawal and the restore of a folder admit a call from the console without a delegated identity, and refuse every other. |
-| **Declared folders** | `POST /api/{scope}/admin/folders` declares a folder of a scope with its title and its purpose, `GET /api/{scope}/admin/folders/{folder}` reads it, and `POST /api/{scope}/admin/{folder}:withdraw` and `:restore` withdraw and restore it under its conflict token; a folder is never deleted, and a withdrawn one takes no new document while its documents stay readable and writable. |
+| **An administration surface for people** | `restore`, `unprotect` and `empty`, the calls of the attachments, of the export and of the folders under `/api/{scope}/admin`, on REST alone, no tool and no verb; restore, unprotect, empty, the query and the erasure of unreferenced attachments, the calls of the export, and the creation, the withdrawal, the restore and the declaration of a folder admit a call from the console without a delegated identity, and refuse every other. |
+| **Declared folders** | `POST /api/{scope}/admin/folders` creates a folder of a scope with its title and its purpose, `GET /api/{scope}/admin/folders/{folder}` reads it, `POST /api/{scope}/admin/{folder}:withdraw` and `:restore` withdraw and restore it, and `POST /api/{scope}/admin/{folder}:declare` declares its fields, its title, its purpose and, before its first document, its selector, each under its conflict token; the fields of a folder are schema versions numbered 1, 2, 3 per folder, checked against the type catalogue of the build and a versioned meta-schema, and never removed; a folder is never deleted, and a withdrawn one takes no new document while its documents stay readable and writable. |
 | **Attachments, delivered without bytes through the service** | An upload under `/api/{scope}/admin/attachments` puts an image or a file into the bucket of its scope, one object per kind and content; a delivery on `/attachments/...` answers without a body and hands the proxy an internal redirect to the store, with the cache and security headers. |
 | **Export of a scope** | `POST /api/{scope}/admin/exports`, from the console alone, writes every stored field of the documents of a scope, or of what a `query` filter selects, as canonical JSON into ZIP parts with a manifest in the bucket of the scope, in the background; `GET /api/{scope}/admin/exports/{job}` reads the state of the job, `GET /api/{scope}/admin/exports` lists the jobs of the scope, `GET /api/{scope}/admin/exports/{job}/{file}` streams an object of the archive through the service, and `DELETE /api/{scope}/admin/exports/{job}` deletes the job with its archive. |
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
@@ -151,8 +153,8 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 
 | Role | Grants | Effect |
 |---|---|---|
-| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.derived.write`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty`, `documents.attachment.upload`, `documents.attachment.erase`, `documents.scope.export`, `documents.folder.create`, `documents.folder.withdraw`, `documents.folder.restore` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; writes the machine-maintained fields of documents and sections (`derive`); on the administration surface, from the console alone, restores documents, lifts protections, empties the trash, lists the attachments no section names and erases one of them, starts the export of a scope, lists and reads its export jobs, fetches the objects of their archives and deletes them with their archives, declares, withdraws and restores folders, and, from any client, uploads attachments and reads folders. |
-| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope, the machine-maintained fields of an object and their provenance among what it reads; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty, upload, unreferenced, erase, export, export_list, export_read, export_fetch, export_delete, folder_create, folder_withdraw or folder_restore in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent (and, for an upload, where the scope is locked or archived: `SCOPE_LOCKED`): an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach, tag_detach or derive of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved, and a create in a folder the scope has not declared or has withdrawn answers `SELECTOR_UNDECLARED` or `SELECTOR_WITHDRAWN`, before the permission. A folder_withdraw or folder_restore of a folder the scope has not declared answers `NOT_FOUND`; folder_read reads. |
+| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.derived.write`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty`, `documents.attachment.upload`, `documents.attachment.erase`, `documents.scope.export`, `documents.folder.create`, `documents.folder.withdraw`, `documents.folder.restore`, `documents.folder.declare` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; writes the machine-maintained fields of documents and sections (`derive`); on the administration surface, from the console alone, restores documents, lifts protections, empties the trash, lists the attachments no section names and erases one of them, starts the export of a scope, lists and reads its export jobs, fetches the objects of their archives and deletes them with their archives, creates, withdraws, restores and declares folders, and, from any client, uploads attachments and reads folders. |
+| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope, the machine-maintained fields of an object and their provenance among what it reads; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty, upload, unreferenced, erase, export, export_list, export_read, export_fetch, export_delete, folder_create, folder_withdraw, folder_restore or folder_declare in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent (and, for an upload, where the scope is locked or archived: `SCOPE_LOCKED`): an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach, tag_detach or derive of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved, and a create in a folder the scope has not declared or has withdrawn answers `SELECTOR_UNDECLARED` or `SELECTOR_WITHDRAWN`, before the permission. A folder_withdraw, folder_restore or folder_declare of a folder the scope has not declared answers `NOT_FOUND`; folder_read reads. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
@@ -201,7 +203,7 @@ first, as described above.
 | derive | `POST /api/{scope}/{folder}/{document}:derive` or `POST /api/{scope}/{folder}/{document}/{section}:derive` | `documents_derive` | `documents.derived.write` |
 
 The refusals each call declares are listed in the declaration
-(`GET /api/declaration`). Beside the shared codes, the service declares seven
+(`GET /api/declaration`). Beside the shared codes, the service declares eight
 of its own: `BODY_OVERSIZE`, `BODY_MALFORMED` and `REFERENCE_MALFORMED` (400)
 on a write, `ADDRESS_MOVED` (409) on an edit, a write, a remove, a curate, a
 protect, a trash, a tag_attach, a tag_detach and a derive on a former address,
@@ -209,7 +211,10 @@ protect, a trash, a tag_attach, a tag_detach and a derive on a former address,
 `ATTACHMENT_REFERENCED` (409) on the erasure of an object of the attachment
 store that sections still name, and `EXPORT_RUNNING` (409) on the start of an
 export while a job of the scope waits or runs and on the fetch and the
-deletion of a job that waits or runs, naming the read of that job.
+deletion of a job that waits or runs, naming the read of that job, and
+`DECLARATION_CONFLICT` (409) on a folder_declare that changes what an earlier
+schema version fixed, names an inverse whose name is taken, or renames a
+folder that has held a document ([Folders](#folders)).
 `VALUE_UNDECLARED` (422), a token the scope does not declare,
 `PREDICATE_UNKNOWN` (422), a filter of query on a field it does not take,
 and `SELECTOR_UNDECLARED` and `SELECTOR_WITHDRAWN` (422), a folder the scope
@@ -725,8 +730,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     of its sections; of a section its own
     and those whose target is its address; an incoming edge from the scope
     read alone and from a live source. The service carries the edges of the
-    prose alone; the relations a folder declares come with the declarations
-    of the folders. `expand` is no part of the bindings of the cursor and
+    prose alone; the edges of the reference fields a folder declares come
+    with a later step of the folder declarations. `expand` is no part of the bindings of the cursor and
     changes neither the page, nor its order, nor `count`, nor the budget;
     the `select` of the call chooses the members of the objects of the page
     alone, and the selection of a relation those of the objects shown under
@@ -1130,7 +1135,7 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     bound to the scope, the aggregate of the sums among them, a section is
     joined to its document by the identity and the scope of the document,
     and the tenant is bound by the ORM and the tenant policy.
-  - **What this step leaves out**: the relations a folder declares, the
+  - **What this step leaves out**: the reference fields a folder declares, the
     search and every filter on the text of a section, so that `body` is no
     field of the filter; the date functions and the further text functions
     of the standard, which are refused; and a filter on the state of the tag
@@ -1253,8 +1258,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   (`ARGUMENT_INVALID`). An inactive or an expired section takes it. The
   emptying of the trash and the remove of a section take the fields with
   their object.
-  **What this step leaves out:** the machine fields a folder declares, which
-  come with the folder declarations; embeddings and a vector search; any
+  **What this step leaves out:** the values of the machine-maintained fields
+  a folder declares, which come with the check of the values of a document
+  against its schema version, a later step; embeddings and a vector search; any
   generation by the service itself, which derives nothing on its own (the
   witnessed write is the generation adapter of the enterprise edition); a
   filter of query by the state of the tag suggestions, where query filters
@@ -1282,7 +1288,7 @@ Three calls change the lifecycle the other way round, a fourth uploads an
 attachment, two more list the attachments no section names and erase one of
 them, and the last five start the export of a scope, list its export jobs,
 read one, fetch an object of its archive and delete it with its archive;
-four more declare, read, withdraw and restore the folders of a scope
+five more create, read, withdraw, restore and declare the folders of a scope
 ([Folders](#folders)). None of them is a verb: they are not in the declaration and not in
 `tools/list`, and no answer or refusal names one under `next` but one,
 `export_read`: the refusal `EXPORT_RUNNING` of a start, a fetch and a
@@ -1306,8 +1312,9 @@ alone; the MCP surface never reaches them.
 | folder_read | `GET /api/{scope}/admin/folders/{folder}` | `documents.content.read` |
 | folder_withdraw | `POST /api/{scope}/admin/{folder}:withdraw` | `documents.folder.withdraw` |
 | folder_restore | `POST /api/{scope}/admin/{folder}:restore` | `documents.folder.restore` |
+| folder_declare | `POST /api/{scope}/admin/{folder}:declare` | `documents.folder.declare` |
 
-**Who may call restore, unprotect, empty, unreferenced, erase, export, export_list, export_read, export_fetch, export_delete, folder_create, folder_withdraw and folder_restore.** A person acting directly, and nobody else: the call
+**Who may call restore, unprotect, empty, unreferenced, erase, export, export_list, export_read, export_fetch, export_delete, folder_create, folder_withdraw, folder_restore and folder_declare.** A person acting directly, and nobody else: the call
 must come from the console's client, without a delegated identity. The
 service reads both facts from the verified token: the claim `azp` must equal
 `DOCUMENTS_CONSOLE_CLIENT_ID`, and the name `act` must be absent from the
@@ -1331,9 +1338,9 @@ both take the reserved path, the query too, though it only reads
 start of an export, the listing of the export jobs, the read of one, the
 fetch of an object of its archive and its deletion are of the class export,
 under `documents.scope.export`, and all five take the reserved path, the
-listing, the read and the fetch too ([Export](#export)). The declaration, the
-withdrawal and the restore of a folder are of the classes administer and
-restore and take the reserved path; the read of a folder is a read under
+listing, the read and the fetch too ([Export](#export)). The creation, the
+withdrawal, the restore and the declaration of a folder are of the classes
+administer and restore and take the reserved path; the read of a folder is a read under
 `documents.content.read` and, like the upload, admits every client
 ([Folders](#folders)).
 
@@ -1370,19 +1377,19 @@ and `exports/{document}/{section}:unprotect` are a restore and an unprotect,
 only a path of two segments without a colon, `exports/{job}`, is the path of
 an export job, and only a path of three segments without a colon,
 `exports/{job}/{file}`, the path of an object of its archive. Nor is the
-segment `folders`: only the path `folders` itself is the declaration of a
+segment `folders`: only the path `folders` itself is the creation of a
 folder and only a path of two segments without a colon, `folders/{folder}`,
 the read of one, and `folders/{document}:restore` and
 `folders/{document}/{section}:unprotect` are a restore and an unprotect. A
 path of one segment with a colon is a folder and its colon segment:
-`{folder}:withdraw` and `{folder}:restore` for every folder, `attachments`,
+`{folder}:withdraw`, `{folder}:restore` and `{folder}:declare` for every folder, `attachments`,
 `exports` and `folders` among them; another colon segment on it is refused
 with `VERB_NOT_CARRIED` and `Allow: POST`, but for `trash:...` (the
 emptying) and another colon segment on `attachments` (the query of the
 unreferenced attachments). `GET`, `PUT`, `PATCH`, `DELETE`, `HEAD` and
 `OPTIONS` on `folders` answer `Allow: POST`, every method but `GET` on
 `folders/{folder}` `Allow: GET`, and every method but `POST` on
-`{folder}:withdraw` and `{folder}:restore` `Allow: POST`.
+`{folder}:withdraw`, `{folder}:restore` and `{folder}:declare` `Allow: POST`.
 
 - **restore** takes the document's conflict token in `If-Match`, an optional
   `Idempotency-Key`, and no member in the body. The document's `existence`
@@ -1436,8 +1443,30 @@ title and a purpose. A folder is never laid down by a create: a create in a
 folder the scope has not declared is refused with `SELECTOR_UNDECLARED`. A
 folder is withdrawn and restored, and never deleted; the runtime role holds no
 `DELETE` on its table. `default`, `trash` and `admin` are reserved: `default`
-is never declared, withdrawn or restored, and `trash` and `admin` are never a
-folder.
+is never created, withdrawn, restored or declared and takes no schema, and
+`trash` and `admin` are never a folder.
+
+A folder declares its fields with `folder_declare`: each accepted declaration
+whose fields differ from the schema version in force, and always the first,
+lays down the next schema version of the folder, numbered 1, 2, 3 per folder,
+and no schema version is ever removed. A field is a stable field definition
+of its folder -- its name, its type and its fixed modifiers -- with one
+membership per schema version that declares it. What a name keeps for good:
+its type, its pairing (the name of its inverse, or none, fixed when the name
+is declared for the first time, never added, changed or removed later), and
+`acyclic` once it is added (it may be added in a later version and holds from
+that version, with no look at the documents; it is never removed, also not by
+leaving the field out and declaring it again under its name). What changes
+freely from version to version: `required`, `many`, the description,
+`maintained`, the values of a choice, the target folders and the resolution
+obligation. A field the declaration leaves out is withdrawn in the new
+version; its definition and earlier memberships stay, and declaring its name
+again with its type takes the same definition again. To change what a name
+keeps, leave the field out and declare a successor under another name, in
+one call. The title, the purpose and the selector are properties of the
+folder, not of a schema version: changing them lays down no version. No value
+of a document is checked against a schema version yet, and a document names
+no schema version; both come with a later step.
 
 What a withdrawn folder still takes: everything but a new document. A create
 in it is refused with `SELECTOR_WITHDRAWN` (422), before the permission; read,
@@ -1448,34 +1477,49 @@ restored it takes new documents again. A create and a withdrawal of one folder
 wait for each other on the row of the folder: once a withdrawal has
 committed, no document arises in that folder any more.
 
-The four calls are those of the administration surface
+The five calls are those of the administration surface
 ([The administration surface](#the-administration-surface)): on REST alone,
-in no declaration and no tool list, never named under `next`. The declaration,
-the withdrawal and the restore take the reserved path (a call from the console
-without a delegated identity, else `ACTOR_DELEGATED`); the read admits every
-client. The order of their checks is that of a restore: the challenge to a
-call without a token, the header `Kumbuka-Surface`, the route, the form of
-the path, the body and the headers; a scope the caller does not see
-(`NOT_FOUND`); for a withdrawal and a restore the folder, a folder the scope
-has not declared being `NOT_FOUND`; the permission (`SCOPE_READ_ONLY`); the
-reserved path (`ACTOR_DELEGATED`); a locked or archived scope (`SCOPE_LOCKED`;
-a read reads there); then the rules of the folder. Each answer is the folder:
-`folder`, `title`, `purpose`, `withdrawn`, `created_at` and `updated_at`, its
-conflict token in `ETag`; `default` answers `folder` and `withdrawn` alone,
-without `ETag`. Each declaration that lays a folder down, each withdrawal and
-each restore runs in a transaction of its own and, only once that has
-committed, writes one attributable log line: the call, the technical address
-of the folder (`folder/<id>`), the acting subject of the verified token, the
-scope's id and `committed`, the time from the log format; never the selector,
-title, purpose, idempotency key, conflict token or a request id the caller
-sent. A change that rolled back writes none.
+in no declaration and no tool list, never named under `next`. The creation,
+the withdrawal, the restore and the declaration take the reserved path (a
+call from the console without a delegated identity, else `ACTOR_DELEGATED`);
+the read admits every client. The order of their checks is that of a
+restore: the challenge to a call without a token, the header
+`Kumbuka-Surface`, the route, the form of the path, the body and the headers
+(for a declaration with its types and its modifiers); a scope the caller
+does not see (`NOT_FOUND`); for a withdrawal, a restore and a declaration the
+folder, a folder the scope has not declared being `NOT_FOUND`; the
+permission (`SCOPE_READ_ONLY`); the reserved path (`ACTOR_DELEGATED`); a
+locked or archived scope (`SCOPE_LOCKED`; a read reads there); then the rules
+of the folder. Each answer is the folder: `folder`, `title`, `purpose`,
+`withdrawn`, `created_at` and `updated_at`, and, where the folder has a schema
+version, `schema_version` (the number in force), `meta_schema_version` (the
+version of the meta-schema it was checked against) and `fields` (its fields
+in the form of the body of folder_declare, the target folders by the
+selectors they carry when read, and `acyclic_from` where `acyclic` holds),
+its conflict token in `ETag`; `default` answers `folder` and `withdrawn`
+alone, without `ETag`. Each creation that lays a folder down, each
+withdrawal, each restore and each declaration that changes something runs in
+a transaction of its own and, only once that has committed, writes one
+attributable log line: the call, the technical address of the folder
+(`folder/<id>`), for a declaration the number of the schema version in force
+(`schema_version/<n>`), the acting subject of the verified token, the
+scope's id and `committed`, the time from the log format; never the
+selector, title, purpose, a field name, a description, a value of a choice,
+idempotency key, conflict token or a request id the caller sent. A change
+that rolled back writes none.
 
 In the database, the runtime role inserts a folder row, updates only its
-`withdrawn`, `conflict_token`, `updated_at` and `first_document_at`, and
-deletes none; a restrictive policy keeps every update to rows of scopes the
-bound subject sees ([backend/docs/schema.md](backend/docs/schema.md)).
+`withdrawn`, `conflict_token`, `updated_at`, `first_document_at`, `selector`,
+`title` and `purpose`, and deletes none; a restrictive policy keeps every
+update to rows of scopes the bound subject sees. Of the five relations of the
+schema versions -- `schema_version`, `field_definition`,
+`schema_version_field`, `schema_choice_value`, `schema_target_folder` -- it
+reads and inserts, deletes nothing, and updates only
+`field_definition.acyclic_from_version`, which a trigger lets be set once and
+never changed or emptied ([backend/docs/schema.md](backend/docs/schema.md)).
 
-- **folder_create** takes `{"selector", "title", "purpose"}`, all three; a
+- **folder_create** creates a folder without a schema version. It takes
+  `{"selector", "title", "purpose"}`, all three; a
   further member with a value is `ARGUMENT_UNKNOWN` (one of `null` is an
   absent member and is not read), an absent member or one of `null`
   `ARGUMENT_MISSING`. The selector follows the grammar of a folder -- a
@@ -1486,9 +1530,9 @@ bound subject sees ([backend/docs/schema.md](backend/docs/schema.md)).
   blank nor holding U+0000, else `ARGUMENT_INVALID` naming the member. `default`, and a selector the scope
   already declares, withdrawn or not, are refused with `ADDRESS_OCCUPIED`,
   without `next`: a collision is refused, never resolved. Of two
-  declarations of one selector at the same moment one lays the folder down
+  creations of one selector at the same moment one lays the folder down
   and the other is `ADDRESS_OCCUPIED`. An optional `Idempotency-Key` answers
-  a repeat with the folder its first call declared, as it now stands, and
+  a repeat with the folder its first call created, as it now stands, and
   lays nothing down; the same key with other arguments is
   `IDEMPOTENCY_KEY_REUSED`. It answers `201` with
   `Location` on the read of the folder.
@@ -1513,14 +1557,100 @@ bound subject sees ([backend/docs/schema.md](backend/docs/schema.md)).
   the token is compared and the row written under the lock of the row.
   `default` is `TRANSITION_REFUSED`, as are the withdrawal of a withdrawn
   folder and the restore of an open one. Each moves `updated_at` and the
-  token; the selector, the title, the purpose and the time of the first
-  document stay. Each answers `200` with the folder and its new `ETag`.
+  token; the selector, the title, the purpose, the time of the first
+  document and the schema versions stay. Each answers `200` with the folder
+  and its new `ETag`.
 
   ```bash
   curl -X POST https://documents.example/api/handbook/admin/reports:withdraw \
     -H "Authorization: Bearer $TOKEN" -H 'If-Match: "2026-12-27T08:00:00.123456Z"'
   curl -X POST https://documents.example/api/handbook/admin/reports:restore \
     -H "Authorization: Bearer $TOKEN" -H 'If-Match: "2026-12-27T08:05:00.654321Z"'
+  ```
+- **folder_declare** takes the folder's conflict token in `If-Match` and the
+  whole intended declaration of the folder as its body: `{"title",
+  "purpose", "fields"}`, all three, and `"selector"`, optional, a new
+  selector; a further member with a value is `ARGUMENT_UNKNOWN`, an absent
+  required member `ARGUMENT_MISSING`; an `Idempotency-Key` sent along is not
+  read. `fields` is an object from the field name (`[a-z][a-z0-9_]{0,62}`) to
+  the field, at most 200 fields. A field takes `type`, required; `many` and
+  `required`, booleans, false where absent; `description`, 1 to 1500
+  characters, not blank; `maintained`, `caller` (the default) or `machine`; at a
+  `choice`, `choices`, required: 1 to 200 values `{"name", "description"?}`,
+  each name 1 to 200 characters without a control character and without a
+  leading or trailing blank, once per field; at a `ref`, `target`, up to 50
+  selectors of declared folders of the scope, `default` among them, each
+  once, empty or absent for no target restriction, `inverse`, the field name
+  of the paired inverse, `acyclic` and `resolution` (the resolution
+  obligation), booleans. A member at a type that does not take it is
+  `ARGUMENT_UNKNOWN`, naming under `accepts` the paths of the members the
+  type takes. The title and the purpose take the bounds of folder_create.
+  Every refusal names the path of what it refuses under `offenders`
+  (`fields.status.choices`, `fields.status.choices[1].name`), never a value
+  the caller sent, and a field name outside its form as `fields`.
+
+  The checks run in this order, each complete before the next: (a) the form
+  above; (b) the types against the catalogue of the build -- in this edition
+  `boolean`, `number`, `date`, `datetime`, `time`, `duration`, `text`,
+  `choice`, `ref` and `secret_ref`; every other name, `record`,
+  `versioned_ref` and `integer` among them, is `ARGUMENT_INVALID` naming
+  `fields.<name>.type`; (c) the modifiers against the compatibility rules of
+  the meta-schema, `backend/src/main/resources/meta-schema.json` (version 1):
+  `versioned_ref` and a pairing exclude each other, a pairing needs a target
+  restriction, `versioned_ref` needs the resolution obligation, `acyclic`, a
+  pairing and the resolution obligation need targets within this service (a
+  target restriction names folders of the own scope alone and satisfies it;
+  `acyclic` and the resolution obligation without one are admitted),
+  `maintained: machine` is excluded at `ref` and `versioned_ref` and excludes
+  `required`, and no field takes the name of a field the service sets
+  (`title`, `purpose`, `language`, `summary`, `order`, `existence`,
+  `trashed_by`, `trashed_at`, `version`, `created_at`, `updated_at`,
+  `creator`, `contributor`, `tags`, `derived`, `derived_summary_state`,
+  `folder`, `slug`), each `ARGUMENT_INVALID` naming both sides; these three
+  are decided before the scope is looked at. Then the scope, the folder, the
+  permission, the reserved path and the lock of the scope as above;
+  `default` and a withdrawn folder are `TRANSITION_REFUSED` (restore it
+  first); a missing token is `CONFLICT_TOKEN_MISSING`, a stale one
+  `CONFLICT_TOKEN_STALE` with the folder as it stands, the number of its
+  schema version in force among its `fields`; the token is compared and the
+  folder written under the lock of its row, and the declarations of one
+  scope wait for each other. Then a new selector: the same as the folder's
+  changes nothing; another one only while no document was ever laid down
+  under the folder, else `DECLARATION_CONFLICT` naming `selector`, even where
+  the folder is empty again; `default` and a selector the scope carries,
+  withdrawn or not, are `ADDRESS_OCCUPIED`, and of two renames onto one
+  selector at the same moment one succeeds. Then (d) each target folder,
+  named by the selectors as they stand after the rename, is a declared folder
+  of the scope (`VALUE_UNDECLARED`, also for a folder of another scope) and
+  not withdrawn (`VALUE_WITHDRAWN`), each naming `fields.<name>.target[<i>]`;
+  (e) the name of each inverse is free in each target folder: no name of a
+  field the folder ever declared there, no inverse another field of the scope
+  pointed into that folder in any schema version or points into it in this
+  declaration, no field the service sets, and, for a target that is the
+  folder itself, no field name of this declaration; and a name the folder
+  declares for the first time is no inverse another field pointed into it;
+  (f) a name keeps its type, its pairing and `acyclic` once added. A breach
+  of (e) or (f) is `DECLARATION_CONFLICT` (409) naming the paths; it does not
+  yet name the folder and the version that fixed the property, since the
+  shared list of the members of `data` carries no member for it.
+
+  A declaration that changes nothing writes nothing and keeps the token; one
+  that changes something moves `updated_at` and the token, and lays down the
+  next schema version where the fields differ. Two declarations under one
+  token at the same moment: one succeeds, the other is
+  `CONFLICT_TOKEN_STALE` with the version in force. A target folder is stored
+  as the identity of its folder, so a declaration that points to a folder
+  renamed later names its new selector. It answers `200` with the folder as
+  folder_read answers it, and its new `ETag`.
+
+  ```bash
+  curl -X POST https://documents.example/api/handbook/admin/reports:declare \
+    -H "Authorization: Bearer $TOKEN" -H 'If-Match: "2026-12-27T08:10:00.123456Z"' \
+    -H "Content-Type: application/json" \
+    -d '{"title":"Reports","purpose":"The monthly reports of the team.",
+         "fields":{"status":{"type":"choice","required":true,
+                             "choices":[{"name":"draft"},{"name":"final"}]},
+                   "owner":{"type":"ref","target":["people"],"inverse":"reports_owned"}}}'
   ```
 
 ## Attachments
@@ -2426,13 +2556,14 @@ backend/
     │   ├── java/ai/kumbuka/documents/
     │   │   ├── adapter/             REST (rest/), MCP (mcp/) and their payloads
     │   │   ├── surface/             verbs, administration surface, the run of exports, declaration, refusal catalogue, start guards
-    │   │   ├── domain/              the document, the section, their tags, their service, paging
+    │   │   ├── domain/              the document, the section, their tags, the folders and their schema versions, their service, paging
     │   │   ├── repository/          persistence
     │   │   ├── platform/            scope directory, role mapping, facts of a call
     │   │   └── tenancy/             tenant resolution and binding
     │   └── resources/
     │       ├── application.properties
     │       ├── db/migration/        Flyway migrations
+    │       ├── meta-schema.json     the meta-schema of the folder declarations, versioned
     │       └── messages/            every caller-facing text
     └── test/resources/              kit profile, probe fixture, probe SQL, the two surface declarations
 ci/start-probe.sh                    starts the built image and drives it

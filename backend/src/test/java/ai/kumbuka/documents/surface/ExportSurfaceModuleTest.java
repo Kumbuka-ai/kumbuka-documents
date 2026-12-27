@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.CallFacts;
+import ai.kumbuka.documents.domain.CommunityTypeCatalogue;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.domain.ExportCursor;
@@ -93,7 +94,7 @@ class ExportSurfaceModuleTest {
         transactions = watched;
         administration = new AdministrationSurface(mock(DocumentService.class), directory,
             mock(AnswerShape.class), facts, mock(ai.kumbuka.documents.domain.AttachmentService.class), tenants,
-            exports, mock(ExportRunner.class)) {
+            exports, mock(ExportRunner.class), new CommunityTypeCatalogue()) {
             @Override
             Transactions transactions() {
                 return watched;

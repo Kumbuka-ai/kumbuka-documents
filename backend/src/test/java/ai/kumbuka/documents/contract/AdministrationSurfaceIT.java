@@ -39,8 +39,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * the tool list names a call of the surface, the query of the unreferenced
  * objects of the attachment store, the erasure, the start of an export, the
  * listing of the export jobs, the read of one, the fetch of an object of its
- * archive and its deletion, and the declaration, the read, the withdrawal and
- * the restore of a folder among them, and a call of one by a tool name over
+ * archive and its deletion, and the creation, the read, the withdrawal, the
+ * restore and the declaration of a folder among them, and a call of one by a tool name over
  * MCP is answered as an unknown tool. The routes of the query and the erasure
  * are held in {@code AttachmentAdministrationRefusalIT}, those of the export
  * in {@code ExportRefusalIT}, those of the folders in {@code FolderAdministrationIT}.
@@ -132,7 +132,8 @@ class AdministrationSurfaceIT {
         assertThat(declaration.asString()).doesNotContain("documents_restore", "documents_unprotect",
             "documents_empty", "documents_unreferenced", "documents_erase", "unreferenced", "/admin",
             "documents_export", "export_read", "export_list", "export_fetch", "export_delete", "folder_create",
-            "folder_read", "folder_withdraw", "folder_restore", "documents_folder", ":withdraw");
+            "folder_read", "folder_withdraw", "folder_restore", "folder_declare", "documents_folder", ":withdraw",
+            ":declare");
 
         Response tools = SectionCalls.json().body("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
             .post("/mcp");
@@ -140,7 +141,7 @@ class AdministrationSurfaceIT {
         assertThat(tools.asString()).doesNotContain("documents_restore", "documents_unprotect", "documents_empty",
             "documents_unreferenced", "documents_erase", "unreferenced", "documents_export", "export_read",
             "export_list", "export_fetch", "export_delete", "folder_create", "folder_read", "folder_withdraw",
-            "folder_restore", "documents_folder");
+            "folder_restore", "folder_declare", "documents_folder");
 
         String document = "admin-mcp";
         String token = AdministrationCalls.trashed(document);
@@ -150,7 +151,7 @@ class AdministrationSurfaceIT {
                 "documents_unreferenced", "documents_erase", "documents_export", "documents_export_read",
                 "documents_export_list", "documents_export_fetch", "documents_export_delete",
                 "documents_folder_create", "documents_folder_read", "documents_folder_withdraw",
-                "documents_folder_restore")) {
+                "documents_folder_restore", "documents_folder_declare")) {
             Response called = SectionCalls.mcp(tool, Map.of("address", MoveCalls.address(document),
                 "conflict_token", token, "addresses", List.of(MoveCalls.address(document))));
             assertThat(called.jsonPath().getInt("error.code")).as(tool + " is an unknown tool: " + called.asString())

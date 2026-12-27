@@ -78,6 +78,9 @@ public interface RefusalRemedies {
     String exportRunning();
 
     @Message
+    String declarationConflict();
+
+    @Message
     String scopeReadOnly();
 
     @Message

@@ -11,6 +11,7 @@ import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.FilterClause;
 import ai.kumbuka.documents.repository.FolderRepository;
+import ai.kumbuka.documents.repository.SchemaRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.KeysetClause;
 import ai.kumbuka.documents.repository.MachineFieldRepository;
@@ -86,10 +87,13 @@ import java.util.stream.Collectors;
  * ({@link ExportService}), are reserved by the same rule, which they call
  * here.
  *
- * <p>The declaration, the withdrawal and the restore of a folder
- * ({@link #folderCreate}, {@link #folderWithdraw}, {@link #folderRestore};
- * REA-0002 S1) are calls of the administration surface reserved by the same
- * rule. No call deletes a folder; a withdrawn one takes no new document
+ * <p>The creation, the withdrawal, the restore and the declaration of a
+ * folder ({@link #folderCreate}, {@link #folderWithdraw}, {@link #folderRestore},
+ * {@link #folderDeclare}; REA-0002 S1, S2) are calls of the administration
+ * surface reserved by the same rule. The declaration lays down the schema
+ * versions of a folder ({@link FolderSchemas}), and changes its title, its
+ * purpose and, before its first document, its selector; a schema version is
+ * never removed. No call deletes a folder; a withdrawn one takes no new document
  * ({@code SELECTOR_WITHDRAWN}), while no other call on its documents asks
  * for its state, and a create reads its
  * folder under the lock of its row, so that a create and a withdrawal of one
@@ -187,7 +191,7 @@ public class DocumentService {
     public static final String PERMISSION_SCOPE_EXPORT = "documents.scope.export";
 
     /**
-     * The permission to declare a folder of a scope, on the administration
+     * The permission to create a folder of a scope, on the administration
      * surface; of the class administer (REA-0002 S1, S14).
      */
     public static final String PERMISSION_FOLDER_CREATE = "documents.folder.create";
@@ -203,6 +207,13 @@ public class DocumentService {
      * administration surface; of the class restore (REA-0002 S1, S14).
      */
     public static final String PERMISSION_FOLDER_RESTORE = "documents.folder.restore";
+
+    /**
+     * The permission to declare the schema, the title, the purpose and the
+     * selector of a folder of a scope, on the administration surface; of the
+     * class administer (REA-0002 S2, A3).
+     */
+    public static final String PERMISSION_FOLDER_DECLARE = "documents.folder.declare";
 
     /** The most addresses an emptying of the trash takes (REA-0001 S12, as the page size bounds a listing). */
     public static final int EMPTY_MAXIMUM = 200;
@@ -223,13 +234,14 @@ public class DocumentService {
     private final MachineFieldRepository machineFields;
     private final FolderRepository folderRows;
     private final Folders folders;
+    private final FolderSchemas schemas;
     private final TenantContext tenants;
     private final Clock clock;
 
     public DocumentService(DocumentRepository documents, SectionRepository sections, EdgeRepository edges,
                            IdempotencyRepository keys, ScopeAccessRepository scopes, TagAttachmentRepository tags,
-                           MachineFieldRepository machineFields, FolderRepository folders, TenantContext tenants,
-                           Clock clock) {
+                           MachineFieldRepository machineFields, FolderRepository folders, SchemaRepository schemas,
+                           TenantContext tenants, Clock clock) {
         this.documents = documents;
         this.sections = sections;
         this.index = new EdgeIndex(edges, documents);
@@ -240,6 +252,7 @@ public class DocumentService {
         this.machineFields = machineFields;
         this.folderRows = folders;
         this.folders = new Folders(folders);
+        this.schemas = new FolderSchemas(folders, schemas);
         this.tenants = tenants;
         this.clock = clock;
     }
@@ -1241,12 +1254,13 @@ public class DocumentService {
     }
 
     /**
-     * Declares the folder of {@code draft} in {@code scope} (REA-0002 S1), a
+     * Creates the folder of {@code draft} in {@code scope} (REA-0002 S1), a
      * call of the administration surface reserved for a person acting
-     * directly. The checks: the permission, by the security layer before the
+     * directly, without a schema version ({@link #folderDeclare} gives it
+     * one). The checks: the permission, by the security layer before the
      * body; the reserved path ({@code ACTOR_DELEGATED}); the lock and the
      * retirement of the scope ({@code SCOPE_LOCKED}); a repeated idempotency
-     * key, which answers the folder its first call declared as it now stands,
+     * key, which answers the folder its first call created as it now stands,
      * read under the scope this call authorised, and refuses other arguments
      * and a key spent in another scope with {@code IDEMPOTENCY_KEY_REUSED}
      * (C10.4);
@@ -1255,7 +1269,8 @@ public class DocumentService {
      * refused with {@code ADDRESS_OCCUPIED} -- a collision is refused, never
      * resolved (DEC-0013).
      *
-     * <p>Two declarations of one selector at the same moment are serialised by
+     * <p>Two creations of one selector at the same moment, and a creation and a
+     * rename by {@link #folderDeclare}, are serialised by
      * the lock of the selector ({@link FolderRepository#lockSelector}), taken
      * after the key's and before the selector is looked for: the second reads
      * what the first committed and is answered {@code ADDRESS_OCCUPIED}, never
@@ -1267,7 +1282,7 @@ public class DocumentService {
      * @param draft          the selector, the title and the purpose, in their form
      * @param idempotencyKey the idempotency key, where the call sends one
      * @param facts          the facts of the call, where they could be established
-     * @return the folder as it stands, and whether this call declared it
+     * @return the folder as it stands, and whether this call created it
      */
     @PermissionsAllowed(value = PERMISSION_FOLDER_CREATE, permission = ScopePermission.class, params = "scope")
     public FolderDeclaration folderCreate(String scope, String caller, FolderDraft draft,
@@ -1297,7 +1312,7 @@ public class DocumentService {
 
     /**
      * The answer of a repeated idempotency key of {@code folder_create}: the
-     * folder its first call declared, read under the scope this call
+     * folder its first call created, read under the scope this call
      * authorised, {@code scopeId}, never under the scope the ledger names;
      * {@code IDEMPOTENCY_KEY_REUSED} where the ledger names another scope, or
      * where the folder is gone (C10.4).
@@ -1313,8 +1328,9 @@ public class DocumentService {
 
     /**
      * The folder {@code selector} of {@code scope} as it stands, withdrawn or
-     * not: {@code default} as the constant, open and without a row; a folder
-     * the scope has not declared is {@code NOT_FOUND}. A read under
+     * not, with its schema version in force where it has one: {@code default}
+     * as the constant, open, without a row and without a schema version; a
+     * folder the scope has not declared is {@code NOT_FOUND}. A read under
      * {@code documents.content.read}.
      *
      * @param scope    the slug of the scope, as the call addresses it
@@ -1323,8 +1339,72 @@ public class DocumentService {
      */
     @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
     public FolderView folderRead(String scope, UUID scopeId, String selector) {
-        return folders.find(scopeId, selector)
+        if (Folders.DEFAULT.equals(selector)) {
+            return FolderView.ofDefault();
+        }
+        return folderRows.find(scopeId, selector).map(row -> schemas.shown(scopeId, row))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+    }
+
+    /**
+     * Declares {@code draft} for the folder {@code selector} of {@code scope}
+     * under its conflict token (REA-0002 S1, S2, S7), a call of the
+     * administration surface reserved for a person acting directly: the
+     * schema of the folder -- every field, as the next schema version where
+     * the fields differ from the version in force or the folder has none --,
+     * its title, its purpose, and its selector where the call renames it.
+     * The stages of the declaration that depend on no scope, its form, its
+     * types and the compatibility of its modifiers, have run before
+     * ({@link SchemaCompatibility}); the administration surface has resolved
+     * the folder through {@link #folderRead}, so that a folder the scope has
+     * not declared answers {@code NOT_FOUND} to every caller who sees the
+     * scope.
+     *
+     * <p>In this method, in this order after the permission: the reserved
+     * path ({@code ACTOR_DELEGATED}); the lock and the retirement of the scope
+     * ({@code SCOPE_LOCKED}); {@code default}, which takes no schema
+     * ({@code TRANSITION_REFUSED}); the conflict token required
+     * ({@code CONFLICT_TOKEN_MISSING}); the row locked and read again under
+     * the lock ({@code NOT_FOUND} only where no resolution came before); a
+     * withdrawn folder ({@code TRANSITION_REFUSED}: it is restored first);
+     * the token compared under the lock, a stale one refused with the folder
+     * as it stands, the number of its schema version in force among its
+     * fields (C10.2); then the stages of {@link FolderSchemas#declare}. A
+     * declaration that changes something moves the time and the token of the
+     * folder to {@code max(now, token + 1 µs)} (C10.1), {@code now} read once
+     * the lock is held; one that changes nothing writes nothing and keeps the
+     * token.
+     *
+     * @param scope         the slug of the scope, as the call addresses it
+     * @param caller        the acting subject
+     * @param selector      the selector of the folder, as the path names it
+     * @param draft         the declaration, in its form
+     * @param conflictToken the conflict token of the folder the caller read, where the call sends one
+     * @param facts         the facts of the call, where they could be established
+     * @return the folder as it then stands, and whether the declaration changed anything
+     */
+    @PermissionsAllowed(value = PERMISSION_FOLDER_DECLARE, permission = ScopePermission.class, params = "scope")
+    public FolderDeclared folderDeclare(String scope, String caller, String selector, SchemaDraft draft,
+                                        Optional<String> conflictToken, Optional<CallFacts> facts) {
+        requireDirect(facts);
+        Scope target = writable(scope, caller);
+        if (Folders.DEFAULT.equals(selector)) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        String token = conflictToken
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
+        Folder folder = folderRows.lock(target.id(), selector)
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+        Instant now = now();
+        if (folder.withdrawn()) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        FolderView.Stored stored = FolderView.of(folder).stored()
+            .orElseThrow(() -> new IllegalStateException("a folder of a row shows what its row stores"));
+        if (!stored.token().equals(token)) {
+            throw DocumentsException.stale(scope, schemas.shown(target.id(), folder));
+        }
+        return schemas.declare(target.id(), folder, draft, after(stored.conflictToken(), now), MetaSchema.current());
     }
 
     /**
@@ -1404,11 +1484,13 @@ public class DocumentService {
      * where no resolution came before); a
      * folder not in the state the transition leaves {@code TRANSITION_REFUSED};
      * the token compared under the lock, a stale one refused with the folder
-     * as it stands (C10.2). Then its {@code withdrawn} changes, and its time
+     * as it stands, with its schema version in force (C10.2). Then its
+     * {@code withdrawn} changes, and its time
      * and its token move to {@code max(now, token + 1 µs)} (C10.1), {@code now}
      * read once the lock is held, so that a document a create laid down before
      * the withdrawal, under the same lock, carries an earlier time; its
-     * selector, title, purpose and {@code first_document_at} stay.
+     * selector, title, purpose, {@code first_document_at} and schema versions
+     * stay.
      */
     private FolderView folderTransition(String scope, String caller, String selector, Optional<String> conflictToken,
                                         Optional<CallFacts> facts, FolderTransition transition) {
@@ -1425,15 +1507,14 @@ public class DocumentService {
         if (!transition.leaves(folder)) {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
-        FolderView standing = FolderView.of(folder);
-        FolderView.Stored stored = standing.stored()
+        FolderView.Stored stored = FolderView.of(folder).stored()
             .orElseThrow(() -> new IllegalStateException("a folder of a row shows what its row stores"));
         if (!stored.token().equals(token)) {
-            throw DocumentsException.stale(scope, standing);
+            throw DocumentsException.stale(scope, schemas.shown(target.id(), folder));
         }
         transition.apply(folder, after(stored.conflictToken(), now));
         folderRows.save(folder);
-        return FolderView.of(folder);
+        return schemas.shown(target.id(), folder);
     }
 
     /**
@@ -1443,7 +1524,8 @@ public class DocumentService {
      * issued to the console. Every other call -- an actor present, another
      * client, no client named, facts that could not be established -- is
      * refused with {@code ACTOR_DELEGATED}. Nothing here has a default that
-     * admits. Restore, unprotect and empty call it here, the query of the
+     * admits. Restore, unprotect and empty call it here, and the creation,
+     * the withdrawal, the restore and the declaration of a folder, the query of the
      * unreferenced objects and the erasure in {@link AttachmentService}, the
      * start, the listing, the read, the fetch and the deletion of an export
      * job in {@link ExportService}.

@@ -37,14 +37,14 @@ database:
     - probe/roles.sql
   after:
     - probe/directory.sql
-  # The privileges of the runtime role per relation, as V1 to V6 and V8 grant them,
+  # The privileges of the runtime role per relation, as V1 to V6, V8 and V9 grant them,
   # and the two read contracts of the platform, the scopes and the vocabulary of
   # tags, as the platform grants them.
   grants:
     documents.document: SELECT, INSERT, UPDATE, DELETE
     documents.idempotency_key: SELECT, INSERT, DELETE
     documents.section: SELECT, INSERT, UPDATE, DELETE
-    # UPDATE on folder is granted on four columns alone (V8), which the table
+    # UPDATE on folder is granted on seven columns alone (V8, V9), which the table
     # privileges do not count; SchemaCatalogueGuardIT reads the column grant.
     documents.folder: SELECT, INSERT
     documents.tag_attachment: SELECT, INSERT, DELETE
@@ -53,6 +53,12 @@ database:
     documents.redirect: SELECT, INSERT, UPDATE, DELETE
     documents.export_job: SELECT, INSERT, UPDATE, DELETE
     documents.machine_field: SELECT, INSERT, UPDATE, DELETE
+    documents.schema_version: SELECT, INSERT
+    # UPDATE on field_definition is granted on acyclic_from_version alone (V9).
+    documents.field_definition: SELECT, INSERT
+    documents.schema_version_field: SELECT, INSERT
+    documents.schema_choice_value: SELECT, INSERT
+    documents.schema_target_folder: SELECT, INSERT
     platform.scope_access: SELECT
     platform.tag_access: SELECT
 calls:

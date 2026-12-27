@@ -12,6 +12,7 @@ import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.MachineFieldRepository;
+import ai.kumbuka.documents.repository.SchemaRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.repository.TagAttachmentRepository;
@@ -212,7 +213,8 @@ class LifecycleServiceModuleTest {
     private DocumentService at(Instant now) {
         return new DocumentService(documents, sections, mock(EdgeRepository.class), mock(IdempotencyRepository.class),
             scopes, mock(TagAttachmentRepository.class),
-            mock(MachineFieldRepository.class), mock(FolderRepository.class), mock(TenantContext.class),
+            mock(MachineFieldRepository.class), mock(FolderRepository.class),
+            mock(SchemaRepository.class), mock(TenantContext.class),
             Clock.fixed(now, ZoneOffset.UTC));
     }
 

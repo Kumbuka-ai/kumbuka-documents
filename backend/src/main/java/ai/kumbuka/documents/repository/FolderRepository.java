@@ -15,6 +15,7 @@ import jakarta.persistence.LockModeType;
 import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,14 +24,15 @@ import java.util.UUID;
  * The rows of the folders in the store (V3, V8). The access API lives here and
  * nowhere else (C17.1), bound to the tenant and in a transaction on every
  * public method (C19.3). The runtime role holds SELECT, INSERT and UPDATE on
- * the table and no DELETE (V8): {@code folder_create} lays a row down
- * ({@link #insert}), {@code folder_withdraw} and {@code folder_restore} change
- * it under its lock ({@link #lock}, {@link #save}), and the create of a
- * document reads the row of its folder under the same lock and sets the time
- * of its first document.
+ * columns of the table and no DELETE (V8, V9): {@code folder_create} lays a
+ * row down ({@link #insert}), {@code folder_withdraw}, {@code folder_restore}
+ * and {@code folder_declare} change it under its lock ({@link #lock},
+ * {@link #save}), and the create of a document reads the row of its folder
+ * under the same lock and sets the time of its first document.
  *
  * <p>Every statement that finds a row binds the scope in its own statement
- * ({@link #of}, {@link #find}, {@link #findById}, {@link #lock}); the refresh
+ * ({@link #of}, {@link #find}, {@link #findById}, {@link #findByIds},
+ * {@link #lock}); the refresh
  * under a lock and the update of a row address the row such a statement found,
  * by its identity. The table's restrictive
  * policy {@code folder_scope_visible} holds for INSERT alone, so without that
@@ -38,12 +40,14 @@ import java.util.UUID;
  * tenant, those of the scopes its subject sees and those of the others alike;
  * the tenant policy and the ORM bind the tenant.
  *
- * <p>Two declarations of one selector in one scope at the same moment are
+ * <p>Two creations of one selector in one scope at the same moment are
  * serialised by a transaction-bound advisory lock over the scope and the
  * selector ({@link #lockSelector}), as two creates of one address of a
  * document are: no row exists to lock before the first has laid it down, and
  * {@code uq_folder_selector} stays the last wall, never the regular way of
- * the refusal.
+ * the refusal. A rename by {@code folder_declare} takes the lock of the new
+ * selector as well, so that it and a declaration or another rename onto the
+ * same selector are serialised the same way.
  */
 @ApplicationScoped
 @TenantBound
@@ -100,10 +104,32 @@ public class FolderRepository {
      */
     @Transactional
     public void lockSelector(UUID scopeId, String selector) {
-        entities.createNativeQuery("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended("
-                + "CAST(:lock AS text), 0))) AS held")
-            .setParameter("lock", LockText.of("folder", scopeId.toString(), selector))
-            .getSingleResult();
+        advisory(LockText.of("folder", scopeId.toString(), selector));
+    }
+
+    /**
+     * Takes the lock of the declarations of the scope {@code scopeId}, held
+     * until the transaction ends, and waits while another transaction holds
+     * it: a transaction-bound advisory lock of PostgreSQL over the scope, of
+     * another text than every lock of a selector. A declaration reads the
+     * field definitions and the target folders of every folder of the scope
+     * to decide the freedom of the name of an inverse; under this lock two
+     * declarations of two folders of one scope are serialised, so that
+     * neither decides against what the other has not yet committed.
+     */
+    @Transactional
+    public void lockDeclarations(UUID scopeId) {
+        advisory(LockText.of("folder-declarations", scopeId.toString()));
+    }
+
+    /** The rows of identity in {@code ids} of the scope {@code scopeId}: the target folders a schema version names. */
+    @Transactional
+    public List<Folder> findByIds(UUID scopeId, Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return entities.createQuery("SELECT f FROM Folder f WHERE f.scopeId = :scope AND f.id IN :ids", Folder.class)
+            .setParameter(SCOPE, scopeId).setParameter("ids", ids).getResultList();
     }
 
     /** Lays down the row of a folder. */
@@ -121,6 +147,14 @@ public class FolderRepository {
             throw new IllegalStateException("a folder is saved only while the transaction that changed it holds it");
         }
         entities.flush();
+    }
+
+    /** Takes the transaction-bound advisory lock over {@code text}, the one native statement of this class. */
+    private void advisory(String text) {
+        entities.createNativeQuery("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended("
+                + "CAST(:lock AS text), 0))) AS held")
+            .setParameter("lock", text)
+            .getSingleResult();
     }
 
     private TypedQuery<Folder> bySelector(UUID scopeId, String selector) {

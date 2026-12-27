@@ -79,6 +79,42 @@ final class SchemaRows {
             + selector + "', 't', '" + FOLDER + "', false, " + TIME + ", " + TIME + ", " + TIME + ")";
     }
 
+    /** Schema version {@code number} of the folder {@code folder}, checked against meta-schema version 1. */
+    static String schemaVersion(String id, String tenant, String scope, String folder, long number) {
+        return "INSERT INTO documents.schema_version (id, tenant_id, scope_id, folder_id, number, meta_schema_version, "
+            + "created_at) VALUES ('" + id + "', '" + tenant + "', '" + scope + "', '" + folder + "', " + number
+            + ", 1, " + TIME + ")";
+    }
+
+    /** A field definition {@code name} of type text of the folder {@code folder}, arising with version 1. */
+    static String definition(String id, String tenant, String scope, String folder, String name) {
+        return "INSERT INTO documents.field_definition (id, tenant_id, scope_id, folder_id, name, type, inverse, "
+            + "created_in, acyclic_from_version) VALUES ('" + id + "', '" + tenant + "', '" + scope + "', '" + folder
+            + "', '" + name + "', 'text', NULL, 1, NULL)";
+    }
+
+    /** The membership of the definition {@code definition} in the version {@code version}, at {@code ordinal}. */
+    static String member(String id, String tenant, String scope, String version, String definition, int ordinal) {
+        return "INSERT INTO documents.schema_version_field (id, tenant_id, scope_id, schema_version_id, "
+            + "field_definition_id, ordinal, required, many, description, maintained, resolution_obligation) "
+            + "VALUES ('" + id + "', '" + tenant + "', '" + scope + "', '" + version + "', '" + definition
+            + "', " + ordinal + ", false, false, NULL, 'caller', false)";
+    }
+
+    /** The choice value {@link #MARK} followed by {@code name} of the membership {@code member}, at {@code ordinal}. */
+    static String choice(String id, String tenant, String scope, String member, String name, int ordinal) {
+        return "INSERT INTO documents.schema_choice_value (id, tenant_id, scope_id, schema_version_field_id, name, "
+            + "description, ordinal) VALUES ('" + id + "', '" + tenant + "', '" + scope + "', '" + member + "', '"
+            + MARK + name + "', NULL, " + ordinal + ")";
+    }
+
+    /** The target folder {@code folder} of the membership {@code member}, at {@code ordinal}. */
+    static String target(String id, String tenant, String scope, String member, String folder, int ordinal) {
+        return "INSERT INTO documents.schema_target_folder (id, tenant_id, scope_id, schema_version_field_id, "
+            + "folder_id, target_default, ordinal) VALUES ('" + id + "', '" + tenant + "', '" + scope + "', '" + member
+            + "', '" + folder + "', false, " + ordinal + ")";
+    }
+
     /** A tag attachment; an owner given as null is written as NULL. */
     static String tag(String id, String tenant, String scope, String document, String section, String token) {
         return "INSERT INTO documents.tag_attachment (id, tenant_id, scope_id, document_id, section_id, token, "
@@ -168,6 +204,17 @@ final class SchemaRows {
             "DELETE FROM documents.machine_field WHERE written_by LIKE '" + MARK + "%'",
             "DELETE FROM documents.section WHERE slug LIKE '" + MARK + "%'",
             "DELETE FROM documents.document WHERE folder = '" + FOLDER + "'",
+            "DELETE FROM documents.schema_choice_value WHERE name LIKE '" + MARK + "%'",
+            "DELETE FROM documents.schema_target_folder WHERE schema_version_field_id IN (SELECT m.id FROM "
+                + "documents.schema_version_field m JOIN documents.schema_version v ON v.id = m.schema_version_id "
+                + "JOIN documents.folder f ON f.id = v.folder_id WHERE f.purpose = '" + FOLDER + "')",
+            "DELETE FROM documents.schema_version_field WHERE schema_version_id IN (SELECT v.id FROM "
+                + "documents.schema_version v JOIN documents.folder f ON f.id = v.folder_id WHERE f.purpose = '"
+                + FOLDER + "')",
+            "DELETE FROM documents.field_definition WHERE folder_id IN (SELECT id FROM documents.folder WHERE "
+                + "purpose = '" + FOLDER + "')",
+            "DELETE FROM documents.schema_version WHERE folder_id IN (SELECT id FROM documents.folder WHERE "
+                + "purpose = '" + FOLDER + "')",
             "DELETE FROM documents.folder WHERE purpose = '" + FOLDER + "'");
     }
 

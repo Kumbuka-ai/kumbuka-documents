@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "about": "The meta-schema of the folder declarations of the documents service: the modifiers a field declaration takes, the types each is admitted at and whether it is required there, the properties of a field name that are fixed across the schema versions of its folder, the names a declared field may not take, and the compatibility rules of the modifiers. It grows only: a later version adds and changes nothing it holds, and every schema version stores the version it was checked against. It defines no type: the types are the catalogue of the build, and a type is named here only where a modifier is admitted at it.",
+  "modifiers": {
+    "type": {"parameter": "the name of a type of the catalogue of the build", "types": "*"},
+    "many": {"parameter": "boolean", "types": "*"},
+    "required": {"parameter": "boolean", "types": "*"},
+    "description": {"parameter": "text of 1 to 1500 characters", "types": "*"},
+    "maintained": {"parameter": "caller or machine", "types": "*"},
+    "choices": {"parameter": "list of 1 to 200 values, each {name, description}", "types": ["choice"], "required": true},
+    "target": {"parameter": "list of up to 50 selectors of declared folders of the scope", "types": ["ref", "versioned_ref"]},
+    "inverse": {"parameter": "the field name of the paired inverse", "types": ["ref", "versioned_ref"]},
+    "acyclic": {"parameter": "boolean", "types": ["ref", "versioned_ref"]},
+    "resolution": {"parameter": "boolean: the resolution obligation", "types": ["ref", "versioned_ref"]}
+  },
+  "invariants": {
+    "type": "fixed",
+    "inverse": "fixed",
+    "acyclic": "addable"
+  },
+  "reserved_names": [
+    "contributor",
+    "created_at",
+    "creator",
+    "derived",
+    "derived_summary_state",
+    "existence",
+    "folder",
+    "language",
+    "order",
+    "purpose",
+    "slug",
+    "summary",
+    "tags",
+    "title",
+    "trashed_at",
+    "trashed_by",
+    "updated_at",
+    "version"
+  ],
+  "rules": [
+    {
+      "id": 1,
+      "text": "versioned_ref and the pairing exclude each other.",
+      "if": {"equals": {"type": "versioned_ref"}},
+      "then": {"not": {"set": "inverse"}}
+    },
+    {
+      "id": 2,
+      "text": "The pairing requires a target restriction.",
+      "if": {"set": "inverse"},
+      "then": {"set": "target"}
+    },
+    {
+      "id": 3,
+      "text": "versioned_ref requires the resolution obligation.",
+      "if": {"equals": {"type": "versioned_ref"}},
+      "then": {"set": "resolution"}
+    },
+    {
+      "id": 4,
+      "text": "acyclic, the pairing and the resolution obligation require targets within this service. A target restriction names folders of the own scope alone, so it satisfies the rule; acyclic and the resolution obligation without a target restriction are admitted, and whether a target lies outside the service is decided when a reference is written.",
+      "if": {"anyOf": [{"set": "acyclic"}, {"set": "inverse"}, {"set": "resolution"}]},
+      "then": {"anyOf": [{"set": "target"}, {"not": {"set": "inverse"}}]}
+    },
+    {
+      "id": 5,
+      "text": "maintained: machine is excluded at ref and versioned_ref.",
+      "if": {"equals": {"maintained": "machine"}},
+      "then": {"not": {"anyOf": [{"equals": {"type": "ref"}}, {"equals": {"type": "versioned_ref"}}]}}
+    },
+    {
+      "id": 6,
+      "text": "maintained: machine excludes required.",
+      "if": {"equals": {"maintained": "machine"}},
+      "then": {"not": {"set": "required"}}
+    },
+    {
+      "id": 7,
+      "text": "The platform fields take no modifier: no declared field takes the name of a platform field or of a field the service sets.",
+      "if": {"name_in": "reserved_names"},
+      "then": {"anyOf": []}
+    }
+  ]
+}

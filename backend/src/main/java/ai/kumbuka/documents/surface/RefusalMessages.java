@@ -102,6 +102,9 @@ public interface RefusalMessages {
     String exportRunning();
 
     @Message
+    String declarationConflict();
+
+    @Message
     String scopeReadOnly();
 
     @Message

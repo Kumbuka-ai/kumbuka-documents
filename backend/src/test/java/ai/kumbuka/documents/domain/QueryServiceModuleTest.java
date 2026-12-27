@@ -13,6 +13,7 @@ import ai.kumbuka.documents.repository.FilterClause;
 import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.MachineFieldRepository;
+import ai.kumbuka.documents.repository.SchemaRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.repository.TagAttachmentRepository;
@@ -66,7 +67,7 @@ class QueryServiceModuleTest {
     private final TenantContext tenants = mock(TenantContext.class);
     private final DocumentService service = new DocumentService(documents, sections, mock(EdgeRepository.class),
         mock(IdempotencyRepository.class), mock(ScopeAccessRepository.class), tags, machineFields,
-        mock(FolderRepository.class), tenants, Clock.fixed(NOW, ZoneOffset.UTC));
+        mock(FolderRepository.class), mock(SchemaRepository.class), tenants, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
     void aTenant() {
@@ -301,7 +302,8 @@ class QueryServiceModuleTest {
     void a_query_without_expand_reads_no_edge_and_one_with_an_unknown_relation_reads_nothing() {
         EdgeRepository edges = mock(EdgeRepository.class);
         DocumentService reading = new DocumentService(documents, sections, edges, mock(IdempotencyRepository.class),
-            mock(ScopeAccessRepository.class), tags, machineFields, mock(FolderRepository.class), tenants,
+            mock(ScopeAccessRepository.class), tags, machineFields, mock(FolderRepository.class),
+            mock(SchemaRepository.class), tenants,
             Clock.fixed(NOW, ZoneOffset.UTC));
         Document laid = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "laid", "t", "p", "en"),
             new Stamp("probe-writer", LAID));

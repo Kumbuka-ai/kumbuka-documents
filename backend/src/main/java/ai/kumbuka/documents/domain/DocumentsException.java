@@ -30,7 +30,10 @@ import java.util.Optional;
  * the vocabulary of the scope does not admit ({@link DeclaredTag}) -- names the
  * arguments under {@code offenders}. The refusal of an erasure of an object of
  * the attachment store that sections still name carries the complete
- * addresses of those sections, which it names under {@code addresses}.
+ * addresses of those sections, which it names under {@code addresses}. The
+ * refusal of a folder declaration that conflicts with what stands names the
+ * paths of the declaration under {@code offenders} and carries the folder and
+ * the schema version that fixed it ({@link #fixedBy}).
  * {@code surface.RefusalCode} maps every reason to its code by one exhaustive
  * switch (C8.5); the adapters answer it at the edge (C8.2).
  */
@@ -59,7 +62,8 @@ public class DocumentsException extends RuntimeException {
         VALUE_UNDECLARED,
         VALUE_WITHDRAWN,
         PREDICATE_UNKNOWN,
-        EXPORT_RUNNING
+        EXPORT_RUNNING,
+        DECLARATION_CONFLICT
     }
 
     private final Reason reason;
@@ -84,6 +88,21 @@ public class DocumentsException extends RuntimeException {
 
     /** The folder a stale token was presented for, as it stands, with its scope; absent otherwise. */
     private final transient @Nullable StandingFolder folder;
+
+    /** The folder and the schema version that fixed what a declaration conflicts with; absent otherwise. */
+    private final transient @Nullable FixedBy fixedBy;
+
+    /**
+     * What fixed the property or occupied the name a folder declaration
+     * conflicts with ({@code DECLARATION_CONFLICT}): the folder, by the
+     * selector it carries now, and the number of its schema version that
+     * fixed the property or laid down the field that occupies the name.
+     *
+     * @param folder  the selector of the folder
+     * @param version the number of its schema version
+     */
+    public record FixedBy(String folder, long version) {
+    }
 
     /**
      * A folder as it stands, with the scope it belongs to, which its address
@@ -121,6 +140,7 @@ public class DocumentsException extends RuntimeException {
         this.addresses = List.copyOf(addresses);
         this.job = job;
         this.folder = null;
+        this.fixedBy = null;
     }
 
     /** The refusal of a stale conflict token presented for a folder, carrying the folder as it stands. */
@@ -134,6 +154,21 @@ public class DocumentsException extends RuntimeException {
         this.addresses = List.of();
         this.job = null;
         this.folder = folder;
+        this.fixedBy = null;
+    }
+
+    /** The refusal of a folder declaration that conflicts with what stands, naming what fixed it where known. */
+    private DocumentsException(List<String> offenders, @Nullable FixedBy fixedBy) {
+        super(Reason.DECLARATION_CONFLICT.name(), null, false, false);
+        this.reason = Reason.DECLARATION_CONFLICT;
+        this.standing = null;
+        this.section = null;
+        this.offenders = List.copyOf(offenders);
+        this.moved = null;
+        this.addresses = List.of();
+        this.job = null;
+        this.folder = null;
+        this.fixedBy = fixedBy;
     }
 
     /** The refusal of an occupied address, carrying the document that occupies it. */
@@ -194,6 +229,17 @@ public class DocumentsException extends RuntimeException {
         return new DocumentsException(new StandingFolder(scope, current));
     }
 
+    /**
+     * The refusal of a folder declaration that conflicts with a fixed
+     * property, an occupied name of an inverse or a selector that may no
+     * longer be renamed (REA-0002 S1, S2, S7), naming the paths of the
+     * declaration it concerns and, where one did, the folder and the schema
+     * version that fixed the property or occupied the name.
+     */
+    public static DocumentsException conflict(List<String> offenders, Optional<FixedBy> fixedBy) {
+        return new DocumentsException(offenders, fixedBy.orElse(null));
+    }
+
     public Reason reason() {
         return reason;
     }
@@ -236,6 +282,16 @@ public class DocumentsException extends RuntimeException {
     /** The export job that waits or runs in the scope, where a start was refused for it. */
     public Optional<RunningExport> runningJob() {
         return reason == Reason.EXPORT_RUNNING ? Optional.ofNullable(job) : Optional.empty();
+    }
+
+    /**
+     * The folder and the schema version that fixed what a refused declaration
+     * conflicts with; empty for every other refusal, and where no schema
+     * version fixed it -- a field of the same declaration, a platform field,
+     * a folder that took its first document.
+     */
+    public Optional<FixedBy> fixedBy() {
+        return reason == Reason.DECLARATION_CONFLICT ? Optional.ofNullable(fixedBy) : Optional.empty();
     }
 
     /** The complete addresses of the sections that name an object whose erasure was refused; empty otherwise. */

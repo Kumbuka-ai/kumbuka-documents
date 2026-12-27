@@ -12,7 +12,6 @@ import ai.kumbuka.documents.repository.FolderRepository;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -20,7 +19,8 @@ import java.util.UUID;
  * scope as a constant of the service, without a stored row (REA-0001 D8); every
  * other folder of a scope is the row of a selector it declared through
  * {@code folder_create} on the administration surface (REA-0002 S1), withdrawn
- * or not, and a row is never deleted. A row of the selector {@code default},
+ * or not, renamed by {@code folder_declare} at most before its first document,
+ * and a row is never deleted. A row of the selector {@code default},
  * which can carry its settings, makes it no second folder. Every other name is
  * a selector the scope has not declared (C8.7, {@code SELECTOR_UNDECLARED}):
  * a folder is never laid down by its first use (ADR-0012). The reserved
@@ -80,19 +80,6 @@ public final class Folders {
         stored.stream().filter(row -> !DEFAULT.equals(row.selector())).map(FolderView::of).forEach(folders::add);
         folders.sort(Comparator.comparing(FolderView::folder));
         return List.copyOf(folders);
-    }
-
-    /**
-     * The folder {@code selector} of the scope {@code scopeId}, as the
-     * administration surface shows it: {@code default} as the constant, open
-     * and without a row; another selector by its row; empty where the scope
-     * has not declared it.
-     */
-    Optional<FolderView> find(UUID scopeId, String selector) {
-        if (DEFAULT.equals(selector)) {
-            return Optional.of(FolderView.ofDefault());
-        }
-        return rows.find(scopeId, selector).map(FolderView::of);
     }
 
     /**

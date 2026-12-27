@@ -8,11 +8,16 @@
 package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.CallFacts;
+import ai.kumbuka.documents.domain.CommunityTypeCatalogue;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.DocumentsException;
+import ai.kumbuka.documents.domain.FieldDeclaration;
 import ai.kumbuka.documents.domain.FolderDeclaration;
+import ai.kumbuka.documents.domain.FolderDeclared;
 import ai.kumbuka.documents.domain.FolderDraft;
+import ai.kumbuka.documents.domain.FolderSchemaView;
 import ai.kumbuka.documents.domain.FolderView;
+import ai.kumbuka.documents.domain.SchemaDraft;
 import ai.kumbuka.documents.platform.CallFactsSource;
 import ai.kumbuka.documents.platform.ScopeDirectory;
 import ai.kumbuka.documents.tenancy.TenantContext;
@@ -36,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -57,10 +63,13 @@ class FolderSurfaceModuleTest {
     private static final Caller CALLER = new Caller("probe-writer", Set.of("owner"), false);
     private static final Instant AT = Instant.parse("2026-12-27T08:00:00Z");
     private static final FolderView REPORTS = new FolderView("reports", Optional.of("Reports"),
-        Optional.of("The monthly reports."), true, Optional.of(new FolderView.Stored(FOLDER_ID, AT, AT, AT)));
+        Optional.of("The monthly reports."), true, Optional.of(new FolderView.Stored(FOLDER_ID, AT, AT, AT)),
+        Optional.empty());
     private static final FolderAddressing ADDRESSED = new FolderAddressing(SCOPE, "reports", Optional.of("t"));
     private static final FolderCreation CREATION = new FolderCreation(SCOPE,
         new FolderDraft("reports", "Reports", "The monthly reports."), Optional.of("key-1"));
+    private static final FolderDeclaring DECLARING = new FolderDeclaring(SCOPE, "reports", new SchemaDraft("Reports",
+        "The monthly reports.", Optional.empty(), List.of()), Optional.of("t"));
     private static final String LINE = " folder/" + FOLDER_ID + " by subject/probe-writer scope " + SCOPE_ID;
 
     private DocumentService documents;
@@ -79,7 +88,8 @@ class FolderSurfaceModuleTest {
         transactions = watched;
         administration = new AdministrationSurface(documents, directory, mock(AnswerShape.class), facts,
             mock(ai.kumbuka.documents.domain.AttachmentService.class), mock(TenantContext.class),
-            mock(ai.kumbuka.documents.domain.ExportService.class), mock(ExportRunner.class)) {
+            mock(ai.kumbuka.documents.domain.ExportService.class), mock(ExportRunner.class),
+            new CommunityTypeCatalogue()) {
             @Override
             Transactions transactions() {
                 return watched;
@@ -112,6 +122,53 @@ class FolderSurfaceModuleTest {
             .containsExactly("closed INFO write committed: folder_create" + LINE);
         assertThat(logged(() -> administration.folderCreate(CREATION, CALLER))).as("a repeated key writes nothing")
             .isEmpty();
+    }
+
+    @Test
+    void a_declaration_that_changed_the_folder_writes_one_line_with_the_number_of_its_version_and_one_without_none() {
+        FolderView declared = new FolderView("reports", Optional.of("Reports"), Optional.of("The monthly reports."),
+            false, Optional.of(new FolderView.Stored(FOLDER_ID, AT, AT, AT)),
+            Optional.of(new FolderSchemaView(3, 1, List.of(new FolderSchemaView.Field(new FieldDeclaration(
+                "status_line", "text", false, false, Optional.of("Secret description"), "caller", List.of(),
+                List.of(), Optional.empty(), false, false), Optional.empty())))));
+        when(documents.folderDeclare(anyString(), anyString(), anyString(), any(), any(), any()))
+            .thenReturn(new FolderDeclared(declared, true), new FolderDeclared(declared, false));
+
+        List<String> lines = logged(() -> administration.folderDeclare(DECLARING, CALLER));
+
+        assertThat(lines).as("one line, written once the transaction has ended").containsExactly(
+            "closed INFO write committed: folder_declare folder/" + FOLDER_ID + " schema_version/3 by "
+                + "subject/probe-writer scope " + SCOPE_ID);
+        assertThat(String.join(" ", lines)).as("no title, purpose, field name, description or selector")
+            .doesNotContain("Reports", "monthly", "status_line", "Secret", "reports");
+        assertThat(logged(() -> administration.folderDeclare(DECLARING, CALLER)))
+            .as("a declaration that changed nothing writes none").isEmpty();
+    }
+
+    @Test
+    void a_type_outside_the_catalogue_and_an_incompatible_modifier_are_refused_before_the_scope_is_looked_at() {
+        ScopeDirectory directory = mock(ScopeDirectory.class);
+        AdministrationSurface surface = new AdministrationSurface(documents, directory, mock(AnswerShape.class),
+            mock(CallFactsSource.class), mock(ai.kumbuka.documents.domain.AttachmentService.class),
+            mock(TenantContext.class), mock(ai.kumbuka.documents.domain.ExportService.class), mock(ExportRunner.class),
+            new CommunityTypeCatalogue());
+        FieldDeclaration integer = new FieldDeclaration("count", "integer", false, false, Optional.empty(), "caller",
+            List.of(), List.of(), Optional.empty(), false, false);
+        FieldDeclaration machineRequired = new FieldDeclaration("note", "text", false, true, Optional.empty(),
+            "machine", List.of(), List.of(), Optional.empty(), false, false);
+
+        assertThatThrownBy(() -> surface.folderDeclare(new FolderDeclaring(SCOPE, "reports", new SchemaDraft("t", "p",
+            Optional.empty(), List.of(integer, machineRequired)), Optional.of("t")), CALLER))
+            .isInstanceOfSatisfying(DocumentsException.class, refused -> {
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_INVALID);
+                assertThat(refused.offenders()).as("stage (b) is complete before stage (c)")
+                    .containsExactly("fields.count.type");
+            });
+        assertThatThrownBy(() -> surface.folderDeclare(new FolderDeclaring(SCOPE, "reports", new SchemaDraft("t", "p",
+            Optional.empty(), List.of(machineRequired)), Optional.of("t")), CALLER))
+            .isInstanceOfSatisfying(DocumentsException.class, refused -> assertThat(refused.offenders())
+                .containsExactly("fields.note.maintained", "fields.note.required"));
+        verifyNoInteractions(directory);
     }
 
     @Test

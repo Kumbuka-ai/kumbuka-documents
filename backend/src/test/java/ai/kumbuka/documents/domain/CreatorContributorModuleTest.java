@@ -12,6 +12,7 @@ import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.MachineFieldRepository;
+import ai.kumbuka.documents.repository.SchemaRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.repository.TagAttachmentRepository;
@@ -100,6 +101,7 @@ class CreatorContributorModuleTest {
     private final Scope scope = mock(Scope.class);
     private final DocumentService service = new DocumentService(documents, sections, mock(EdgeRepository.class),
         keys, scopes, tags, mock(MachineFieldRepository.class), mock(FolderRepository.class),
+        mock(SchemaRepository.class),
         mock(TenantContext.class), Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, new Stamp(A, LAID));
     private final Section section = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body",

@@ -29,8 +29,9 @@ import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Every code each of the four calls of the administration surface on folders
- * declares, raised on that call (C8.8), each with the marked value
+ * Every code each of the creation, the read, the withdrawal and the restore
+ * of a folder on the administration surface declares, raised on that call
+ * (C8.8; the declaration of a folder in {@code FolderDeclarationRefusalIT}), each with the marked value
  * {@link #MARK} in what the call sends where the call sends a value of its
  * own, and no answer gives the value back (DEC-0043 R18); every refusal
  * leaves the folders as they were. Against PostgreSQL under the real roles

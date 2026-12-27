@@ -12,6 +12,7 @@ import ai.kumbuka.documents.domain.AttachmentObject;
 import ai.kumbuka.documents.domain.AttachmentService;
 import ai.kumbuka.documents.domain.AttachmentUpload;
 import ai.kumbuka.documents.domain.AttachmentView;
+import ai.kumbuka.documents.domain.CommunityTypeCatalogue;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.ExportService;
 import ai.kumbuka.documents.domain.DocumentsException;
@@ -87,7 +88,7 @@ class AttachmentSurfaceModuleTest {
         tenants = mock(TenantContext.class);
         when(tenants.current()).thenReturn(TENANT);
         administration = new AdministrationSurface(documents, directory, shape, mock(CallFactsSource.class),
-            attachments, tenants, mock(ExportService.class), mock(ExportRunner.class));
+            attachments, tenants, mock(ExportService.class), mock(ExportRunner.class), new CommunityTypeCatalogue());
         verbs = new VerbSurface(documents, directory, shape, tenants, attachments);
     }
 

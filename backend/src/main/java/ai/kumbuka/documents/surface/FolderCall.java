@@ -10,22 +10,24 @@ package ai.kumbuka.documents.surface;
 import java.util.Optional;
 
 /**
- * The four calls of the administration surface on the folders of a scope
- * (REA-0002 S1, S14), none of them a verb: none stands in {@link Verb}, in the
- * declaration or in the tool list (C4.8, C5.7), and no answer names one under
- * {@code next}. The declaration of a folder is
+ * The five calls of the administration surface on the folders of a scope
+ * (REA-0002 S1, S2, S14), none of them a verb: none stands in {@link Verb}, in
+ * the declaration or in the tool list (C4.8, C5.7), and no answer names one
+ * under {@code next}. The creation of a folder is
  * {@code POST /api/{scope}/admin/folders}, its read
  * {@code GET /api/{scope}/admin/folders/{folder}}, its withdrawal
- * {@code POST /api/{scope}/admin/{folder}:withdraw} and its restore
- * {@code POST /api/{scope}/admin/{folder}:restore}: the withdrawal and the
- * restore stand on one segment with a colon, so that no name of a folder
- * hides another route of the surface. Each has one name, the same on every
- * REST call, as a refusal names it under {@code attempted} and a log line
- * names it, and one method.
+ * {@code POST /api/{scope}/admin/{folder}:withdraw}, its restore
+ * {@code POST /api/{scope}/admin/{folder}:restore} and its declaration -- its
+ * schema, its title, its purpose and its selector --
+ * {@code POST /api/{scope}/admin/{folder}:declare}: the withdrawal, the
+ * restore and the declaration stand on one segment with a colon, so that no
+ * name of a folder hides another route of the surface. Each has one name, the
+ * same on every REST call, as a refusal names it under {@code attempted} and a
+ * log line names it, and one method.
  */
 public enum FolderCall {
 
-    /** Declares a folder of a scope. */
+    /** Creates a folder of a scope. */
     CREATE("folder_create", "POST", Optional.empty()),
 
     /** Reads a folder of a scope. */
@@ -35,9 +37,12 @@ public enum FolderCall {
     WITHDRAW("folder_withdraw", "POST", Optional.of("withdraw")),
 
     /** Restores a withdrawn folder of a scope. */
-    RESTORE("folder_restore", "POST", Optional.of("restore"));
+    RESTORE("folder_restore", "POST", Optional.of("restore")),
 
-    /** The segment of the administration surface the declaration and the read stand under. */
+    /** Declares the schema, the title, the purpose and the selector of a folder of a scope. */
+    DECLARE("folder_declare", "POST", Optional.of("declare"));
+
+    /** The segment of the administration surface the creation and the read stand under. */
     public static final String SEGMENT = "folders";
 
     private final String name;
@@ -57,7 +62,7 @@ public enum FolderCall {
 
     /**
      * The colon segment that carries the call on the segment of its folder,
-     * after the colon; empty for the declaration and the read.
+     * after the colon; empty for the creation and the read.
      */
     public Optional<String> spelled() {
         return spelled;

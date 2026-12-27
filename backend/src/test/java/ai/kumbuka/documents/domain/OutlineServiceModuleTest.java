@@ -12,6 +12,7 @@ import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.MachineFieldRepository;
+import ai.kumbuka.documents.repository.SchemaRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.repository.TagAttachmentRepository;
@@ -60,7 +61,7 @@ class OutlineServiceModuleTest {
     private final DocumentService service = new DocumentService(documents, sections,
         mock(EdgeRepository.class), mock(IdempotencyRepository.class), mock(ScopeAccessRepository.class),
         mock(TagAttachmentRepository.class),
-            mock(MachineFieldRepository.class), mock(FolderRepository.class),
+            mock(MachineFieldRepository.class), mock(FolderRepository.class), mock(SchemaRepository.class),
         tenants,
         Clock.fixed(LAID, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,

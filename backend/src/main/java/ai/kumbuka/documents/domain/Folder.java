@@ -13,6 +13,7 @@ import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.TenantId;
 import org.jspecify.annotations.Nullable;
 
@@ -27,15 +28,18 @@ import java.util.UUID;
  * {@link Folders}); every other folder of a scope is a row, laid down by
  * {@code folder_create} on the administration surface.
  *
- * <p>The selector, the title, the purpose, the scope and the time of the
- * insert are mapped as not updatable, so that no update of the row writes
- * them: a folder is withdrawn ({@link #withdraw}) and restored
- * ({@link #restore}), each moving its time and its conflict token (C10.1), and
- * the create of the first document under it sets {@code first_document_at}
- * once ({@link #firstDocument}). No call deletes a row: the runtime role
+ * <p>The scope and the time of the insert are mapped as not updatable, so
+ * that no update of the row writes them: a folder is withdrawn
+ * ({@link #withdraw}) and restored ({@link #restore}), its title, its purpose
+ * and its selector are changed by its declaration ({@link #declare}, V9), each
+ * moving its time and its conflict token (C10.1), and the create of the first
+ * document under it sets {@code first_document_at} once
+ * ({@link #firstDocument}). An update writes the columns it changed and no
+ * other ({@code @DynamicUpdate}). No call deletes a row: the runtime role
  * holds no DELETE on the table (V8).
  */
 @Entity
+@DynamicUpdate
 @Table(name = "folder")
 public class Folder {
 
@@ -52,13 +56,13 @@ public class Folder {
     @Column(name = "scope_id", nullable = false, updatable = false)
     private UUID scopeId;
 
-    @Column(name = "selector", nullable = false, updatable = false)
+    @Column(name = "selector", nullable = false)
     private String selector;
 
-    @Column(name = "title", nullable = false, updatable = false)
+    @Column(name = "title", nullable = false)
     private String title;
 
-    @Column(name = "purpose", nullable = false, updatable = false)
+    @Column(name = "purpose", nullable = false)
     private String purpose;
 
     @Column(name = "withdrawn", nullable = false)
@@ -89,13 +93,13 @@ public class Folder {
     }
 
     /**
-     * A folder declared now: open, its time and its conflict token
+     * A folder created now: open, its time and its conflict token
      * {@code at}, no document under it yet.
      *
      * @param id      its technical identity
      * @param scopeId the scope it belongs to
      * @param draft   its selector, its title and its purpose
-     * @param at      the time of the declaration
+     * @param at      the time of the creation
      */
     Folder(UUID id, UUID scopeId, FolderDraft draft, Instant at) {
         this.id = id;
@@ -175,6 +179,20 @@ public class Folder {
             throw new IllegalStateException("an open folder is not restored");
         }
         this.withdrawn = false;
+        this.conflictToken = at;
+        this.updatedAt = at;
+    }
+
+    /**
+     * Gives the folder {@code title}, {@code purpose} and {@code selector} by
+     * its declaration at {@code at}: its time and its conflict token move. The
+     * caller has decided that the declaration changes the folder and that the
+     * selector is free and may be taken.
+     */
+    void declare(String title, String purpose, String selector, Instant at) {
+        this.title = title;
+        this.purpose = purpose;
+        this.selector = selector;
         this.conflictToken = at;
         this.updatedAt = at;
     }

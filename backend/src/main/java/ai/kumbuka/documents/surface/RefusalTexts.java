@@ -71,6 +71,7 @@ public class RefusalTexts {
             case TRANSITION_REFUSED -> messages.transitionRefused();
             case ATTACHMENT_REFERENCED -> messages.attachmentReferenced();
             case EXPORT_RUNNING -> messages.exportRunning();
+            case DECLARATION_CONFLICT -> messages.declarationConflict();
             case SCOPE_READ_ONLY -> messages.scopeReadOnly();
             case ACTOR_DELEGATED -> messages.actorDelegated();
             case SCOPE_LOCKED -> messages.scopeLocked();
@@ -195,6 +196,7 @@ public class RefusalTexts {
             case TRANSITION_REFUSED -> remedies.transitionRefused();
             case ATTACHMENT_REFERENCED -> remedies.attachmentReferenced();
             case EXPORT_RUNNING -> remedies.exportRunning();
+            case DECLARATION_CONFLICT -> remedies.declarationConflict();
             case SCOPE_READ_ONLY -> remedies.scopeReadOnly();
             case ACTOR_DELEGATED -> remedies.actorDelegated();
             case SCOPE_LOCKED -> remedies.scopeLocked();
