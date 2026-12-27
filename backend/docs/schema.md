@@ -843,7 +843,7 @@ relations of the service.
 | A former address is never given to a new object | the verbs create and move, which are to refuse an address held as a former address; move is not built yet |
 | `edge.field_definition_id` names a field definition of the scope | nothing yet: the relation of field definitions arises with the folder declarations, and the composite foreign key with it is added additively then. Until it stands, no verb writes an edge with origin `field` |
 | The target of an edge exists | nobody: a target may vanish, and the edge is then read as unresolved |
-| The row of an export job goes only after every object of its archive | export_delete, which deletes every object under `export/<job>/` first and the row last, and leaves the row where the store fails (`domain.ExportService`) |
+| The row of an export job goes only after every object of its archive | export_delete, which deletes every object under `export/<job>/` first and the row last, and leaves the row where the store fails: the order of the steps is held by `surface.AdministrationSurface.delete`, which runs `domain.ExportService.forget` only once `purge` answered that every object is deleted |
 | A waiting or running export job is never deleted | export_delete, whose `DELETE` is conditional on a state of `done` or `failed` (`repository.ExportJobRepository.delete`) |
 
 No trigger and no function holds any of them; the redirect table and the edge

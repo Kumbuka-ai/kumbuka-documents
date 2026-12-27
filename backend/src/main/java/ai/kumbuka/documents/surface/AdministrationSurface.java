@@ -33,6 +33,7 @@ import io.quarkus.security.ForbiddenException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.transaction.Transactional;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -307,10 +308,31 @@ public class AdministrationSurface {
         ExportJobView job = transactions().inOneKeepingRefusals(() -> permitted(() -> exports.fetch(target.slug(),
             target.id(), fetching.job(), call)));
         ExportObject opened = permitted(() -> exports.open(target.slug(), target.id(), job, fetching.file(), call));
-        PlatformLog.delivered(ExportCall.FETCH.callName(), PlatformLog.TechnicalAddress.of(job),
-            PlatformLog.TechnicalAddress.of(opened.file()), PlatformLog.TechnicalAddress.of(caller),
-            PlatformLog.ScopeId.of(target));
+        boolean logged = false;
+        try {
+            PlatformLog.delivered(ExportCall.FETCH.callName(), PlatformLog.TechnicalAddress.of(job),
+                PlatformLog.TechnicalAddress.of(opened.file()), PlatformLog.TechnicalAddress.of(caller),
+                PlatformLog.ScopeId.of(target));
+            logged = true;
+        } finally {
+            if (!logged) {
+                released(opened);
+            }
+        }
         return new ExportFetched(job, opened);
+    }
+
+    /** Drops and closes the bytes of {@code opened}, which are handed to no adapter; a failure to close is none. */
+    private static void released(ExportObject opened) {
+        try {
+            opened.abort();
+        } finally {
+            try {
+                opened.content().close();
+            } catch (IOException unclosed) {
+                // The failure that kept the object from being handed on is the one answered.
+            }
+        }
     }
 
     /**

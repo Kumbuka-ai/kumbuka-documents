@@ -88,9 +88,10 @@ import java.util.UUID;
  * a further deletion goes on with what is left. No other key of the bucket is
  * touched.
  *
- * <p>The class is not transactional: the surface runs each step in a
- * transaction of its own where it reads or writes a table -- the lock, the
- * look-up and the insert of a start, the read and the listing --, and the
+ * <p>The class is not transactional: the surface runs the read and the
+ * listing in the transaction of the call, the lock, the look-up and the
+ * insert of a start in a transaction of its own, each step of a fetch and a
+ * deletion that reads or writes a table in a transaction of its own, and the
  * requests to the store outside any.
  */
 @ApplicationScoped

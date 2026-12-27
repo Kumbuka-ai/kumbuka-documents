@@ -1838,7 +1838,8 @@ second deletion is `NOT_FOUND`.
   deleted, in the form of [The job](#the-job).
 - **The log.** Every line names the call, the technical address
   `export_job/<job>`, the acting subject as `subject/<sub>` (as for a fetch)
-  and the identity of the scope, and nothing else: no content, no filter, no
+  and the identity of the scope, and for an interruption its reason, and
+  nothing else: no content, no filter, no
   number, no key, and no request id (as for a fetch). `deletion begun`
   (INFO) once the job is checked, before any
   object is deleted; `deletion completed` (INFO) once the row is gone;
