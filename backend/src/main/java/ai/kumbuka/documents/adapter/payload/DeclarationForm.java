@@ -169,15 +169,17 @@ public final class DeclarationForm {
                 throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(path + "." + admitted));
             }
         }
+        boolean many = flag(sent, "many", path);
+        boolean required = flag(sent, "required", path);
         Optional<String> description = sent.get(DESCRIPTION) == null ? Optional.empty()
             : Optional.of(bounded(sent.get(DESCRIPTION), FieldDeclaration.DESCRIPTION_MAXIMUM,
                 path + "." + DESCRIPTION));
+        String maintained = maintained(sent.get(MAINTAINED), path);
         List<ChoiceValue> choices = sent.get(CHOICES) == null ? List.of() : choices(sent.get(CHOICES),
             path + "." + CHOICES);
         List<String> target = sent.get(TARGET) == null ? List.of() : target(sent.get(TARGET), path + "." + TARGET);
-        return new FieldDeclaration(name, type, flag(sent, "many", path), flag(sent, "required", path), description,
-            maintained(sent.get(MAINTAINED), path), choices, target, inverse(sent.get(INVERSE), path),
-            flag(sent, "acyclic", path), flag(sent, "resolution", path));
+        return new FieldDeclaration(name, type, many, required, description, maintained, choices, target,
+            inverse(sent.get(INVERSE), path), flag(sent, "acyclic", path), flag(sent, "resolution", path));
     }
 
     /** The type of the field at {@code path}: required, a text. */
@@ -235,17 +237,16 @@ public final class DeclarationForm {
         List<ChoiceValue> choices = new ArrayList<>();
         Set<String> names = new HashSet<>();
         for (int index = 0; index < sent.size(); index++) {
-            ChoiceValue choice = choice(sent.get(index), path + "[" + index + "]");
-            if (!names.add(choice.name())) {
-                throw invalid(path + "[" + index + "]." + NAME_MEMBER);
-            }
-            choices.add(choice);
+            choices.add(choice(sent.get(index), path + "[" + index + "]", names));
         }
         return List.copyOf(choices);
     }
 
-    /** The value of a choice at {@code element}, {@code value} as sent. */
-    private static ChoiceValue choice(@Nullable Object value, String element) {
+    /**
+     * The value of a choice at {@code element}, {@code value} as sent, its
+     * name not among {@code names}, the names before it, which it joins.
+     */
+    private static ChoiceValue choice(@Nullable Object value, String element, Set<String> names) {
         if (!(value instanceof Map<?, ?> choice)) {
             throw invalid(element);
         }
@@ -254,7 +255,7 @@ public final class DeclarationForm {
         if (choice.get(NAME_MEMBER) == null) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(element + "." + NAME_MEMBER));
         }
-        if (!(choice.get(NAME_MEMBER) instanceof String name) || !choiceName(name)) {
+        if (!(choice.get(NAME_MEMBER) instanceof String name) || !choiceName(name) || !names.add(name)) {
             throw invalid(element + "." + NAME_MEMBER);
         }
         Optional<String> description = choice.get(DESCRIPTION) == null ? Optional.empty()
