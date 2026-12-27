@@ -114,6 +114,41 @@ class DocumentServiceModuleTest {
     }
 
     @Test
+    void a_repeated_key_of_a_folder_declaration_reads_the_folder_under_the_scope_this_call_authorised() {
+        FolderDraft draft = new FolderDraft("reports", "Reports", "Monthly.");
+        UUID folder = UUID.fromString("00000000-0000-4000-8000-0000000000f1");
+        Optional<CallFacts> direct = Optional.of(new CallFacts(false, true));
+        Folder row = row("reports", false);
+        when(keys.spent("probe-writer", "key-f")).thenReturn(Optional.of(new IdempotencyKey(SCOPE_ID,
+            "probe-writer", "key-f", draft.fingerprint("probe-documents"), folder, NOW)));
+        when(folders.findById(SCOPE_ID, folder)).thenReturn(Optional.of(row));
+
+        FolderDeclaration repeated = service.folderCreate("probe-documents", "probe-writer", draft,
+            Optional.of("key-f"), direct);
+
+        assertThat(repeated.created()).as("a repeat declares nothing").isFalse();
+        assertThat(repeated.folder().folder()).isEqualTo("reports");
+        verify(folders).findById(SCOPE_ID, folder);
+        verify(folders, never()).insert(any());
+    }
+
+    @Test
+    void a_repeated_key_whose_ledger_names_another_scope_is_reused_and_reads_nothing_there() {
+        FolderDraft draft = new FolderDraft("reports", "Reports", "Monthly.");
+        UUID elsewhere = UUID.fromString("00000000-0000-4000-8000-0000000000e1");
+        UUID folder = UUID.fromString("00000000-0000-4000-8000-0000000000f2");
+        when(keys.spent("probe-writer", "key-g")).thenReturn(Optional.of(new IdempotencyKey(elsewhere,
+            "probe-writer", "key-g", draft.fingerprint("probe-documents"), folder, NOW)));
+
+        assertThatThrownBy(() -> service.folderCreate("probe-documents", "probe-writer", draft, Optional.of("key-g"),
+            Optional.of(new CallFacts(false, true))))
+            .isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED));
+        verify(folders, never()).findById(any(), any());
+        verify(folders, never()).insert(any());
+    }
+
+    @Test
     void a_repeated_key_answers_the_first_document_and_lays_down_none() {
         Document first = new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, new Stamp("probe-writer", NOW));
         IdempotencyKey spent = new IdempotencyKey(SCOPE_ID, "probe-writer", "key-1",

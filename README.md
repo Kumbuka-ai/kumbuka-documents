@@ -201,11 +201,15 @@ first, as described above.
 | derive | `POST /api/{scope}/{folder}/{document}:derive` or `POST /api/{scope}/{folder}/{document}/{section}:derive` | `documents_derive` | `documents.derived.write` |
 
 The refusals each call declares are listed in the declaration
-(`GET /api/declaration`). Beside the shared codes, the service declares five
+(`GET /api/declaration`). Beside the shared codes, the service declares seven
 of its own: `BODY_OVERSIZE`, `BODY_MALFORMED` and `REFERENCE_MALFORMED` (400)
 on a write, `ADDRESS_MOVED` (409) on an edit, a write, a remove, a curate, a
-protect, a trash, a tag_attach, a tag_detach and a derive on a former address, and
-`VALUE_WITHDRAWN` (422) on a tag_attach of a tag the platform has withdrawn.
+protect, a trash, a tag_attach, a tag_detach and a derive on a former address,
+`VALUE_WITHDRAWN` (422) on a tag_attach of a tag the platform has withdrawn,
+`ATTACHMENT_REFERENCED` (409) on the erasure of an object of the attachment
+store that sections still name, and `EXPORT_RUNNING` (409) on the start of an
+export while a job of the scope waits or runs and on the fetch and the
+deletion of a job that waits or runs, naming the read of that job.
 `VALUE_UNDECLARED` (422), a token the scope does not declare,
 `PREDICATE_UNKNOWN` (422), a filter of query on a field it does not take,
 and `SELECTOR_UNDECLARED` and `SELECTOR_WITHDRAWN` (422), a folder the scope
@@ -1459,8 +1463,17 @@ a read reads there); then the rules of the folder. Each answer is the folder:
 `folder`, `title`, `purpose`, `withdrawn`, `created_at` and `updated_at`, its
 conflict token in `ETag`; `default` answers `folder` and `withdrawn` alone,
 without `ETag`. Each declaration that lays a folder down, each withdrawal and
-each restore writes one log line with the call and the technical address of
-the folder, never its selector, title or purpose.
+each restore runs in a transaction of its own and, only once that has
+committed, writes one attributable log line: the call, the technical address
+of the folder (`folder/<id>`), the acting subject of the verified token, the
+scope's id and `committed`, the time from the log format; never the selector,
+title, purpose, idempotency key, conflict token or a request id the caller
+sent. A change that rolled back writes none.
+
+In the database, the runtime role inserts a folder row, updates only its
+`withdrawn`, `conflict_token`, `updated_at` and `first_document_at`, and
+deletes none; a restrictive policy keeps every update to rows of scopes the
+bound subject sees ([backend/docs/schema.md](backend/docs/schema.md)).
 
 - **folder_create** takes `{"selector", "title", "purpose"}`, all three; a
   further member with a value is `ARGUMENT_UNKNOWN` (one of `null` is an

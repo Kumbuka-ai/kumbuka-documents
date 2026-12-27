@@ -17,7 +17,8 @@ sees, `V6__machine_maintained_fields.sql`, which adds the relation of the
 machine-maintained fields, `V7__creator_and_contributor.sql`, which adds the
 columns `creator` and `contributor` to `document` and `section`, and
 `V8__folder_administration.sql`, which adds the column `first_document_at` to
-`folder` and gives the runtime role `INSERT` and `UPDATE` on it. The migrations are the source; this file describes them and names, for each
+`folder`, the restrictive policy `folder_scope_visible_update` and gives the
+runtime role `INSERT` on it and `UPDATE` on four of its columns. The migrations are the source; this file describes them and names, for each
 invariant the database holds, the test that proves it against PostgreSQL:
 under the runtime role, except where the section "Invariants and the tests that
 prove them" names another role for the test.
@@ -271,13 +272,19 @@ No call deletes a row: a folder is withdrawn and restored, never deleted.
 - Checks: `ck_folder_selector_reserved`, `selector NOT IN ('admin', 'trash')`. `default` stays admissible
   as a row.
 - Deletion: no reference in or out.
-- Policies: `folder_tenant_isolation`, `folder_scope_visible`.
+- Policies: `folder_tenant_isolation`, `folder_scope_visible` (V3, `INSERT`),
+  `folder_scope_visible_update` (V8, restrictive, `FOR UPDATE`, `USING` and
+  `WITH CHECK` on `scope_id IN (SELECT scope_id FROM platform.scope_access)`):
+  an `UPDATE` of the runtime role, and the row lock of `SELECT ... FOR UPDATE`,
+  which applies its `USING`, reaches a row only in a scope the bound subject
+  sees, a row leaves an `UPDATE` only in such a scope, and without a bound
+  subject an `UPDATE` changes no row.
 
 | Privilege | Verb that needs it |
 |---|---|
 | `SELECT` | digest, which reads on its first page the row of every folder of the scope, for its selector, title, purpose and `withdrawn`; folder_read; create and query, which decide whether their folder is declared and, for a create, withdrawn; the idempotency key of folder_create, which answers the folder of its first call |
 | `INSERT` | folder_create, which lays the row of a folder down (V8) |
-| `UPDATE` | folder_withdraw and folder_restore, which set `withdrawn`, `updated_at` and `conflict_token`; the create of a document in a folder other than `default`, which sets `first_document_at` where it is empty; and the row lock (`FOR UPDATE`) under which a create and a withdrawal of one folder are serialised (V8) |
+| `UPDATE` on `withdrawn`, `conflict_token`, `updated_at` and `first_document_at` alone | folder_withdraw and folder_restore, which set `withdrawn`, `updated_at` and `conflict_token`; the create of a document in a folder other than `default`, which sets `first_document_at` where it is empty; and the row lock (`FOR UPDATE`) under which a create and a withdrawal of one folder are serialised (V8). No other column takes an `UPDATE`: `id`, `tenant_id`, `scope_id`, `selector`, `title`, `purpose` and `created_at` are written once, by the insert (`schema/SchemaCatalogueGuardIT.the_runtime_role_updates_exactly_the_columns_of_a_folder_the_service_changes`) |
 
 No `DELETE`: a folder is never deleted (V8;
 `schema/FolderGuardIT.the_runtime_role_deletes_no_folder_row`). Who writes:
@@ -286,12 +293,13 @@ folder_create lays a row down; folder_withdraw and folder_restore change
 document of a folder sets `first_document_at`, in its own transaction, and no
 call empties it -- an emptied trash deletes the documents, not the time. The
 selector, the title, the purpose, the scope and `created_at` are written once,
-by the insert: the entity `domain.Folder` maps them as not updatable. Every
-statement that finds a row binds `scope_id`, not the policies alone -- the
-refresh under the lock and the update address the row it found by its
-identity --: `folder_scope_visible` holds for `INSERT` alone, so without that
-binding a session of the tenant would read and change the rows of every scope
-of the tenant
+by the insert: the entity `domain.Folder` maps them as not updatable, and
+the column grant of V8 holds it in the database. Every statement that finds
+a row binds `scope_id`, not the policies alone -- the refresh under the lock
+and the update address the row it found by its identity --: the policies
+`folder_scope_visible` and `folder_scope_visible_update` hold for `INSERT` and
+`UPDATE` alone, so without that binding a session of the tenant would read
+the rows of every scope of the tenant
 (`repository.FolderRepository`; guarded by
 `architecture/DigestGuardIT.neither_the_documents_nor_the_rest_nor_the_folder_row_of_another_scope_come_into_the_catalogue`
 and `architecture/FolderSeparationGuardIT.the_folder_of_a_scope_not_read_comes_into_no_call_on_the_scope_read`).
@@ -697,6 +705,19 @@ state refused keeps to that form. The tests below depart from it as stated:
   other tenant read and changed; each is put back in a `finally` and observed
   in force again. `RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`
   follows the common form under the runtime role's own `INSERT`.
+- `FolderGuardIT.an_update_of_a_row_of_a_scope_the_subject_does_not_see_changes_nothing`,
+  `FolderGuardIT.an_update_that_moves_a_row_into_a_scope_the_subject_does_not_see_is_refused`
+  and `FolderGuardIT.an_update_without_a_bound_subject_changes_nothing` each
+  observe the policy `folder_scope_visible_update` in force -- no row changed,
+  the move refused with its `WITH CHECK` (the column `scope_id`, which the
+  runtime role holds no `UPDATE` on, granted for that test alone and revoked
+  in a `finally`), no row changed without a bound subject --, then drop the
+  policy as the migrator, observe the change in the transaction that is
+  rolled back, and create the policy again in a `finally`.
+- `SchemaCatalogueGuardIT.the_runtime_role_updates_exactly_the_columns_of_a_folder_the_service_changes`
+  reads with `has_column_privilege` the columns of `folder` the runtime role
+  may update; its red state grants `UPDATE` on `title` and observes it read,
+  and revokes the grant in a `finally`.
 - `RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another`
   and
   `RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_edge_reference_redirect_or_export_job_of_another`
@@ -810,6 +831,8 @@ state refused keeps to that form. The tests below depart from it as stated:
 | A selector once per scope | `uq_folder_selector` | `schema/FolderGuardIT.a_second_row_for_a_selector_in_a_scope_is_refused` |
 | `admin` and `trash` take no folder row | `ck_folder_selector_reserved` | `schema/FolderGuardIT.the_reserved_selectors_take_no_row` |
 | No folder row is deleted by the runtime role | no `DELETE` grant on `folder` (V8) | `schema/FolderGuardIT.the_runtime_role_deletes_no_folder_row` |
+| An `UPDATE` of a folder row reaches and leaves it only in a scope the subject sees, and changes nothing without a bound subject | `folder_scope_visible_update` (V8) | `schema/FolderGuardIT.an_update_of_a_row_of_a_scope_the_subject_does_not_see_changes_nothing`, `schema/FolderGuardIT.an_update_that_moves_a_row_into_a_scope_the_subject_does_not_see_is_refused`, `schema/FolderGuardIT.an_update_without_a_bound_subject_changes_nothing` |
+| The runtime role updates only `withdrawn`, `conflict_token`, `updated_at` and `first_document_at` of a folder row | the column grant of V8 | `schema/SchemaCatalogueGuardIT.the_runtime_role_updates_exactly_the_columns_of_a_folder_the_service_changes` |
 | A folder row only in a scope the subject sees, and no tenant reads or changes a row of another | `folder_scope_visible`, `folder_tenant_isolation` | `schema/FolderGuardIT.a_row_is_laid_down_only_in_a_scope_the_subject_sees_and_no_tenant_reaches_a_row_of_another` |
 | A validity window is half open | `ck_section_validity_window` | `schema/SectionGuardIT.a_validity_window_that_does_not_open_before_it_closes_is_refused` |
 | Every instant in UTC | every date or time column of a relation of the service is `timestamptz` | `schema/SchemaCatalogueGuardIT.every_time_column_holds_an_instant_in_utc` |
@@ -880,10 +903,11 @@ table carry no rule for them.
 
 - **Folder declarations, fields, schema versions, number circles.** New relations keyed on the folder
   row, plus a document number added as a new nullable column or a new relation. `document.folder` stays
-  text, and the folder row keeps its selector and its checks. The `INSERT` and `UPDATE` grants on
-  `folder` that folder administration needs stand since V8; the rename of a selector, which reads
-  `first_document_at`, and the change of the title and the purpose of a folder are still open, and so
-  are the settings of a scope, moving and copying. The relation of field definitions brings the composite foreign key of
+  text, and the folder row keeps its selector and its checks. The `INSERT` grant and the `UPDATE`
+  grant on four columns of `folder` that folder administration needs stand since V8; the rename of a
+  selector, which reads `first_document_at`, and the change of the title and the purpose of a folder
+  are still open, and widen the column grant additively when they come; so are the settings of a
+  scope, moving and copying. The relation of field definitions brings the composite foreign key of
   `edge.field_definition_id` with it; `ck_edge_one_origin` already admits an edge with origin `field`.
 - **The verbs on sections, tags, edges, redirects and exports.** Write with the derivation of edges and
   attachment references, tag_attach and tag_detach, move, the start and the read of an export, the run

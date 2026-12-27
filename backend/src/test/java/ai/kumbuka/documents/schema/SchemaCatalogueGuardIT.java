@@ -88,9 +88,12 @@ class SchemaCatalogueGuardIT {
      * and restore on a document, and DELETE for the emptying of the trash (V1,
      * V2, V5); the idempotency
      * ledger (V1); write, the edit of the order, curate, protect and remove on a
-     * section, and unprotect; the read of the folder row (V3), its insert by
-     * folder_create and its update by folder_withdraw, folder_restore and the
-     * create of the first document of a folder, never its deletion (V8);
+     * section, and unprotect; the read of the folder row (V3) and its insert by
+     * folder_create, never its deletion (V8) -- its update by folder_withdraw,
+     * folder_restore and the create of the first document of a folder is a
+     * grant on four columns, which has_table_privilege does not count and
+     * {@link #the_runtime_role_updates_exactly_the_columns_of_a_folder_the_service_changes}
+     * reads;
      * tag_attach and tag_detach (V3); the edges and attachment
      * references write derives anew, read and replaced, never updated; the
      * redirects move leaves, collapses and replaces; the export job started,
@@ -99,7 +102,7 @@ class SchemaCatalogueGuardIT {
      */
     private static final String GRANTED = "attachment_reference=SELECT INSERT DELETE; "
         + "document=SELECT INSERT UPDATE DELETE; edge=SELECT INSERT DELETE; "
-        + "export_job=SELECT INSERT UPDATE DELETE; folder=SELECT INSERT UPDATE; "
+        + "export_job=SELECT INSERT UPDATE DELETE; folder=SELECT INSERT; "
         + "idempotency_key=SELECT INSERT DELETE; "
         + "machine_field=SELECT INSERT UPDATE DELETE; redirect=SELECT INSERT UPDATE DELETE; "
         + "section=SELECT INSERT UPDATE DELETE; tag_attachment=SELECT INSERT DELETE";
@@ -147,7 +150,7 @@ class SchemaCatalogueGuardIT {
                     + "TRUNCATE on a document and UPDATE on an edge, is found by the reading")
                 .isEqualTo("attachment_reference=SELECT INSERT DELETE; document=SELECT INSERT UPDATE DELETE TRUNCATE; "
                     + "edge=SELECT INSERT UPDATE DELETE; export_job=SELECT INSERT UPDATE DELETE; "
-                    + "folder=SELECT INSERT UPDATE DELETE; idempotency_key=SELECT INSERT DELETE; "
+                    + "folder=SELECT INSERT DELETE; idempotency_key=SELECT INSERT DELETE; "
                     + "machine_field=SELECT INSERT UPDATE DELETE; redirect=SELECT INSERT UPDATE DELETE; "
                     + "section=SELECT INSERT UPDATE DELETE; tag_attachment=SELECT INSERT DELETE");
         } finally {
@@ -161,14 +164,12 @@ class SchemaCatalogueGuardIT {
             "REVOKE DELETE ON documents.document FROM " + DatabaseResource.RUNTIME,
             "REVOKE INSERT ON documents.tag_attachment FROM " + DatabaseResource.RUNTIME,
             "REVOKE UPDATE ON documents.redirect FROM " + DatabaseResource.RUNTIME,
-            "REVOKE UPDATE ON documents.machine_field FROM " + DatabaseResource.RUNTIME,
-            "REVOKE UPDATE ON documents.folder FROM " + DatabaseResource.RUNTIME);
+            "REVOKE UPDATE ON documents.machine_field FROM " + DatabaseResource.RUNTIME);
         try {
             assertThat(privileges())
                 .as("RED STATE: a privilege a call needs and the role lacks, DELETE on a section for remove, DELETE "
                     + "on a document for empty, INSERT on an attachment for tag_attach and UPDATE on a redirect for "
-                    + "move, UPDATE on a machine field for derive, and UPDATE on a folder row for folder_withdraw, "
-                    + "is found by the reading")
+                    + "move, and UPDATE on a machine field for derive, is found by the reading")
                 .isEqualTo("attachment_reference=SELECT INSERT DELETE; document=SELECT INSERT UPDATE; "
                     + "edge=SELECT INSERT DELETE; export_job=SELECT INSERT UPDATE DELETE; folder=SELECT INSERT; "
                     + "idempotency_key=SELECT INSERT DELETE; machine_field=SELECT INSERT DELETE; "
@@ -179,10 +180,39 @@ class SchemaCatalogueGuardIT {
                 "GRANT DELETE ON documents.document TO " + DatabaseResource.RUNTIME,
                 "GRANT INSERT ON documents.tag_attachment TO " + DatabaseResource.RUNTIME,
                 "GRANT UPDATE ON documents.redirect TO " + DatabaseResource.RUNTIME,
-                "GRANT UPDATE ON documents.machine_field TO " + DatabaseResource.RUNTIME,
-                "GRANT UPDATE ON documents.folder TO " + DatabaseResource.RUNTIME);
+                "GRANT UPDATE ON documents.machine_field TO " + DatabaseResource.RUNTIME);
         }
         assertThat(privileges()).as("the grants are back as the verbs need them").isEqualTo(GRANTED);
+    }
+
+    @Test
+    void the_runtime_role_updates_exactly_the_columns_of_a_folder_the_service_changes() {
+        assertThat(updatableFolderColumns()).as("the columns of folder the runtime role may update (V8): withdrawn, "
+            + "conflict_token and updated_at for folder_withdraw and folder_restore, first_document_at for the "
+            + "create of the first document").isEqualTo("conflict_token first_document_at updated_at withdrawn");
+
+        DatabaseResource.asMigrator("GRANT UPDATE (title) ON documents.folder TO " + DatabaseResource.RUNTIME);
+        try {
+            assertThat(updatableFolderColumns())
+                .as("RED STATE: an UPDATE on title, a column written once by the insert, is found by the reading")
+                .isEqualTo("conflict_token first_document_at title updated_at withdrawn");
+        } finally {
+            DatabaseResource.asMigrator("REVOKE UPDATE (title) ON documents.folder FROM " + DatabaseResource.RUNTIME);
+        }
+        assertThat(updatableFolderColumns()).as("the column grant is back as the calls need it")
+            .isEqualTo("conflict_token first_document_at updated_at withdrawn");
+    }
+
+    /**
+     * The columns of {@code documents.folder} on which the runtime role holds
+     * UPDATE, read with {@code has_column_privilege} in a session of the
+     * runtime role, by name.
+     */
+    private static String updatableFolderColumns() {
+        return DatabaseResource.textAsRuntime(TENANT, WRITER, "SELECT coalesce(string_agg(a.attname, ' ' ORDER BY "
+            + "a.attname), '') FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'documents.folder'::regclass "
+            + "AND a.attnum > 0 AND NOT a.attisdropped AND has_column_privilege('" + DatabaseResource.RUNTIME
+            + "', a.attrelid, a.attnum, 'UPDATE')");
     }
 
     private static String privileges() {

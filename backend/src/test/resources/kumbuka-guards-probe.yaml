@@ -44,7 +44,9 @@ database:
     documents.document: SELECT, INSERT, UPDATE, DELETE
     documents.idempotency_key: SELECT, INSERT, DELETE
     documents.section: SELECT, INSERT, UPDATE, DELETE
-    documents.folder: SELECT, INSERT, UPDATE
+    # UPDATE on folder is granted on four columns alone (V8), which the table
+    # privileges do not count; SchemaCatalogueGuardIT reads the column grant.
+    documents.folder: SELECT, INSERT
     documents.tag_attachment: SELECT, INSERT, DELETE
     documents.edge: SELECT, INSERT, DELETE
     documents.attachment_reference: SELECT, INSERT, DELETE

@@ -190,12 +190,14 @@ class FolderRefusalIT {
             refused(RefusalCode.HEADER_INVALID, null, marked().header("Kumbuka-Surface", MARK)
                 .header("If-Match", "\"" + TOKEN + "\"").post(admin(SCOPE) + "/" + standing + ":" + call));
             refused(RefusalCode.VERB_NOT_CARRIED, null, marked().get(admin(SCOPE) + "/" + standing + ":" + call));
-            DatabaseResource.execute("REVOKE UPDATE ON documents.folder FROM " + DatabaseResource.RUNTIME);
+            DatabaseResource.execute("REVOKE UPDATE (withdrawn, conflict_token, updated_at, first_document_at) ON "
+                + "documents.folder FROM " + DatabaseResource.RUNTIME);
             try {
                 refused(RefusalCode.UNEXPECTED_FAILURE, name, marked().header("If-Match", "\"" + TOKEN + "\"")
                     .post(admin(SCOPE) + "/" + standing + ":" + call));
             } finally {
-                DatabaseResource.execute("GRANT UPDATE ON documents.folder TO " + DatabaseResource.RUNTIME);
+                DatabaseResource.execute("GRANT UPDATE (withdrawn, conflict_token, updated_at, first_document_at) ON "
+                    + "documents.folder TO " + DatabaseResource.RUNTIME);
             }
         }
 

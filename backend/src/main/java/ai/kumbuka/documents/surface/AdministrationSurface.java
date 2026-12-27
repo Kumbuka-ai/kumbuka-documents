@@ -132,8 +132,13 @@ import java.util.function.Supplier;
  * ({@code SCOPE_READ_ONLY}), and whose body holds the reserved path first
  * ({@code ACTOR_DELEGATED}), then the lock or the retirement of the scope
  * ({@code SCOPE_LOCKED}), then the rules of the folder. A locked or a retired
- * scope is read. Each runs in the transaction of the call; a declaration that
- * laid a row down, a withdrawal and a restore write one log line each.
+ * scope is read. A read runs in the transaction of the call; a declaration,
+ * a withdrawal and a restore open no transaction of the request: each runs
+ * its resolution and its change in one transaction of its own, and only once
+ * that has committed writes one attributable line -- the call, the folder's
+ * technical address, the acting subject, the scope's id, {@code committed}
+ * --, a declaration only where it laid a row down; a change that rolled back
+ * writes none.
  */
 @ApplicationScoped
 @Transactional
@@ -412,16 +417,19 @@ public class AdministrationSurface {
 
     /**
      * Declares the folder of {@code creation} in its scope (REA-0002 S1) and
-     * answers it as it stands, and whether this call declared it; one log
-     * line where it did.
+     * answers it as it stands, and whether this call declared it. The change
+     * runs in a transaction of its own; once it has committed, and only where
+     * this call laid the row down, one attributable line is written
+     * ({@link #committed}).
      */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public FolderDeclaration folderCreate(FolderCreation creation, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(creation.scope(), caller);
         Optional<CallFacts> call = facts.facts();
-        FolderDeclaration declared = permitted(() -> documents.folderCreate(scope.slug(), caller.subject(),
-            creation.draft(), creation.idempotencyKey(), call));
+        FolderDeclaration declared = transactions().inOne(() -> permitted(() -> documents.folderCreate(
+            scope.slug(), caller.subject(), creation.draft(), creation.idempotencyKey(), call)));
         if (declared.created()) {
-            written(FolderCall.CREATE, declared.folder(), scope);
+            committed(FolderCall.CREATE, declared.folder(), caller, scope);
         }
         return declared;
     }
@@ -434,48 +442,63 @@ public class AdministrationSurface {
 
     /**
      * Withdraws the folder of {@code addressing} under its conflict token
-     * (REA-0002 S1) and answers it as it then stands; one log line.
+     * (REA-0002 S1) and answers it as it then stands. The resolution of the
+     * folder and the change run in one transaction of their own; once it has
+     * committed, one attributable line is written ({@link #committed}).
      */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public FolderView folderWithdraw(FolderAddressing addressing, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(addressing.scope(), caller);
-        permitted(() -> documents.folderRead(scope.slug(), scope.id(), addressing.folder()));
         Optional<CallFacts> call = facts.facts();
-        FolderView withdrawn = permitted(() -> documents.folderWithdraw(scope.slug(), caller.subject(),
-            addressing.folder(), addressing.conflictToken(), call));
-        written(FolderCall.WITHDRAW, withdrawn, scope);
+        FolderView withdrawn = transactions().inOne(() -> {
+            permitted(() -> documents.folderRead(scope.slug(), scope.id(), addressing.folder()));
+            return permitted(() -> documents.folderWithdraw(scope.slug(), caller.subject(), addressing.folder(),
+                addressing.conflictToken(), call));
+        });
+        committed(FolderCall.WITHDRAW, withdrawn, caller, scope);
         return withdrawn;
     }
 
     /**
      * Restores the withdrawn folder of {@code addressing} under its conflict
-     * token (REA-0002 S1) and answers it as it then stands; one log line.
+     * token (REA-0002 S1) and answers it as it then stands. The resolution of
+     * the folder and the change run in one transaction of their own; once it
+     * has committed, one attributable line is written ({@link #committed}).
      */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public FolderView folderRestore(FolderAddressing addressing, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(addressing.scope(), caller);
-        permitted(() -> documents.folderRead(scope.slug(), scope.id(), addressing.folder()));
         Optional<CallFacts> call = facts.facts();
-        FolderView restored = permitted(() -> documents.folderRestore(scope.slug(), caller.subject(),
-            addressing.folder(), addressing.conflictToken(), call));
-        written(FolderCall.RESTORE, restored, scope);
+        FolderView restored = transactions().inOne(() -> {
+            permitted(() -> documents.folderRead(scope.slug(), scope.id(), addressing.folder()));
+            return permitted(() -> documents.folderRestore(scope.slug(), caller.subject(), addressing.folder(),
+                addressing.conflictToken(), call));
+        });
+        committed(FolderCall.RESTORE, restored, caller, scope);
         return restored;
     }
 
     /**
-     * The log line of a completed write of the folder {@code folder}: the
-     * call, the technical address of its row and the scope's id (C13.3),
-     * never its selector, its title or its purpose.
+     * The attributable line of a committed change of the folder
+     * {@code folder}: the call, the technical address of its row
+     * ({@code folder/<id>}), the acting subject of the verified token, the
+     * scope's id and the outcome {@code committed}, the time from the format
+     * (C13.3); never its selector, its title, its purpose, an idempotency key,
+     * a conflict token or a request id a caller sent.
      */
-    private static void written(FolderCall named, FolderView folder, ScopeDirectory.VisibleScope scope) {
+    private static void committed(FolderCall named, FolderView folder, Caller caller,
+                                  ScopeDirectory.VisibleScope scope) {
         FolderView.Stored row = folder.stored()
-            .orElseThrow(() -> new IllegalStateException("a written folder has a row"));
-        PlatformLog.written(named.callName(), PlatformLog.TechnicalAddress.of(row), PlatformLog.ScopeId.of(scope));
+            .orElseThrow(() -> new IllegalStateException("a committed folder has a row"));
+        PlatformLog.committed(named.callName(), PlatformLog.TechnicalAddress.of(row),
+            PlatformLog.TechnicalAddress.of(caller), PlatformLog.ScopeId.of(scope));
     }
 
     /**
      * The transactions the own steps of the surface run in -- the start of an
      * export, the read of the job of a fetch, the steps of a deletion that
-     * read or write the table --; a test of the order of the steps watches
-     * them.
+     * read or write the table, the changes of a folder --; a test of the
+     * order of the steps watches them.
      */
     Transactions transactions() {
         return transactions;

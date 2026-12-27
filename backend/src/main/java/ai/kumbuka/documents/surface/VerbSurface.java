@@ -145,8 +145,8 @@ public class VerbSurface {
      * has not declared {@code SELECTOR_UNDECLARED} and a withdrawn one
      * {@code SELECTOR_WITHDRAWN} (REA-0002 S1), both before the permission, so
      * that a reader learns them too; then the domain service, which decides
-     * the permission, the lock of the scope, the folder again under the lock
-     * of its row, the key and the address.
+     * the permission, the lock of the scope, the idempotency key, the folder
+     * again under the lock of its row, and the address.
      */
     public Answer create(Arguments arguments, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);

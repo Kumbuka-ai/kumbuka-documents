@@ -1246,8 +1246,10 @@ public class DocumentService {
      * directly. The checks: the permission, by the security layer before the
      * body; the reserved path ({@code ACTOR_DELEGATED}); the lock and the
      * retirement of the scope ({@code SCOPE_LOCKED}); a repeated idempotency
-     * key, which answers the folder its first call declared as it now stands
-     * and refuses other arguments with {@code IDEMPOTENCY_KEY_REUSED} (C10.4);
+     * key, which answers the folder its first call declared as it now stands,
+     * read under the scope this call authorised, and refuses other arguments
+     * and a key spent in another scope with {@code IDEMPOTENCY_KEY_REUSED}
+     * (C10.4);
      * then the selector: {@code default}, which every scope has without a
      * row, and a selector the scope already declared, withdrawn or not, are
      * refused with {@code ADDRESS_OCCUPIED} -- a collision is refused, never
@@ -1277,9 +1279,7 @@ public class DocumentService {
         if (idempotencyKey.isPresent()) {
             Optional<IdempotencyKey> spent = spent(caller, idempotencyKey.get(), fingerprint, now);
             if (spent.isPresent()) {
-                return folderRows.findById(spent.get().scopeId(), spent.get().objectId())
-                    .map(row -> new FolderDeclaration(FolderView.of(row), false))
-                    .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED));
+                return repeatedFolder(target.id(), spent.get());
             }
         }
         if (Folders.DEFAULT.equals(draft.selector())) {
@@ -1293,6 +1293,22 @@ public class DocumentService {
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             folder.id(), now)));
         return new FolderDeclaration(FolderView.of(folder), true);
+    }
+
+    /**
+     * The answer of a repeated idempotency key of {@code folder_create}: the
+     * folder its first call declared, read under the scope this call
+     * authorised, {@code scopeId}, never under the scope the ledger names;
+     * {@code IDEMPOTENCY_KEY_REUSED} where the ledger names another scope, or
+     * where the folder is gone (C10.4).
+     */
+    private FolderDeclaration repeatedFolder(UUID scopeId, IdempotencyKey first) {
+        if (!first.scopeId().equals(scopeId)) {
+            throw new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED);
+        }
+        return folderRows.findById(scopeId, first.objectId())
+            .map(row -> new FolderDeclaration(FolderView.of(row), false))
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED));
     }
 
     /**

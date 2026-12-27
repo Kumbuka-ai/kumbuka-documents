@@ -95,6 +95,24 @@ public final class PlatformLog {
     }
 
     /**
+     * INFO: a change of the administration surface has committed -- the
+     * declaration, the withdrawal or the restore of a folder --, with the
+     * call, the technical address of the object, the acting subject, the
+     * scope's id and the outcome {@code committed} (C13.3); written once the
+     * transaction of the change has committed, never for a change that rolled
+     * back. Like the lines of a fetch and a deletion it carries no request id
+     * a caller sent: the time comes from the format.
+     */
+    public static void committed(VerbName call, TechnicalAddress object, TechnicalAddress actor, ScopeId scope) {
+        Unattributed context = Unattributed.leave();
+        try {
+            LOG.infof("write committed: %s %s by %s scope %s", call, object, actor, scope);
+        } finally {
+            context.restore();
+        }
+    }
+
+    /**
      * INFO: the deletion of an export job deleted the objects of its archive
      * and its row, with the call, the job's technical address, the acting
      * subject and the scope's id (C13.3).

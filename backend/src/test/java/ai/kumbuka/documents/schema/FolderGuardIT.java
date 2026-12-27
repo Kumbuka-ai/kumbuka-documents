@@ -32,10 +32,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * per selector and scope, none for the reserved selectors admin and trash,
  * while default stays admissible as a row; no row is ever deleted by the
  * runtime role, which holds no DELETE on the table; a row is laid down only in
- * a scope the bound tenant and subject see, and no session of one tenant reads
- * or changes a row of another.
+ * a scope the bound tenant and subject see, an UPDATE reaches and leaves a row
+ * only in such a scope and changes nothing without a bound subject, and no
+ * session of one tenant reads or changes a row of another.
  *
- * <p>The runtime role holds SELECT, INSERT and UPDATE on the table (V8), so
+ * <p>The runtime role holds SELECT and INSERT on the table and UPDATE on the
+ * columns withdrawn, conflict_token, updated_at and first_document_at (V8), so
  * each check is judged as folder_create, folder_withdraw and folder_restore
  * meet it, under the runtime role and its grants; the red states change the
  * schema or the grants as the migrator for one assertion and put them back.
@@ -48,6 +50,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FolderGuardIT {
 
     private static final String TABLE = "documents.folder";
+
+    /** The restrictive policy for UPDATE of V8, as the red states put it back. */
+    private static final String UPDATE_POLICY = "CREATE POLICY folder_scope_visible_update ON " + TABLE
+        + " AS RESTRICTIVE FOR UPDATE USING (scope_id IN (SELECT visible.scope_id FROM platform.scope_access "
+        + "visible)) WITH CHECK (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible))";
+
+    private static final String DROP_UPDATE_POLICY = "DROP POLICY folder_scope_visible_update ON " + TABLE;
 
     @AfterEach
     void clear() {
@@ -168,5 +177,79 @@ class FolderGuardIT {
         assertThat(DatabaseResource.asRuntime(TENANT, WRITER, read)).as("the separation holds again").isZero();
         assertThat(DatabaseResource.countPastPolicies("SELECT count(*) FROM " + TABLE + " WHERE id = '" + other
             + "' AND NOT withdrawn")).as("the row of the other tenant is unchanged").isEqualTo(1);
+    }
+
+    @Test
+    void an_update_of_a_row_of_a_scope_the_subject_does_not_see_changes_nothing() {
+        String hidden = id();
+        DatabaseResource.execute(folder(hidden, TENANT, PRIVATE_ID, "schema-unseen"));
+        String change = "UPDATE folder SET withdrawn = true WHERE id = '" + hidden + "'";
+
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, change))
+            .as("folder_scope_visible_update keeps the row of a scope the writer does not see out of an UPDATE")
+            .isZero();
+        DatabaseResource.asMigrator(DROP_UPDATE_POLICY);
+        try {
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, change))
+                .as("RED STATE: without folder_scope_visible_update the runtime role changes the row of a scope "
+                    + "its subject does not see").isEqualTo(1);
+        } finally {
+            DatabaseResource.asMigrator(UPDATE_POLICY);
+        }
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, change)).as("the policy holds again").isZero();
+        assertThat(DatabaseResource.countPastPolicies("SELECT count(*) FROM " + TABLE + " WHERE id = '" + hidden
+            + "' AND NOT withdrawn")).as("the row is unchanged").isEqualTo(1);
+    }
+
+    @Test
+    void an_update_that_moves_a_row_into_a_scope_the_subject_does_not_see_is_refused() {
+        String seen = id();
+        DatabaseResource.execute(folder(seen, TENANT, VISIBLE_ID, "schema-moved"));
+        String move = "UPDATE folder SET scope_id = '" + PRIVATE_ID + "' WHERE id = '" + seen + "'";
+
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, move))
+            .as("the runtime role holds no UPDATE on scope_id (V8)").hasMessageContaining("permission denied");
+        DatabaseResource.asMigrator("GRANT UPDATE (scope_id) ON " + TABLE + " TO " + DatabaseResource.RUNTIME);
+        try {
+            assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, move))
+                .as("with that column granted for the test, the WITH CHECK of folder_scope_visible_update refuses "
+                    + "the row in a scope the writer does not see").hasMessageContaining("row-level security");
+            DatabaseResource.asMigrator(DROP_UPDATE_POLICY);
+            try {
+                assertThat(DatabaseResource.asRuntime(TENANT, WRITER, move))
+                    .as("RED STATE: without folder_scope_visible_update the row moves into a scope the writer does "
+                        + "not see").isEqualTo(1);
+            } finally {
+                DatabaseResource.asMigrator(UPDATE_POLICY);
+            }
+            assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, move))
+                .as("the policy holds again").hasMessageContaining("row-level security");
+        } finally {
+            DatabaseResource.asMigrator("REVOKE UPDATE (scope_id) ON " + TABLE + " FROM " + DatabaseResource.RUNTIME);
+        }
+        assertThat(DatabaseResource.countPastPolicies("SELECT count(*) FROM " + TABLE + " WHERE id = '" + seen
+            + "' AND scope_id = '" + VISIBLE_ID + "'")).as("the row stays in its scope").isEqualTo(1);
+    }
+
+    @Test
+    void an_update_without_a_bound_subject_changes_nothing() {
+        String seen = id();
+        DatabaseResource.execute(folder(seen, TENANT, VISIBLE_ID, "schema-unbound"));
+        String change = "UPDATE folder SET withdrawn = true WHERE id = '" + seen + "'";
+
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, change))
+            .as("bound to the writer, who sees the scope, the UPDATE the service makes passes").isEqualTo(1);
+        assertThat(DatabaseResource.asRuntime(TENANT, "", change))
+            .as("without a bound subject platform.scope_access answers no scope, and the UPDATE changes no row")
+            .isZero();
+        DatabaseResource.asMigrator(DROP_UPDATE_POLICY);
+        try {
+            assertThat(DatabaseResource.asRuntime(TENANT, "", change))
+                .as("RED STATE: without folder_scope_visible_update an UPDATE without a bound subject changes the "
+                    + "row").isEqualTo(1);
+        } finally {
+            DatabaseResource.asMigrator(UPDATE_POLICY);
+        }
+        assertThat(DatabaseResource.asRuntime(TENANT, "", change)).as("the policy holds again").isZero();
     }
 }

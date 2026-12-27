@@ -28,16 +28,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The guard of the separation of the folder rows between the scopes of a
  * tenant (REA-0002 S1), observed red on every build. The database keeps the
- * row of a folder of another scope out of no read and no update of the runtime
- * role: the tenant policy binds the tenant, and the restrictive policy
- * {@code folder_scope_visible} holds for INSERT alone. So it is the binding of
- * each statement of {@code repository.FolderRepository} to the scope read that
- * keeps the folder of a scope the writer does not see out of the read of a
- * folder, out of a withdrawal, out of the create of a document and out of the
- * catalogue of the scope read. The red state shows both halves: the runtime
- * role, bound to the tenant and the writer, reads and changes the row of a
- * scope the writer does not even see; and the same row, moved into the scope
- * read, comes into every one of those calls, and is moved back.
+ * row of a folder of another scope out of no read of the runtime role: the
+ * tenant policy binds the tenant, and the restrictive policies
+ * {@code folder_scope_visible} and {@code folder_scope_visible_update} hold for
+ * INSERT and UPDATE alone. So it is the binding of each statement of
+ * {@code repository.FolderRepository} to the scope read that keeps the folder
+ * of a scope the writer does not see out of the read of a folder, out of a
+ * withdrawal, out of the create of a document and out of the catalogue of the
+ * scope read. The red state shows both halves: the runtime role, bound to the
+ * tenant and the writer, reads the row of a scope the writer does not even see
+ * (a change of it the policy for UPDATE refuses); and the same row, moved into
+ * the scope read, comes into every one of those calls, and is moved back.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -61,8 +62,8 @@ class FolderSeparationGuardIT {
                 + PRIVATE_ID + "' AND selector = 'guarded'")).as("RED STATE: the runtime role, bound to the tenant "
                 + "and the writer, reads the folder row of a scope the writer does not see").isEqualTo(1L);
             assertThat(DatabaseResource.asRuntime(TENANT, WRITER, "UPDATE folder SET withdrawn = true WHERE "
-                + "scope_id = '" + PRIVATE_ID + "' AND selector = 'guarded'")).as("RED STATE: and changes it; no "
-                + "policy keeps either out").isEqualTo(1L);
+                + "scope_id = '" + PRIVATE_ID + "' AND selector = 'guarded'")).as("a change of it the restrictive "
+                + "policy folder_scope_visible_update keeps out (V8), held in schema/FolderGuardIT").isZero();
 
             kept();
 
