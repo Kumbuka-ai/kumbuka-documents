@@ -1588,13 +1588,14 @@ a version is closed once it has committed
   obligation), booleans. A member at a type that does not take it is
   `ARGUMENT_UNKNOWN`, naming under `accepts` the paths of the members the
   type takes. The title and the purpose take the bounds of folder_create.
-  Every refusal names paths, never a value the caller sent: `ARGUMENT_MISSING`,
-  `ARGUMENT_INVALID`, `VALUE_UNDECLARED`, `VALUE_WITHDRAWN` and
-  `DECLARATION_CONFLICT` name the path of what they refuse under `offenders`
+  The refusals that name a path never name a value the caller sent:
+  `ARGUMENT_MISSING`, `ARGUMENT_INVALID`, `VALUE_UNDECLARED`, `VALUE_WITHDRAWN`
+  and `DECLARATION_CONFLICT` name the path of what they refuse under `offenders`
   (`fields.status.choices`, `fields.status.choices[1].name`; a field name
   outside its form as `fields`); `ARGUMENT_UNKNOWN` names under `accepts`
   what the place takes -- the members of the body, or the paths of the
-  members the field or the choice value takes.
+  members the field or the choice value takes. The other refusals of the call
+  name no path (`CONFLICT_TOKEN_STALE` names the folder as it stands).
 
   The checks run in this order, each complete before the next: (a) the form
   above; (b) the types against the catalogue of the build -- in this edition

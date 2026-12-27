@@ -113,10 +113,12 @@ public class FolderRepository {
      * until the transaction ends, and waits while another transaction holds
      * it: a transaction-bound advisory lock of PostgreSQL over the scope, of
      * another text than every lock of a selector. A declaration reads the
-     * field definitions and the target folders of every folder of the scope
-     * to decide the freedom of the name of an inverse; under this lock two
-     * declarations of two folders of one scope are serialised, so that
-     * neither decides against what the other has not yet committed.
+     * folders its target selectors name and the field definitions and
+     * pairings that concern its names and its target folders, in other
+     * folders of the scope too, to decide the freedom of the name of an
+     * inverse; under this lock two declarations of two folders of one scope
+     * are serialised, so that neither decides against what the other has not
+     * yet committed.
      */
     @Transactional
     public void lockDeclarations(UUID scopeId) {

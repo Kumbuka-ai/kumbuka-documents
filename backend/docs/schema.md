@@ -23,8 +23,8 @@ runtime role `INSERT` on it and `UPDATE` on four of its columns, and
 versions of a folder (`schema_version`, `field_definition`,
 `schema_version_field`, `schema_choice_value`, `schema_target_folder`), the
 key `uq_folder_id_scope` on `folder`, the trigger
-`field_definition_acyclic_once`, the three triggers that close a schema version
-once committed, and gives the runtime role `UPDATE` on three
+`field_definition_acyclic_once`, the two triggers that set the column `laid_in`
+and the three that close a schema version once committed, and gives the runtime role `UPDATE` on three
 more columns of `folder`. The migrations are the source; this file describes them and names, for each
 invariant the database holds, the test that proves it against PostgreSQL:
 under the runtime role, except where the section "Invariants and the tests that
@@ -355,6 +355,7 @@ restrictive policy for INSERT of the common shape.
 | `number` | `bigint` | not null |
 | `meta_schema_version` | `integer` | not null |
 | `created_at` | `timestamptz` | not null |
+| `laid_in` | `xid8` | not null, the transaction that laid the version down, set by the database |
 
 - Keys: `schema_version_pkey` (`id`); `uq_schema_version_id_scope` (`id, scope_id`);
   `uq_schema_version_folder_number` (`folder_id, number`), one version per number and folder, the last
@@ -404,6 +405,7 @@ restrictive policy for INSERT of the common shape.
 | `description` | `text` | null |
 | `maintained` | `text` | not null |
 | `resolution_obligation` | `boolean` | not null |
+| `laid_in` | `xid8` | not null, the transaction that laid the membership down, set by the database |
 
 - Keys: `schema_version_field_pkey` (`id`); `uq_schema_version_field_id_scope` (`id, scope_id`);
   `uq_schema_version_field_member` (`schema_version_id, field_definition_id`);
@@ -411,13 +413,18 @@ restrictive policy for INSERT of the common shape.
   `fk_schema_version_field_schema_version_scope` to `schema_version (id, scope_id)`;
   `fk_schema_version_field_field_definition_scope` to `field_definition (id, scope_id)`.
 - Check: `ck_schema_version_field_maintained` (`caller`, `machine`).
-- Trigger: `schema_version_field_in_its_transaction` (`AFTER INSERT`, after the policies have decided, the function
-  `schema_version_child_in_its_transaction`) admits a membership only where its schema version was
-  inserted by the inserting transaction (`xmin` of the version is `pg_current_xact_id()`); the same
-  function stands as `schema_choice_value_in_its_transaction` and `schema_target_folder_in_its_transaction`
-  before an insert of a value and of a target folder, against their membership. A parent the
-  inserting session cannot see -- of another tenant, or with no tenant bound -- is left to the
-  policies and the foreign keys, which refuse such a row for that reason.
+- Triggers: `schema_version_field_laid_in` (`BEFORE INSERT`, the function `schema_version_laid_in`)
+  sets `laid_in` to `pg_current_xact_id()`, the full id of the top-level transaction, whatever the
+  insert sends; `schema_version_laid_in` does the same on `schema_version`. The runtime role holds no
+  `UPDATE` on either table. `schema_version_field_in_its_transaction` (`AFTER INSERT`, so after the
+  policies of the relation have decided; the function `schema_version_child_in_its_transaction`)
+  admits a membership only where its schema version is found, of the same tenant and scope, with
+  `laid_in` equal to `pg_current_xact_id()`, and refuses it otherwise with `check_violation`; the same
+  function stands `AFTER INSERT` as `schema_choice_value_in_its_transaction` and
+  `schema_target_folder_in_its_transaction`, against the membership of a value and of a target folder.
+  Both functions read the tables qualified (`documents.…`) and run with
+  `search_path = documents, pg_temp`, so no temporary table of the session stands in for a parent;
+  `EXECUTE` on them and on `field_definition_acyclic_once` is revoked from `PUBLIC`.
 - Index: `idx_schema_version_field_definition` (`field_definition_id`), for the foreign key to the
   definition and the read of the memberships of the paired definitions of a scope.
 
@@ -1007,7 +1014,8 @@ state refused keeps to that form. The tests below depart from it as stated:
 | No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_refused_by_the_database` (V1), `schema/RelationTenancyGuardIT.a_section_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_attachment_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_edge_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_reference_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_redirect_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_export_job_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_machine_field_in_a_scope_the_subject_does_not_see_is_refused`, `schema/SchemaVersionGuardIT.a_row_of_the_schema_versions_in_a_scope_the_subject_does_not_see_is_refused` |
 | No row of the schema versions is deleted, and none updated but `acyclic_from_version`, by the runtime role | no `DELETE` grant on the five relations, the column grant of `UPDATE (acyclic_from_version)` on `field_definition` (V9) | `schema/SchemaVersionGuardIT.the_runtime_role_deletes_no_row_of_the_schema_versions`, `schema/SchemaVersionGuardIT.the_runtime_role_updates_no_column_of_the_schema_versions_but_acyclic_from_version`, `schema/SchemaCatalogueGuardIT.the_runtime_role_updates_of_the_schema_versions_the_one_column_acyclic_from_version` |
 | `acyclic_from_version`, once set, is neither changed nor emptied | the trigger `field_definition_acyclic_once` (V9) | `schema/SchemaVersionGuardIT.acyclic_from_version_once_set_is_neither_changed_nor_emptied` |
-| A membership, a value and a target folder are laid down only in the transaction that lays down their schema version | the triggers `schema_version_field_in_its_transaction`, `schema_choice_value_in_its_transaction`, `schema_target_folder_in_its_transaction` (V9) | `schema/SchemaVersionGuardIT.a_row_of_a_schema_version_is_laid_down_only_in_the_transaction_that_lays_down_the_version` |
+| A membership, a value and a target folder are laid down only in the transaction that lays down their schema version | the triggers `schema_version_field_in_its_transaction`, `schema_choice_value_in_its_transaction`, `schema_target_folder_in_its_transaction` and the column `laid_in` the triggers `schema_version_laid_in` and `schema_version_field_laid_in` set (V9) | `schema/SchemaVersionGuardIT.a_row_of_a_schema_version_is_laid_down_only_in_the_transaction_that_lays_down_the_version`, `…a_temporary_table_of_the_session_never_stands_in_for_the_parent_of_a_row_of_a_schema_version`, `…the_transaction_that_laid_a_parent_down_is_set_by_the_database_whatever_the_insert_sends`, `…a_parent_laid_down_under_a_savepoint_carries_the_transaction_that_holds_the_savepoint`, `…a_row_of_a_schema_version_outside_the_bound_tenant_or_the_visible_scopes_is_refused_by_the_policies` |
+| The runtime role executes no function of V9 | `REVOKE EXECUTE … FROM PUBLIC` (V9) | `schema/SchemaVersionGuardIT.the_runtime_role_executes_none_of_the_functions_of_the_schema_versions` |
 | An `UPDATE` of a field definition reaches a row only in a scope the subject sees | `field_definition_scope_visible_update` (V9) | `schema/SchemaVersionGuardIT.an_update_of_a_field_definition_of_a_scope_the_subject_does_not_see_changes_nothing` |
 | No document deleted in a scope the subject does not see | `document_scope_visible_delete` | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_not_deleted_by_the_database` (V5) |
 | A removed section takes its attachments | `fk_tag_attachment_section_scope ... ON DELETE CASCADE` | `schema/SectionGuardIT.a_removed_section_takes_its_tag_attachments_with_it` |

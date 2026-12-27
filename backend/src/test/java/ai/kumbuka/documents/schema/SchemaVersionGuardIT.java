@@ -16,6 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
@@ -45,14 +46,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * deletes no row of any of them, and updates none but
  * {@code field_definition.acyclic_from_version}, only in a scope the bound
  * subject sees; {@code acyclic_from_version}, once set, is neither changed
- * nor emptied; and a membership, a value and a target folder are laid down
- * only in the transaction that lays down their schema version. Observed red on every build and put back (C22.4): the
+ * nor emptied; a membership, a value and a target folder are laid down only
+ * in the transaction that lays down their schema version, by the proof of
+ * that transaction the database writes ({@code laid_in}) and never through a
+ * temporary table of the session; the runtime role executes none of the
+ * functions of V9; and a row outside the bound tenant or the visible scopes is
+ * refused by the policies with the closure enabled. Observed red on every
+ * build and put back (C22.4): the
  * row level security of each of the five relations switched off, the
  * restrictive policy for INSERT of each dropped, a DELETE granted on
  * {@code schema_choice_value}, the one relation of the five whose rows no
  * other row references, the trigger of acyclic dropped, the trigger that
- * closes a schema version dropped on each of its three relations, and the
- * restrictive policy for
+ * closes a schema version dropped on each of its three relations, the
+ * function of the closure replaced by one that reads its parents unqualified,
+ * EXECUTE on that function granted to PUBLIC, and the restrictive policy for
  * UPDATE of {@code field_definition} dropped. The refusal of a DELETE on the
  * other four and of an UPDATE of the other columns is observed here without
  * a red state; {@link SchemaCatalogueGuardIT} reads the table privileges and
@@ -70,6 +77,9 @@ class SchemaVersionGuardIT {
 
     private static final List<String> TABLES = List.of("schema_version", "field_definition", "schema_version_field",
         "schema_choice_value", "schema_target_folder");
+
+    /** The words of the refusal of the closure of a schema version. */
+    private static final String CLOSED = "is laid down only in the transaction that lays down its schema version";
 
     private static final String SCOPE_VISIBLE = "scope_id IN (SELECT visible.scope_id FROM platform.scope_access "
         + "visible)";
@@ -224,6 +234,225 @@ class SchemaVersionGuardIT {
             } finally {
                 laying.rollback();
             }
+        }
+    }
+
+    @Test
+    void a_temporary_table_of_the_session_never_stands_in_for_the_parent_of_a_row_of_a_schema_version()
+            throws SQLException {
+        Seeded fixed = seeded(TENANT, VISIBLE_ID, "schema-shadow");
+        String other = id();
+        String elsewhere = id();
+        DatabaseResource.execute(definition(other, TENANT, VISIBLE_ID, fixed.folder(), "shadowed"),
+            folder(elsewhere, TENANT, VISIBLE_ID, "schema-shadow-elsewhere"));
+        List<Shadowed> cases = List.of(
+            new Shadowed("schema_version_field", "schema_version", fixed.version(),
+                member(id(), TENANT, VISIBLE_ID, fixed.version(), other, 1)),
+            new Shadowed("schema_choice_value", "schema_version_field", fixed.member(),
+                choice(id(), TENANT, VISIBLE_ID, fixed.member(), "shadow-later", 1)),
+            new Shadowed("schema_target_folder", "schema_version_field", fixed.member(),
+                target(id(), TENANT, VISIBLE_ID, fixed.member(), elsewhere, 1)));
+        String closure = "documents.schema_version_child_in_its_transaction()";
+        String definition = asMigratorText("SELECT pg_get_functiondef('" + closure + "'::regprocedure)");
+
+        for (Shadowed shadowed : cases) {
+            assertThatThrownBy(() -> shadowed(shadowed))
+                .as("a temporary " + shadowed.parent() + " of the session, its row claiming the current transaction, "
+                    + "takes no row of " + shadowed.child() + " into a schema version long fixed")
+                .hasMessageContaining(CLOSED);
+        }
+        DatabaseResource.asMigrator("CREATE OR REPLACE FUNCTION " + closure + " RETURNS trigger LANGUAGE plpgsql "
+            + "SET search_path = documents AS $$ DECLARE laid xid8; BEGIN IF TG_TABLE_NAME = 'schema_version_field' "
+            + "THEN SELECT v.laid_in INTO laid FROM schema_version v WHERE v.id = NEW.schema_version_id; ELSE "
+            + "SELECT m.laid_in INTO laid FROM schema_version_field m WHERE m.id = NEW.schema_version_field_id; "
+            + "END IF; IF laid IS DISTINCT FROM pg_current_xact_id() THEN RAISE EXCEPTION 'closed' USING ERRCODE = "
+            + "'check_violation'; END IF; RETURN NEW; END $$");
+        try {
+            for (Shadowed shadowed : cases) {
+                assertThat(shadowed(shadowed))
+                    .as("RED STATE: with the parent read unqualified, pg_temp searched first, a temporary "
+                        + shadowed.parent() + " of the session takes a row of " + shadowed.child()
+                        + " into a schema version long fixed").isEqualTo(1);
+            }
+        } finally {
+            DatabaseResource.asMigrator(definition);
+        }
+        for (Shadowed shadowed : cases) {
+            assertThatThrownBy(() -> shadowed(shadowed)).as("the qualified function is back in force")
+                .hasMessageContaining(CLOSED);
+        }
+    }
+
+    @Test
+    void the_transaction_that_laid_a_parent_down_is_set_by_the_database_whatever_the_insert_sends()
+            throws SQLException {
+        Seeded fixed = seeded(TENANT, VISIBLE_ID, "schema-laid-in");
+        String version = id();
+        String member = id();
+        try (Connection laying = DatabaseResource.openAsRuntime(TENANT, WRITER);
+             Statement statement = laying.createStatement()) {
+            try {
+                statement.executeUpdate("INSERT INTO documents.schema_version (id, tenant_id, scope_id, folder_id, "
+                    + "number, meta_schema_version, created_at, laid_in) VALUES ('" + version + "', '" + TENANT
+                    + "', '" + VISIBLE_ID + "', '" + fixed.folder() + "', 2, 1, now(), '1'::xid8)");
+                statement.executeUpdate("INSERT INTO documents.schema_version_field (id, tenant_id, scope_id, "
+                    + "schema_version_id, field_definition_id, ordinal, required, many, description, maintained, "
+                    + "resolution_obligation, laid_in) VALUES ('" + member + "', '" + TENANT + "', '" + VISIBLE_ID
+                    + "', '" + version + "', '" + fixed.definition() + "', 0, false, false, NULL, 'caller', false, "
+                    + "'1'::xid8)");
+                for (String parent : List.of("schema_version WHERE id = '" + version,
+                        "schema_version_field WHERE id = '" + member)) {
+                    try (ResultSet laid = statement.executeQuery("SELECT laid_in = pg_current_xact_id(), laid_in <> "
+                            + "'1'::xid8 FROM documents." + parent + "'")) {
+                        assertThat(laid.next()).isTrue();
+                        assertThat(laid.getBoolean(1) && laid.getBoolean(2))
+                            .as("the forged transaction id sent for " + parent + "' is overwritten by the current one")
+                            .isTrue();
+                    }
+                }
+                assertThat(statement.executeUpdate(choice(id(), TENANT, VISIBLE_ID, member, "laid-in-same", 0)))
+                    .as("a value of the membership in the same transaction").isEqualTo(1);
+            } finally {
+                laying.rollback();
+            }
+        }
+        for (String update : List.of("UPDATE schema_version SET laid_in = pg_current_xact_id() WHERE id = '"
+                + fixed.version() + "'", "UPDATE schema_version_field SET laid_in = pg_current_xact_id() WHERE id = '"
+                + fixed.member() + "'")) {
+            assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, update))
+                .as("no caller claims a version laid down before for its own transaction: " + update)
+                .hasMessageContaining("permission denied");
+        }
+    }
+
+    @Test
+    void a_parent_laid_down_under_a_savepoint_carries_the_transaction_that_holds_the_savepoint() throws SQLException {
+        Seeded fixed = seeded(TENANT, VISIBLE_ID, "schema-savepoint");
+        String version = id();
+        String member = id();
+        try (Connection laying = DatabaseResource.openAsRuntime(TENANT, WRITER);
+             Statement statement = laying.createStatement()) {
+            try {
+                statement.execute("SAVEPOINT version");
+                statement.executeUpdate(schemaVersion(version, TENANT, VISIBLE_ID, fixed.folder(), 2));
+                statement.execute("RELEASE SAVEPOINT version");
+                statement.execute("SAVEPOINT member");
+                assertThat(statement.executeUpdate(member(member, TENANT, VISIBLE_ID, version, fixed.definition(), 0)))
+                    .as("a membership under another savepoint of the same transaction").isEqualTo(1);
+                statement.execute("RELEASE SAVEPOINT member");
+                assertThat(statement.executeUpdate(target(id(), TENANT, VISIBLE_ID, member, fixed.folder(), 0)))
+                    .as("a target folder after both savepoints").isEqualTo(1);
+            } finally {
+                laying.rollback();
+            }
+        }
+    }
+
+    @Test
+    void the_runtime_role_executes_none_of_the_functions_of_the_schema_versions() throws SQLException {
+        List<String> functions = List.of("documents.field_definition_acyclic_once()",
+            "documents.schema_version_laid_in()", "documents.schema_version_child_in_its_transaction()");
+        for (String function : functions) {
+            assertThat(DatabaseResource.textAsRuntime(TENANT, WRITER, "SELECT has_function_privilege('"
+                + DatabaseResource.RUNTIME + "', '" + function + "', 'EXECUTE')::text"))
+                .as("EXECUTE on " + function + " is revoked from PUBLIC").isEqualTo("false");
+        }
+        DatabaseResource.asMigrator("GRANT EXECUTE ON FUNCTION " + functions.get(2) + " TO PUBLIC");
+        try {
+            assertThat(DatabaseResource.textAsRuntime(TENANT, WRITER, "SELECT has_function_privilege('"
+                + DatabaseResource.RUNTIME + "', '" + functions.get(2) + "', 'EXECUTE')::text"))
+                .as("RED STATE: granted to PUBLIC, the runtime role executes the function").isEqualTo("true");
+        } finally {
+            DatabaseResource.asMigrator("REVOKE EXECUTE ON FUNCTION " + functions.get(2) + " FROM PUBLIC");
+        }
+        Seeded fixed = seeded(TENANT, VISIBLE_ID, "schema-execute");
+        try (Connection laying = DatabaseResource.openAsRuntime(TENANT, WRITER);
+             Statement statement = laying.createStatement()) {
+            try {
+                String version = id();
+                statement.executeUpdate(schemaVersion(version, TENANT, VISIBLE_ID, fixed.folder(), 2));
+                assertThat(statement.executeUpdate(member(id(), TENANT, VISIBLE_ID, version, fixed.definition(), 0)))
+                    .as("the triggers fire the functions all the same: a membership of the version laid down")
+                    .isEqualTo(1);
+            } finally {
+                laying.rollback();
+            }
+        }
+    }
+
+    @Test
+    void a_row_of_a_schema_version_outside_the_bound_tenant_or_the_visible_scopes_is_refused_by_the_policies() {
+        Seeded hidden = seeded(TENANT, PRIVATE_ID, "schema-refused-private");
+        Seeded foreign = seeded(OTHER_TENANT, OTHER_ID, "schema-refused-foreign");
+        Seeded visible = seeded(TENANT, VISIBLE_ID, "schema-refused-unbound");
+        String hiddenDefinition = id();
+        String foreignDefinition = id();
+        String visibleDefinition = id();
+        DatabaseResource.execute(definition(hiddenDefinition, TENANT, PRIVATE_ID, hidden.folder(), "refused"),
+            definition(foreignDefinition, OTHER_TENANT, OTHER_ID, foreign.folder(), "refused"),
+            definition(visibleDefinition, TENANT, VISIBLE_ID, visible.folder(), "refused"));
+        List<Refused> cases = List.of(
+            new Refused("a parent in a scope of the tenant the subject does not see", WRITER, List.of(
+                member(id(), TENANT, PRIVATE_ID, hidden.version(), hiddenDefinition, 1),
+                choice(id(), TENANT, PRIVATE_ID, hidden.member(), "refused-private", 1),
+                target(id(), TENANT, PRIVATE_ID, hidden.member(), visible.folder(), 1))),
+            new Refused("a parent of another tenant", WRITER, List.of(
+                member(id(), OTHER_TENANT, OTHER_ID, foreign.version(), foreignDefinition, 1),
+                choice(id(), OTHER_TENANT, OTHER_ID, foreign.member(), "refused-foreign", 1),
+                target(id(), OTHER_TENANT, OTHER_ID, foreign.member(), foreign.folder(), 1))),
+            new Refused("no bound subject", "", List.of(
+                member(id(), TENANT, VISIBLE_ID, visible.version(), visibleDefinition, 1),
+                choice(id(), TENANT, VISIBLE_ID, visible.member(), "refused-unbound", 1),
+                target(id(), TENANT, VISIBLE_ID, visible.member(), hidden.folder(), 1))));
+
+        for (Refused refused : cases) {
+            for (int index = 0; index < refused.inserts().size(); index++) {
+                String insert = refused.inserts().get(index);
+                String table = TABLES.get(index + 2);
+                assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, refused.subject(), insert))
+                    .as("a row of " + table + " with " + refused.condition() + ", the closure triggers enabled")
+                    .rootCause().isInstanceOfSatisfying(SQLException.class, cause -> assertThat(cause.getSQLState())
+                        .as("insufficient_privilege, the refusal of a policy").isEqualTo("42501"));
+            }
+        }
+    }
+
+    /** A row of {@code child} whose parent, in {@code parent} of identity {@code parentId}, a temp table shadows. */
+    private record Shadowed(String child, String parent, String parentId, String insert) {
+    }
+
+    /** The rows of the three child relations a runtime session of {@code subject} lays down with {@code condition}. */
+    private record Refused(String condition, String subject, List<String> inserts) {
+    }
+
+    /**
+     * In one transaction of the runtime role: a temporary table named as the
+     * parent relation of {@code shadowed}, its row naming the committed parent
+     * with the current transaction, then the insert of the child; rolled back.
+     */
+    private static long shadowed(Shadowed shadowed) throws SQLException {
+        try (Connection session = DatabaseResource.openAsRuntime(TENANT, WRITER);
+             Statement statement = session.createStatement()) {
+            try {
+                statement.execute("CREATE TEMPORARY TABLE " + shadowed.parent() + " (id uuid, tenant_id uuid, "
+                    + "scope_id uuid, laid_in xid8) ON COMMIT DROP");
+                statement.execute("INSERT INTO pg_temp." + shadowed.parent() + " VALUES ('" + shadowed.parentId()
+                    + "', '" + TENANT + "', '" + VISIBLE_ID + "', pg_current_xact_id())");
+                return statement.executeUpdate(shadowed.insert());
+            } finally {
+                session.rollback();
+            }
+        }
+    }
+
+    /** The first column of the first row {@code query} answers, as the migrator. */
+    private static String asMigratorText(String query) throws SQLException {
+        try (Connection migrator = DatabaseResource.openAsMigrator(); Statement statement = migrator.createStatement();
+             ResultSet rows = statement.executeQuery(query)) {
+            assertThat(rows.next()).isTrue();
+            String text = rows.getString(1);
+            migrator.rollback();
+            return text;
         }
     }
 

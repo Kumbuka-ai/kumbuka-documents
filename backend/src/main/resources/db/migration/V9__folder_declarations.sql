@@ -11,7 +11,7 @@
 -- it, and lays down the next schema version of the folder where its fields
 -- differ from the version in force, numbered 1, 2, 3 per folder. Additive and
 -- N-1 compatible (C18.2): one new key on folder, five new tables with their
--- keys, checks, policies, four triggers of two functions and grants, and three
+-- keys, checks, policies, six triggers of three functions and grants, and three
 -- more columns in the column grant of UPDATE on folder; no table, column, constraint, index, policy
 -- or grant of V1 to V8 is dropped or narrowed, so the image before it reads and
 -- writes what it did and never reads these tables. A document carries no
@@ -60,6 +60,9 @@ CREATE TABLE schema_version (
     number              bigint      NOT NULL,
     meta_schema_version integer     NOT NULL,
     created_at          timestamptz NOT NULL,
+    -- The transaction that laid the version down, set by the trigger
+    -- schema_version_laid_in below, whatever an INSERT sends.
+    laid_in             xid8        NOT NULL,
     CONSTRAINT schema_version_pkey PRIMARY KEY (id),
     CONSTRAINT uq_schema_version_id_scope UNIQUE (id, scope_id),
     CONSTRAINT fk_schema_version_folder_scope FOREIGN KEY (folder_id, scope_id) REFERENCES folder (id, scope_id),
@@ -118,6 +121,9 @@ CREATE TABLE schema_version_field (
     description           text,
     maintained            text    NOT NULL,
     resolution_obligation boolean NOT NULL,
+    -- The transaction that laid the membership down, set by the trigger
+    -- schema_version_field_laid_in below, whatever an INSERT sends.
+    laid_in               xid8    NOT NULL,
     CONSTRAINT schema_version_field_pkey PRIMARY KEY (id),
     CONSTRAINT uq_schema_version_field_id_scope UNIQUE (id, scope_id),
     CONSTRAINT fk_schema_version_field_schema_version_scope FOREIGN KEY (schema_version_id, scope_id)
@@ -192,6 +198,7 @@ CREATE INDEX idx_schema_target_folder_folder ON schema_target_folder (folder_id)
 -- an UPDATE that changes a value once set is refused, whoever makes it.
 CREATE FUNCTION field_definition_acyclic_once() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path = documents, pg_temp
 AS $$
 BEGIN
     IF OLD.acyclic_from_version IS NOT NULL
@@ -210,37 +217,63 @@ CREATE TRIGGER field_definition_acyclic_once BEFORE UPDATE ON field_definition
 -- committed: its memberships, the values of a choice and the target folders
 -- are laid down in that transaction and in no later one, so that nothing a
 -- later INSERT adds is read as part of a version long fixed (REA-0002 S2,
--- irreversible). A check sees only the new row, so a trigger holds it: for a
--- membership, its schema version, and for a value or a target folder, its
--- membership, must have been inserted by the transaction that inserts it --
--- the transaction id of the parent row (xmin) is the current top-level
--- transaction id (pg_current_xact_id). Every row of the
--- three is a child of a row so held, so the rule closes the whole version.
--- The triggers fire after the row is inserted, so the policies of the
--- relation have decided first: a row outside the bound tenant or the visible
--- scopes is refused by them, never by the closure. A parent the session
--- cannot see is left to them and to the foreign keys.
--- The service lays a version down in one transaction without savepoints; a
--- parent row inserted in a subtransaction carries the id of that
--- subtransaction and closes its children to the rest of the transaction.
--- SET search_path FROM CURRENT binds the function to the schema it is
--- created in, whatever path the inserting session runs with.
+-- irreversible). A check sees only the new row, so triggers hold it.
+--
+-- THE PROOF. schema_version and schema_version_field carry laid_in, the
+-- full transaction id (xid8, with its epoch, so that no transaction after a
+-- wraparound takes the id of an old one) of the transaction that inserted the
+-- row. A BEFORE INSERT trigger sets it to pg_current_xact_id() whatever the
+-- INSERT sends, so no caller sets it, and the runtime role holds no UPDATE on
+-- either table. pg_current_xact_id() answers the id of the top-level
+-- transaction, also inside a subtransaction, so a parent laid down under a
+-- savepoint carries the id of the transaction that holds the savepoint.
+--
+-- THE CLOSURE. After a membership is inserted, its schema version, and after a
+-- value or a target folder, its membership, must be found, of the same tenant
+-- and scope, and laid down by the current transaction; anything else is
+-- refused (check_violation). Every row of the three is a child of a row so
+-- held, so the rule closes the whole version. The triggers fire after the row
+-- is inserted, so the policies of the relation have decided first: a row
+-- outside the bound tenant or the visible scopes is refused by them.
+--
+-- THE SEARCH PATH. Both functions read and name the tables of this schema
+-- qualified, and run with search_path = documents, pg_temp, pg_temp last, so
+-- that a temporary table of the session never stands in for a parent.
+-- EXECUTE on the functions is revoked from PUBLIC: a trigger fires them, no
+-- role calls them.
+CREATE FUNCTION schema_version_laid_in() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path = documents, pg_temp
+AS $$
+BEGIN
+    NEW.laid_in := pg_current_xact_id();
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER schema_version_laid_in BEFORE INSERT ON schema_version
+    FOR EACH ROW EXECUTE FUNCTION schema_version_laid_in();
+CREATE TRIGGER schema_version_field_laid_in BEFORE INSERT ON schema_version_field
+    FOR EACH ROW EXECUTE FUNCTION schema_version_laid_in();
+
 CREATE FUNCTION schema_version_child_in_its_transaction() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path FROM CURRENT
+    SET search_path = documents, pg_temp
 AS $$
 DECLARE
-    parent xid;
+    parent_laid_in xid8;
+    parent_tenant  uuid;
+    parent_scope   uuid;
 BEGIN
     IF TG_TABLE_NAME = 'schema_version_field' THEN
-        SELECT v.xmin INTO parent FROM schema_version v WHERE v.id = NEW.schema_version_id;
+        SELECT v.laid_in, v.tenant_id, v.scope_id INTO parent_laid_in, parent_tenant, parent_scope
+            FROM documents.schema_version v WHERE v.id = NEW.schema_version_id;
     ELSE
-        SELECT m.xmin INTO parent FROM schema_version_field m WHERE m.id = NEW.schema_version_field_id;
+        SELECT m.laid_in, m.tenant_id, m.scope_id INTO parent_laid_in, parent_tenant, parent_scope
+            FROM documents.schema_version_field m WHERE m.id = NEW.schema_version_field_id;
     END IF;
-    IF parent IS NULL THEN
-        RETURN NEW;
-    END IF;
-    IF NOT (parent = pg_current_xact_id()::xid) THEN
+    IF NOT FOUND OR parent_tenant IS DISTINCT FROM NEW.tenant_id OR parent_scope IS DISTINCT FROM NEW.scope_id
+            OR parent_laid_in IS DISTINCT FROM pg_current_xact_id() THEN
         RAISE EXCEPTION '% is laid down only in the transaction that lays down its schema version', TG_TABLE_NAME
             USING ERRCODE = 'check_violation';
     END IF;
@@ -254,6 +287,10 @@ CREATE TRIGGER schema_choice_value_in_its_transaction AFTER INSERT ON schema_cho
     FOR EACH ROW EXECUTE FUNCTION schema_version_child_in_its_transaction();
 CREATE TRIGGER schema_target_folder_in_its_transaction AFTER INSERT ON schema_target_folder
     FOR EACH ROW EXECUTE FUNCTION schema_version_child_in_its_transaction();
+
+REVOKE EXECUTE ON FUNCTION field_definition_acyclic_once() FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION schema_version_laid_in() FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION schema_version_child_in_its_transaction() FROM PUBLIC;
 
 -- Every relation is bound to its tenant by a forced policy on the binding the
 -- tenancy template sets per transaction (C19.4), and a row is written only
