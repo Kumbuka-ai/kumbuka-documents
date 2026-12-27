@@ -51,7 +51,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * other four and of an UPDATE of the other columns is observed here without
  * a red state; {@link SchemaCatalogueGuardIT} reads the grants back, with a
  * red state for the table privileges of all five and for an UPDATE granted on
- * {@code field_definition.type} and {@code schema_version.number}.
+ * {@code field_definition.type} and {@code schema_version.number}. Every
+ * statement of the runtime role runs in a transaction of its own that is
+ * rolled back ({@link DatabaseResource#asRuntime}), so a state a check needs
+ * -- a definition a membership names, a version from which acyclic holds --
+ * is laid down past every policy beforehand.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -93,7 +97,8 @@ class SchemaVersionGuardIT {
         seeded(OTHER_TENANT, OTHER_ID, "schema-other-tenant");
 
         for (String table : TABLES) {
-            String count = "SELECT count(*) FROM " + table + " WHERE tenant_id = '" + OTHER_TENANT + "'";
+            String count = "SELECT count(*) FROM " + table + " WHERE tenant_id = '" + OTHER_TENANT + "' AND scope_id = '"
+                + OTHER_ID + "'";
             assertThat(DatabaseResource.asRuntime(OTHER_TENANT, OTHER_MEMBER, count))
                 .as("the row of the other tenant in " + table + " stands, in its own session").isEqualTo(1);
             assertThat(DatabaseResource.asRuntime(TENANT, WRITER, count))
@@ -117,9 +122,10 @@ class SchemaVersionGuardIT {
         Seeded hidden = seeded(TENANT, PRIVATE_ID, "schema-private");
         String second = id();
         String other = id();
-        DatabaseResource.execute(folder(second, TENANT, PRIVATE_ID, "schema-private-second"));
+        DatabaseResource.execute(folder(second, TENANT, PRIVATE_ID, "schema-private-second"),
+            definition(other, TENANT, PRIVATE_ID, hidden.folder(), "other"));
         List<String> inserts = List.of(schemaVersion(id(), TENANT, PRIVATE_ID, hidden.folder(), 2),
-            definition(other, TENANT, PRIVATE_ID, hidden.folder(), "other"),
+            definition(id(), TENANT, PRIVATE_ID, hidden.folder(), "another"),
             member(id(), TENANT, PRIVATE_ID, hidden.version(), other, 1),
             choice(id(), TENANT, PRIVATE_ID, hidden.member(), "private-second", 1),
             target(id(), TENANT, PRIVATE_ID, hidden.member(), second, 1));
@@ -195,7 +201,8 @@ class SchemaVersionGuardIT {
         String read = "SELECT coalesce(acyclic_from_version, 0) FROM field_definition WHERE id = '" + rows.definition()
             + "'";
 
-        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, set)).as("the first setting").isEqualTo(1);
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, set)).as("the first setting, from empty").isEqualTo(1);
+        DatabaseResource.execute("UPDATE documents." + set.substring("UPDATE ".length()));
         assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, change))
             .as("a second version is refused").hasMessageContaining("set once and never changed");
         assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, empty))
@@ -206,15 +213,14 @@ class SchemaVersionGuardIT {
         try {
             assertThat(DatabaseResource.asRuntime(TENANT, WRITER, empty))
                 .as("RED STATE: without the trigger the runtime role empties acyclic_from_version").isEqualTo(1);
-            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, set)).isEqualTo(1);
             assertThat(DatabaseResource.asRuntime(TENANT, WRITER, change))
                 .as("RED STATE: and changes it to another version").isEqualTo(1);
         } finally {
             DatabaseResource.asMigrator(TRIGGER);
         }
-        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, set))
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, change))
             .as("the trigger holds again").hasMessageContaining("set once and never changed");
-        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, read)).isEqualTo(2);
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, read)).as("the version once set stands").isEqualTo(1);
     }
 
     @Test

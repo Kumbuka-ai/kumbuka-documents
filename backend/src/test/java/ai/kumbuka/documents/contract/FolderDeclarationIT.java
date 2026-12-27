@@ -385,7 +385,21 @@ class FolderDeclarationIT {
         String otherScope = DatabaseResource.scope(DatabaseResource.OTHER_TENANT, "declare-apart-one");
         FolderCalls.seeded(DatabaseResource.OTHER_TENANT, otherScope, "people", false, "2026-12-24T06:00:00Z");
         FolderCalls.seededField(DatabaseResource.OTHER_TENANT, otherScope, "people", "written");
+        try {
+            apart(one, two, otherScope);
+        } finally {
+            DatabaseResource.execute("DELETE FROM documents.field_definition WHERE scope_id = '" + otherScope + "'",
+                "DELETE FROM documents.schema_version WHERE scope_id = '" + otherScope + "'",
+                "DELETE FROM documents.folder WHERE scope_id = '" + otherScope + "'");
+        }
+    }
 
+    /**
+     * That the declarations of the scopes {@code one} and {@code two} of the
+     * bound tenant, and the folder of the same name with a field of the same
+     * name in the scope {@code otherScope} of the other tenant, stay apart.
+     */
+    private static void apart(String one, String two, String otherScope) {
         Response free = declaredWith(two, "reports", "{\"author\":{\"type\":\"ref\",\"target\":[\"people\"],"
             + "\"inverse\":\"written\"}}");
         assertThat(free.jsonPath().getLong("schema_version")).as("a field of another scope occupies no name here")
