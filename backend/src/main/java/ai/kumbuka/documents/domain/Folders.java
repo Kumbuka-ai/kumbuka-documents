@@ -96,20 +96,19 @@ public final class Folders {
     }
 
     /**
-     * The folder {@code selector}, admitted for {@code use} by the rule of
+     * Admits the folder {@code selector} for {@code use} by the rule of
      * the vocabulary: {@code SELECTOR_UNDECLARED} where the scope has not
      * declared it, {@code SELECTOR_WITHDRAWN} where a create names a
      * withdrawn one. {@code default} is admitted without a statement.
      */
-    String require(UUID scopeId, String selector, Use use) {
+    void require(UUID scopeId, String selector, Use use) {
         if (DEFAULT.equals(selector)) {
-            return selector;
+            return;
         }
         Folder row = rows.find(scopeId, selector)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.SELECTOR_UNDECLARED));
         if (use == Use.CREATE && row.withdrawn()) {
             throw new DocumentsException(DocumentsException.Reason.SELECTOR_WITHDRAWN);
         }
-        return selector;
     }
 }

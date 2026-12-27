@@ -58,6 +58,9 @@ public class DocumentRepository {
     private static final String FOLDER = "folder";
     private static final String SLUGS = "slugs";
 
+    /** The condition that leaves a document in the trash out of a statement on documents named {@code d}. */
+    private static final String LIVE_ONLY = " AND d.existence = :live";
+
     private final EntityManager entities;
 
     public DocumentRepository(EntityManager entities) {
@@ -201,7 +204,7 @@ public class DocumentRepository {
      */
     private static String selected(Optional<String> folder, FilterClause filter) {
         return "d.scopeId = :scope" + (folder.isPresent() ? " AND d.folder = :folder" : "")
-            + (filter.namesExistence() ? "" : " AND d.existence = :live") + filter.where();
+            + (filter.namesExistence() ? "" : LIVE_ONLY) + filter.where();
     }
 
     private static void bindSelected(TypedQuery<?> query, UUID scopeId, Optional<String> folder, FilterClause filter) {
@@ -225,7 +228,7 @@ public class DocumentRepository {
     @Transactional
     public List<Document> catalogue(UUID scopeId, KeysetClause.Catalogue clause) {
         TypedQuery<Document> query = entities.createQuery("SELECT d FROM Document d WHERE d.scopeId = :scope"
-                + " AND d.existence = :live" + clause.where("d") + clause.order("d"), Document.class)
+                + LIVE_ONLY + clause.where("d") + clause.order("d"), Document.class)
             .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE)
             .setMaxResults(clause.fetch());
         clause.bind(query);
@@ -240,7 +243,7 @@ public class DocumentRepository {
     @Transactional
     public long following(UUID scopeId, KeysetClause.Catalogue clause) {
         TypedQuery<Long> query = entities.createQuery("SELECT COUNT(d) FROM Document d WHERE d.scopeId = :scope"
-                + " AND d.existence = :live" + clause.where("d"), Long.class)
+                + LIVE_ONLY + clause.where("d"), Long.class)
             .setParameter(SCOPE, scopeId).setParameter("live", Document.LIVE);
         clause.bind(query);
         return query.getSingleResult();

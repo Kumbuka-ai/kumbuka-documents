@@ -1236,7 +1236,8 @@ public class DocumentService {
      */
     @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
     public String selector(String scope, UUID scopeId, String folder, Folders.Use use) {
-        return folders.require(scopeId, folder, use);
+        folders.require(scopeId, folder, use);
+        return folder;
     }
 
     /**

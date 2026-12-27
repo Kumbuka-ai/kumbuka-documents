@@ -67,6 +67,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -707,7 +708,7 @@ public class AdministrationResource {
         call.attempted(named.callName());
         FolderAddressing addressing = AdministrationForm.folder(scope, folder, uri.getQueryParameters(),
             DocumentResource.token(headers.getHeaderString(HttpHeaders.IF_MATCH)));
-        if (RestCall.members(body).values().stream().anyMatch(value -> value != null)) {
+        if (RestCall.members(body).values().stream().anyMatch(Objects::nonNull)) {
             throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, List.of());
         }
         FolderView changed = named == FolderCall.WITHDRAW ? administration.folderWithdraw(addressing, caller)

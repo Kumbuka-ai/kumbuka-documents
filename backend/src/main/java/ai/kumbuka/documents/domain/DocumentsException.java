@@ -106,12 +106,12 @@ public class DocumentsException extends RuntimeException {
 
     private DocumentsException(Reason reason, @Nullable DocumentView standing, @Nullable SectionView section,
                                List<String> offenders, @Nullable Moved moved, List<String> addresses) {
-        this(reason, standing, section, offenders, moved, addresses, null, null);
+        this(reason, standing, section, offenders, moved, addresses, null);
     }
 
     private DocumentsException(Reason reason, @Nullable DocumentView standing, @Nullable SectionView section,
                                List<String> offenders, @Nullable Moved moved, List<String> addresses,
-                               @Nullable RunningExport job, @Nullable StandingFolder folder) {
+                               @Nullable RunningExport job) {
         super(reason.name(), null, false, false);
         this.reason = reason;
         this.standing = standing;
@@ -120,6 +120,19 @@ public class DocumentsException extends RuntimeException {
         this.moved = moved;
         this.addresses = List.copyOf(addresses);
         this.job = job;
+        this.folder = null;
+    }
+
+    /** The refusal of a stale conflict token presented for a folder, carrying the folder as it stands. */
+    private DocumentsException(StandingFolder folder) {
+        super(Reason.CONFLICT_TOKEN_STALE.name(), null, false, false);
+        this.reason = Reason.CONFLICT_TOKEN_STALE;
+        this.standing = null;
+        this.section = null;
+        this.offenders = List.of();
+        this.moved = null;
+        this.addresses = List.of();
+        this.job = null;
         this.folder = folder;
     }
 
@@ -173,13 +186,12 @@ public class DocumentsException extends RuntimeException {
      */
     public static DocumentsException running(String scope, ExportJobView standing) {
         return new DocumentsException(Reason.EXPORT_RUNNING, null, null, List.of(), null, List.of(),
-            new RunningExport(scope, standing.id()), null);
+            new RunningExport(scope, standing.id()));
     }
 
     /** The refusal of a stale conflict token, carrying the folder of {@code scope} as it stands. */
     public static DocumentsException stale(String scope, FolderView current) {
-        return new DocumentsException(Reason.CONFLICT_TOKEN_STALE, null, null, List.of(), null, List.of(), null,
-            new StandingFolder(scope, current));
+        return new DocumentsException(new StandingFolder(scope, current));
     }
 
     public Reason reason() {
