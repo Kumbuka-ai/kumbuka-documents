@@ -31,7 +31,6 @@ import ai.kumbuka.documents.tenancy.TenantBound;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import io.quarkus.security.ForbiddenException;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 
 import java.util.List;
@@ -127,20 +126,11 @@ public class AdministrationSurface {
     private final TenantContext tenants;
     private final ExportService exports;
     private final ExportRunner runner;
-    private final Transactions transactions;
+    private final Transactions transactions = new Transactions();
 
-    @Inject
     public AdministrationSurface(DocumentService documents, ScopeDirectory directory, AnswerShape shape,
                                  CallFactsSource facts, AttachmentService attachments, TenantContext tenants,
                                  ExportService exports, ExportRunner runner) {
-        this(documents, directory, shape, facts, attachments, tenants, exports, runner, new Transactions());
-    }
-
-    /** A surface whose own transactions {@code transactions} runs: for the tests of the order of its steps. */
-    AdministrationSurface(DocumentService documents, ScopeDirectory directory, AnswerShape shape,
-                          CallFactsSource facts, AttachmentService attachments, TenantContext tenants,
-                          ExportService exports, ExportRunner runner, Transactions transactions) {
-        this.transactions = transactions;
         this.documents = documents;
         this.directory = directory;
         this.shape = shape;
@@ -269,7 +259,7 @@ public class AdministrationSurface {
     public ExportJobView export(Exporting exporting, Caller caller) {
         ScopeDirectory.VisibleScope target = visible(exporting.scope(), caller);
         Optional<CallFacts> call = facts.facts();
-        ExportJobView job = transactions.inOne(() -> permitted(() -> exports.start(target.slug(), target.id(),
+        ExportJobView job = transactions().inOne(() -> permitted(() -> exports.start(target.slug(), target.id(),
             caller.subject(), exporting.selection(), call)));
         PlatformLog.written(ExportCall.START.callName(), PlatformLog.TechnicalAddress.of(job),
             PlatformLog.ScopeId.of(target));
@@ -312,7 +302,7 @@ public class AdministrationSurface {
     public ExportFetched fetch(ExportFetching fetching, Caller caller) {
         ScopeDirectory.VisibleScope target = visible(fetching.scope(), caller);
         Optional<CallFacts> call = facts.facts();
-        ExportJobView job = transactions.inOneKeepingRefusals(() -> permitted(() -> exports.fetch(target.slug(),
+        ExportJobView job = transactions().inOneKeepingRefusals(() -> permitted(() -> exports.fetch(target.slug(),
             target.id(), fetching.job(), call)));
         ExportObject opened = permitted(() -> exports.open(target.slug(), target.id(), job, fetching.file(), call));
         PlatformLog.delivered(ExportCall.FETCH.callName(), PlatformLog.TechnicalAddress.of(job),
@@ -334,17 +324,27 @@ public class AdministrationSurface {
     public ExportJobView delete(ExportReading deleting, Caller caller) {
         ScopeDirectory.VisibleScope target = visible(deleting.scope(), caller);
         Optional<CallFacts> call = facts.facts();
-        ExportJobView job = transactions.inOneKeepingRefusals(() -> permitted(() -> exports.delete(target.slug(),
+        ExportJobView job = transactions().inOneKeepingRefusals(() -> permitted(() -> exports.delete(target.slug(),
             target.id(), deleting.job(), call)));
         permitted(() -> {
             exports.purge(target.slug(), target.id(), job, call);
             return job;
         });
-        ExportJobView deleted = transactions.inOne(() -> permitted(() -> exports.forget(target.slug(), target.id(),
+        ExportJobView deleted = transactions().inOne(() -> permitted(() -> exports.forget(target.slug(), target.id(),
             job, call)));
         PlatformLog.written(ExportCall.DELETE.callName(), PlatformLog.TechnicalAddress.of(deleted),
             PlatformLog.ScopeId.of(target));
         return deleted;
+    }
+
+    /**
+     * The transactions the own steps of the surface run in -- the start of an
+     * export, the read of the job of a fetch, the steps of a deletion that
+     * read or write the table --; a test of the order of the steps watches
+     * them.
+     */
+    Transactions transactions() {
+        return transactions;
     }
 
     /** The redirect at {@code path}, where it is a former address of the scope. */

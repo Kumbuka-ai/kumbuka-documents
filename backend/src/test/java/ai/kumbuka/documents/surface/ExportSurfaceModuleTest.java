@@ -89,10 +89,16 @@ class ExportSurfaceModuleTest {
         when(tenants.current()).thenReturn(TENANT);
         CallFactsSource facts = mock(CallFactsSource.class);
         when(facts.facts()).thenReturn(DIRECT);
-        transactions = new Watched();
+        Watched watched = new Watched();
+        transactions = watched;
         administration = new AdministrationSurface(mock(DocumentService.class), directory,
             mock(AnswerShape.class), facts, mock(ai.kumbuka.documents.domain.AttachmentService.class), tenants,
-            exports, mock(ExportRunner.class), transactions);
+            exports, mock(ExportRunner.class)) {
+            @Override
+            Transactions transactions() {
+                return watched;
+            }
+        };
     }
 
     @Test
