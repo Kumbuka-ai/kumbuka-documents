@@ -28,11 +28,11 @@ import java.util.function.Consumer;
  *
  * <p><strong>The first block.</strong> {@link #opened} reads the first block
  * of the object before the answer is built, so that no byte and no head of
- * the answer is sent yet: where that read fails, the bytes of the store are
- * released and the failure leaves {@link #opened} as an
- * {@link UncheckedIOException}, which the edge answers as
- * {@code UNEXPECTED_FAILURE}, logged once there (C8.3); this class reports
- * nothing then.
+ * the answer is sent yet: where that read fails in any way, the bytes of the
+ * store are released (dropped, then closed); an {@link IOException} leaves
+ * {@link #opened} as an {@link UncheckedIOException}, any other failure as it
+ * was thrown, and the edge answers either as {@code UNEXPECTED_FAILURE},
+ * logged once there (C8.3); this class reports nothing then.
  *
  * <p><strong>After the first block.</strong> Where the store breaks off once
  * the head of the answer is sent -- a read fails with an
@@ -47,8 +47,10 @@ import java.util.function.Consumer;
  * the service and is not reported.
  *
  * <p><strong>The release.</strong> The bytes of the store are released once,
- * whichever comes first: {@link #write} at their end (closed) or where the
- * copy ends before (the connection to the store dropped by
+ * whichever comes first: {@link #write} at their end where their number is
+ * the one the store announced (closed), or where the copy ends before -- the
+ * bytes ending short of that number among it, an immediate end of an object
+ * announced with bytes too -- (the connection to the store dropped by
  * {@link ExportObject#abort}, then closed, also where dropping it fails); and
  * {@link #release}, which the adapter calls where the answer ends without the
  * copy -- the request ended or its connection closed before the writer ran, or
@@ -81,19 +83,22 @@ final class ExportDelivery implements StreamingOutput {
      * drops the connection of the answer, {@code report} reports a failure of
      * the store after the first block once.
      *
-     * @throws UncheckedIOException where the first read fails; the bytes of the store are released then
+     * @throws UncheckedIOException where the first read fails with an {@link IOException}; the bytes of the store
+     *                              are released where the first read fails in any way
      */
     static ExportDelivery opened(ExportObject object, Runnable drop, Consumer<Throwable> report) {
         byte[] buffer = new byte[BUFFER];
-        int first;
+        int first = -1;
+        boolean read = false;
         try {
             first = object.content().read(buffer);
+            read = true;
         } catch (IOException unread) {
-            release(object);
             throw new UncheckedIOException(unread);
-        } catch (UncheckedIOException unread) {
-            release(object);
-            throw unread;
+        } finally {
+            if (!read) {
+                release(object);
+            }
         }
         return new ExportDelivery(object, drop, report, buffer, first);
     }
@@ -106,10 +111,11 @@ final class ExportDelivery implements StreamingOutput {
             long copied = 0;
             while (true) {
                 if (read < 0) {
-                    ended = true;
                     if (copied != object.size()) {
                         brokenOff(new IllegalStateException("the store ended an object at another length than it "
                             + "announced"));
+                    } else {
+                        ended = true;
                     }
                     return;
                 }

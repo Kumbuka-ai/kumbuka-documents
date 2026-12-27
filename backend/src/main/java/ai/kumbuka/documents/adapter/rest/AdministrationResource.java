@@ -66,9 +66,13 @@ import java.util.Optional;
 /**
  * The REST exposition of the administration surface of the lifecycle (C1.6,
  * C3.5; REA-0001 S10, S11, S12, S13, A1, D10), under {@code /api/{scope}/admin/},
- * the literal segment {@code admin} reserved and never a folder. Eleven routes,
- * six {@code POST}, four {@code GET} and one {@code DELETE}, each a row of
- * {@code administration-surface.tsv}:
+ * the literal segment {@code admin} reserved and never a folder. Eighteen
+ * routes, each a row of {@code administration-surface.tsv}: eleven of the
+ * calls, six {@code POST}, four {@code GET} and one {@code DELETE}, listed
+ * here, and seven catch-alls on {@code {path: .*}}, one per method --
+ * {@code GET}, {@code HEAD}, {@code OPTIONS}, {@code POST}, {@code PATCH},
+ * {@code PUT} and {@code DELETE} --, which carry no call of their own (the
+ * paragraph after the list). The calls:
  *
  * <ul>
  *   <li>{@code POST /api/{scope}/admin/{folder}/{document}:restore} restores a
@@ -431,9 +435,11 @@ public class AdministrationResource {
      * the answer is built ({@link ExportDelivery#opened}), so that a store that
      * fails it is answered {@code UNEXPECTED_FAILURE}; from then on the bytes of
      * the store are released once in every exit: by the copy, by the end of
-     * the request where the copy never runs (its end handler, which also runs
-     * where the connection closes first), or here where the answer cannot be
-     * built.
+     * the request where the copy never runs -- its end handler, registered
+     * before the object is opened and meeting the copy in an
+     * {@link ExportHandover}, so that an end before the handover releases it
+     * at the handover; it also runs where the connection closes first --, or
+     * here where the answer cannot be built.
      */
     private Response fetching(String scope, String job, String file, HttpHeaders headers, UriInfo uri,
                               RoutingContext routing) {
@@ -443,13 +449,18 @@ public class AdministrationResource {
         Caller caller = caller(headers);
         call.attempted(ExportCall.FETCH.callName());
         ExportFetching fetching = AdministrationForm.exportFetch(scope, job, file, uri.getQueryParameters());
+        ExportHandover handover = new ExportHandover();
+        routing.addEndHandler(ended -> handover.ended());
         ExportFetched fetched = administration.fetch(fetching, caller);
         ExportObject object = fetched.object();
         ExportDelivery delivery = ExportDelivery.opened(object, () -> routing.response().reset(),
             UnexpectedFailures::report);
         boolean built = false;
         try {
-            routing.addEndHandler(ended -> delivery.release());
+            if (routing.response().closed()) {
+                handover.ended();
+            }
+            handover.hand(delivery);
             Response.ResponseBuilder answer = Response.ok(delivery)
                 .header(HttpHeaders.CONTENT_TYPE, object.file().mediaType())
                 .header(HttpHeaders.CONTENT_LENGTH, object.size())

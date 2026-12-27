@@ -1784,10 +1784,15 @@ argument (`ARGUMENT_UNKNOWN`).
   `Range` are not read.
 - Each object the store opened for a fetch is logged once, before its bytes
   travel, with the call, the technical address `export_job/<job>`, the name of
-  the object, the acting subject as `subject/<sub>` -- the opaque subject of
-  the verified token, the form in which `requested_by` stores who started a
-  job, never a name, an address or a value of the request -- and the identity
-  of the scope.
+  the object, the acting subject as `subject/<sub>` -- the principal of the
+  verified token, the same principal whose name `requested_by` stores raw for
+  who started a job, shown here marked by `subject/` and cleaned (a character
+  outside printable ASCII, and a blank, stands as `_`, so two subjects that
+  differ only in such characters look alike in the log), never a name, an
+  address or a value of the request -- and the identity of the scope. The
+  line carries no request id: the id of a call may be the one a caller sent
+  in `Kumbuka-Request-Id`, and these lines carry no value a caller chose,
+  not in their logging context either.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" -OJ \
@@ -1834,7 +1839,8 @@ second deletion is `NOT_FOUND`.
 - **The log.** Every line names the call, the technical address
   `export_job/<job>`, the acting subject as `subject/<sub>` (as for a fetch)
   and the identity of the scope, and nothing else: no content, no filter, no
-  number, no key. `deletion begun` (INFO) once the job is checked, before any
+  number, no key, and no request id (as for a fetch). `deletion begun`
+  (INFO) once the job is checked, before any
   object is deleted; `deletion completed` (INFO) once the row is gone;
   `deletion interrupted` (WARN) where it stops after it began, with why --
   `STORE_FAILED`, `DEADLINE_PASSED`, `ROW_NOT_FOUND` or `ROW_FAILED` --,

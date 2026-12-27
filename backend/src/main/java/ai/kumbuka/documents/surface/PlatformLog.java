@@ -15,6 +15,8 @@ import ai.kumbuka.documents.domain.ExportJobView;
 import ai.kumbuka.documents.domain.SectionView;
 import ai.kumbuka.documents.platform.ScopeDirectory;
 import org.jboss.logging.Logger;
+import org.jboss.logging.MDC;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,11 +28,16 @@ import java.util.UUID;
  * (C13.2): every parameter is one of the types below, the code catalogue or a
  * declared verb, none of which a value a caller chose can become; every
  * message is a constant, written in the call that logs it. The request id reaches the line through the MDC and
- * the format, the service through the logger's category.
+ * the format, the service through the logger's category; the lines that name
+ * the acting subject of a fetch or a deletion of an export job are written
+ * without it ({@link Unattributed}).
  */
 public final class PlatformLog {
 
     private static final Logger LOG = Logger.getLogger(PlatformLog.class);
+
+    /** The key of the request id in the logging context, as {@code adapter.rest.RestCall} puts it there. */
+    private static final String REQUEST_ID = "request_id";
 
     private PlatformLog() {
     }
@@ -47,7 +54,12 @@ public final class PlatformLog {
      */
     public static void delivered(VerbName call, TechnicalAddress job, TechnicalAddress object, TechnicalAddress actor,
                                  ScopeId scope) {
-        LOG.infof("delivered: %s %s %s by %s scope %s", call, job, object, actor, scope);
+        Unattributed context = Unattributed.leave();
+        try {
+            LOG.infof("delivered: %s %s %s by %s scope %s", call, job, object, actor, scope);
+        } finally {
+            context.restore();
+        }
     }
 
     /**
@@ -56,7 +68,12 @@ public final class PlatformLog {
      * address, the acting subject and the scope's id (C13.3).
      */
     public static void deletionBegun(VerbName call, TechnicalAddress job, TechnicalAddress actor, ScopeId scope) {
-        LOG.infof("deletion begun: %s %s by %s scope %s", call, job, actor, scope);
+        Unattributed context = Unattributed.leave();
+        try {
+            LOG.infof("deletion begun: %s %s by %s scope %s", call, job, actor, scope);
+        } finally {
+            context.restore();
+        }
     }
 
     /**
@@ -68,7 +85,12 @@ public final class PlatformLog {
      */
     public static void deletionInterrupted(VerbName call, TechnicalAddress job, TechnicalAddress actor,
                                            ScopeId scope, Status outcome) {
-        LOG.warnf("deletion interrupted: %s %s by %s scope %s: %s", call, job, actor, scope, outcome);
+        Unattributed context = Unattributed.leave();
+        try {
+            LOG.warnf("deletion interrupted: %s %s by %s scope %s: %s", call, job, actor, scope, outcome);
+        } finally {
+            context.restore();
+        }
     }
 
     /**
@@ -77,7 +99,44 @@ public final class PlatformLog {
      * subject and the scope's id (C13.3).
      */
     public static void deleted(VerbName call, TechnicalAddress job, TechnicalAddress actor, ScopeId scope) {
-        LOG.infof("deletion completed: %s %s by %s scope %s", call, job, actor, scope);
+        Unattributed context = Unattributed.leave();
+        try {
+            LOG.infof("deletion completed: %s %s by %s scope %s", call, job, actor, scope);
+        } finally {
+            context.restore();
+        }
+    }
+
+    /**
+     * The logging context of a line that names the acting subject of a fetch
+     * or a deletion of an export job, without the request id of the call:
+     * that id may be the one a caller sent ({@code Kumbuka-Request-Id}), and a
+     * line that holds a person to account carries no value a caller chose, not
+     * in its context either. The request id leaves the context for the one
+     * line ({@link #leave}) and is put back after it ({@link #restore}), so
+     * that every other line of the call carries it as before.
+     */
+    private static final class Unattributed {
+
+        private final @Nullable Object requestId;
+
+        private Unattributed(@Nullable Object requestId) {
+            this.requestId = requestId;
+        }
+
+        /** Takes the request id out of the context of the thread, and keeps it. */
+        static Unattributed leave() {
+            Object requestId = MDC.get(REQUEST_ID);
+            MDC.remove(REQUEST_ID);
+            return new Unattributed(requestId);
+        }
+
+        /** Puts the request id it keeps back into the context, where there was one. */
+        void restore() {
+            if (requestId != null) {
+                MDC.put(REQUEST_ID, requestId);
+            }
+        }
     }
 
     /** DEBUG: every refusal, by its code (C13.3). */
@@ -143,11 +202,15 @@ public final class PlatformLog {
 
         /**
          * The technical address of the acting subject of a call:
-         * {@code subject/<sub>}, the opaque subject of its verified token, the
-         * form in which the service stores who started an export job
-         * ({@code export_job.requested_by}), never a name, an address or a
-         * value of the request; a character outside printable ASCII, and a
-         * blank, stands as {@code _}, so that no subject breaks a line.
+         * {@code subject/<sub>}, the principal of its verified token -- the
+         * same principal whose name the service stores raw in
+         * {@code export_job.requested_by} for who started an export job --,
+         * shown marked by {@code subject/} and cleaned: a character outside
+         * printable ASCII, and a blank, stands as {@code _}, so that no subject
+         * breaks a line. The cleaning is not reversible: two different
+         * subjects that differ only in such characters look alike here, and the
+         * line alone does not tell them apart. Never a name, an address or a
+         * value of the request.
          */
         public static TechnicalAddress of(Caller actor) {
             StringBuilder subject = new StringBuilder("subject/");

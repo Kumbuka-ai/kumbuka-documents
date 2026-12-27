@@ -144,7 +144,57 @@ class ExportDeliveryTest {
 
         assertThat(reported).hasSize(1);
         assertThat(drops.get()).isEqualTo(1);
+        assertThat(aborts.get()).as("a short stream is a break-off: the connection to the store dropped").isEqualTo(1);
         assertThat(content.closes).isEqualTo(1);
+    }
+
+    @Test
+    void an_immediate_end_of_an_object_announced_with_bytes_is_a_break_off_dropped_and_closed_once()
+            throws IOException {
+        Watched content = new Watched(new ByteArrayInputStream(new byte[0]));
+        ByteArrayOutputStream answer = new ByteArrayOutputStream();
+
+        delivery(content, 5).write(answer);
+
+        assertThat(answer.size()).isZero();
+        assertThat(reported).hasSize(1);
+        assertThat(drops.get()).isEqualTo(1);
+        assertThat(aborts.get()).isEqualTo(1);
+        assertThat(content.closes).isEqualTo(1);
+    }
+
+    @Test
+    void an_empty_object_announced_without_bytes_ends_closed_and_not_dropped() throws IOException {
+        Watched content = new Watched(new ByteArrayInputStream(new byte[0]));
+
+        delivery(content, 0).write(new ByteArrayOutputStream());
+
+        assertThat(reported).isEmpty();
+        assertThat(aborts.get()).isZero();
+        assertThat(content.closes).isEqualTo(1);
+    }
+
+    @Test
+    void any_other_unchecked_failure_of_the_first_read_releases_the_bytes_and_leaves_as_it_was_thrown() {
+        IllegalStateException odd = new IllegalStateException("probe: an unforeseen failure of the store client");
+        Watched content = new Watched(new InputStream() {
+            @Override
+            public int read() {
+                return 0;
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) {
+                throw odd;
+            }
+        });
+
+        assertThatThrownBy(() -> ExportDelivery.opened(new ExportObject(PART, content, 10, aborts::incrementAndGet),
+            drops::incrementAndGet, reported::add)).isSameAs(odd);
+
+        assertThat(aborts.get()).isEqualTo(1);
+        assertThat(content.closes).isEqualTo(1);
+        assertThat(reported).isEmpty();
     }
 
     @Test
