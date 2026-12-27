@@ -63,16 +63,16 @@ final class ExportDelivery implements StreamingOutput {
     private final ExportObject object;
     private final Runnable drop;
     private final Consumer<Throwable> report;
-    private final byte[] buffer;
+    private final byte[] block;
     private final int first;
     private final AtomicBoolean released = new AtomicBoolean();
 
-    private ExportDelivery(ExportObject object, Runnable drop, Consumer<Throwable> report, byte[] buffer,
+    private ExportDelivery(ExportObject object, Runnable drop, Consumer<Throwable> report, byte[] block,
                            int first) {
         this.object = object;
         this.drop = drop;
         this.report = report;
-        this.buffer = buffer;
+        this.block = block;
         this.first = first;
     }
 
@@ -114,14 +114,14 @@ final class ExportDelivery implements StreamingOutput {
                     return;
                 }
                 try {
-                    answer.write(buffer, 0, read);
+                    answer.write(block, 0, read);
                 } catch (IOException gone) {
                     drop.run();
                     return;
                 }
                 copied += read;
                 try {
-                    read = object.content().read(buffer);
+                    read = object.content().read(block);
                 } catch (IOException | UncheckedIOException brokenOff) {
                     if (!released.get()) {
                         brokenOff(brokenOff);

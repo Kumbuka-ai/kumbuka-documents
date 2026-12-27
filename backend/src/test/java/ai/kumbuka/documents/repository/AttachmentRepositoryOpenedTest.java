@@ -23,10 +23,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * An object the store answered for the fetch of an archive (REA-0001 S13):
  * with its number of bytes it is opened as it stands, nothing dropped and
  * nothing closed; without one the connection is dropped once and the bytes
- * closed, and the opening fails. The drop of the SDK (2.61.7) closes the
- * bytes itself, measured here, so they are closed twice: once by the drop,
- * once by the close the repository adds after it; neither depends on the
- * other.
+ * closed, and the opening fails. The bytes are closed twice: the drop of the
+ * SDK closes them itself (with the close of the repository taken out, this
+ * test counts one close, observed when it was written), and the repository
+ * closes them after the drop.
  */
 class AttachmentRepositoryOpenedTest {
 

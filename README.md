@@ -1838,8 +1838,9 @@ second deletion is `NOT_FOUND`.
   object is deleted; `deletion completed` (INFO) once the row is gone;
   `deletion interrupted` (WARN) where it stops after it began, with why --
   `STORE_FAILED`, `DEADLINE_PASSED`, `ROW_NOT_FOUND` or `ROW_FAILED` --,
-  beside the one line of the unexpected failure and never with the text of
-  an exception.
+  never with the text of an exception; beside it the line of the unexpected
+  failure where the call is answered `UNEXPECTED_FAILURE` (every reason but
+  `ROW_NOT_FOUND`, which is answered `NOT_FOUND`).
 
 ```bash
 curl -X DELETE -H "Authorization: Bearer $TOKEN" \

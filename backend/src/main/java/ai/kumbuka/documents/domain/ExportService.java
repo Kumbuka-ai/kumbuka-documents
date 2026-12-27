@@ -316,25 +316,48 @@ public class ExportService {
             if (listing.isEmpty()) {
                 return true;
             }
-            List<AttachmentRepository.Listed> listed = listing.get().objects();
-            if (listed.isEmpty() && listing.get().truncated()) {
-                throw new IllegalStateException("the store answered an empty page of a listing that goes on");
-            }
-            if (listed.stream().anyMatch(object -> !object.key().startsWith(prefix))) {
-                throw new IllegalStateException("the store listed a key outside the prefix of the export job");
-            }
-            for (AttachmentRepository.Listed object : listed) {
-                Optional<Duration> within = left(until);
-                if (within.isEmpty()) {
-                    return false;
-                }
-                objects.delete(new AttachmentLocation(bucket, object.key()), within.get());
+            List<AttachmentRepository.Listed> listed = checked(listing.get(), prefix);
+            if (!deleted(bucket, listed, until)) {
+                return false;
             }
             if (!listing.get().truncated()) {
                 return true;
             }
             after = Optional.of(listed.get(listed.size() - 1).key());
         }
+    }
+
+    /**
+     * The keys of {@code listing}, each checked against {@code prefix}
+     * before any of them is deleted.
+     *
+     * @throws IllegalStateException where a key lies outside the prefix, or the page names none and says more follow
+     */
+    private static List<AttachmentRepository.Listed> checked(AttachmentRepository.Listing listing, String prefix) {
+        List<AttachmentRepository.Listed> listed = listing.objects();
+        if (listed.isEmpty() && listing.truncated()) {
+            throw new IllegalStateException("the store answered an empty page of a listing that goes on");
+        }
+        if (listed.stream().anyMatch(object -> !object.key().startsWith(prefix))) {
+            throw new IllegalStateException("the store listed a key outside the prefix of the export job");
+        }
+        return listed;
+    }
+
+    /**
+     * Deletes the objects {@code listed} of {@code bucket}, each request
+     * bounded by the time left until {@code until}; {@code false} where the
+     * time ran out before every one was asked.
+     */
+    private boolean deleted(String bucket, List<AttachmentRepository.Listed> listed, Instant until) {
+        for (AttachmentRepository.Listed object : listed) {
+            Optional<Duration> within = left(until);
+            if (within.isEmpty()) {
+                return false;
+            }
+            objects.delete(new AttachmentLocation(bucket, object.key()), within.get());
+        }
+        return true;
     }
 
     /**

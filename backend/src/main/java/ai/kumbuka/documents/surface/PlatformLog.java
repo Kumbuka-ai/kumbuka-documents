@@ -62,8 +62,9 @@ public final class PlatformLog {
     /**
      * WARN: the deletion of an export job stopped after it began, the row of
      * the job left standing, with the call, the job's technical address, the
-     * acting subject, the scope's id and why it stopped; beside the one line
-     * of an unexpected failure (C8.3), never with the text of an exception.
+     * acting subject, the scope's id and why it stopped, never with the text
+     * of an exception; beside it the one line of an unexpected failure (C8.3)
+     * where the call is answered so, every reason but a row not found.
      */
     public static void deletionInterrupted(VerbName call, TechnicalAddress job, TechnicalAddress actor,
                                            ScopeId scope, Status outcome) {

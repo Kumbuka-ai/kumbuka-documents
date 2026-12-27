@@ -208,7 +208,7 @@ class AttachmentRepositoryBoundTest {
         }
 
         assertThat(opened.size()).isEqualTo(5);
-        assertThat(new String(read, StandardCharsets.US_ASCII)).as("five bytes over two and a half seconds, "
+        assertThat(new String(read, StandardCharsets.US_ASCII)).as("five bytes over three seconds, "
             + "past the bound of one second that held until the store answered").isEqualTo("probe");
     }
 

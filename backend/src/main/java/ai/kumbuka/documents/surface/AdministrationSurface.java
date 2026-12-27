@@ -331,7 +331,7 @@ public class AdministrationSurface {
      * job is checked, before any object is deleted ({@code deletion begun});
      * one where the deletion stops after that, with why it stopped
      * ({@code deletion interrupted}, beside the line of an unexpected
-     * failure); one where it completed.
+     * failure where the call is answered so); one where it completed.
      */
     @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public ExportJobView delete(ExportReading deleting, Caller caller) {
@@ -347,7 +347,7 @@ public class AdministrationSurface {
         PlatformLog.Status interrupted = PlatformLog.Status.STORE_FAILED;
         boolean completed = false;
         try {
-            if (!permitted(() -> exports.purge(target.slug(), target.id(), job, call))) {
+            if (!Boolean.TRUE.equals(permitted(() -> exports.purge(target.slug(), target.id(), job, call)))) {
                 interrupted = PlatformLog.Status.DEADLINE_PASSED;
                 throw new IllegalStateException("the deletion of the objects of an export job ran out of its time");
             }

@@ -319,10 +319,12 @@ class ExportSurfaceModuleTest {
 
             @Override
             public void flush() {
+                // Every line is taken as it is published; nothing is held back to flush.
             }
 
             @Override
             public void close() {
+                // The handler holds nothing to release; it is removed from the logger after the work.
             }
         };
         logger.addHandler(handler);
