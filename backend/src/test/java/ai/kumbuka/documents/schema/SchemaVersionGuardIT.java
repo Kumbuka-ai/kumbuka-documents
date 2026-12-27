@@ -97,8 +97,8 @@ class SchemaVersionGuardIT {
         seeded(OTHER_TENANT, OTHER_ID, "schema-other-tenant");
 
         for (String table : TABLES) {
-            String count = "SELECT count(*) FROM " + table + " WHERE tenant_id = '" + OTHER_TENANT + "' AND scope_id = '"
-                + OTHER_ID + "'";
+            String count = "SELECT count(*) FROM " + table + " WHERE tenant_id = '" + OTHER_TENANT
+                + "' AND scope_id = '" + OTHER_ID + "'";
             assertThat(DatabaseResource.asRuntime(OTHER_TENANT, OTHER_MEMBER, count))
                 .as("the row of the other tenant in " + table + " stands, in its own session").isEqualTo(1);
             assertThat(DatabaseResource.asRuntime(TENANT, WRITER, count))
