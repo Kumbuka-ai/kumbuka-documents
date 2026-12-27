@@ -263,6 +263,14 @@ class FolderDocumentsIT {
         }
     }
 
+    /**
+     * A withdrawal under way, held open: the connection of the test takes the
+     * row lock of the folder and changes the row as folder_withdraw does
+     * ({@code FolderRepository.lock}, then the update of {@code withdrawn},
+     * the time and the token), and commits only once the create is seen
+     * waiting. A withdrawal of the service cannot be held open between its
+     * lock and its commit, so its statements stand in for it here.
+     */
     @Test
     @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))

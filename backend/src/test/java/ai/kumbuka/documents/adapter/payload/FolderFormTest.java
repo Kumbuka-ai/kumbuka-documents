@@ -26,10 +26,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * The form of the body of {@code folder_create} and of the path of the other
  * calls on folders (REA-0002 S1; C1.2), decided before any scope is looked at.
- * The bounds are written here from the order that builds the calls -- a
- * selector of at most 63 characters in the selector grammar, a title of 1 to
- * 200 characters and a purpose of 1 to 1500, as a document's --, never read
- * from the classes under test.
+ * The bounds are written here as literals, never read from the classes under
+ * test: a title of 1 to 200 characters and a purpose of 1 to 1500, as a
+ * document's, from the order that builds the calls, and a selector of at most
+ * 63 characters in the selector grammar, the bound of a folder in the address
+ * grammar the README of the service states.
  */
 class FolderFormTest {
 

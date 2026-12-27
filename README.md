@@ -1482,8 +1482,8 @@ bound subject sees ([backend/docs/schema.md](backend/docs/schema.md)).
   lower-case letter, then lower-case letters, digits, hyphens and
   underscores, at most 63 characters -- and is neither `admin` nor `trash`,
   else `ARGUMENT_INVALID` naming `selector`; the title holds 1 to 200
-  characters and the purpose 1 to 1500, as a document's, else
-  `ARGUMENT_INVALID` naming the member. `default`, and a selector the scope
+  characters and the purpose 1 to 1500, as a document's, neither of them
+  blank nor holding U+0000, else `ARGUMENT_INVALID` naming the member. `default`, and a selector the scope
   already declares, withdrawn or not, are refused with `ADDRESS_OCCUPIED`,
   without `next`: a collision is refused, never resolved. Of two
   declarations of one selector at the same moment one lays the folder down
