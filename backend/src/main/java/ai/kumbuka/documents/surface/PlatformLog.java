@@ -30,7 +30,9 @@ import java.util.UUID;
  * declared verb, none of which a value a caller chose can become; every
  * message is a constant, written in the call that logs it. The request id reaches the line through the MDC and
  * the format, the service through the logger's category; the lines that name
- * the acting subject of a fetch or a deletion of an export job are written
+ * the acting subject of a fetch or a deletion of an export job, and the
+ * attributable line written once the declaration, the withdrawal or the
+ * restore of a folder has committed ({@link #committed}), are written
  * without it ({@link Unattributed}).
  */
 public final class PlatformLog {
@@ -128,7 +130,8 @@ public final class PlatformLog {
 
     /**
      * The logging context of a line that names the acting subject of a fetch
-     * or a deletion of an export job, without the request id of the call:
+     * or a deletion of an export job, or of a committed change of a folder
+     * ({@link #committed}), without the request id of the call:
      * that id may be the one a caller sent ({@code Kumbuka-Request-Id}), and a
      * line that holds a person to account carries no value a caller chose, not
      * in its context either. The request id leaves the context for the one

@@ -34,12 +34,15 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>the runtime role holds on each relation exactly the privileges the
  *       verbs and the calls of the administration surface need, in both
  *       directions: DELETE on a document for the emptying of the trash (V5)
- *       and for nothing else.</li>
+ *       and for nothing else;</li>
+ *   <li>the runtime role may update exactly the columns {@code withdrawn},
+ *       {@code conflict_token}, {@code updated_at} and
+ *       {@code first_document_at} of {@code folder} (V8), and no other.</li>
  * </ul>
  *
  * <p>The migration history {@code flyway_schema_history} lies in the schema
  * as well; it is Flyway's table, which the service neither writes nor reads,
- * and is left out of every reading. None of the three tests begins with a
+ * and is left out of every reading. None of the four tests begins with a
  * refusal: each first reads the catalogue as it stands.
  *
  * <p>The columns are read from {@code information_schema} as the migrator, the
@@ -49,10 +52,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  * rolled back, so that nothing of it outlives the test.
  *
  * <p>The privileges are read from {@code pg_catalog} with
- * {@code has_table_privilege} in a session of the runtime role. Their red state
- * is a change of the grants by the migrator, privileges granted beyond the
- * verbs and privileges withdrawn that a verb needs, each put back in a finally
- * and the reading observed as before again. Each guard is observed red on every build
+ * {@code has_table_privilege} in a session of the runtime role, the table
+ * privileges of every relation; {@code has_table_privilege} does not count a
+ * privilege granted on columns alone, so the column grant of UPDATE on
+ * {@code folder} is read with {@code has_column_privilege}, column by column,
+ * in a session of the runtime role as well. Their red state is a change of the
+ * grants by the migrator, privileges granted beyond the verbs and privileges
+ * withdrawn that a verb needs, and UPDATE granted on the column {@code title},
+ * each put back in a finally and the reading observed as before again. Each guard is observed red on every build
  * (C22.4).
  */
 @QuarkusTest

@@ -880,8 +880,11 @@ state refused keeps to that form. The tests below depart from it as stated:
 
 The conformance kit checks the relations of the service from outside on every
 build: forced row level security and policies on each of them, failing closed
-without a binding, and the runtime role's grants in both directions against
-`database.grants` of `backend/src/test/resources/kumbuka-guards-probe.yaml`.
+without a binding, and the runtime role's table privileges in both directions
+against `database.grants` of `backend/src/test/resources/kumbuka-guards-probe.yaml`.
+A privilege granted on columns alone is no table privilege and is not part of
+that check: the column grant of `UPDATE` on `folder` (V8) is checked by
+`schema/SchemaCatalogueGuardIT.the_runtime_role_updates_exactly_the_columns_of_a_folder_the_service_changes`.
 The seed `probe/directory.sql` puts rows of both tenants into each of the ten
 relations of the service.
 

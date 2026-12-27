@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -44,7 +45,8 @@ import static org.mockito.Mockito.when;
  * down, a withdrawal and a restore each write exactly one line -- the call,
  * the technical address of the folder, the acting subject, the scope's id and
  * {@code committed} -- and write it only once their transaction has ended; a
- * change refused inside its transaction, a change whose transaction fails to
+ * change refused inside its transaction (the refusal observed as raised from
+ * within the work of the transaction), a change whose transaction fails to
  * commit, and a repeated declaration write none.
  */
 class FolderSurfaceModuleTest {
@@ -121,7 +123,8 @@ class FolderSurfaceModuleTest {
             .isInstanceOf(DocumentsException.class));
 
         assertThat(lines).isEmpty();
-        assertThat(transactions.rolledBack).as("the refusal rolled the transaction back").isEqualTo(1);
+        assertThat(transactions.raisedInside).as("the refusal was raised inside the transaction")
+            .containsExactly(DocumentsException.class);
     }
 
     @Test
@@ -180,31 +183,33 @@ class FolderSurfaceModuleTest {
     }
 
     /**
-     * Transactions the test watches: whether one is open, how many rolled
-     * back, and, where {@code failCommit} is set, a commit that fails after
-     * the work returned, as a broken connection at the commit would.
+     * Transactions the test watches: whether one is open, the class of every
+     * exception the work handed to it raised from within ({@code work.get()}),
+     * and, where {@code failCommit} is set, a commit that fails after the work
+     * returned, as a broken connection at the commit would. It records where
+     * an exception came from and decides nothing about a rollback.
      */
     private static final class Watched extends Transactions {
 
         private boolean open;
-        private int rolledBack;
+        private final List<Class<?>> raisedInside = new ArrayList<>();
         private boolean failCommit;
 
         @Override
         <T> T inOne(Supplier<T> work) {
             open = true;
             try {
-                T result = work.get();
+                T result;
+                try {
+                    result = work.get();
+                } catch (RuntimeException raised) {
+                    raisedInside.add(raised.getClass());
+                    throw raised;
+                }
                 if (failCommit) {
-                    rolledBack++;
                     throw new IllegalStateException("the commit failed");
                 }
                 return result;
-            } catch (RuntimeException failure) {
-                if (!failCommit) {
-                    rolledBack++;
-                }
-                throw failure;
             } finally {
                 open = false;
             }
