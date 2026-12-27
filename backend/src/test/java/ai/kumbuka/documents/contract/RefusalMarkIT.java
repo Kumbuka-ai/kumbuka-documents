@@ -47,6 +47,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * that {@code VALUE_WITHDRAWN} needs is declared in the vocabulary of the
  * scope by the superuser, as the platform declares and withdraws it; the
  * undeclared token of {@code VALUE_UNDECLARED} is the marked value itself.
+ * The withdrawn folder that {@code SELECTOR_WITHDRAWN} needs is laid down by
+ * the superuser in a scope of its own, withdrawn, and the create in it sends
+ * the marked value as its title.
  * The caller's token
  * names no client, so a restore of the administration surface is refused with
  * {@code ACTOR_DELEGATED}, the call reserved for the console. The digest of a
@@ -92,6 +95,10 @@ class RefusalMarkIT {
         refused(RefusalCode.HEADER_INVALID, given().header("Kumbuka-Surface", MARK).get(document));
         refused(RefusalCode.SELECTOR_UNDECLARED, json().body(body("mark-folder", "t"))
             .post("/api/" + DatabaseResource.VISIBLE + "/" + MARK));
+        String withdrawnScope = DatabaseResource.scope("mark-folders");
+        FolderCalls.seeded(DatabaseResource.TENANT, withdrawnScope, "withdrawn", true, "2026-12-24T06:00:00Z");
+        refused(RefusalCode.SELECTOR_WITHDRAWN, json().body(body("mark-withdrawn", MARK))
+            .post("/api/mark-folders/withdrawn"));
         refused(RefusalCode.VERB_NOT_CARRIED, json().body(MARK).put(document));
         refused(RefusalCode.ADDRESS_OCCUPIED, json().body(body("mark-first", MARK)).post(FOLDER));
         refused(RefusalCode.IDEMPOTENCY_KEY_REUSED, json().header("Idempotency-Key", "mark-key")

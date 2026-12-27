@@ -23,7 +23,8 @@ import java.util.Optional;
  * on every page after the first, {@code next_cursor} on the last.
  *
  * @param scope      the name of the scope
- * @param folders    the folders of the scope, by selector; on the first page alone
+ * @param folders    the folders of the scope, by selector ascending, withdrawn ones among them; on the
+ *                   first page alone
  * @param documents  the documents of the page, each in the form of a listing entry (C6.1)
  * @param remaining  how many documents follow the page; 0 on the last
  * @param nextCursor the cursor of the next page; present exactly where {@code remaining} is above 0
@@ -43,19 +44,23 @@ public record DigestPayload(@JsonProperty("scope") String scope,
     }
 
     /**
-     * A folder of the scope: its selector, and its title and purpose where the
-     * scope carries a row for it; without one both are absent (C7.2).
+     * A folder of the scope: its selector, its title and purpose where the
+     * scope carries a row for it, without one both absent (C7.2), and whether
+     * it is withdrawn, false for {@code default}. No conflict token, no time
+     * and no count: those are the administration surface's.
      *
-     * @param folder  the selector of the folder
-     * @param title   its title
-     * @param purpose its purpose
+     * @param folder    the selector of the folder
+     * @param title     its title
+     * @param purpose   its purpose
+     * @param withdrawn whether it is withdrawn
      */
     public record FolderPayload(@JsonProperty("folder") String folder,
                                 @JsonProperty("title") Optional<String> title,
-                                @JsonProperty("purpose") Optional<String> purpose) {
+                                @JsonProperty("purpose") Optional<String> purpose,
+                                @JsonProperty("withdrawn") boolean withdrawn) {
 
         static FolderPayload of(FolderView folder) {
-            return new FolderPayload(folder.folder(), folder.title(), folder.purpose());
+            return new FolderPayload(folder.folder(), folder.title(), folder.purpose(), folder.withdrawn());
         }
     }
 }

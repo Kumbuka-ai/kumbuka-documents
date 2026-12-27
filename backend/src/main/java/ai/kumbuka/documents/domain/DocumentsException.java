@@ -17,11 +17,14 @@ import java.util.Optional;
  * refusal concerns where it names one -- for an occupied address the document
  * that occupies it, so that the refusal can name the read of it under
  * {@code next} (C8.7, DEC-0043 R18) -- or the redirect that holds it, whose
- * read leads on --, for a change on a former address the redirect, whose
+ * read leads on --, and nothing for the occupied selector of a folder, since
+ * no answer names a call of the administration surface under {@code next}
+ * (C4.8, C5.7), for a change on a former address the redirect, whose
  * current address the refusal names the read of under {@code next}
  * (REA-0001 A1, A3), and for a stale conflict token the
- * document or the section as the caller's own read answers it (DEC-0041), or
- * nothing where the section the token was read from no longer stands. A
+ * document or the section as the caller's own read answers it (DEC-0041), the
+ * folder as {@code folder_read} answers it, or nothing where the section the
+ * token was read from no longer stands. A
  * refusal of an argument that is decided against what stands -- the fields a
  * new section needs, an order that is no permutation of the sections, a token
  * the vocabulary of the scope does not admit ({@link DeclaredTag}) -- names the
@@ -39,6 +42,7 @@ public class DocumentsException extends RuntimeException {
     public enum Reason {
         NOT_FOUND,
         SELECTOR_UNDECLARED,
+        SELECTOR_WITHDRAWN,
         SCOPE_READ_ONLY,
         SCOPE_LOCKED,
         ADDRESS_OCCUPIED,
@@ -78,6 +82,19 @@ public class DocumentsException extends RuntimeException {
     /** The export job that waits or runs in the scope, where a start found one; absent otherwise. */
     private final transient @Nullable RunningExport job;
 
+    /** The folder a stale token was presented for, as it stands, with its scope; absent otherwise. */
+    private final transient @Nullable StandingFolder folder;
+
+    /**
+     * A folder as it stands, with the scope it belongs to, which its address
+     * names.
+     *
+     * @param scope  the slug of the scope
+     * @param folder the folder
+     */
+    public record StandingFolder(String scope, FolderView folder) {
+    }
+
     public DocumentsException(Reason reason) {
         this(reason, null, null, List.of(), null);
     }
@@ -89,12 +106,12 @@ public class DocumentsException extends RuntimeException {
 
     private DocumentsException(Reason reason, @Nullable DocumentView standing, @Nullable SectionView section,
                                List<String> offenders, @Nullable Moved moved, List<String> addresses) {
-        this(reason, standing, section, offenders, moved, addresses, null);
+        this(reason, standing, section, offenders, moved, addresses, null, null);
     }
 
     private DocumentsException(Reason reason, @Nullable DocumentView standing, @Nullable SectionView section,
                                List<String> offenders, @Nullable Moved moved, List<String> addresses,
-                               @Nullable RunningExport job) {
+                               @Nullable RunningExport job, @Nullable StandingFolder folder) {
         super(reason.name(), null, false, false);
         this.reason = reason;
         this.standing = standing;
@@ -103,6 +120,7 @@ public class DocumentsException extends RuntimeException {
         this.moved = moved;
         this.addresses = List.copyOf(addresses);
         this.job = job;
+        this.folder = folder;
     }
 
     /** The refusal of an occupied address, carrying the document that occupies it. */
@@ -155,7 +173,13 @@ public class DocumentsException extends RuntimeException {
      */
     public static DocumentsException running(String scope, ExportJobView standing) {
         return new DocumentsException(Reason.EXPORT_RUNNING, null, null, List.of(), null, List.of(),
-            new RunningExport(scope, standing.id()));
+            new RunningExport(scope, standing.id()), null);
+    }
+
+    /** The refusal of a stale conflict token, carrying the folder of {@code scope} as it stands. */
+    public static DocumentsException stale(String scope, FolderView current) {
+        return new DocumentsException(Reason.CONFLICT_TOKEN_STALE, null, null, List.of(), null, List.of(), null,
+            new StandingFolder(scope, current));
     }
 
     public Reason reason() {
@@ -175,6 +199,11 @@ public class DocumentsException extends RuntimeException {
     /** The section as it stands, where the conflict token presented for it was stale. */
     public Optional<SectionView> currentSection() {
         return reason == Reason.CONFLICT_TOKEN_STALE ? Optional.ofNullable(section) : Optional.empty();
+    }
+
+    /** The folder as it stands, with its scope, where the conflict token presented for it was stale. */
+    public Optional<StandingFolder> currentFolder() {
+        return reason == Reason.CONFLICT_TOKEN_STALE ? Optional.ofNullable(folder) : Optional.empty();
     }
 
     /** The redirect that occupies the address, where a redirect, not a document, occupies it. */

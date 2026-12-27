@@ -822,10 +822,11 @@ public final class ArgumentForm {
      * check of the fields {@link #bounded} reads -- the title, the purpose and
      * the language of a create, the title, the purpose and the summary of an
      * edit, the title of a write, the summary of a derive -- and of the model
-     * and the node of a derive ({@link #provenance}). Every other character
-     * passes.
+     * and the node of a derive ({@link #provenance}), and the title and the
+     * purpose of {@code folder_create} ({@link AdministrationForm#folderCreate}).
+     * Every other character passes.
      */
-    private static boolean holds(String text, int maximum) {
+    static boolean holds(String text, int maximum) {
         return !text.isBlank() && text.length() <= maximum && text.indexOf(NUL) < 0;
     }
 

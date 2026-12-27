@@ -73,7 +73,7 @@ class DigestGuardIT {
             assertThat(slugs(kept)).as("the catalogue of the scope read holds its own document alone")
                 .containsExactly("guard-own");
             assertThat(kept.getLong("remaining")).isZero();
-            assertThat(kept.getList("folders")).containsExactly(Map.of("folder", "default"));
+            assertThat(kept.getList("folders")).containsExactly(Map.of("folder", "default", "withdrawn", false));
             Response counted = given().contentType("application/json").body("{\"page_size\":1}")
                 .post("/api/" + SCOPE + ":digest");
             assertThat(counted.jsonPath().getLong("remaining")).as("nor does the rest count another scope's")
@@ -96,7 +96,7 @@ class DigestGuardIT {
             JsonPath back = digest();
             assertThat(slugs(back)).as("moved back, the catalogue holds its own document again")
                 .containsExactly("guard-own");
-            assertThat(back.getList("folders")).containsExactly(Map.of("folder", "default"));
+            assertThat(back.getList("folders")).containsExactly(Map.of("folder", "default", "withdrawn", false));
         } finally {
             DatabaseResource.execute("DELETE FROM documents.document WHERE scope_id = '" + PRIVATE_ID
                 + "' AND slug = 'guard-private'", "DELETE FROM documents.folder WHERE scope_id = '" + PRIVATE_ID

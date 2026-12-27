@@ -7,21 +7,30 @@
  */
 package ai.kumbuka.documents.domain;
 
+import ai.kumbuka.documents.repository.FolderRepository;
+
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 /**
- * The folders of a scope. {@code default} exists in every scope as a constant
- * of the service, without a stored row (REA-0001 D8); a scope declares no
- * further folder in this step, so every other name is a selector the scope has
- * not declared (C8.7, {@code SELECTOR_UNDECLARED}). The reserved selectors
- * {@code trash} and {@code admin} can never be declared (REA-0001 S4), so they
- * are refused alike. Declared folders come additively, through the
- * administration of a scope's vocabulary.
+ * The folders of a scope, read from the store. {@code default} exists in every
+ * scope as a constant of the service, without a stored row (REA-0001 D8); every
+ * other folder of a scope is the row of a selector it declared through
+ * {@code folder_create} on the administration surface (REA-0002 S1), withdrawn
+ * or not, and a row is never deleted. A row of the selector {@code default},
+ * which can carry its settings, makes it no second folder. Every other name is
+ * a selector the scope has not declared (C8.7, {@code SELECTOR_UNDECLARED}):
+ * a folder is never laid down by its first use (ADR-0012). The reserved
+ * selectors {@code trash} and {@code admin} can never be declared (REA-0001
+ * S4, {@link #reserved}); the check of the table refuses a row of either.
  *
- * <p>The catalogue of a scope ({@code digest}, REA-0001 S8) names the folders
- * the scope has ({@link #of}), and with them the settings row a scope may
- * carry for each ({@link Folder}); a row of any other selector stays out of
- * it, since no scope can declare a folder of that name in this step.
+ * <p>Whether a folder is declared, and whether it takes a new document, is a
+ * rule of the vocabulary of the scope ({@link #require}): the verb surface
+ * decides it before the permission of the call, as it decides the vocabulary
+ * of the tags.
  */
 public final class Folders {
 
@@ -34,24 +43,73 @@ public final class Folders {
      */
     public static final String EVERY = "*";
 
-    private Folders() {
+    /** The selectors no scope declares (REA-0001 S4). */
+    private static final List<String> RESERVED = List.of("admin", "trash");
+
+    /** What a call does with a folder, which decides whether a withdrawn one admits it. */
+    public enum Use {
+
+        /** Lays a new document down in it: a withdrawn folder refuses it ({@code SELECTOR_WITHDRAWN}). */
+        CREATE,
+
+        /** Lists its documents: a withdrawn folder admits it, since its documents stay readable. */
+        LIST
     }
 
-    /** The folders every scope has, by selector: in this step, {@code default} alone. */
-    public static List<String> of() {
-        return List.of(DEFAULT);
+    private final FolderRepository rows;
+
+    Folders(FolderRepository rows) {
+        this.rows = rows;
     }
 
-    /** Whether the scope has the folder {@code folder}: in this step, {@code default} alone. */
-    public static boolean declared(String folder) {
-        return DEFAULT.equals(folder);
+    /** Whether {@code selector} is one of the selectors no scope declares. */
+    public static boolean reserved(String selector) {
+        return RESERVED.contains(selector);
     }
 
-    /** The folder {@code folder}, or the refusal {@code SELECTOR_UNDECLARED}: a vocabulary rule, decided before the permission. */
-    public static String requireDeclared(String folder) {
-        if (!declared(folder)) {
-            throw new DocumentsException(DocumentsException.Reason.SELECTOR_UNDECLARED);
+    /**
+     * Every folder of the scope {@code scopeId}, by selector ascending:
+     * {@code default}, with the title and the purpose of its row where the
+     * scope carries one, and every folder of a row of another selector,
+     * withdrawn or not. One statement.
+     */
+    List<FolderView> of(UUID scopeId) {
+        List<Folder> stored = rows.of(scopeId);
+        List<FolderView> folders = new ArrayList<>();
+        folders.add(FolderView.catalogued(stored.stream().filter(row -> DEFAULT.equals(row.selector())).findFirst()));
+        stored.stream().filter(row -> !DEFAULT.equals(row.selector())).map(FolderView::of).forEach(folders::add);
+        folders.sort(Comparator.comparing(FolderView::folder));
+        return List.copyOf(folders);
+    }
+
+    /**
+     * The folder {@code selector} of the scope {@code scopeId}, as the
+     * administration surface shows it: {@code default} as the constant, open
+     * and without a row; another selector by its row; empty where the scope
+     * has not declared it.
+     */
+    Optional<FolderView> find(UUID scopeId, String selector) {
+        if (DEFAULT.equals(selector)) {
+            return Optional.of(FolderView.ofDefault());
         }
-        return folder;
+        return rows.find(scopeId, selector).map(FolderView::of);
+    }
+
+    /**
+     * The folder {@code selector}, admitted for {@code use} by the rule of
+     * the vocabulary: {@code SELECTOR_UNDECLARED} where the scope has not
+     * declared it, {@code SELECTOR_WITHDRAWN} where a create names a
+     * withdrawn one. {@code default} is admitted without a statement.
+     */
+    String require(UUID scopeId, String selector, Use use) {
+        if (DEFAULT.equals(selector)) {
+            return selector;
+        }
+        Folder row = rows.find(scopeId, selector)
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.SELECTOR_UNDECLARED));
+        if (use == Use.CREATE && row.withdrawn()) {
+            throw new DocumentsException(DocumentsException.Reason.SELECTOR_WITHDRAWN);
+        }
+        return selector;
     }
 }

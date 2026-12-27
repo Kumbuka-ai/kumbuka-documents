@@ -12,6 +12,7 @@ import ai.kumbuka.documents.domain.AttachmentView;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.ExportFile;
 import ai.kumbuka.documents.domain.ExportJobView;
+import ai.kumbuka.documents.domain.FolderView;
 import ai.kumbuka.documents.domain.SectionView;
 import ai.kumbuka.documents.platform.ScopeDirectory;
 import org.jboss.logging.Logger;
@@ -217,6 +218,11 @@ public final class PlatformLog {
             actor.subject().codePoints().forEach(point -> subject.append(point > ' ' && point < 0x7F
                 ? (char) point : '_'));
             return new TechnicalAddress(subject.toString());
+        }
+
+        /** The technical address of the row of a folder: {@code folder/<id>}, never its selector. */
+        public static TechnicalAddress of(FolderView.Stored folder) {
+            return new TechnicalAddress("folder/" + folder.id());
         }
 
         /** The technical address of an object of the attachment store named by its kind and its digest. */

@@ -13,11 +13,14 @@ import ai.kumbuka.documents.adapter.payload.EmptiedPayload;
 import ai.kumbuka.documents.adapter.payload.ErasedPayload;
 import ai.kumbuka.documents.adapter.payload.ExportPagePayload;
 import ai.kumbuka.documents.adapter.payload.ExportPayload;
+import ai.kumbuka.documents.adapter.payload.FolderStatePayload;
 import ai.kumbuka.documents.adapter.payload.UnreferencedPayload;
 import ai.kumbuka.documents.adapter.payload.UploadedPayload;
 import ai.kumbuka.documents.domain.AttachmentUpload;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.domain.ExportObject;
+import ai.kumbuka.documents.domain.FolderDeclaration;
+import ai.kumbuka.documents.domain.FolderView;
 import ai.kumbuka.documents.domain.Uploaded;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.AdministrationCall;
@@ -32,6 +35,9 @@ import ai.kumbuka.documents.surface.ExportFetching;
 import ai.kumbuka.documents.surface.ExportPaging;
 import ai.kumbuka.documents.surface.ExportReading;
 import ai.kumbuka.documents.surface.Exporting;
+import ai.kumbuka.documents.surface.FolderAddressing;
+import ai.kumbuka.documents.surface.FolderCall;
+import ai.kumbuka.documents.surface.FolderCreation;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.UnexpectedFailures;
@@ -66,9 +72,9 @@ import java.util.Optional;
 /**
  * The REST exposition of the administration surface of the lifecycle (C1.6,
  * C3.5; REA-0001 S10, S11, S12, S13, A1, D10), under {@code /api/{scope}/admin/},
- * the literal segment {@code admin} reserved and never a folder. Eighteen
- * routes, each a row of {@code administration-surface.tsv}: eleven of the
- * calls, six {@code POST}, four {@code GET} and one {@code DELETE}, listed
+ * the literal segment {@code admin} reserved and never a folder. Twenty-two
+ * routes, each a row of {@code administration-surface.tsv}: fifteen of the
+ * calls, nine {@code POST}, five {@code GET} and one {@code DELETE}, listed
  * here, and seven catch-alls on {@code {path: .*}}, one per method --
  * {@code GET}, {@code HEAD}, {@code OPTIONS}, {@code POST}, {@code PATCH},
  * {@code PUT} and {@code DELETE} --, which carry no call of their own (the
@@ -124,7 +130,22 @@ import java.util.Optional;
  *       archive of a done export job of the scope, streamed through the
  *       service from the store ({@link ExportDelivery}), never through the
  *       redirect of a delivery of an attachment, no argument in the query;
- *       {@code If-None-Match} and {@code Range} are not read.</li>
+ *       {@code If-None-Match} and {@code Range} are not read;</li>
+ *   <li>{@code POST /api/{scope}/admin/folders} declares a folder of the scope
+ *       (REA-0002 S1), its body {@code {"selector", "title", "purpose"}}, its
+ *       idempotency key in {@code Idempotency-Key}, no argument in the query;
+ *       it answers {@code 201}, the folder ({@link FolderStatePayload}), its
+ *       conflict token in {@code ETag} and the path of its read in
+ *       {@code Location};</li>
+ *   <li>{@code GET /api/{scope}/admin/folders/{folder}} reads a folder of the
+ *       scope ({@link FolderStatePayload}), its conflict token in {@code ETag}
+ *       where it has a row, no argument in the query;</li>
+ *   <li>{@code POST /api/{scope}/admin/{folder}:withdraw} withdraws a folder
+ *       and {@code POST /api/{scope}/admin/{folder}:restore} restores a
+ *       withdrawn one, each with its conflict token in {@code If-Match}, an
+ *       empty body and no argument in the query; an idempotency key either is
+ *       sent is not read. Both answer {@code 200}, the folder as it then stands
+ *       and its new conflict token in {@code ETag}.</li>
  * </ul>
  *
  * <p>Every other path and every other method under {@code /api/{scope}/admin},
@@ -137,9 +158,13 @@ import java.util.Optional;
  * segment on the last segment -- with another method or another colon verb,
  * the path of the upload with another method ({@code POST}), the path
  * {@code exports} with another method ({@code GET, POST}), the path of an
- * export job with another method ({@code GET, DELETE}), or the path of an
- * object of its archive with another method ({@code GET}) (C3.3), else
- * {@code NOT_FOUND}. The segment
+ * export job with another method ({@code GET, DELETE}), the path of an
+ * object of its archive with another method ({@code GET}), the path
+ * {@code folders} with another method ({@code POST}), the path of the read of
+ * a folder with another method ({@code GET}), or the path of a folder with a
+ * colon segment with another method or another colon verb ({@code POST},
+ * naming the withdrawal and the restore) (C3.3), else {@code NOT_FOUND}. The
+ * segment
  * {@code attachments} is no reserved folder:
  * on a path of three segments under a folder of that name the colon segment
  * alone decides between an erasure, {@code :erase}, and an unprotect, every
@@ -148,7 +173,15 @@ import java.util.Optional;
  * colon, {@code exports/{job}}, is the path of an export job, only a path of
  * three segments without a colon, {@code exports/{job}/{file}}, the path of an
  * object of its archive, and a restore and an unprotect under a folder of that
- * name keep their routes.
+ * name keep their routes. Nor is the segment {@code folders}: only the path
+ * {@code folders} itself is the declaration and only a path of two segments
+ * without a colon, {@code folders/{folder}}, the read of a folder, and a
+ * restore and an unprotect under a folder of that name keep their routes. A
+ * path of one segment with a colon is a folder with its colon segment --
+ * {@code :withdraw} and {@code :restore} for every folder, {@code attachments}
+ * and {@code exports} among them --, but for {@code trash:...} and every other
+ * colon segment on {@code attachments}, which keep the emptying and the query
+ * of the unreferenced objects.
  * The rules of the verb routes hold the same: the
  * challenge to an anonymous call (C15.4), then the header
  * {@code Kumbuka-Surface} (C14.5), the route, the form of the arguments
@@ -183,6 +216,12 @@ public class AdministrationResource {
     /** The call of the path {@code exports/{job}/{file}}: the fetch. */
     private static final List<ExportCall> FILE_CALLS = List.of(ExportCall.FETCH);
 
+    /** The path of the declaration of a folder, and the first segment of the path of its read. */
+    private static final String FOLDERS = FolderCall.SEGMENT;
+
+    /** The calls a path of one segment with a colon carries for its folder: the withdrawal and the restore. */
+    private static final List<FolderCall> FOLDER_COLON_CALLS = List.of(FolderCall.WITHDRAW, FolderCall.RESTORE);
+
     /** A browser and every cache keep no copy of an object of an archive. */
     private static final String NO_STORE = "no-store";
 
@@ -212,6 +251,46 @@ public class AdministrationResource {
                               @PathParam("document") String document, @PathParam("section") String section,
                               @Context HttpHeaders headers, @Context UriInfo uri, @Nullable String body) {
         return unprotecting(scope, folder, document, section, headers, uri, body);
+    }
+
+    @POST
+    @Path("{folder:[^/:]+}:withdraw")
+    @Consumes(MediaType.WILDCARD)
+    public Response folderWithdraw(@PathParam("scope") String scope, @PathParam("folder") String folder,
+                                   @Context HttpHeaders headers, @Context UriInfo uri, @Nullable String body) {
+        return folderChanging(FolderCall.WITHDRAW, scope, folder, headers, uri, body);
+    }
+
+    @POST
+    @Path("{folder:[^/:]+}:restore")
+    @Consumes(MediaType.WILDCARD)
+    public Response folderRestore(@PathParam("scope") String scope, @PathParam("folder") String folder,
+                                  @Context HttpHeaders headers, @Context UriInfo uri, @Nullable String body) {
+        return folderChanging(FolderCall.RESTORE, scope, folder, headers, uri, body);
+    }
+
+    @POST
+    @Path(FOLDERS)
+    @Consumes(MediaType.WILDCARD)
+    public Response folderCreate(@PathParam("scope") String scope, @Context HttpHeaders headers,
+                                 @Context UriInfo uri, @Nullable String body) {
+        return declaring(scope, headers, uri, body);
+    }
+
+    /**
+     * The read of a folder. A path whose last segment holds a colon is no
+     * read of a folder but the path of a restore under a folder named
+     * {@code folders}, refused with {@code VERB_NOT_CARRIED} on {@code GET},
+     * as {@link #exported} decides it for a folder named {@code exports}.
+     */
+    @GET
+    @Path(FOLDERS + "/{folder:[^/:]+}")
+    public Response folderRead(@PathParam("scope") String scope, @PathParam("folder") String folder,
+                               @Context HttpHeaders headers, @Context UriInfo uri) {
+        if (folder.contains(":")) {
+            return notCarried(FOLDERS + "/" + folder, headers);
+        }
+        return folderReading(scope, folder, headers, uri);
     }
 
     @POST
@@ -368,6 +447,9 @@ public class AdministrationResource {
         if (exportFile(segments)) {
             return fetching(scope, segments[1], segments[2], headers, uri, routing);
         }
+        if (folderPath(segments)) {
+            return folderReading(scope, segments[1], headers, uri);
+        }
         return notCarried(path, headers);
     }
 
@@ -519,6 +601,120 @@ public class AdministrationResource {
             && !segments[2].isEmpty() && !segments[1].contains(":") && !segments[2].contains(":");
     }
 
+    /**
+     * Whether {@code segments} is the path of the read of a folder:
+     * {@code folders/{folder}}, no segment empty and no colon in it.
+     */
+    private static boolean folderPath(String[] segments) {
+        return segments.length == 2 && segments[0].equals(FOLDERS) && !segments[1].isEmpty()
+            && !segments[1].contains(":");
+    }
+
+    /**
+     * Whether {@code segments} is the path of a folder with a colon segment:
+     * one segment, a folder before its first colon, and after it
+     * {@code withdraw}, {@code restore}, or another colon verb on a segment
+     * that is neither {@code trash} nor {@code attachments}, whose colon
+     * segments are the emptying's and the query of the unreferenced objects'
+     * ({@link #carried}). So a folder named {@code attachments} is withdrawn
+     * and restored as every other folder.
+     */
+    private static boolean folderColonPath(String[] segments) {
+        if (segments.length != 1) {
+            return false;
+        }
+        int colon = segments[0].indexOf(':');
+        if (colon <= 0) {
+            return false;
+        }
+        String object = segments[0].substring(0, colon);
+        return folderColon(segments).isPresent() || (!object.equals(TRASH) && !object.equals(ATTACHMENTS));
+    }
+
+    /**
+     * The call of a folder a path of one segment carries with its colon
+     * segment: {@code {folder}:withdraw} the withdrawal, {@code {folder}:restore}
+     * the restore, whatever the folder is named; empty for every other path.
+     */
+    private static Optional<FolderCall> folderColon(String[] segments) {
+        if (segments.length != 1) {
+            return Optional.empty();
+        }
+        int colon = segments[0].indexOf(':');
+        if (colon <= 0) {
+            return Optional.empty();
+        }
+        String verb = segments[0].substring(colon + 1);
+        return FOLDER_COLON_CALLS.stream().filter(named -> named.spelled().orElseThrow().equals(verb)).findFirst();
+    }
+
+    /**
+     * The declaration of a folder, reached from {@link #folderCreate} and from
+     * {@link #post}: {@code 201} and the folder as it stands, its conflict
+     * token in {@code ETag} and the path of its read in {@code Location}; a
+     * repeated idempotency key answers the same.
+     */
+    private Response declaring(String scope, HttpHeaders headers, UriInfo uri, @Nullable String body) {
+        if (identity.isAnonymous()) {
+            return RestCall.challenge();
+        }
+        Caller caller = caller(headers);
+        call.attempted(FolderCall.CREATE.callName());
+        Map<String, Object> members = uri.getQueryParameters().isEmpty() ? RestCall.members(body) : Map.of();
+        FolderCreation creation = AdministrationForm.folderCreate(scope, uri.getQueryParameters(), members,
+            key(headers));
+        FolderDeclaration declared = administration.folderCreate(creation, caller);
+        return folder(201, declared.folder())
+            .header("Location", FolderCall.path(creation.scope(), declared.folder().folder())).build();
+    }
+
+    /**
+     * The read of a folder, reached from {@link #folderRead} and from
+     * {@link #get}: {@code 200} and the folder as it stands, its conflict
+     * token in {@code ETag} where it has a row.
+     */
+    private Response folderReading(String scope, String folder, HttpHeaders headers, UriInfo uri) {
+        if (identity.isAnonymous()) {
+            return RestCall.challenge();
+        }
+        Caller caller = caller(headers);
+        call.attempted(FolderCall.READ.callName());
+        FolderAddressing addressing = AdministrationForm.folder(scope, folder, uri.getQueryParameters(),
+            Optional.empty());
+        return folder(200, administration.folderRead(addressing, caller)).build();
+    }
+
+    /**
+     * A withdrawal or a restore of a folder, reached from
+     * {@link #folderWithdraw}, {@link #folderRestore} and {@link #post}:
+     * {@code 200} and the folder as it then stands, its new conflict token in
+     * {@code ETag}. Its conflict token comes from {@code If-Match}; an
+     * idempotency key it is sent is not read.
+     */
+    private Response folderChanging(FolderCall named, String scope, String folder, HttpHeaders headers, UriInfo uri,
+                                    @Nullable String body) {
+        if (identity.isAnonymous()) {
+            return RestCall.challenge();
+        }
+        Caller caller = caller(headers);
+        call.attempted(named.callName());
+        if (RestCall.members(body).values().stream().anyMatch(value -> value != null)) {
+            throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, List.of());
+        }
+        FolderAddressing addressing = AdministrationForm.folder(scope, folder, uri.getQueryParameters(),
+            DocumentResource.token(headers.getHeaderString(HttpHeaders.IF_MATCH)));
+        FolderView changed = named == FolderCall.WITHDRAW ? administration.folderWithdraw(addressing, caller)
+            : administration.folderRestore(addressing, caller);
+        return folder(200, changed).build();
+    }
+
+    /** The answer about a folder, its conflict token as {@code ETag} where it has a row (C10.3). */
+    private static Response.ResponseBuilder folder(int status, FolderView folder) {
+        Response.ResponseBuilder built = Response.status(status).entity(FolderStatePayload.of(folder))
+            .type(MediaType.APPLICATION_JSON);
+        return folder.stored().map(stored -> built.header("ETag", "\"" + stored.token() + "\"")).orElse(built);
+    }
+
     @POST
     @Path("{path: .*}")
     @Consumes(MediaType.WILDCARD)
@@ -530,13 +726,27 @@ public class AdministrationResource {
         if (path.equals(EXPORTS)) {
             return exporting(scope, headers, uri, body);
         }
-        caller(headers);
+        if (path.equals(FOLDERS)) {
+            return declaring(scope, headers, uri, body);
+        }
         String[] segments = segments(path);
+        Optional<FolderCall> folderCall = folderColon(segments);
+        if (folderCall.isPresent()) {
+            String object = segments[0].substring(0, segments[0].indexOf(':'));
+            return folderChanging(folderCall.get(), scope, object, headers, uri, body);
+        }
+        caller(headers);
+        if (folderColonPath(segments)) {
+            throw notCarriedFolder(FOLDER_COLON_CALLS);
+        }
         if (exportJob(segments)) {
             throw notCarried(JOB_CALLS);
         }
         if (exportFile(segments)) {
             throw notCarried(FILE_CALLS);
+        }
+        if (folderPath(segments)) {
+            throw notCarriedFolder(List.of(FolderCall.READ));
         }
         AdministrationCall carried = carried(segments)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
@@ -666,6 +876,15 @@ public class AdministrationResource {
         if (exportFile(segments(path))) {
             throw notCarried(FILE_CALLS);
         }
+        if (path.equals(FOLDERS)) {
+            throw notCarriedFolder(List.of(FolderCall.CREATE));
+        }
+        if (folderPath(segments(path))) {
+            throw notCarriedFolder(List.of(FolderCall.READ));
+        }
+        if (folderColonPath(segments(path))) {
+            throw notCarriedFolder(FOLDER_COLON_CALLS);
+        }
         throw notCarried(carried(segments(path))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND)));
     }
@@ -677,6 +896,17 @@ public class AdministrationResource {
      */
     private SurfaceException notCarried(List<ExportCall> calls) {
         call.allow(String.join(", ", calls.stream().map(ExportCall::method).toList()));
+        return SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED,
+            calls.stream().map(carried -> carried.callName().toString()).toList()).beforeTheRoute();
+    }
+
+    /**
+     * The refusal of a method or a colon verb a path of the folders does not
+     * carry (C3.3): {@code Allow} names the methods of {@code calls}, the
+     * path's calls, each once, and {@code accepts} their names.
+     */
+    private SurfaceException notCarriedFolder(List<FolderCall> calls) {
+        call.allow(String.join(", ", calls.stream().map(FolderCall::method).distinct().toList()));
         return SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED,
             calls.stream().map(carried -> carried.callName().toString()).toList()).beforeTheRoute();
     }

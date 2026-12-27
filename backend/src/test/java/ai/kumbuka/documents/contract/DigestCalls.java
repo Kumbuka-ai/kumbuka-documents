@@ -134,9 +134,10 @@ final class DigestCalls {
     }
 
     /**
-     * Lays down, past every policy, the settings row of the folder
-     * {@code selector} of the scope {@code scopeId} of {@code tenant}, with
-     * {@code title} and {@code purpose}, as folder administration will.
+     * Lays down, past every policy, the row of the folder {@code selector} of
+     * the scope {@code scopeId} of {@code tenant}, open, with {@code title}
+     * and {@code purpose}: for a scope or a tenant no call of the writer
+     * reaches, and for the row of {@code default}, which no call lays down.
      */
     static void folderRow(String tenant, String scopeId, String selector, String title, String purpose) {
         DatabaseResource.execute("INSERT INTO documents.folder (id, tenant_id, scope_id, selector, title, purpose, "
@@ -144,7 +145,7 @@ final class DigestCalls {
             + scopeId + "', '" + selector + "', '" + title + "', '" + purpose + "', false, now(), now(), now())");
     }
 
-    /** Removes, past every policy, the settings row of the folder {@code selector} of the scope {@code scopeId}. */
+    /** Removes, past every policy, the row of the folder {@code selector} of the scope {@code scopeId}. */
     static void noFolderRow(String scopeId, String selector) {
         DatabaseResource.execute("DELETE FROM documents.folder WHERE scope_id = '" + scopeId + "' AND selector = '"
             + selector + "'");

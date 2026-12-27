@@ -139,10 +139,19 @@ public class VerbSurface {
         }
     }
 
+    /**
+     * Lays down a document, in the check order of C1.3: the scope's
+     * visibility; the folder against the vocabulary of the scope, a folder it
+     * has not declared {@code SELECTOR_UNDECLARED} and a withdrawn one
+     * {@code SELECTOR_WITHDRAWN} (REA-0002 S1), both before the permission, so
+     * that a reader learns them too; then the domain service, which decides
+     * the permission, the lock of the scope, the folder again under the lock
+     * of its row, the key and the address.
+     */
     public Answer create(Arguments arguments, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         DocumentDraft draft = arguments.laid();
-        Folders.requireDeclared(draft.folder());
+        permitted(() -> documents.selector(scope.slug(), scope.id(), draft.folder(), Folders.Use.CREATE));
         DocumentView document = permitted(() -> documents.create(scope.slug(), caller.subject(), draft,
             arguments.idempotencyKey()));
         PlatformLog.written(Verb.CREATE.name(false), PlatformLog.TechnicalAddress.of(document),
@@ -452,7 +461,8 @@ public class VerbSurface {
      * is refused before the scope is looked at, as every refusal of a paging
      * argument is decided without knowing the scope; a scope the caller does
      * not see answers {@code NOT_FOUND}, never an empty page; a folder the
-     * scope has not declared is refused as on a create; then the domain
+     * scope has not declared is refused as on a create, and a withdrawn one
+     * is listed, since its documents stay readable; then the domain
      * service resolves the fields of the filter against the model of the
      * target ({@code PREDICATE_UNKNOWN}, the operators, the literal types),
      * holds {@code count} against the fields that name a person, resolves the
@@ -477,7 +487,8 @@ public class VerbSurface {
         }
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         Optional<String> folder = listed.everyFolder() ? Optional.empty()
-            : Optional.of(Folders.requireDeclared(listed.folder()));
+            : Optional.of(permitted(() -> documents.selector(scope.slug(), scope.id(), listed.folder(),
+                Folders.Use.LIST)));
         if (listed.target() == QueryModel.Target.SECTION) {
             Selection<SectionHit> found = permitted(() -> documents.querySections(scope.slug(), scope.id(), folder,
                 page, listed.filter(), listed.count(), listed.select(), listed.expand(),

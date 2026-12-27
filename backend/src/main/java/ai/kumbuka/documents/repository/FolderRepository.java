@@ -11,28 +11,43 @@ import ai.kumbuka.documents.domain.Folder;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
-import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
- * The settings rows of the folders in the store (V3). The access API lives
- * here and nowhere else (C17.1), bound to the tenant and in a transaction on
- * every public method (C19.3). The runtime role holds SELECT on the table and
- * nothing else (V3): the catalogue of a scope reads the rows of its folders,
- * and nothing writes one in this step.
+ * The rows of the folders in the store (V3, V8). The access API lives here and
+ * nowhere else (C17.1), bound to the tenant and in a transaction on every
+ * public method (C19.3). The runtime role holds SELECT, INSERT and UPDATE on
+ * the table and no DELETE (V8): {@code folder_create} lays a row down
+ * ({@link #insert}), {@code folder_withdraw} and {@code folder_restore} change
+ * it under its lock ({@link #lock}, {@link #save}), and the create of a
+ * document reads the row of its folder under the same lock and sets the time
+ * of its first document.
  *
- * <p>The read binds the scope and the selectors in its own statement. The
- * table's restrictive policy {@code folder_scope_visible} holds for INSERT
- * alone, so without that binding a session of the tenant would read the rows
- * of every scope of the tenant, those of the scopes its subject sees and those
- * of the others alike; the tenant policy and the ORM bind the tenant.
+ * <p>Every read binds the scope in its own statement. The table's restrictive
+ * policy {@code folder_scope_visible} holds for INSERT alone, so without that
+ * binding a session of the tenant would read the rows of every scope of the
+ * tenant, those of the scopes its subject sees and those of the others alike;
+ * the tenant policy and the ORM bind the tenant.
+ *
+ * <p>Two declarations of one selector in one scope at the same moment are
+ * serialised by a transaction-bound advisory lock over the scope and the
+ * selector ({@link #lockSelector}), as two creates of one address of a
+ * document are: no row exists to lock before the first has laid it down, and
+ * {@code uq_folder_selector} stays the last wall, never the regular way of
+ * the refusal.
  */
 @ApplicationScoped
 @TenantBound
 public class FolderRepository {
+
+    private static final String SCOPE = "scope";
+    private static final String SELECTOR = "selector";
 
     private final EntityManager entities;
 
@@ -40,11 +55,79 @@ public class FolderRepository {
         this.entities = entities;
     }
 
-    /** The rows of the folders {@code selectors} of the scope {@code scopeId}; a folder without one has none. */
+    /** The rows of every folder of the scope {@code scopeId}, withdrawn or not, in no particular order. */
     @Transactional
-    public List<Folder> of(UUID scopeId, Collection<String> selectors) {
-        return entities.createQuery("SELECT f FROM Folder f WHERE f.scopeId = :scope AND f.selector IN :selectors",
+    public List<Folder> of(UUID scopeId) {
+        return entities.createQuery("SELECT f FROM Folder f WHERE f.scopeId = :scope", Folder.class)
+            .setParameter(SCOPE, scopeId).getResultList();
+    }
+
+    /** The row of the folder {@code selector} of the scope {@code scopeId}. */
+    @Transactional
+    public Optional<Folder> find(UUID scopeId, String selector) {
+        return bySelector(scopeId, selector).getResultStream().findFirst();
+    }
+
+    /** The row of identity {@code id} of the scope {@code scopeId}: the folder an idempotency key names. */
+    @Transactional
+    public Optional<Folder> findById(UUID scopeId, UUID id) {
+        return entities.createQuery("SELECT f FROM Folder f WHERE f.scopeId = :scope AND f.id = :id", Folder.class)
+            .setParameter(SCOPE, scopeId).setParameter("id", id).getResultStream().findFirst();
+    }
+
+    /**
+     * The row of the folder {@code selector} of the scope {@code scopeId},
+     * locked for the transaction ({@code PESSIMISTIC_WRITE}) and read again
+     * under the lock (C11.1): a withdrawal, a restore and the create of a
+     * document under the folder wait for each other and each reads what the
+     * one before it committed.
+     */
+    @Transactional
+    public Optional<Folder> lock(UUID scopeId, String selector) {
+        return bySelector(scopeId, selector).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultStream()
+            .findFirst().map(this::underLock);
+    }
+
+    /**
+     * Takes the lock of the selector {@code selector} of the scope
+     * {@code scopeId}, held until the transaction ends, and waits while
+     * another transaction holds it: a transaction-bound advisory lock of
+     * PostgreSQL over the scope and the selector, as
+     * {@link DocumentRepository#lockAddress} takes one over an address.
+     */
+    @Transactional
+    public void lockSelector(UUID scopeId, String selector) {
+        entities.createNativeQuery("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended("
+                + "CAST(:lock AS text), 0))) AS held")
+            .setParameter("lock", LockText.of("folder", scopeId.toString(), selector))
+            .getSingleResult();
+    }
+
+    /** Lays down the row of a folder. */
+    @Transactional
+    public Folder insert(Folder folder) {
+        entities.persist(folder);
+        entities.flush();
+        return folder;
+    }
+
+    /** Writes the changes of a folder this transaction holds. */
+    @Transactional
+    public void save(Folder folder) {
+        if (!entities.contains(folder)) {
+            throw new IllegalStateException("a folder is saved only while the transaction that changed it holds it");
+        }
+        entities.flush();
+    }
+
+    private TypedQuery<Folder> bySelector(UUID scopeId, String selector) {
+        return entities.createQuery("SELECT f FROM Folder f WHERE f.scopeId = :scope AND f.selector = :selector",
                 Folder.class)
-            .setParameter("scope", scopeId).setParameter("selectors", selectors).getResultList();
+            .setParameter(SCOPE, scopeId).setParameter(SELECTOR, selector);
+    }
+
+    private Folder underLock(Folder folder) {
+        entities.refresh(folder);
+        return folder;
     }
 }

@@ -19,6 +19,8 @@ import ai.kumbuka.documents.domain.ExportJobView;
 import ai.kumbuka.documents.domain.ExportListing;
 import ai.kumbuka.documents.domain.ExportObject;
 import ai.kumbuka.documents.domain.ExportService;
+import ai.kumbuka.documents.domain.FolderDeclaration;
+import ai.kumbuka.documents.domain.FolderView;
 import ai.kumbuka.documents.domain.Moved;
 import ai.kumbuka.documents.domain.Page;
 import ai.kumbuka.documents.domain.SectionView;
@@ -41,12 +43,13 @@ import java.util.function.Supplier;
 /**
  * The administration surface of the lifecycle (C1.6, REA-0001 S10, S12, D10):
  * the second entry class beside {@link VerbSurface}, reached by the REST
- * adapter alone and never by the MCP adapter (C3.5, C4.8). Its eleven calls --
+ * adapter alone and never by the MCP adapter (C3.5, C4.8). Its fifteen calls --
  * restore a document from the trash, lift the protection of a section, empty
  * the trash of a list of documents, upload an object into the attachment
  * store of a scope, list the objects of that store no section names, erase
  * one of them, start the export of a scope, list its export jobs, read one,
- * fetch an object of its archive, delete it with its archive -- are no verbs,
+ * fetch an object of its archive, delete it with its archive, declare a
+ * folder of a scope, read one, withdraw one and restore one -- are no verbs,
  * and none of them is declared or listed as a tool (C5.7); none is named
  * under {@code next} but the read of an export job, which the refusal
  * {@code EXPORT_RUNNING} of a start, a fetch and a deletion names (REA-0001
@@ -114,6 +117,23 @@ import java.util.function.Supplier;
  * failed, and none spans a request to the store; a fetch writes one log line
  * per object it opened, a deletion one when it begins to delete objects and
  * one when it completed or stopped, each naming the acting subject.
+ *
+ * <p>The declaration, the withdrawal and the restore of a folder (REA-0002
+ * S1, S14) are calls of the reserved path, under
+ * {@code documents.folder.create}, {@code documents.folder.withdraw} and
+ * {@code documents.folder.restore}; the read of a folder is a read under
+ * {@code documents.content.read} and admits every client, as an upload does.
+ * The adapter has closed their arguments, the body of a declaration and the
+ * folder of the path among them; then, in this order: the scope's visibility
+ * ({@code NOT_FOUND}); for a withdrawal and a restore the folder, resolved
+ * through its read, so that a folder the scope has not declared answers
+ * {@code NOT_FOUND} to every caller who sees the scope; then the domain
+ * service, whose permission is checked by the security layer before its body
+ * ({@code SCOPE_READ_ONLY}), and whose body holds the reserved path first
+ * ({@code ACTOR_DELEGATED}), then the lock or the retirement of the scope
+ * ({@code SCOPE_LOCKED}), then the rules of the folder. A locked or a retired
+ * scope is read. Each runs in the transaction of the call; a declaration that
+ * laid a row down, a withdrawal and a restore write one log line each.
  */
 @ApplicationScoped
 @Transactional
@@ -388,6 +408,67 @@ public class AdministrationSurface {
                 PlatformLog.deletionInterrupted(named, address, actor, scope, interrupted);
             }
         }
+    }
+
+    /**
+     * Declares the folder of {@code creation} in its scope (REA-0002 S1) and
+     * answers it as it stands, and whether this call declared it; one log
+     * line where it did.
+     */
+    public FolderDeclaration folderCreate(FolderCreation creation, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(creation.scope(), caller);
+        Optional<CallFacts> call = facts.facts();
+        FolderDeclaration declared = permitted(() -> documents.folderCreate(scope.slug(), caller.subject(),
+            creation.draft(), creation.idempotencyKey(), call));
+        if (declared.created()) {
+            written(FolderCall.CREATE, declared.folder(), scope);
+        }
+        return declared;
+    }
+
+    /** The folder of {@code addressing} as it stands (REA-0002 S1). */
+    public FolderView folderRead(FolderAddressing addressing, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(addressing.scope(), caller);
+        return permitted(() -> documents.folderRead(scope.slug(), scope.id(), addressing.folder()));
+    }
+
+    /**
+     * Withdraws the folder of {@code addressing} under its conflict token
+     * (REA-0002 S1) and answers it as it then stands; one log line.
+     */
+    public FolderView folderWithdraw(FolderAddressing addressing, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(addressing.scope(), caller);
+        permitted(() -> documents.folderRead(scope.slug(), scope.id(), addressing.folder()));
+        Optional<CallFacts> call = facts.facts();
+        FolderView withdrawn = permitted(() -> documents.folderWithdraw(scope.slug(), caller.subject(),
+            addressing.folder(), addressing.conflictToken(), call));
+        written(FolderCall.WITHDRAW, withdrawn, scope);
+        return withdrawn;
+    }
+
+    /**
+     * Restores the withdrawn folder of {@code addressing} under its conflict
+     * token (REA-0002 S1) and answers it as it then stands; one log line.
+     */
+    public FolderView folderRestore(FolderAddressing addressing, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(addressing.scope(), caller);
+        permitted(() -> documents.folderRead(scope.slug(), scope.id(), addressing.folder()));
+        Optional<CallFacts> call = facts.facts();
+        FolderView restored = permitted(() -> documents.folderRestore(scope.slug(), caller.subject(),
+            addressing.folder(), addressing.conflictToken(), call));
+        written(FolderCall.RESTORE, restored, scope);
+        return restored;
+    }
+
+    /**
+     * The log line of a completed write of the folder {@code folder}: the
+     * call, the technical address of its row and the scope's id (C13.3),
+     * never its selector, its title or its purpose.
+     */
+    private static void written(FolderCall named, FolderView folder, ScopeDirectory.VisibleScope scope) {
+        FolderView.Stored row = folder.stored()
+            .orElseThrow(() -> new IllegalStateException("a written folder has a row"));
+        PlatformLog.written(named.callName(), PlatformLog.TechnicalAddress.of(row), PlatformLog.ScopeId.of(scope));
     }
 
     /**

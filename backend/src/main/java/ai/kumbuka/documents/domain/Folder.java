@@ -13,27 +13,29 @@ import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import org.hibernate.annotations.Immutable;
 import org.hibernate.annotations.TenantId;
 import org.jspecify.annotations.Nullable;
 
+import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
- * The settings row of a folder of a scope (V3; the data model, class Folder):
- * its title and its purpose. A scope has the folder {@code default} without a
- * row (REA-0001 D8, {@link Folders}); a row arises with the first setting
- * written for a folder, and no call of this step writes one.
+ * The row of a folder of a scope (V3, V8; the data model, class Folder): a
+ * selector the scope declares, with its title and its purpose (REA-0002 S1).
+ * A scope has the folder {@code default} without a row (REA-0001 D8,
+ * {@link Folders}); every other folder of a scope is a row, laid down by
+ * {@code folder_create} on the administration surface.
  *
- * <p>Immutable: the service reads the row for the catalogue of a scope
- * ({@code digest}, REA-0001 S8) and writes nothing to it; the runtime role
- * holds {@code SELECT} on the table and nothing else (V3). The column
- * {@code withdrawn} decides nothing in this step, so it is not mapped; it
- * comes with the folder declarations. Neither are the conflict token and the
- * times, which no answer of this step shows.
+ * <p>The selector, the title, the purpose, the scope and the time of the
+ * insert are mapped as not updatable, so that no update of the row writes
+ * them: a folder is withdrawn ({@link #withdraw}) and restored
+ * ({@link #restore}), each moving its time and its conflict token (C10.1), and
+ * the create of the first document under it sets {@code first_document_at}
+ * once ({@link #firstDocument}). No call deletes a row: the runtime role
+ * holds no DELETE on the table (V8).
  */
 @Entity
-@Immutable
 @Table(name = "folder")
 public class Folder {
 
@@ -59,6 +61,21 @@ public class Folder {
     @Column(name = "purpose", nullable = false, updatable = false)
     private String purpose;
 
+    @Column(name = "withdrawn", nullable = false)
+    private boolean withdrawn;
+
+    @Column(name = "conflict_token", nullable = false)
+    private Instant conflictToken;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    @Column(name = "first_document_at")
+    private @Nullable Instant firstDocumentAt;
+
     /** For the ORM. */
     protected Folder() {
         this.id = new UUID(0, 0);
@@ -66,6 +83,30 @@ public class Folder {
         this.selector = "";
         this.title = "";
         this.purpose = "";
+        this.conflictToken = Instant.EPOCH;
+        this.createdAt = Instant.EPOCH;
+        this.updatedAt = Instant.EPOCH;
+    }
+
+    /**
+     * A folder declared now: open, its time and its conflict token
+     * {@code at}, no document under it yet.
+     *
+     * @param id      its technical identity
+     * @param scopeId the scope it belongs to
+     * @param draft   its selector, its title and its purpose
+     * @param at      the time of the declaration
+     */
+    Folder(UUID id, UUID scopeId, FolderDraft draft, Instant at) {
+        this.id = id;
+        this.scopeId = scopeId;
+        this.selector = draft.selector();
+        this.title = draft.title();
+        this.purpose = draft.purpose();
+        this.withdrawn = false;
+        this.conflictToken = at;
+        this.createdAt = at;
+        this.updatedAt = at;
     }
 
     /** Its technical identity. */
@@ -91,5 +132,62 @@ public class Folder {
     /** What the folder is for. */
     public String purpose() {
         return purpose;
+    }
+
+    /** Whether the folder is withdrawn: it takes no new document. */
+    public boolean withdrawn() {
+        return withdrawn;
+    }
+
+    /** The moment its conflict token names. */
+    public Instant conflictToken() {
+        return conflictToken;
+    }
+
+    /** When it was declared. */
+    public Instant createdAt() {
+        return createdAt;
+    }
+
+    /** When it last changed. */
+    public Instant updatedAt() {
+        return updatedAt;
+    }
+
+    /** When the first document was laid down under it; empty while none was. */
+    public Optional<Instant> firstDocumentAt() {
+        return Optional.ofNullable(firstDocumentAt);
+    }
+
+    /** Withdraws the open folder at {@code at}: its time and its conflict token move. */
+    void withdraw(Instant at) {
+        if (withdrawn) {
+            throw new IllegalStateException("a withdrawn folder is not withdrawn again");
+        }
+        this.withdrawn = true;
+        this.conflictToken = at;
+        this.updatedAt = at;
+    }
+
+    /** Restores the withdrawn folder at {@code at}: its time and its conflict token move. */
+    void restore(Instant at) {
+        if (!withdrawn) {
+            throw new IllegalStateException("an open folder is not restored");
+        }
+        this.withdrawn = false;
+        this.conflictToken = at;
+        this.updatedAt = at;
+    }
+
+    /**
+     * Records {@code at} as the time of the first document under the folder,
+     * where none is recorded; a time once recorded stays. Neither its time
+     * nor its conflict token moves: a document laid down under a folder
+     * changes nothing a caller of the folder reads.
+     */
+    void firstDocument(Instant at) {
+        if (firstDocumentAt == null) {
+            this.firstDocumentAt = at;
+        }
     }
 }

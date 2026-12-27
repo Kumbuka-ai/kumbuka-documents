@@ -24,7 +24,10 @@ import ai.kumbuka.documents.domain.DocumentsException;
  * A3), and {@code EXPORT_RUNNING}, the refusal of the start of an export in a
  * scope where a job waits or runs, 409, which names the read of that job under
  * {@code next} (REA-0001 S13, A3). {@code VALUE_UNDECLARED} is the row of the shared table a token
- * the scope does not declare answers. {@code ACTOR_DELEGATED} is the row of the shared table
+ * the scope does not declare answers. {@code SELECTOR_UNDECLARED} and
+ * {@code SELECTOR_WITHDRAWN} are the rows of the shared table a folder the
+ * scope has not declared answers on a create and a query, and a folder it has
+ * withdrawn on a create (REA-0002 S1). {@code ACTOR_DELEGATED} is the row of the shared table
  * the reserved path of the administration surface answers (REA-0001 S9,
  * C8.7). {@code PREDICATE_UNKNOWN} is the row of the shared table a filter of
  * {@code query} on a field the model does not know answers (REA-0001 A3). A domain reason maps to its code by one exhaustive switch.
@@ -41,6 +44,7 @@ public enum RefusalCode {
     REFERENCE_MALFORMED,
     HEADER_INVALID,
     SELECTOR_UNDECLARED,
+    SELECTOR_WITHDRAWN,
     VERB_NOT_CARRIED,
     CONFLICT_TOKEN_MISSING,
     CONFLICT_TOKEN_STALE,
@@ -74,7 +78,8 @@ public enum RefusalCode {
                 SORT_UNDECLARED -> 400;
             case SCOPE_READ_ONLY, ACTOR_DELEGATED -> 403;
             case NOT_FOUND -> 404;
-            case SELECTOR_UNDECLARED, VALUE_UNDECLARED, VALUE_WITHDRAWN, PREDICATE_UNKNOWN -> 422;
+            case SELECTOR_UNDECLARED, SELECTOR_WITHDRAWN, VALUE_UNDECLARED, VALUE_WITHDRAWN,
+                PREDICATE_UNKNOWN -> 422;
             case ADDRESS_TRUNCATED, VERB_NOT_CARRIED -> 405;
             case ADDRESS_OCCUPIED, ADDRESS_MOVED, IDEMPOTENCY_KEY_REUSED, TRANSITION_REFUSED, ATTACHMENT_REFERENCED,
                 EXPORT_RUNNING, SCOPE_LOCKED -> 409;
@@ -89,6 +94,7 @@ public enum RefusalCode {
         return switch (reason) {
             case NOT_FOUND -> NOT_FOUND;
             case SELECTOR_UNDECLARED -> SELECTOR_UNDECLARED;
+            case SELECTOR_WITHDRAWN -> SELECTOR_WITHDRAWN;
             case SCOPE_READ_ONLY -> SCOPE_READ_ONLY;
             case SCOPE_LOCKED -> SCOPE_LOCKED;
             case ADDRESS_OCCUPIED -> ADDRESS_OCCUPIED;

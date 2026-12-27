@@ -14,8 +14,10 @@ The physical schema of the documents service as the migrations under
 whose grant gives the runtime role `DELETE` on `document` and whose policy
 `document_scope_visible_delete` binds that `DELETE` to the scopes the subject
 sees, `V6__machine_maintained_fields.sql`, which adds the relation of the
-machine-maintained fields, and `V7__creator_and_contributor.sql`, which adds the
-columns `creator` and `contributor` to `document` and `section`. The migrations are the source; this file describes them and names, for each
+machine-maintained fields, `V7__creator_and_contributor.sql`, which adds the
+columns `creator` and `contributor` to `document` and `section`, and
+`V8__folder_administration.sql`, which adds the column `first_document_at` to
+`folder` and gives the runtime role `INSERT` and `UPDATE` on it. The migrations are the source; this file describes them and names, for each
 invariant the database holds, the test that proves it against PostgreSQL:
 under the runtime role, except where the section "Invariants and the tests that
 prove them" names another role for the test.
@@ -242,10 +244,13 @@ A section of a document, with its place in the order.
 | `UPDATE` | write, the edit of the order, curate, protect, unprotect; and the row lock (`FOR UPDATE`) that write, remove, curate, protect, unprotect and the edit of the order take on a section, and that tag_attach, tag_detach and derive on a section address take on it without changing the row |
 | `DELETE` | remove, which deletes a section at once in this edition |
 
-### `folder` (V3)
+### `folder` (V3, V8)
 
-The settings row of a folder of a scope. The row for `default` arises with the
-first setting written for it.
+The row of a folder a scope declares (REA-0002 S1): its selector, its title and
+its purpose, whether it is withdrawn, and when its first document was laid
+down. `default` is a constant of the service and has no row; a row of the
+selector `default`, which can carry its settings, makes it no second folder.
+No call deletes a row: a folder is withdrawn and restored, never deleted.
 
 | Column | Type | Null |
 |---|---|---|
@@ -259,6 +264,7 @@ first setting written for it.
 | `conflict_token` | `timestamptz` | not null |
 | `created_at` | `timestamptz` | not null |
 | `updated_at` | `timestamptz` | not null |
+| `first_document_at` | `timestamptz` | null (V8) |
 
 - Keys: `folder_pkey` (`id`); `uq_folder_selector` (`tenant_id, scope_id, selector`), one row per selector
   and scope.
@@ -269,18 +275,27 @@ first setting written for it.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | digest, which reads on its first page the row of each folder the scope has (today `default`), for its title and purpose |
+| `SELECT` | digest, which reads on its first page the row of every folder of the scope, for its selector, title, purpose and `withdrawn`; folder_read; create and query, which decide whether their folder is declared and, for a create, withdrawn; the idempotency key of folder_create, which answers the folder of its first call |
+| `INSERT` | folder_create, which lays the row of a folder down (V8) |
+| `UPDATE` | folder_withdraw and folder_restore, which set `withdrawn`, `updated_at` and `conflict_token`; the create of a document in a folder other than `default`, which sets `first_document_at` where it is empty; and the row lock (`FOR UPDATE`) under which a create and a withdrawal of one folder are serialised (V8) |
 
-No `INSERT` or `UPDATE`: writing the folder row is folder administration, which
-brings its grant with it. No call of this step writes a row; digest reads one
-where it stands, and shows a folder without a row by its selector alone. Its
-statement binds `scope_id` and the selectors, not the policies alone:
-`folder_scope_visible` holds for `INSERT` alone, so without that binding a
-session of the tenant would read the rows of every scope of the tenant
+No `DELETE`: a folder is never deleted (V8;
+`schema/FolderGuardIT.the_runtime_role_deletes_no_folder_row`). Who writes:
+folder_create lays a row down; folder_withdraw and folder_restore change
+`withdrawn` and move `updated_at` and `conflict_token`; the create of the first
+document of a folder sets `first_document_at`, in its own transaction, and no
+call empties it -- an emptied trash deletes the documents, not the time. The
+selector, the title, the purpose, the scope and `created_at` are written once,
+by the insert: the entity `domain.Folder` maps them as not updatable. Every
+statement binds `scope_id`, not the policies alone: `folder_scope_visible`
+holds for `INSERT` alone, so without that binding a session of the tenant
+would read and change the rows of every scope of the tenant
 (`repository.FolderRepository`; guarded by
-`architecture/DigestGuardIT.neither_the_documents_nor_the_rest_nor_the_folder_row_of_another_scope_come_into_the_catalogue`).
-The column `withdrawn` is not read; it comes into use with the folder
-declarations.
+`architecture/DigestGuardIT.neither_the_documents_nor_the_rest_nor_the_folder_row_of_another_scope_come_into_the_catalogue`
+and `architecture/FolderSeparationGuardIT.the_folder_of_a_scope_not_read_comes_into_no_call_on_the_scope_read`).
+Two declarations of one selector are serialised by a transaction-bound
+advisory lock over the scope and the selector, taken before the selector is
+looked for; `uq_folder_selector` stays the last wall.
 
 ### `tag_attachment` (V3)
 
@@ -666,12 +681,20 @@ state refused keeps to that form. The tests below depart from it as stated:
 - `TagAttachmentGuardIT.a_token_is_attached_once_per_owner` takes two guards
   away together, the uniqueness on the document and on the section, and
   observes each red and each back in force.
-- `FolderGuardIT`, both tests: the first assertion observes the insert of the
-  runtime role refused by the missing `INSERT` privilege. The test then grants
-  `INSERT` for the test alone, so the checks are judged under the role that will
-  write them, follows the common form, and revokes the grant in a `finally`.
-  `RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`
-  grants and revokes `INSERT` the same way, without the first assertion.
+- `FolderGuardIT.a_second_row_for_a_selector_in_a_scope_is_refused` and
+  `FolderGuardIT.the_reserved_selectors_take_no_row` follow the common form
+  under the runtime role, which holds `INSERT` on `folder` since V8.
+  `FolderGuardIT.the_runtime_role_deletes_no_folder_row` begins with the
+  refusal of a `DELETE` by the missing privilege; its red state grants `DELETE`
+  for one assertion, observes the row deleted in the transaction that is rolled
+  back, and revokes the grant in a `finally`.
+  `FolderGuardIT.a_row_is_laid_down_only_in_a_scope_the_subject_sees_and_no_tenant_reaches_a_row_of_another`
+  takes two guards away, one after the other: it drops `folder_scope_visible`
+  and observes a row laid down in a scope the subject does not see, and it
+  disables the row level security of `folder` and observes the row of the
+  other tenant read and changed; each is put back in a `finally` and observed
+  in force again. `RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`
+  follows the common form under the runtime role's own `INSERT`.
 - `RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another`
   and
   `RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_edge_reference_redirect_or_export_job_of_another`
@@ -784,6 +807,8 @@ state refused keeps to that form. The tests below depart from it as stated:
 | An ordinal once per document, at the end of the transaction | `uq_section_document_ordinal` (deferred) | `schema/SectionGuardIT.a_second_section_on_the_same_ordinal_is_refused_at_the_end_of_the_transaction`, `two_sections_swap_their_ordinals_in_one_transaction` |
 | A selector once per scope | `uq_folder_selector` | `schema/FolderGuardIT.a_second_row_for_a_selector_in_a_scope_is_refused` |
 | `admin` and `trash` take no folder row | `ck_folder_selector_reserved` | `schema/FolderGuardIT.the_reserved_selectors_take_no_row` |
+| No folder row is deleted by the runtime role | no `DELETE` grant on `folder` (V8) | `schema/FolderGuardIT.the_runtime_role_deletes_no_folder_row` |
+| A folder row only in a scope the subject sees, and no tenant reads or changes a row of another | `folder_scope_visible`, `folder_tenant_isolation` | `schema/FolderGuardIT.a_row_is_laid_down_only_in_a_scope_the_subject_sees_and_no_tenant_reaches_a_row_of_another` |
 | A validity window is half open | `ck_section_validity_window` | `schema/SectionGuardIT.a_validity_window_that_does_not_open_before_it_closes_is_refused` |
 | Every instant in UTC | every date or time column of a relation of the service is `timestamptz` | `schema/SchemaCatalogueGuardIT.every_time_column_holds_an_instant_in_utc` |
 | Expired is never stored | `ck_section_availability` | `schema/SectionGuardIT.expired_is_never_stored_as_an_availability` |
@@ -824,7 +849,7 @@ state refused keeps to that form. The tests below depart from it as stated:
 | An UPDATE reaches no machine field of an unseen scope and moves none into an unseen scope or a scope of another tenant | `machine_field_scope_visible_update` | `schema/MachineFieldGuardIT.an_update_reaches_no_field_of_a_scope_the_subject_does_not_see`, `schema/MachineFieldGuardIT.an_update_moves_no_field_into_an_unseen_scope_or_a_scope_of_another_tenant` |
 | A DELETE reaches no machine field of an unseen scope | `machine_field_scope_visible_delete` | `schema/MachineFieldGuardIT.a_delete_reaches_no_field_of_a_scope_the_subject_does_not_see` |
 | A tenant reads no machine field of another, through derive and read too | `machine_field_tenant_isolation` (and the tenant filter of the ORM) | `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_machine_field_of_another`, `architecture/DeriveIsolationGuardIT.derive_neither_writes_nor_shows_a_field_of_another_tenant` |
-| The runtime role holds what the calls need, no more and no less | the `GRANT`s of V1 to V6; V7 grants nothing | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_calls_need` |
+| The runtime role holds what the calls need, no more and no less | the `GRANT`s of V1 to V6 and V8; V7 grants nothing | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_calls_need` |
 | `creator` and `contributor` of a document and a section are nullable text without a default, and a row inserted without them, as the image before V7 inserts it, is admitted | the columns of V7 | `schema/PlatformFieldGuardIT.the_columns_are_nullable_text_without_a_default`, `schema/PlatformFieldGuardIT.a_row_without_the_columns_is_admitted` |
 | A filter on `creator` finds no object of another tenant or of a scope the caller does not see, though the same subject laid it down there | `document_tenant_isolation`, `section_tenant_isolation` (and the tenant filter of the ORM); the query reads within the one scope it addresses, which the caller must see (documents and sections, on `GET`) | `architecture/CreatorFilterGuardIT` |
 
@@ -853,8 +878,10 @@ table carry no rule for them.
 
 - **Folder declarations, fields, schema versions, number circles.** New relations keyed on the folder
   row, plus a document number added as a new nullable column or a new relation. `document.folder` stays
-  text, and the folder row keeps its selector and its checks. Folder administration adds its `INSERT` and
-  `UPDATE` grants on `folder`. The relation of field definitions brings the composite foreign key of
+  text, and the folder row keeps its selector and its checks. The `INSERT` and `UPDATE` grants on
+  `folder` that folder administration needs stand since V8; the rename of a selector, which reads
+  `first_document_at`, and the change of the title and the purpose of a folder are still open, and so
+  are the settings of a scope, moving and copying. The relation of field definitions brings the composite foreign key of
   `edge.field_definition_id` with it; `ck_edge_one_origin` already admits an edge with origin `field`.
 - **The verbs on sections, tags, edges, redirects and exports.** Write with the derivation of edges and
   attachment references, tag_attach and tag_detach, move, the start and the read of an export, the run
