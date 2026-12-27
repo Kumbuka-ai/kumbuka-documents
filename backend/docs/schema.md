@@ -287,9 +287,11 @@ document of a folder sets `first_document_at`, in its own transaction, and no
 call empties it -- an emptied trash deletes the documents, not the time. The
 selector, the title, the purpose, the scope and `created_at` are written once,
 by the insert: the entity `domain.Folder` maps them as not updatable. Every
-statement binds `scope_id`, not the policies alone: `folder_scope_visible`
-holds for `INSERT` alone, so without that binding a session of the tenant
-would read and change the rows of every scope of the tenant
+statement that finds a row binds `scope_id`, not the policies alone -- the
+refresh under the lock and the update address the row it found by its
+identity --: `folder_scope_visible` holds for `INSERT` alone, so without that
+binding a session of the tenant would read and change the rows of every scope
+of the tenant
 (`repository.FolderRepository`; guarded by
 `architecture/DigestGuardIT.neither_the_documents_nor_the_rest_nor_the_folder_row_of_another_scope_come_into_the_catalogue`
 and `architecture/FolderSeparationGuardIT.the_folder_of_a_scope_not_read_comes_into_no_call_on_the_scope_read`).

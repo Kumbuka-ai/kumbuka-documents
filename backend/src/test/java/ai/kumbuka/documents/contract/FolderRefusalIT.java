@@ -76,6 +76,10 @@ class FolderRefusalIT {
         assertThat(invalid.jsonPath().getList("data.offenders")).containsExactly("selector");
         refused(RefusalCode.ADDRESS_MALFORMED, "folder_create", marked().body(FolderCalls.body("a", "t", "p"))
             .post("/api/Upper" + MARK + "/admin/folders"));
+        Response key = given().contentType("application/json").header("Idempotency-Key", MARK + "x".repeat(250))
+            .body(FolderCalls.body("a", "t", "p")).post(admin(SCOPE) + "/folders");
+        refused(RefusalCode.ARGUMENT_INVALID, "folder_create", key);
+        assertThat(key.jsonPath().getList("data.offenders")).containsExactly("idempotency_key");
         refused(RefusalCode.NOT_FOUND, "folder_create", marked().body(FolderCalls.body("a", MARK, MARK))
             .post(admin(MARK) + "/folders"));
         refused(RefusalCode.NOT_FOUND, "folder_create", marked().body(FolderCalls.body("a", MARK, MARK))
@@ -183,6 +187,8 @@ class FolderRefusalIT {
                 refused(RefusalCode.SCOPE_LOCKED, name, marked().header("If-Match", "\"" + TOKEN + "\"")
                     .post(admin(frozen) + "/frozen-" + standing + ":" + call));
             }
+            refused(RefusalCode.HEADER_INVALID, null, marked().header("Kumbuka-Surface", MARK)
+                .header("If-Match", "\"" + TOKEN + "\"").post(admin(SCOPE) + "/" + standing + ":" + call));
             refused(RefusalCode.VERB_NOT_CARRIED, null, marked().get(admin(SCOPE) + "/" + standing + ":" + call));
             DatabaseResource.execute("REVOKE UPDATE ON documents.folder FROM " + DatabaseResource.RUNTIME);
             try {
@@ -298,8 +304,8 @@ class FolderRefusalIT {
 
     /**
      * That {@code answer} is the refusal {@code code} of {@code call} on REST,
-     * {@code call} null for a refusal before the route, and gives the marked
-     * value back nowhere.
+     * or, where {@code call} is null, a refusal before the route that names no
+     * call under {@code attempted}, and gives the marked value back nowhere.
      */
     private static void refused(RefusalCode code, String call, Response answer) {
         String body = answer.asString();
@@ -307,6 +313,10 @@ class FolderRefusalIT {
         assertThat(answer.jsonPath().getString("reason")).as(body).isEqualTo(code.name());
         if (code != RefusalCode.NOT_FOUND && call != null) {
             assertThat(answer.jsonPath().getString("data.attempted")).as(body).isEqualTo(call);
+        }
+        if (call == null) {
+            assertThat(answer.jsonPath().getString("data.attempted")).as("a refusal before the route names no "
+                + "call: " + body).isNull();
         }
         assertThat(body).as("the answer to %s", code).doesNotContain(MARK);
         assertThat(answer.headers().toString()).as("the headers of the answer to %s", code).doesNotContain(MARK);

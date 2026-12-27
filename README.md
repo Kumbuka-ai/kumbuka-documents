@@ -1462,9 +1462,10 @@ without `ETag`. Each declaration that lays a folder down, each withdrawal and
 each restore writes one log line with the call and the technical address of
 the folder, never its selector, title or purpose.
 
-- **folder_create** takes `{"selector", "title", "purpose"}`, all three, and
-  nothing else (`ARGUMENT_UNKNOWN`; an absent member or one of `null`
-  `ARGUMENT_MISSING`). The selector follows the grammar of a folder -- a
+- **folder_create** takes `{"selector", "title", "purpose"}`, all three; a
+  further member with a value is `ARGUMENT_UNKNOWN` (one of `null` is an
+  absent member and is not read), an absent member or one of `null`
+  `ARGUMENT_MISSING`. The selector follows the grammar of a folder -- a
   lower-case letter, then lower-case letters, digits, hyphens and
   underscores, at most 63 characters -- and is neither `admin` nor `trash`,
   else `ARGUMENT_INVALID` naming `selector`; the title holds 1 to 200
@@ -1473,9 +1474,10 @@ the folder, never its selector, title or purpose.
   already declares, withdrawn or not, are refused with `ADDRESS_OCCUPIED`,
   without `next`: a collision is refused, never resolved. Of two
   declarations of one selector at the same moment one lays the folder down
-  and the other is `ADDRESS_OCCUPIED`. An optional `Idempotency-Key` repeats
-  the answer of the first call while its folder stands; the same key with
-  other arguments is `IDEMPOTENCY_KEY_REUSED`. It answers `201` with
+  and the other is `ADDRESS_OCCUPIED`. An optional `Idempotency-Key` answers
+  a repeat with the folder its first call declared, as it now stands, and
+  lays nothing down; the same key with other arguments is
+  `IDEMPOTENCY_KEY_REUSED`. It answers `201` with
   `Location` on the read of the folder.
 
   ```bash

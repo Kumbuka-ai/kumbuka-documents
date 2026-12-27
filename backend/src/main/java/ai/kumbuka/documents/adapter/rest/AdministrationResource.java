@@ -280,8 +280,11 @@ public class AdministrationResource {
     /**
      * The read of a folder. A path whose last segment holds a colon is no
      * read of a folder but the path of a restore under a folder named
-     * {@code folders}, refused with {@code VERB_NOT_CARRIED} on {@code GET},
-     * as {@link #exported} decides it for a folder named {@code exports}.
+     * {@code folders}, refused with {@code VERB_NOT_CARRIED} on {@code GET}:
+     * the pattern of {@code folder} excludes the colon, and the method decides
+     * it once more, since {@link #exported} records that the integration
+     * tests of Quarkus 3.33.4 handed such a path to a method despite its
+     * pattern.
      */
     @GET
     @Path(FOLDERS + "/{folder:[^/:]+}")
@@ -652,7 +655,9 @@ public class AdministrationResource {
      * The declaration of a folder, reached from {@link #folderCreate} and from
      * {@link #post}: {@code 201} and the folder as it stands, its conflict
      * token in {@code ETag} and the path of its read in {@code Location}; a
-     * repeated idempotency key answers the same.
+     * repeated idempotency key answers the folder its first call declared, as
+     * it now stands, with the same status. The form of the scope is decided
+     * before the body is read, then the query, the members and the key.
      */
     private Response declaring(String scope, HttpHeaders headers, UriInfo uri, @Nullable String body) {
         if (identity.isAnonymous()) {
@@ -660,6 +665,7 @@ public class AdministrationResource {
         }
         Caller caller = caller(headers);
         call.attempted(FolderCall.CREATE.callName());
+        AddressParser.scope(scope);
         Map<String, Object> members = uri.getQueryParameters().isEmpty() ? RestCall.members(body) : Map.of();
         FolderCreation creation = AdministrationForm.folderCreate(scope, uri.getQueryParameters(), members,
             key(headers));
@@ -688,8 +694,9 @@ public class AdministrationResource {
      * A withdrawal or a restore of a folder, reached from
      * {@link #folderWithdraw}, {@link #folderRestore} and {@link #post}:
      * {@code 200} and the folder as it then stands, its new conflict token in
-     * {@code ETag}. Its conflict token comes from {@code If-Match}; an
-     * idempotency key it is sent is not read.
+     * {@code ETag}. The form of the path and the query is decided first,
+     * then the body, which holds no member with a value. Its conflict token
+     * comes from {@code If-Match}; an idempotency key it is sent is not read.
      */
     private Response folderChanging(FolderCall named, String scope, String folder, HttpHeaders headers, UriInfo uri,
                                     @Nullable String body) {
@@ -698,11 +705,11 @@ public class AdministrationResource {
         }
         Caller caller = caller(headers);
         call.attempted(named.callName());
+        FolderAddressing addressing = AdministrationForm.folder(scope, folder, uri.getQueryParameters(),
+            DocumentResource.token(headers.getHeaderString(HttpHeaders.IF_MATCH)));
         if (RestCall.members(body).values().stream().anyMatch(value -> value != null)) {
             throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, List.of());
         }
-        FolderAddressing addressing = AdministrationForm.folder(scope, folder, uri.getQueryParameters(),
-            DocumentResource.token(headers.getHeaderString(HttpHeaders.IF_MATCH)));
         FolderView changed = named == FolderCall.WITHDRAW ? administration.folderWithdraw(addressing, caller)
             : administration.folderRestore(addressing, caller);
         return folder(200, changed).build();

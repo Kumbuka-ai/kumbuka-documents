@@ -50,9 +50,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * on its documents stays as it was; a folder the scope has not declared stays
  * {@code SELECTOR_UNDECLARED}; the catalogue names every folder, withdrawn or
  * not, and the documents of all of them; a query takes a withdrawn folder and
- * {@code *}; a create and a withdrawal of one folder are serialised, so that
- * no document arises after the withdrawal has committed; and a folder of one
- * scope or tenant is no folder of another.
+ * {@code *}; a create waits for a withdrawal of its folder under way and
+ * lays nothing down once it committed; and a folder of one scope or tenant is
+ * no folder of another.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -153,6 +153,45 @@ class FolderDocumentsIT {
         Response fresh = FolderCalls.documentIn(scope, "archive", "fresh");
         assertThat(fresh.statusCode()).as("after the restore the folder takes a document again: " + fresh.asString())
             .isEqualTo(201);
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
+    void the_calls_on_sections_tags_and_derived_fields_stay_in_a_withdrawn_folder() {
+        String scope = "folder-withdrawn-sections";
+        String scopeId = DatabaseResource.scope(scope);
+        DatabaseResource.declare(scopeId, "topic", "declared");
+        String token = FolderCalls.declared(scope, "archive");
+        FolderCalls.document(scope, "archive", "kept");
+        String path = "/api/" + scope + "/archive/kept";
+        Response laid = SectionCalls.json().body(SectionCalls.text(Map.of("fields", Map.of("title", "Intro",
+            "body", "Written before the withdrawal.")))).put(path + "/intro");
+        assertThat(laid.statusCode()).as(laid.asString()).isEqualTo(201);
+        assertThat(FolderCalls.withdraw(scope, "archive", token).statusCode()).isEqualTo(200);
+
+        Response derived = SectionCalls.json().body(SectionCalls.text(Map.of("fields", Map.of("summary",
+            "The intro."), "model", "probe-model", "input_version", 1))).post(path + "/intro:derive");
+        assertThat(derived.statusCode()).as("derive: " + derived.asString()).isEqualTo(200);
+        Response attached = SectionCalls.json().body("{\"tag\":\"topic\"}").post(path + ":tag_attach");
+        assertThat(attached.statusCode()).as("tag_attach: " + attached.asString()).isEqualTo(200);
+        Response detached = SectionCalls.json().body("{\"tag\":\"topic\"}").post(path + ":tag_detach");
+        assertThat(detached.statusCode()).as("tag_detach: " + detached.asString()).isEqualTo(200);
+        Response curated = SectionCalls.json().header("If-Match", "\"" + laid.jsonPath().getString("conflict_token")
+            + "\"").body(SectionCalls.text(Map.of("fields", Map.of("availability", "inactive"))))
+            .post(path + "/intro:curate");
+        assertThat(curated.statusCode()).as("curate: " + curated.asString()).isEqualTo(200);
+        Response protectedSection = SectionCalls.json().header("If-Match", "\"" + curated.jsonPath()
+            .getString("conflict_token") + "\"").post(path + "/intro:protect");
+        assertThat(protectedSection.statusCode()).as("protect: " + protectedSection.asString()).isEqualTo(200);
+        Response unprotected = SectionCalls.json().header("If-Match", "\"" + protectedSection.jsonPath()
+            .getString("conflict_token") + "\"").post("/api/" + scope + "/admin/archive/kept/intro:unprotect");
+        assertThat(unprotected.statusCode()).as("unprotect: " + unprotected.asString()).isEqualTo(200);
+        Response removed = SectionCalls.json().header("If-Match", "\"" + unprotected.jsonPath()
+            .getString("conflict_token") + "\"").post(path + "/intro:remove");
+        assertThat(removed.statusCode()).as("remove: " + removed.asString()).isEqualTo(200);
+        assertThat(FolderCalls.read(scope, "archive").jsonPath().getBoolean("withdrawn"))
+            .as("the folder stays withdrawn throughout").isTrue();
     }
 
     @Test
@@ -257,10 +296,19 @@ class FolderDocumentsIT {
             + scopeId + "' AND folder = 'held'")).as("no document after the withdrawal committed").isZero();
     }
 
+    /**
+     * Released together, the withdrawal always succeeds, and the create either
+     * lays its document down, at a time no later than the withdrawal, or is
+     * {@code SELECTOR_WITHDRAWN} and lays nothing down; never a failure nobody
+     * foresaw. The times alone do not prove the order of the commits -- the
+     * create reads its time before it waits for the lock --, so that the
+     * create waits for a withdrawal under way is proved by
+     * {@link #a_create_waits_for_a_withdrawal_under_way_and_lays_nothing_down_once_it_committed}.
+     */
     @Test
     @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
-    void a_create_and_a_withdrawal_at_the_same_moment_never_leave_a_document_after_the_withdrawal() throws Exception {
+    void a_create_and_a_withdrawal_at_the_same_moment_end_in_one_of_the_two_orders() throws Exception {
         String scope = "folder-race-withdraw";
         String scopeId = DatabaseResource.scope(scope);
         for (int round = 0; round < ROUNDS; round++) {
@@ -307,6 +355,20 @@ class FolderDocumentsIT {
         FolderCalls.declared(other, "shared");
         FolderCalls.seeded(DatabaseResource.OTHER_TENANT, DatabaseResource.OTHER_ID, "only", false,
             "2026-12-24T06:00:00Z");
+        try {
+            apart(one, other, oneId, otherId, own);
+        } finally {
+            DatabaseResource.execute("DELETE FROM documents.folder WHERE scope_id = '" + DatabaseResource.OTHER_ID
+                + "' AND selector = 'only'");
+        }
+    }
+
+    /**
+     * That the folder {@code only} of the scope {@code one}, under the token
+     * {@code own}, is no folder of the scope {@code other} nor of the other
+     * tenant, which carries a folder of that selector too.
+     */
+    private static void apart(String one, String other, String oneId, String otherId, String own) {
 
         Response read = FolderCalls.read(other, "only");
         assertThat(read.statusCode()).as("a folder of one scope is not read in another: " + read.asString())

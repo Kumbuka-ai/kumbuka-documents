@@ -84,8 +84,9 @@ import java.util.regex.Pattern;
  *
  * <p>{@code folder_create} takes the members {@code selector}, {@code title}
  * and {@code purpose} of its body, all three required, and no parameter in
- * the query of its request: a member or a parameter beyond them is
- * {@code ARGUMENT_UNKNOWN}, naming the three under {@code accepts}; an absent
+ * the query of its request: a member with a value or a parameter beyond them
+ * is {@code ARGUMENT_UNKNOWN}, naming the three under {@code accepts}, and a
+ * member of {@code null} beyond them is absent (C7.4); an absent
  * member, or one of {@code null} (C7.4), {@code ARGUMENT_MISSING}, naming every
  * absent one; a member that is no text, a selector outside the selector
  * grammar ({@link AddressParser#isFolder}) or one of the reserved

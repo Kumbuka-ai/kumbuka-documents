@@ -224,12 +224,12 @@ class FolderAdministrationIT {
         notCarried(given().get(admin + "/folders"), "POST", "folder_create");
         notCarried(given().body("{}").put(admin + "/folders"), "POST", "folder_create");
         notCarried(given().delete(admin + "/folders"), "POST", "folder_create");
-        notCarried(given().head(admin + "/folders"), "POST", null);
+        notCarried(given().head(admin + "/folders"), "POST");
         notCarried(given().options(admin + "/folders"), "POST", "folder_create");
         notCarried(given().body("{}").post(admin + "/folders/default"), "GET", "folder_read");
         notCarried(given().delete(admin + "/folders/default"), "GET", "folder_read");
         notCarried(given().body("{}").patch(admin + "/folders/default"), "GET", "folder_read");
-        notCarried(given().head(admin + "/folders/default"), "GET", null);
+        notCarried(given().head(admin + "/folders/default"), "GET");
         for (String path : List.of("/default:withdraw", "/default:restore", "/attachments:withdraw",
                 "/exports:restore")) {
             notCarried(given().get(admin + path), "POST", "folder_withdraw", "folder_restore");
@@ -348,12 +348,12 @@ class FolderAdministrationIT {
     /**
      * That {@code answer} is VERB_NOT_CARRIED with {@code Allow: allow}, naming
      * {@code calls} under accepts where the answer has a body ({@code HEAD} has
-     * none: no call is named then).
+     * none: it names no call).
      */
     private static void notCarried(Response answer, String allow, String... calls) {
         assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(405);
         assertThat(answer.header("Allow")).as(answer.asString()).isEqualTo(allow);
-        if (calls.length > 0 && calls[0] != null) {
+        if (calls.length > 0) {
             assertThat(answer.jsonPath().getString("reason")).isEqualTo("VERB_NOT_CARRIED");
             assertThat(answer.jsonPath().getList("data.accepts")).containsExactly((Object[]) calls);
         }

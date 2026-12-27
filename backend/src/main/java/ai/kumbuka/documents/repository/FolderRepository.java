@@ -29,7 +29,10 @@ import java.util.UUID;
  * document reads the row of its folder under the same lock and sets the time
  * of its first document.
  *
- * <p>Every read binds the scope in its own statement. The table's restrictive
+ * <p>Every statement that finds a row binds the scope in its own statement
+ * ({@link #of}, {@link #find}, {@link #findById}, {@link #lock}); the refresh
+ * under a lock and the update of a row address the row such a statement found,
+ * by its identity. The table's restrictive
  * policy {@code folder_scope_visible} holds for INSERT alone, so without that
  * binding a session of the tenant would read the rows of every scope of the
  * tenant, those of the scopes its subject sees and those of the others alike;
