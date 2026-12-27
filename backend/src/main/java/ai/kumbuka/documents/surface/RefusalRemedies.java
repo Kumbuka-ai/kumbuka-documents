@@ -48,6 +48,9 @@ public interface RefusalRemedies {
     String selectorUndeclared();
 
     @Message
+    String selectorWithdrawn();
+
+    @Message
     String verbNotCarried();
 
     @Message

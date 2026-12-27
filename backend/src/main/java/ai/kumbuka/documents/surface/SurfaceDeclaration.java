@@ -151,8 +151,9 @@ public class SurfaceDeclaration {
                 field(ArgumentNames.TITLE, true, arguments.title(Bound.of(DocumentDraft.TITLE_MAXIMUM))),
                 field("purpose", true, arguments.purpose(Bound.of(DocumentDraft.PURPOSE_MAXIMUM))),
                 field("language", true, arguments.language())),
-                codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
-                    RefusalCode.ADDRESS_OCCUPIED, RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+                codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.SELECTOR_WITHDRAWN,
+                    RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED, RefusalCode.ADDRESS_OCCUPIED,
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED)),
             call(Verb.READ, tools.read(), ANSWER_OBJECT, List.of(
                 argument(ArgumentNames.ADDRESS, true, arguments.readAddress()),
                 include(),

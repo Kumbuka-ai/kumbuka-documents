@@ -79,7 +79,7 @@ class DigestIT {
         assertThat(page.getMap("$").keySet()).as("the members of a first page that is the last too: " + rest.asString())
             .containsExactlyInAnyOrderElementsOf(MEMBERS);
         assertThat(page.getString("scope")).as("the name of the scope, no address").isEqualTo(scope);
-        assertThat(page.getList("folders")).containsExactly(Map.of("folder", "default"));
+        assertThat(page.getList("folders")).containsExactly(Map.of("folder", "default", "withdrawn", false));
         assertThat(page.getLong("remaining")).isZero();
         assertThat(slugs(page)).containsExactly("alpha", "beta");
         for (int entry = 0; entry < 2; entry++) {
@@ -109,7 +109,7 @@ class DigestIT {
 
     @Test
     @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
-    void the_folders_show_the_row_of_default_of_the_scope_read_and_no_other_row() {
+    void the_folders_show_the_rows_of_the_scope_read_and_no_row_of_another_scope_or_tenant() {
         String scope = "digest-folders";
         String scopeId = DatabaseResource.scope(scope);
         String besideId = DatabaseResource.scope("digest-folders-beside");
@@ -117,20 +117,26 @@ class DigestIT {
         DigestCalls.folderRow(DatabaseResource.TENANT, besideId, "default", "Beside", "The default of another scope.");
         DigestCalls.folderRow(DatabaseResource.OTHER_TENANT, DatabaseResource.OTHER_ID, "default", "Other tenant",
             "The default of another tenant.");
-        DigestCalls.folderRow(DatabaseResource.TENANT, scopeId, "reports", "Reports", "A folder not declared yet.");
+        DigestCalls.folderRow(DatabaseResource.TENANT, scopeId, "reports", "Reports", "A folder the scope declared.");
+        DigestCalls.folderRow(DatabaseResource.TENANT, besideId, "minutes", "Minutes", "A folder of another scope.");
+        DigestCalls.folderRow(DatabaseResource.OTHER_TENANT, DatabaseResource.OTHER_ID, "notes", "Notes",
+            "A folder of another tenant.");
+        Map<String, Object> reports = Map.of("folder", "reports", "title", "Reports", "purpose",
+            "A folder the scope declared.", "withdrawn", false);
         try {
             for (Surface surface : Surface.values()) {
                 assertThat(page(surface, scope, Optional.empty(), Optional.empty()).getList("folders"))
-                    .as(surface + ": default without a row of its own, and no row of another selector, scope or "
-                        + "tenant").containsExactly(Map.of("folder", "default"));
+                    .as(surface + ": default without a row of its own, the folder the scope declared, and no row "
+                        + "of another scope or tenant").containsExactly(Map.of("folder", "default", "withdrawn", false),
+                        reports);
             }
 
             DigestCalls.folderRow(DatabaseResource.TENANT, scopeId, "default", "Handbook", "What the team agreed on.");
             for (Surface surface : Surface.values()) {
                 assertThat(page(surface, scope, Optional.empty(), Optional.empty()).getList("folders"))
-                    .as(surface + ": the title and the purpose of the row of default")
+                    .as(surface + ": the title and the purpose of the row of default, which is no second folder")
                     .containsExactly(Map.of("folder", "default", "title", "Handbook", "purpose",
-                        "What the team agreed on."));
+                        "What the team agreed on.", "withdrawn", false), reports);
             }
             JsonPath later = page(Surface.REST, scope, Optional.of(1), Optional.of(DigestCalls.cursor(
                 DatabaseResource.TENANT, scope, "a")));
@@ -138,7 +144,9 @@ class DigestIT {
             assertThat(slugs(later)).containsExactly("kept");
         } finally {
             DigestCalls.noFolderRow(DatabaseResource.OTHER_ID, "default");
+            DigestCalls.noFolderRow(DatabaseResource.OTHER_ID, "notes");
             DigestCalls.noFolderRow(besideId, "default");
+            DigestCalls.noFolderRow(besideId, "minutes");
         }
     }
 
@@ -151,7 +159,7 @@ class DigestIT {
             JsonPath page = page(surface, scope, Optional.empty(), Optional.empty());
             assertThat(page.getMap("$").keySet()).as(surface + ": no cursor on the last page")
                 .containsExactlyInAnyOrderElementsOf(MEMBERS);
-            assertThat(page.getList("folders")).containsExactly(Map.of("folder", "default"));
+            assertThat(page.getList("folders")).containsExactly(Map.of("folder", "default", "withdrawn", false));
             assertThat(page.getList("documents")).isEmpty();
             assertThat(page.getLong("remaining")).isZero();
         }

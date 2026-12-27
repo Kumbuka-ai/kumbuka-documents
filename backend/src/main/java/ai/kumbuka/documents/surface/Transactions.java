@@ -18,7 +18,9 @@ import java.util.function.Supplier;
  * transaction carries: the start of an export, which hands its job to the run
  * only once it has committed, the reading of a job before its fetch and the
  * steps of its deletion, which hold no transaction across a request to the
- * store, and every step of the run in the background (C1.4: the transaction
+ * store, the declaration, the withdrawal and the restore of a folder, whose
+ * attributable line is written only once they have committed, and every step
+ * of the run in the background (C1.4: the transaction
  * opens in the surface). A step of {@link #inOne} that throws rolls its
  * transaction back; {@link #inOneKeepingRefusals} commits it where the step
  * ends with a refusal of the domain. The exception reaches the caller as it

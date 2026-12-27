@@ -12,6 +12,9 @@ import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.ExportCursor;
 import ai.kumbuka.documents.domain.ExportFile;
 import ai.kumbuka.documents.domain.ExportSelection;
+import ai.kumbuka.documents.domain.FolderDraft;
+import ai.kumbuka.documents.domain.Folders;
+import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.QueryModel;
 import ai.kumbuka.documents.domain.UnreferencedCursor;
 import ai.kumbuka.documents.surface.AddressParser;
@@ -21,6 +24,8 @@ import ai.kumbuka.documents.surface.Erasure;
 import ai.kumbuka.documents.surface.ExportFetching;
 import ai.kumbuka.documents.surface.ExportPaging;
 import ai.kumbuka.documents.surface.ExportReading;
+import ai.kumbuka.documents.surface.FolderAddressing;
+import ai.kumbuka.documents.surface.FolderCreation;
 import ai.kumbuka.documents.surface.Exporting;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
@@ -76,6 +81,25 @@ import java.util.regex.Pattern;
  * {@code ADDRESS_MALFORMED} naming {@code file}. The listing of the export
  * jobs takes {@code page_size} and {@code after} as the query of the
  * unreferenced objects takes them, the cursor in its own form.
+ *
+ * <p>{@code folder_create} takes the members {@code selector}, {@code title}
+ * and {@code purpose} of its body, all three required, and no parameter in
+ * the query of its request: a member with a value or a parameter beyond them
+ * is {@code ARGUMENT_UNKNOWN}, naming the three under {@code accepts}, and a
+ * member of {@code null} beyond them is absent (C7.4); an absent
+ * member, or one of {@code null} (C7.4), {@code ARGUMENT_MISSING}, naming every
+ * absent one; a member that is no text, a selector outside the selector
+ * grammar ({@link AddressParser#isFolder}) or one of the reserved
+ * {@code admin} and {@code trash}, and a title or a purpose that is blank,
+ * longer than a document's ({@link DocumentDraft#TITLE_MAXIMUM},
+ * {@link DocumentDraft#PURPOSE_MAXIMUM}) or holds U+0000,
+ * {@code ARGUMENT_INVALID}, naming the member. The selector {@code default}
+ * is in its form: that the scope has it already is an object rule, decided
+ * later. Its idempotency key is held as for a create. {@code folder_read},
+ * {@code folder_withdraw} and {@code folder_restore} take the folder of their
+ * path, in the selector grammar, else {@code ADDRESS_MALFORMED} naming
+ * {@code folder}, and no parameter in the query; a withdrawal and a restore
+ * take their conflict token from {@code If-Match}.
  */
 public final class AdministrationForm {
 
@@ -100,7 +124,79 @@ public final class AdministrationForm {
     /** The part of the path of a fetch that names the object of the archive. */
     private static final String FILE = "file";
 
+    /** The member of the body of {@code folder_create} that names the selector of the folder. */
+    public static final String SELECTOR = "selector";
+
+    /** The member of the body of {@code folder_create} that names its title. */
+    public static final String TITLE = "title";
+
+    /** The member of the body of {@code folder_create} that names its purpose. */
+    public static final String PURPOSE = "purpose";
+
+    /** The members of the body of {@code folder_create}, in their declared order. */
+    public static final List<String> FOLDER_MEMBERS = List.of(SELECTOR, TITLE, PURPOSE);
+
     private AdministrationForm() {
+    }
+
+    /**
+     * The arguments of {@code folder_create} in {@code scope}, from the
+     * parameters of the query of its request, the members of its body and its
+     * idempotency key.
+     */
+    public static FolderCreation folderCreate(String scope, Map<String, List<String>> query,
+                                              Map<String, Object> members, Optional<String> idempotencyKey) {
+        String target = AddressParser.scope(scope);
+        if (!query.isEmpty()) {
+            throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, FOLDER_MEMBERS);
+        }
+        for (Map.Entry<String, Object> member : members.entrySet()) {
+            if (!FOLDER_MEMBERS.contains(member.getKey()) && member.getValue() != null) {
+                throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, FOLDER_MEMBERS);
+            }
+        }
+        List<String> missing = FOLDER_MEMBERS.stream().filter(name -> members.get(name) == null).toList();
+        if (!missing.isEmpty()) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, missing);
+        }
+        String selector = folderText(members, SELECTOR);
+        if (!AddressParser.isFolder(selector) || Folders.reserved(selector)) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(SELECTOR));
+        }
+        String title = folderText(members, TITLE);
+        if (!ArgumentForm.holds(title, DocumentDraft.TITLE_MAXIMUM)) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(TITLE));
+        }
+        String purpose = folderText(members, PURPOSE);
+        if (!ArgumentForm.holds(purpose, DocumentDraft.PURPOSE_MAXIMUM)) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(PURPOSE));
+        }
+        return new FolderCreation(target, new FolderDraft(selector, title, purpose),
+            ArgumentForm.key(idempotencyKey));
+    }
+
+    /** The member {@code name} of the body of {@code folder_create}, a text, else {@code ARGUMENT_INVALID}. */
+    private static String folderText(Map<String, Object> members, String name) {
+        if (!(members.get(name) instanceof String text)) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(name));
+        }
+        return text;
+    }
+
+    /**
+     * The arguments of {@code folder_read}, {@code folder_withdraw} or
+     * {@code folder_restore} of the folder {@code folder} of {@code scope},
+     * with the conflict token of {@code If-Match} where the call sends one;
+     * a parameter in the query of its request is {@code ARGUMENT_UNKNOWN}.
+     */
+    public static FolderAddressing folder(String scope, String folder, Map<String, List<String>> query,
+                                          Optional<String> conflictToken) {
+        String target = AddressParser.scope(scope);
+        String selector = AddressParser.folder(folder);
+        if (!query.isEmpty()) {
+            throw SurfaceException.accepts(RefusalCode.ARGUMENT_UNKNOWN, List.of());
+        }
+        return new FolderAddressing(target, selector, conflictToken);
     }
 
     /** The arguments of a restore of the document at {@code address}. */

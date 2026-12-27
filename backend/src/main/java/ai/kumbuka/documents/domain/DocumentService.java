@@ -86,6 +86,17 @@ import java.util.stream.Collectors;
  * ({@link ExportService}), are reserved by the same rule, which they call
  * here.
  *
+ * <p>The declaration, the withdrawal and the restore of a folder
+ * ({@link #folderCreate}, {@link #folderWithdraw}, {@link #folderRestore};
+ * REA-0002 S1) are calls of the administration surface reserved by the same
+ * rule. No call deletes a folder; a withdrawn one takes no new document
+ * ({@code SELECTOR_WITHDRAWN}), while no other call on its documents asks
+ * for its state, and a create reads its
+ * folder under the lock of its row, so that a create and a withdrawal of one
+ * folder are serialised. The rule of the vocabulary on the folder of a create
+ * and of a query is {@link #selector}, a read the verb surface decides before
+ * the permission.
+ *
  * <p>A tag attach and a tag detach write the relation between a token of the
  * scope's vocabulary and one document or one section (ADR-0054), and nothing
  * of the object: neither its version, nor its time, nor its token moves
@@ -175,6 +186,24 @@ public class DocumentService {
      */
     public static final String PERMISSION_SCOPE_EXPORT = "documents.scope.export";
 
+    /**
+     * The permission to declare a folder of a scope, on the administration
+     * surface; of the class administer (REA-0002 S1, S14).
+     */
+    public static final String PERMISSION_FOLDER_CREATE = "documents.folder.create";
+
+    /**
+     * The permission to withdraw a folder of a scope, on the administration
+     * surface; of the class administer (REA-0002 S1, S14).
+     */
+    public static final String PERMISSION_FOLDER_WITHDRAW = "documents.folder.withdraw";
+
+    /**
+     * The permission to restore a withdrawn folder of a scope, on the
+     * administration surface; of the class restore (REA-0002 S1, S14).
+     */
+    public static final String PERMISSION_FOLDER_RESTORE = "documents.folder.restore";
+
     /** The most addresses an emptying of the trash takes (REA-0001 S12, as the page size bounds a listing). */
     public static final int EMPTY_MAXIMUM = 200;
 
@@ -192,7 +221,8 @@ public class DocumentService {
     private final ScopeAccessRepository scopes;
     private final TagAttachmentRepository tags;
     private final MachineFieldRepository machineFields;
-    private final FolderRepository folders;
+    private final FolderRepository folderRows;
+    private final Folders folders;
     private final TenantContext tenants;
     private final Clock clock;
 
@@ -208,7 +238,8 @@ public class DocumentService {
         this.scopes = scopes;
         this.tags = tags;
         this.machineFields = machineFields;
-        this.folders = folders;
+        this.folderRows = folders;
+        this.folders = new Folders(folders);
         this.tenants = tenants;
         this.clock = clock;
     }
@@ -231,6 +262,16 @@ public class DocumentService {
      * the object the refusal names the read of (REA-0001 S4), decided under the
      * same lock of the address.
      *
+     * <p>A folder other than {@code default} is read under the lock of its row
+     * before the address is locked ({@link #openFolder}): a folder the scope
+     * has no row of is refused with {@code SELECTOR_UNDECLARED}, a withdrawn
+     * one with {@code SELECTOR_WITHDRAWN} (REA-0002 S1), so that no document
+     * arises in a folder after its withdrawal has committed. The verb surface
+     * has decided both before the permission ({@link #selector}); here they
+     * hold against a withdrawal that committed in between. The create sets
+     * {@code first_document_at} of the row in the same transaction where it is
+     * empty, and never again. {@code default} has no row to lock or to set.
+     *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
      * @param draft          what the call lays down
@@ -247,6 +288,8 @@ public class DocumentService {
                 return repeated.get();
             }
         }
+        Optional<Folder> folder = Folders.DEFAULT.equals(draft.folder()) ? Optional.empty()
+            : Optional.of(openFolder(target.id(), draft.folder()));
         documents.lockAddress(target.id(), draft.folder(), draft.slug());
         Optional<Document> occupant = documents.find(target.id(), draft.folder(), draft.slug());
         if (occupant.isPresent()) {
@@ -258,9 +301,31 @@ public class DocumentService {
             throw DocumentsException.occupied(redirect.get());
         }
         Document document = documents.insert(new Document(UUID.randomUUID(), target.id(), draft, new Stamp(caller, now)));
+        folder.ifPresent(row -> {
+            row.firstDocument(now);
+            folderRows.save(row);
+        });
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
         return view(scope, document);
+    }
+
+    /**
+     * The row of the folder {@code selector} of the scope {@code scopeId},
+     * which a create lays a document down in, locked for the transaction
+     * ({@link FolderRepository#lock}): {@code SELECTOR_UNDECLARED} where the
+     * scope has no row of it, {@code SELECTOR_WITHDRAWN} where it is
+     * withdrawn. Under this lock a create and a withdrawal of the folder are
+     * serialised: once a withdrawal has committed, a create reads the folder
+     * withdrawn and lays nothing down.
+     */
+    private Folder openFolder(UUID scopeId, String selector) {
+        Folder row = folderRows.lock(scopeId, selector)
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.SELECTOR_UNDECLARED));
+        if (row.withdrawn()) {
+            throw new DocumentsException(DocumentsException.Reason.SELECTOR_WITHDRAWN);
+        }
+        return row;
     }
 
     /**
@@ -1153,6 +1218,225 @@ public class DocumentService {
     }
 
     /**
+     * The folder {@code folder} of {@code scope}, admitted for {@code use} by
+     * the rule of the vocabulary ({@link Folders#require}):
+     * {@code SELECTOR_UNDECLARED} where the scope has not declared it,
+     * {@code SELECTOR_WITHDRAWN} where a create names a withdrawn one; a
+     * query takes every declared folder, withdrawn or not. A read under
+     * {@code documents.content.read}, as {@link #vocabulary} is, so that the
+     * verb surface decides it after the scope's visibility and before the
+     * permission of the call (C1.3): a reader is refused a withdrawn folder
+     * with {@code SELECTOR_WITHDRAWN}, never with {@code SCOPE_READ_ONLY}.
+     *
+     * @param scope   the slug of the scope, as the call addresses it
+     * @param scopeId the technical identity of that scope, as the directory resolved it
+     * @param folder  the folder, in the selector grammar
+     * @param use     whether the call lays a document down in it or lists it
+     * @return the folder
+     */
+    @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
+    public String selector(String scope, UUID scopeId, String folder, Folders.Use use) {
+        folders.require(scopeId, folder, use);
+        return folder;
+    }
+
+    /**
+     * Declares the folder of {@code draft} in {@code scope} (REA-0002 S1), a
+     * call of the administration surface reserved for a person acting
+     * directly. The checks: the permission, by the security layer before the
+     * body; the reserved path ({@code ACTOR_DELEGATED}); the lock and the
+     * retirement of the scope ({@code SCOPE_LOCKED}); a repeated idempotency
+     * key, which answers the folder its first call declared as it now stands,
+     * read under the scope this call authorised, and refuses other arguments
+     * and a key spent in another scope with {@code IDEMPOTENCY_KEY_REUSED}
+     * (C10.4);
+     * then the selector: {@code default}, which every scope has without a
+     * row, and a selector the scope already declared, withdrawn or not, are
+     * refused with {@code ADDRESS_OCCUPIED} -- a collision is refused, never
+     * resolved (DEC-0013).
+     *
+     * <p>Two declarations of one selector at the same moment are serialised by
+     * the lock of the selector ({@link FolderRepository#lockSelector}), taken
+     * after the key's and before the selector is looked for: the second reads
+     * what the first committed and is answered {@code ADDRESS_OCCUPIED}, never
+     * with a broken {@code uq_folder_selector}. The folder is laid down open,
+     * its time and its conflict token the time of the call.
+     *
+     * @param scope          the slug of the scope, as the call addresses it
+     * @param caller         the acting subject, to whom an idempotency key belongs
+     * @param draft          the selector, the title and the purpose, in their form
+     * @param idempotencyKey the idempotency key, where the call sends one
+     * @param facts          the facts of the call, where they could be established
+     * @return the folder as it stands, and whether this call declared it
+     */
+    @PermissionsAllowed(value = PERMISSION_FOLDER_CREATE, permission = ScopePermission.class, params = "scope")
+    public FolderDeclaration folderCreate(String scope, String caller, FolderDraft draft,
+                                          Optional<String> idempotencyKey, Optional<CallFacts> facts) {
+        requireDirect(facts);
+        Scope target = writable(scope, caller);
+        Instant now = now();
+        String fingerprint = draft.fingerprint(scope);
+        if (idempotencyKey.isPresent()) {
+            Optional<IdempotencyKey> spent = spent(caller, idempotencyKey.get(), fingerprint, now);
+            if (spent.isPresent()) {
+                return repeatedFolder(target.id(), spent.get());
+            }
+        }
+        if (Folders.DEFAULT.equals(draft.selector())) {
+            throw new DocumentsException(DocumentsException.Reason.ADDRESS_OCCUPIED);
+        }
+        folderRows.lockSelector(target.id(), draft.selector());
+        if (folderRows.find(target.id(), draft.selector()).isPresent()) {
+            throw new DocumentsException(DocumentsException.Reason.ADDRESS_OCCUPIED);
+        }
+        Folder folder = folderRows.insert(new Folder(UUID.randomUUID(), target.id(), draft, now));
+        idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
+            folder.id(), now)));
+        return new FolderDeclaration(FolderView.of(folder), true);
+    }
+
+    /**
+     * The answer of a repeated idempotency key of {@code folder_create}: the
+     * folder its first call declared, read under the scope this call
+     * authorised, {@code scopeId}, never under the scope the ledger names;
+     * {@code IDEMPOTENCY_KEY_REUSED} where the ledger names another scope, or
+     * where the folder is gone (C10.4).
+     */
+    private FolderDeclaration repeatedFolder(UUID scopeId, IdempotencyKey first) {
+        if (!first.scopeId().equals(scopeId)) {
+            throw new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED);
+        }
+        return folderRows.findById(scopeId, first.objectId())
+            .map(row -> new FolderDeclaration(FolderView.of(row), false))
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED));
+    }
+
+    /**
+     * The folder {@code selector} of {@code scope} as it stands, withdrawn or
+     * not: {@code default} as the constant, open and without a row; a folder
+     * the scope has not declared is {@code NOT_FOUND}. A read under
+     * {@code documents.content.read}.
+     *
+     * @param scope    the slug of the scope, as the call addresses it
+     * @param scopeId  the technical identity of that scope, as the directory resolved it
+     * @param selector the selector of the folder
+     */
+    @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
+    public FolderView folderRead(String scope, UUID scopeId, String selector) {
+        return folders.find(scopeId, selector)
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+    }
+
+    /**
+     * Withdraws the open folder {@code selector} of {@code scope} under its
+     * conflict token (REA-0002 S1), a call of the administration surface
+     * reserved for a person acting directly: from then on it takes no new
+     * document, and every other call on its documents stays as it was. The
+     * checks run as {@link #folderTransition} holds them.
+     *
+     * @param scope         the slug of the scope, as the call addresses it
+     * @param caller        the acting subject
+     * @param selector      the selector of the folder
+     * @param conflictToken the conflict token of the folder the caller read, where the call sends one
+     * @param facts         the facts of the call, where they could be established
+     * @return the folder as it stands after the withdrawal
+     */
+    @PermissionsAllowed(value = PERMISSION_FOLDER_WITHDRAW, permission = ScopePermission.class, params = "scope")
+    public FolderView folderWithdraw(String scope, String caller, String selector, Optional<String> conflictToken,
+                                     Optional<CallFacts> facts) {
+        return folderTransition(scope, caller, selector, conflictToken, facts, FolderTransition.WITHDRAW);
+    }
+
+    /**
+     * Restores the withdrawn folder {@code selector} of {@code scope} under its
+     * conflict token (REA-0002 S1), a call of the administration surface
+     * reserved for a person acting directly: from then on it takes new
+     * documents again. The checks run as {@link #folderTransition} holds them.
+     *
+     * @param scope         the slug of the scope, as the call addresses it
+     * @param caller        the acting subject
+     * @param selector      the selector of the folder
+     * @param conflictToken the conflict token of the folder the caller read, where the call sends one
+     * @param facts         the facts of the call, where they could be established
+     * @return the folder as it stands after the restore
+     */
+    @PermissionsAllowed(value = PERMISSION_FOLDER_RESTORE, permission = ScopePermission.class, params = "scope")
+    public FolderView folderRestore(String scope, String caller, String selector, Optional<String> conflictToken,
+                                    Optional<CallFacts> facts) {
+        return folderTransition(scope, caller, selector, conflictToken, facts, FolderTransition.RESTORE);
+    }
+
+    /** The two transitions of a folder, each from the one state it leaves. */
+    private enum FolderTransition {
+        WITHDRAW,
+        RESTORE;
+
+        /** Whether {@code folder} is open for a withdrawal, or withdrawn for a restore. */
+        boolean leaves(Folder folder) {
+            return switch (this) {
+                case WITHDRAW -> !folder.withdrawn();
+                case RESTORE -> folder.withdrawn();
+            };
+        }
+
+        /** Carries the transition out on {@code folder} at {@code at}. */
+        void apply(Folder folder, Instant at) {
+            switch (this) {
+                case WITHDRAW -> folder.withdraw(at);
+                case RESTORE -> folder.restore(at);
+            }
+        }
+    }
+
+    /**
+     * A withdrawal or a restore of the folder {@code selector}. The
+     * administration surface has resolved the folder through
+     * {@link #folderRead} before it calls here, as it resolves the document of
+     * a restore, so that a folder the scope has not declared answers
+     * {@code NOT_FOUND} to every caller who sees the scope, before the
+     * permission and the checks below. In this method, in this order after
+     * the permission: the reserved path ({@code ACTOR_DELEGATED}); the
+     * lock and the retirement of the scope ({@code SCOPE_LOCKED});
+     * {@code default}, which is neither withdrawn nor restored
+     * ({@code TRANSITION_REFUSED}); the conflict token required
+     * ({@code CONFLICT_TOKEN_MISSING}); the row locked and read again under
+     * the lock, a folder the scope has not declared {@code NOT_FOUND} (only
+     * where no resolution came before); a
+     * folder not in the state the transition leaves {@code TRANSITION_REFUSED};
+     * the token compared under the lock, a stale one refused with the folder
+     * as it stands (C10.2). Then its {@code withdrawn} changes, and its time
+     * and its token move to {@code max(now, token + 1 µs)} (C10.1), {@code now}
+     * read once the lock is held, so that a document a create laid down before
+     * the withdrawal, under the same lock, carries an earlier time; its
+     * selector, title, purpose and {@code first_document_at} stay.
+     */
+    private FolderView folderTransition(String scope, String caller, String selector, Optional<String> conflictToken,
+                                        Optional<CallFacts> facts, FolderTransition transition) {
+        requireDirect(facts);
+        Scope target = writable(scope, caller);
+        if (Folders.DEFAULT.equals(selector)) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        String token = conflictToken
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
+        Folder folder = folderRows.lock(target.id(), selector)
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+        Instant now = now();
+        if (!transition.leaves(folder)) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        FolderView standing = FolderView.of(folder);
+        FolderView.Stored stored = standing.stored()
+            .orElseThrow(() -> new IllegalStateException("a folder of a row shows what its row stores"));
+        if (!stored.token().equals(token)) {
+            throw DocumentsException.stale(scope, standing);
+        }
+        transition.apply(folder, after(stored.conflictToken(), now));
+        folderRows.save(folder);
+        return FolderView.of(folder);
+    }
+
+    /**
      * The one rule of the reserved path (REA-0001 S9, DEC-0053 C1 to C3,
      * ADR-0053 C5, C6, C10), the same in every edition: a call is admitted only
      * where its facts were established, it carries no actor, and its token was
@@ -1390,12 +1674,17 @@ public class DocumentService {
 
     /**
      * One page of the catalogue of {@code scope} (REA-0001 S8): on the first
-     * page the folders the scope has ({@link Folders#of}), each with the title
-     * and the purpose of its row where the scope carries one; on every page
-     * the live documents of those folders after the cursor, by folder and slug
-     * ascending, at most {@code request.size()}, with their tags; and how many
-     * live documents follow the page. A document in the trash is neither on a
-     * page nor counted.
+     * page the folders the scope has ({@link Folders#of}) -- {@code default}
+     * and every folder it declared, withdrawn or not, by selector ascending --,
+     * each with its title and purpose where the scope carries a row for it,
+     * and whether it is withdrawn; on every page the live documents of the
+     * scope after the cursor, by folder and slug ascending, at most
+     * {@code request.size()}, with their tags; and how many live documents
+     * follow the page. A document in the trash is neither on a page nor
+     * counted. The documents of every folder of the scope are those of the
+     * scope: a document is laid down only in a folder the scope has (the
+     * create refuses every other with {@code SELECTOR_UNDECLARED}), and no
+     * folder is deleted (V8 grants no DELETE on {@code folder}).
      *
      * <p>The statements are fixed in number, whatever the number of documents
      * the page shows: the page itself, one more row than it shows
@@ -1415,25 +1704,18 @@ public class DocumentService {
      */
     @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
     public Digest digest(String scope, UUID scopeId, DigestRequest request) {
-        List<String> held = Folders.of();
-        List<Document> found = documents.catalogue(scopeId, held, KeysetClause.Catalogue.of(request));
+        List<Document> found = documents.catalogue(scopeId, KeysetClause.Catalogue.of(request));
         List<Document> shown = found.stream().limit(request.size()).toList();
         Map<UUID, List<String>> attached = tags.ofDocuments(shown.stream().map(Document::id).toList());
         List<DocumentView> page = shown.stream().map(document -> DocumentView.of(scope, document,
             attached.getOrDefault(document.id(), List.of()))).toList();
         Optional<DigestCursor> last = shown.isEmpty() ? request.after() : Optional.of(new DigestCursor(
             tenants.current(), scope, shown.get(shown.size() - 1).folder(), shown.get(shown.size() - 1).slug()));
-        long following = documents.following(scopeId, held, KeysetClause.Catalogue.following(last));
+        long following = documents.following(scopeId, KeysetClause.Catalogue.following(last));
         boolean more = found.size() > request.size();
         Optional<String> next = more ? last.map(DigestCursor::write) : Optional.empty();
         long remaining = more ? Math.max(1, following) : 0;
-        Optional<List<FolderView>> named = Optional.empty();
-        if (request.first()) {
-            Map<String, Folder> rows = folders.of(scopeId, held).stream()
-                .collect(Collectors.toMap(Folder::selector, Function.identity()));
-            named = Optional.of(held.stream().sorted()
-                .map(selector -> FolderView.of(selector, Optional.ofNullable(rows.get(selector)))).toList());
-        }
+        Optional<List<FolderView>> named = request.first() ? Optional.of(folders.of(scopeId)) : Optional.empty();
         return new Digest(scope, named, page, remaining, next);
     }
 

@@ -9,6 +9,7 @@ package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.ExportFile;
 import ai.kumbuka.documents.domain.ExportJobView;
+import ai.kumbuka.documents.domain.FolderView;
 import ai.kumbuka.documents.platform.ScopeDirectory;
 import org.jboss.logging.MDC;
 import org.jboss.logmanager.formatters.PatternFormatter;
@@ -34,8 +35,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The lines that hold a person to account for a fetch or a deletion of an
- * export job (REA-0001 S13) carry no value a caller chose, not in their
- * logging context either: with a request id in the context as a caller would
+ * export job (REA-0001 S13) and for a committed change of a folder (REA-0002
+ * S1) carry no value a caller chose, not in their logging context either:
+ * with a request id in the context as a caller would
  * have sent it ({@code Kumbuka-Request-Id}), the whole formatted output of
  * each of those lines -- formatted by the console format of the service,
  * read from {@code application.properties} -- holds it nowhere, while a line
@@ -58,7 +60,7 @@ class PlatformLogAuditTest {
     }
 
     @Test
-    void the_lines_of_a_fetch_and_a_deletion_carry_no_request_id_a_caller_sent_in_their_whole_output()
+    void the_lines_of_a_fetch_a_deletion_and_a_committed_folder_change_carry_no_request_id_a_caller_sent()
             throws IOException {
         PatternFormatter format = new PatternFormatter(consoleFormat());
         PlatformLog.TechnicalAddress job = PlatformLog.TechnicalAddress.of(DONE);
@@ -75,10 +77,13 @@ class PlatformLogAuditTest {
             PlatformLog.deletionBegun(delete, job, actor, scope);
             PlatformLog.deletionInterrupted(delete, job, actor, scope, PlatformLog.Status.STORE_FAILED);
             PlatformLog.deleted(delete, job, actor, scope);
+            Instant at = Instant.parse("2026-12-24T10:00:00Z");
+            PlatformLog.committed(FolderCall.WITHDRAW.callName(), PlatformLog.TechnicalAddress.of(
+                new FolderView.Stored(JOB, at, at, at)), actor, scope);
         });
         List<String> other = formatted(format, () -> PlatformLog.written(ExportCall.START.callName(), job, scope));
 
-        assertThat(audit).hasSize(4);
+        assertThat(audit).hasSize(5);
         assertThat(audit).allSatisfy(line -> assertThat(line).contains("by subject/probe-writer")
             .doesNotContain(SENT));
         assertThat(other).singleElement().asString().as("another line of the call keeps the request id")

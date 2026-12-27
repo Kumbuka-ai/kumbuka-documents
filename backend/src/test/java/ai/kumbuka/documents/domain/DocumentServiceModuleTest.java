@@ -114,6 +114,41 @@ class DocumentServiceModuleTest {
     }
 
     @Test
+    void a_repeated_key_of_a_folder_declaration_reads_the_folder_under_the_scope_this_call_authorised() {
+        FolderDraft draft = new FolderDraft("reports", "Reports", "Monthly.");
+        UUID folder = UUID.fromString("00000000-0000-4000-8000-0000000000f1");
+        Optional<CallFacts> direct = Optional.of(new CallFacts(false, true));
+        Folder row = row("reports", false);
+        when(keys.spent("probe-writer", "key-f")).thenReturn(Optional.of(new IdempotencyKey(SCOPE_ID,
+            "probe-writer", "key-f", draft.fingerprint("probe-documents"), folder, NOW)));
+        when(folders.findById(SCOPE_ID, folder)).thenReturn(Optional.of(row));
+
+        FolderDeclaration repeated = service.folderCreate("probe-documents", "probe-writer", draft,
+            Optional.of("key-f"), direct);
+
+        assertThat(repeated.created()).as("a repeat declares nothing").isFalse();
+        assertThat(repeated.folder().folder()).isEqualTo("reports");
+        verify(folders).findById(SCOPE_ID, folder);
+        verify(folders, never()).insert(any());
+    }
+
+    @Test
+    void a_repeated_key_whose_ledger_names_another_scope_is_reused_and_reads_nothing_there() {
+        FolderDraft draft = new FolderDraft("reports", "Reports", "Monthly.");
+        UUID elsewhere = UUID.fromString("00000000-0000-4000-8000-0000000000e1");
+        UUID folder = UUID.fromString("00000000-0000-4000-8000-0000000000f2");
+        when(keys.spent("probe-writer", "key-g")).thenReturn(Optional.of(new IdempotencyKey(elsewhere,
+            "probe-writer", "key-g", draft.fingerprint("probe-documents"), folder, NOW)));
+
+        assertThatThrownBy(() -> service.folderCreate("probe-documents", "probe-writer", draft, Optional.of("key-g"),
+            Optional.of(new CallFacts(false, true))))
+            .isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED));
+        verify(folders, never()).findById(any(), any());
+        verify(folders, never()).insert(any());
+    }
+
+    @Test
     void a_repeated_key_answers_the_first_document_and_lays_down_none() {
         Document first = new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, new Stamp("probe-writer", NOW));
         IdempotencyKey spent = new IdempotencyKey(SCOPE_ID, "probe-writer", "key-1",
@@ -186,13 +221,43 @@ class DocumentServiceModuleTest {
     }
 
     @Test
-    void a_folder_other_than_default_is_undeclared() {
-        assertThat(Folders.requireDeclared("default")).isEqualTo("default");
-        for (String folder : new String[] {"trash", "admin", "reports"}) {
-            assertThatThrownBy(() -> Folders.requireDeclared(folder)).as(folder)
-                .isInstanceOfSatisfying(DocumentsException.class, refused ->
-                    assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.SELECTOR_UNDECLARED));
+    void default_is_declared_without_a_statement_and_a_folder_without_a_row_is_undeclared() {
+        for (Folders.Use use : Folders.Use.values()) {
+            assertThat(service.selector("probe-documents", SCOPE_ID, "default", use)).isEqualTo("default");
         }
+        verify(folders, never()).find(any(), any());
+        when(folders.find(any(), any())).thenReturn(Optional.empty());
+        for (String folder : new String[] {"trash", "admin", "reports"}) {
+            for (Folders.Use use : Folders.Use.values()) {
+                assertThatThrownBy(() -> service.selector("probe-documents", SCOPE_ID, folder, use))
+                    .as(folder + " " + use).isInstanceOfSatisfying(DocumentsException.class, refused ->
+                        assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.SELECTOR_UNDECLARED));
+            }
+        }
+    }
+
+    @Test
+    void a_withdrawn_folder_refuses_a_create_and_admits_a_listing() {
+        Folder withdrawn = row("reports", true);
+        when(folders.find(SCOPE_ID, "reports")).thenReturn(Optional.of(withdrawn));
+
+        assertThatThrownBy(() -> service.selector("probe-documents", SCOPE_ID, "reports", Folders.Use.CREATE))
+            .isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.SELECTOR_WITHDRAWN));
+        assertThat(service.selector("probe-documents", SCOPE_ID, "reports", Folders.Use.LIST)).isEqualTo("reports");
+    }
+
+    @Test
+    void a_create_in_a_folder_withdrawn_under_its_lock_is_refused_and_lays_nothing_down() {
+        Folder withdrawn = row("reports", true);
+        when(folders.lock(SCOPE_ID, "reports")).thenReturn(Optional.of(withdrawn));
+        DocumentDraft draft = new DocumentDraft("reports", "guide", "Guide", "How to start", "en");
+
+        assertThatThrownBy(() -> service.create("probe-documents", "probe-writer", draft, Optional.empty()))
+            .isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.SELECTOR_WITHDRAWN));
+        verify(documents, never()).insert(any());
+        verify(documents, never()).lockAddress(any(), any(), any());
     }
 
     private void refused(DocumentsException.Reason reason) {
@@ -405,22 +470,31 @@ class DocumentServiceModuleTest {
     @Test
     void the_first_page_of_the_catalogue_names_the_folders_and_hands_out_the_cursor_of_its_last_document() {
         DigestRequest request = new DigestRequest(2, Optional.empty());
-        when(documents.catalogue(SCOPE_ID, List.of("default"), KeysetClause.Catalogue.of(request)))
+        when(documents.catalogue(SCOPE_ID, KeysetClause.Catalogue.of(request)))
             .thenReturn(List.of(laid("a"), laid("b"), laid("c")));
         DigestCursor last = new DigestCursor(TENANT, "probe-documents", "default", "b");
-        when(documents.following(SCOPE_ID, List.of("default"), KeysetClause.Catalogue.following(Optional.of(last))))
+        when(documents.following(SCOPE_ID, KeysetClause.Catalogue.following(Optional.of(last))))
             .thenReturn(7L);
         Folder row = mock(Folder.class);
         when(row.selector()).thenReturn("default");
         when(row.title()).thenReturn("Handbook");
         when(row.purpose()).thenReturn("What the team agreed on");
-        when(folders.of(SCOPE_ID, List.of("default"))).thenReturn(List.of(row));
+        when(row.withdrawn()).thenReturn(true);
+        Folder reports = row("reports", true);
+        Folder archive = row("archive", false);
+        when(folders.of(SCOPE_ID)).thenReturn(List.of(reports, row, archive));
 
         Digest digest = service.digest("probe-documents", SCOPE_ID, request);
 
         assertThat(digest.scope()).isEqualTo("probe-documents");
-        assertThat(digest.folders()).contains(List.of(new FolderView("default", Optional.of("Handbook"),
-            Optional.of("What the team agreed on"))));
+        assertThat(digest.folders()).as("by selector ascending; a row of default makes it no second folder and "
+            + "never withdrawn").hasValueSatisfying(named -> {
+                assertThat(named).extracting(FolderView::folder).containsExactly("archive", "default", "reports");
+                assertThat(named).extracting(FolderView::withdrawn).containsExactly(false, false, true);
+                assertThat(named.get(1).title()).contains("Handbook");
+                assertThat(named.get(1).purpose()).contains("What the team agreed on");
+                assertThat(named.get(2).title()).contains("Reports");
+            });
         assertThat(digest.documents()).extracting(DocumentView::slug).containsExactly("a", "b");
         assertThat(digest.nextCursor()).map(DigestCursor::read).contains(last);
         assertThat(digest.remaining()).isEqualTo(7);
@@ -428,31 +502,31 @@ class DocumentServiceModuleTest {
 
     @Test
     void a_folder_without_a_row_is_named_without_title_and_purpose_and_a_later_page_names_no_folder() {
-        when(documents.catalogue(any(), any(), any())).thenReturn(List.of());
-        when(folders.of(SCOPE_ID, List.of("default"))).thenReturn(List.of());
+        when(documents.catalogue(any(), any())).thenReturn(List.of());
+        when(folders.of(SCOPE_ID)).thenReturn(List.of());
 
         assertThat(service.digest("probe-documents", SCOPE_ID, new DigestRequest(50, Optional.empty())).folders())
-            .contains(List.of(new FolderView("default", Optional.empty(), Optional.empty())));
+            .contains(List.of(new FolderView("default", Optional.empty(), Optional.empty(), false, Optional.empty())));
         Digest later = service.digest("probe-documents", SCOPE_ID, new DigestRequest(50,
             Optional.of(new DigestCursor(TENANT, "probe-documents", "default", "a"))));
         assertThat(later.folders()).isEmpty();
-        verify(folders).of(SCOPE_ID, List.of("default"));
+        verify(folders).of(SCOPE_ID);
     }
 
     @Test
     void remaining_never_contradicts_the_cursor_that_follows_from_the_one_row_more() {
         DigestRequest request = new DigestRequest(1, Optional.empty());
-        when(documents.catalogue(SCOPE_ID, List.of("default"), KeysetClause.Catalogue.of(request)))
+        when(documents.catalogue(SCOPE_ID, KeysetClause.Catalogue.of(request)))
             .thenReturn(List.of(laid("a"), laid("b")));
-        when(documents.following(any(), any(), any())).thenReturn(0L);
+        when(documents.following(any(), any())).thenReturn(0L);
 
         Digest more = service.digest("probe-documents", SCOPE_ID, request);
         assertThat(more.nextCursor()).as("one row more stands: a cursor").isPresent();
         assertThat(more.remaining()).as("a count of 0 beside a cursor").isEqualTo(1);
 
-        when(documents.catalogue(SCOPE_ID, List.of("default"), KeysetClause.Catalogue.of(request)))
+        when(documents.catalogue(SCOPE_ID, KeysetClause.Catalogue.of(request)))
             .thenReturn(List.of(laid("a")));
-        when(documents.following(any(), any(), any())).thenReturn(3L);
+        when(documents.following(any(), any())).thenReturn(3L);
 
         Digest last = service.digest("probe-documents", SCOPE_ID, request);
         assertThat(last.nextCursor()).as("no row more: no cursor").isEmpty();
@@ -463,7 +537,7 @@ class DocumentServiceModuleTest {
     void an_empty_page_counts_after_the_cursor_it_was_asked_with() {
         DigestCursor after = new DigestCursor(TENANT, "probe-documents", "default", "z");
         DigestRequest request = new DigestRequest(10, Optional.of(after));
-        when(documents.catalogue(SCOPE_ID, List.of("default"), KeysetClause.Catalogue.of(request)))
+        when(documents.catalogue(SCOPE_ID, KeysetClause.Catalogue.of(request)))
             .thenReturn(List.of());
 
         Digest digest = service.digest("probe-documents", SCOPE_ID, request);
@@ -471,7 +545,21 @@ class DocumentServiceModuleTest {
         assertThat(digest.documents()).isEmpty();
         assertThat(digest.remaining()).isZero();
         assertThat(digest.nextCursor()).isEmpty();
-        verify(documents).following(SCOPE_ID, List.of("default"), KeysetClause.Catalogue.following(Optional.of(after)));
+        verify(documents).following(SCOPE_ID, KeysetClause.Catalogue.following(Optional.of(after)));
+    }
+
+    /** The row of the folder {@code selector}, withdrawn where {@code withdrawn}, as the store would hand it out. */
+    private static Folder row(String selector, boolean withdrawn) {
+        Folder row = mock(Folder.class);
+        when(row.selector()).thenReturn(selector);
+        when(row.title()).thenReturn(Character.toUpperCase(selector.charAt(0)) + selector.substring(1));
+        when(row.purpose()).thenReturn("What " + selector + " holds");
+        when(row.withdrawn()).thenReturn(withdrawn);
+        when(row.id()).thenReturn(UUID.randomUUID());
+        when(row.createdAt()).thenReturn(Instant.parse("2026-12-01T08:00:00Z"));
+        when(row.updatedAt()).thenReturn(Instant.parse("2026-12-02T08:00:00Z"));
+        when(row.conflictToken()).thenReturn(Instant.parse("2026-12-02T08:00:00Z"));
+        return row;
     }
 
     private DocumentView edit(Document standing, Optional<String> token, DocumentEdit change) {

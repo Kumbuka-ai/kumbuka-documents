@@ -17,7 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * A counter-probe of the catalogue: the codes the service answers with and
- * their statuses, written here from the contract (C8.7) and, for the seven codes
+ * their statuses, written here from the contract (C8.7; SELECTOR_WITHDRAWN its
+ * row of the shared table, 422, carried since folders are withdrawn) and, for the seven codes
  * of the service's own, from REA-0001 A1 and A3, for VALUE_WITHDRAWN from the
  * class of the vocabulary refusals of C8.7 (422), for ATTACHMENT_REFERENCED
  * from the order that builds the erasure (409) and for EXPORT_RUNNING from the
@@ -30,7 +31,7 @@ class RefusalCatalogueTest {
     private static final List<String> CODES = List.of("PAYLOAD_MALFORMED=400", "ADDRESS_MALFORMED=400",
         "ADDRESS_TRUNCATED=405", "ARGUMENT_UNKNOWN=400", "ARGUMENT_MISSING=400", "ARGUMENT_INVALID=400",
         "BODY_OVERSIZE=400", "BODY_MALFORMED=400", "REFERENCE_MALFORMED=400",
-        "HEADER_INVALID=400", "SELECTOR_UNDECLARED=422",
+        "HEADER_INVALID=400", "SELECTOR_UNDECLARED=422", "SELECTOR_WITHDRAWN=422",
         "VERB_NOT_CARRIED=405", "CONFLICT_TOKEN_MISSING=428", "CONFLICT_TOKEN_STALE=412", "ADDRESS_OCCUPIED=409",
         "ADDRESS_MOVED=409", "IDEMPOTENCY_KEY_REUSED=409", "TRANSITION_REFUSED=409", "ATTACHMENT_REFERENCED=409",
         "EXPORT_RUNNING=409", "SCOPE_READ_ONLY=403",

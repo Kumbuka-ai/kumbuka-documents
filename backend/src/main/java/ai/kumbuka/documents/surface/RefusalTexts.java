@@ -61,6 +61,7 @@ public class RefusalTexts {
             case REFERENCE_MALFORMED -> messages.referenceMalformed(ReferencePosition.DECLARED);
             case HEADER_INVALID -> messages.headerInvalid();
             case SELECTOR_UNDECLARED -> messages.selectorUndeclared();
+            case SELECTOR_WITHDRAWN -> messages.selectorWithdrawn();
             case VERB_NOT_CARRIED -> messages.verbNotCarried();
             case CONFLICT_TOKEN_MISSING -> messages.conflictTokenMissing();
             case CONFLICT_TOKEN_STALE -> messages.conflictTokenStale();
@@ -184,6 +185,7 @@ public class RefusalTexts {
             case REFERENCE_MALFORMED -> remedies.referenceMalformed();
             case HEADER_INVALID -> remedies.headerInvalid();
             case SELECTOR_UNDECLARED -> remedies.selectorUndeclared();
+            case SELECTOR_WITHDRAWN -> remedies.selectorWithdrawn();
             case VERB_NOT_CARRIED -> remedies.verbNotCarried();
             case CONFLICT_TOKEN_MISSING -> remedies.conflictTokenMissing();
             case CONFLICT_TOKEN_STALE -> remedies.conflictTokenStale();

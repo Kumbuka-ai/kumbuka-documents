@@ -12,6 +12,7 @@ import ai.kumbuka.documents.domain.AttachmentView;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.ExportFile;
 import ai.kumbuka.documents.domain.ExportJobView;
+import ai.kumbuka.documents.domain.FolderView;
 import ai.kumbuka.documents.domain.SectionView;
 import ai.kumbuka.documents.platform.ScopeDirectory;
 import org.jboss.logging.Logger;
@@ -29,7 +30,9 @@ import java.util.UUID;
  * declared verb, none of which a value a caller chose can become; every
  * message is a constant, written in the call that logs it. The request id reaches the line through the MDC and
  * the format, the service through the logger's category; the lines that name
- * the acting subject of a fetch or a deletion of an export job are written
+ * the acting subject of a fetch or a deletion of an export job, and the
+ * attributable line written once the declaration, the withdrawal or the
+ * restore of a folder has committed ({@link #committed}), are written
  * without it ({@link Unattributed}).
  */
 public final class PlatformLog {
@@ -94,6 +97,24 @@ public final class PlatformLog {
     }
 
     /**
+     * INFO: a change of the administration surface has committed -- the
+     * declaration, the withdrawal or the restore of a folder --, with the
+     * call, the technical address of the object, the acting subject, the
+     * scope's id and the outcome {@code committed} (C13.3); written once the
+     * transaction of the change has committed, never for a change that rolled
+     * back. Like the lines of a fetch and a deletion it carries no request id
+     * a caller sent: the time comes from the format.
+     */
+    public static void committed(VerbName call, TechnicalAddress object, TechnicalAddress actor, ScopeId scope) {
+        Unattributed context = Unattributed.leave();
+        try {
+            LOG.infof("write committed: %s %s by %s scope %s", call, object, actor, scope);
+        } finally {
+            context.restore();
+        }
+    }
+
+    /**
      * INFO: the deletion of an export job deleted the objects of its archive
      * and its row, with the call, the job's technical address, the acting
      * subject and the scope's id (C13.3).
@@ -109,7 +130,8 @@ public final class PlatformLog {
 
     /**
      * The logging context of a line that names the acting subject of a fetch
-     * or a deletion of an export job, without the request id of the call:
+     * or a deletion of an export job, or of a committed change of a folder
+     * ({@link #committed}), without the request id of the call:
      * that id may be the one a caller sent ({@code Kumbuka-Request-Id}), and a
      * line that holds a person to account carries no value a caller chose, not
      * in its context either. The request id leaves the context for the one
@@ -217,6 +239,11 @@ public final class PlatformLog {
             actor.subject().codePoints().forEach(point -> subject.append(point > ' ' && point < 0x7F
                 ? (char) point : '_'));
             return new TechnicalAddress(subject.toString());
+        }
+
+        /** The technical address of the row of a folder: {@code folder/<id>}, never its selector. */
+        public static TechnicalAddress of(FolderView.Stored folder) {
+            return new TechnicalAddress("folder/" + folder.id());
         }
 
         /** The technical address of an object of the attachment store named by its kind and its digest. */

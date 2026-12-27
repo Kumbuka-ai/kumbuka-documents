@@ -8,6 +8,8 @@
 package ai.kumbuka.documents.adapter.payload;
 
 import ai.kumbuka.documents.domain.DocumentsException;
+import ai.kumbuka.documents.domain.FolderView;
+import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Answer;
 import ai.kumbuka.documents.surface.AnswerShape;
 import ai.kumbuka.documents.surface.Caller;
@@ -29,12 +31,15 @@ import java.util.Optional;
  * falls once the route stands names the call as {@code attempted} (C6.2);
  * {@code NOT_FOUND} carries no {@code data} and is the same for every cause
  * (C8.4); an occupied address names the read of the document or the redirect
- * that occupies it under {@code next} (C8.7); a former address names the read
+ * that occupies it under {@code next} (C8.7), an occupied selector of a folder
+ * nothing beyond {@code attempted}; a former address names the read
  * of the current address under {@code next} and nothing else beyond
  * {@code attempted} (REA-0001 A1, A3); a stale conflict token carries the document or
- * the section as the caller's own read answers it (DEC-0041), and nothing
- * beyond {@code attempted} where the section it was read from no longer
- * stands; a malformed body is answered with the message of its violation, a
+ * the section as the caller's own read answers it (DEC-0041), a folder its
+ * address {@code <scheme>://<scope>/<folder>}, its token, its fields and the
+ * service, without {@code next}, since no answer names a call of the
+ * administration surface there, and nothing beyond {@code attempted} where
+ * the section it was read from no longer stands; a malformed body is answered with the message of its violation, a
  * malformed reference in a body with the message that names its position, a
  * refused upload into the attachment store with the message of what is wrong
  * with it; a refused erasure of an object of the attachment store that
@@ -85,6 +90,14 @@ public class Envelopes {
                 Optional.empty(), Optional.of(standing.address()), standing.token(),
                 Optional.of(standing.fields()), Optional.of(SurfaceDeclaration.SERVICE),
                 Optional.of(steps(standing)), Optional.empty(), Optional.empty()));
+        }
+        Optional<DocumentsException.StandingFolder> folder = refused.currentFolder();
+        if (folder.isPresent()) {
+            FolderView standing = folder.get().folder();
+            return envelope(code, texts.message(code), new RefusalDataPayload(named, Optional.empty(),
+                Optional.empty(), Optional.of(AddressParser.prefix(folder.get().scope()) + standing.folder()),
+                standing.stored().map(FolderView.Stored::token), Optional.of(standing.fields()),
+                Optional.of(SurfaceDeclaration.SERVICE), Optional.empty(), Optional.empty(), Optional.empty()));
         }
         Optional<List<StepPayload>> next = refused.occupant().map(occupant -> steps(shape.of(occupant, caller)))
             .or(() -> refused.occupyingRedirect().map(redirect -> shape.occupiedBy(caller).stream()

@@ -44,9 +44,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * security switched off, once with its restrictive policy for INSERT dropped;
  * both are put back and observed in force again (C22.4).
  *
- * <p>The runtime role holds no INSERT on the folder row in this step, so the
- * policy for INSERT of that relation is judged with INSERT granted for the
- * test alone and revoked in its finally, as {@link FolderGuardIT} does.
+ * <p>The runtime role holds INSERT on the folder row (V8), so the policy for
+ * INSERT of that relation is judged under its own grants, as folder_create
+ * meets it.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -153,12 +153,7 @@ class RelationTenancyGuardIT {
 
     @Test
     void a_folder_row_in_a_scope_the_subject_does_not_see_is_refused() {
-        DatabaseResource.asMigrator("GRANT INSERT ON documents.folder TO " + DatabaseResource.RUNTIME);
-        try {
-            assertScopePolicy("folder", folder(id(), TENANT, PRIVATE_ID, "private"), "folder_scope_visible");
-        } finally {
-            DatabaseResource.asMigrator("REVOKE INSERT ON documents.folder FROM " + DatabaseResource.RUNTIME);
-        }
+        assertScopePolicy("folder", folder(id(), TENANT, PRIVATE_ID, "private"), "folder_scope_visible");
     }
 
     /** The row of the other tenant in {@code table} stands and is read by no session of the bound tenant. */

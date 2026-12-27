@@ -19,6 +19,8 @@ import ai.kumbuka.documents.domain.ExportJobView;
 import ai.kumbuka.documents.domain.ExportListing;
 import ai.kumbuka.documents.domain.ExportObject;
 import ai.kumbuka.documents.domain.ExportService;
+import ai.kumbuka.documents.domain.FolderDeclaration;
+import ai.kumbuka.documents.domain.FolderView;
 import ai.kumbuka.documents.domain.Moved;
 import ai.kumbuka.documents.domain.Page;
 import ai.kumbuka.documents.domain.SectionView;
@@ -41,12 +43,13 @@ import java.util.function.Supplier;
 /**
  * The administration surface of the lifecycle (C1.6, REA-0001 S10, S12, D10):
  * the second entry class beside {@link VerbSurface}, reached by the REST
- * adapter alone and never by the MCP adapter (C3.5, C4.8). Its eleven calls --
+ * adapter alone and never by the MCP adapter (C3.5, C4.8). Its fifteen calls --
  * restore a document from the trash, lift the protection of a section, empty
  * the trash of a list of documents, upload an object into the attachment
  * store of a scope, list the objects of that store no section names, erase
  * one of them, start the export of a scope, list its export jobs, read one,
- * fetch an object of its archive, delete it with its archive -- are no verbs,
+ * fetch an object of its archive, delete it with its archive, declare a
+ * folder of a scope, read one, withdraw one and restore one -- are no verbs,
  * and none of them is declared or listed as a tool (C5.7); none is named
  * under {@code next} but the read of an export job, which the refusal
  * {@code EXPORT_RUNNING} of a start, a fetch and a deletion names (REA-0001
@@ -114,6 +117,28 @@ import java.util.function.Supplier;
  * failed, and none spans a request to the store; a fetch writes one log line
  * per object it opened, a deletion one when it begins to delete objects and
  * one when it completed or stopped, each naming the acting subject.
+ *
+ * <p>The declaration, the withdrawal and the restore of a folder (REA-0002
+ * S1, S14) are calls of the reserved path, under
+ * {@code documents.folder.create}, {@code documents.folder.withdraw} and
+ * {@code documents.folder.restore}; the read of a folder is a read under
+ * {@code documents.content.read} and admits every client, as an upload does.
+ * The adapter has closed their arguments, the body of a declaration and the
+ * folder of the path among them; then, in this order: the scope's visibility
+ * ({@code NOT_FOUND}); for a withdrawal and a restore the folder, resolved
+ * through its read, so that a folder the scope has not declared answers
+ * {@code NOT_FOUND} to every caller who sees the scope; then the domain
+ * service, whose permission is checked by the security layer before its body
+ * ({@code SCOPE_READ_ONLY}), and whose body holds the reserved path first
+ * ({@code ACTOR_DELEGATED}), then the lock or the retirement of the scope
+ * ({@code SCOPE_LOCKED}), then the rules of the folder. A locked or a retired
+ * scope is read. A read runs in the transaction of the call; a declaration,
+ * a withdrawal and a restore open no transaction of the request: each runs
+ * its resolution and its change in one transaction of its own, and only once
+ * that has committed writes one attributable line -- the call, the folder's
+ * technical address, the acting subject, the scope's id, {@code committed}
+ * --, a declaration only where it laid a row down; a change that rolled back
+ * writes none.
  */
 @ApplicationScoped
 @Transactional
@@ -391,10 +416,89 @@ public class AdministrationSurface {
     }
 
     /**
+     * Declares the folder of {@code creation} in its scope (REA-0002 S1) and
+     * answers it as it stands, and whether this call declared it. The change
+     * runs in a transaction of its own; once it has committed, and only where
+     * this call laid the row down, one attributable line is written
+     * ({@link #committed}).
+     */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
+    public FolderDeclaration folderCreate(FolderCreation creation, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(creation.scope(), caller);
+        Optional<CallFacts> call = facts.facts();
+        FolderDeclaration declared = transactions().inOne(() -> permitted(() -> documents.folderCreate(
+            scope.slug(), caller.subject(), creation.draft(), creation.idempotencyKey(), call)));
+        if (declared.created()) {
+            committed(FolderCall.CREATE, declared.folder(), caller, scope);
+        }
+        return declared;
+    }
+
+    /** The folder of {@code addressing} as it stands (REA-0002 S1). */
+    public FolderView folderRead(FolderAddressing addressing, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(addressing.scope(), caller);
+        return permitted(() -> documents.folderRead(scope.slug(), scope.id(), addressing.folder()));
+    }
+
+    /**
+     * Withdraws the folder of {@code addressing} under its conflict token
+     * (REA-0002 S1) and answers it as it then stands. The resolution of the
+     * folder and the change run in one transaction of their own; once it has
+     * committed, one attributable line is written ({@link #committed}).
+     */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
+    public FolderView folderWithdraw(FolderAddressing addressing, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(addressing.scope(), caller);
+        Optional<CallFacts> call = facts.facts();
+        FolderView withdrawn = transactions().inOne(() -> {
+            permitted(() -> documents.folderRead(scope.slug(), scope.id(), addressing.folder()));
+            return permitted(() -> documents.folderWithdraw(scope.slug(), caller.subject(), addressing.folder(),
+                addressing.conflictToken(), call));
+        });
+        committed(FolderCall.WITHDRAW, withdrawn, caller, scope);
+        return withdrawn;
+    }
+
+    /**
+     * Restores the withdrawn folder of {@code addressing} under its conflict
+     * token (REA-0002 S1) and answers it as it then stands. The resolution of
+     * the folder and the change run in one transaction of their own; once it
+     * has committed, one attributable line is written ({@link #committed}).
+     */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
+    public FolderView folderRestore(FolderAddressing addressing, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(addressing.scope(), caller);
+        Optional<CallFacts> call = facts.facts();
+        FolderView restored = transactions().inOne(() -> {
+            permitted(() -> documents.folderRead(scope.slug(), scope.id(), addressing.folder()));
+            return permitted(() -> documents.folderRestore(scope.slug(), caller.subject(), addressing.folder(),
+                addressing.conflictToken(), call));
+        });
+        committed(FolderCall.RESTORE, restored, caller, scope);
+        return restored;
+    }
+
+    /**
+     * The attributable line of a committed change of the folder
+     * {@code folder}: the call, the technical address of its row
+     * ({@code folder/<id>}), the acting subject of the verified token, the
+     * scope's id and the outcome {@code committed}, the time from the format
+     * (C13.3); never its selector, its title, its purpose, an idempotency key,
+     * a conflict token or a request id a caller sent.
+     */
+    private static void committed(FolderCall named, FolderView folder, Caller caller,
+                                  ScopeDirectory.VisibleScope scope) {
+        FolderView.Stored row = folder.stored()
+            .orElseThrow(() -> new IllegalStateException("a committed folder has a row"));
+        PlatformLog.committed(named.callName(), PlatformLog.TechnicalAddress.of(row),
+            PlatformLog.TechnicalAddress.of(caller), PlatformLog.ScopeId.of(scope));
+    }
+
+    /**
      * The transactions the own steps of the surface run in -- the start of an
      * export, the read of the job of a fetch, the steps of a deletion that
-     * read or write the table --; a test of the order of the steps watches
-     * them.
+     * read or write the table, the changes of a folder --; a test of the
+     * order of the steps watches them.
      */
     Transactions transactions() {
         return transactions;

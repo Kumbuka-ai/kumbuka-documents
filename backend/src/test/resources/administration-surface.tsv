@@ -7,7 +7,8 @@
 #
 # THIS FILE IS THE EXPECTATION, beside verb-surface.tsv and apart from it. It
 # is written by hand from the order that builds the surface and from the
-# specification of the service (REA-0001 S9, S10, S11, S12, S13, D10, A1, A2),
+# specification of the service (REA-0001 S9, S10, S11, S12, S13, D10, A1, A2;
+# REA-0002 S1, S14),
 # and it is NOT derived from the built code.
 #
 # Every route under /api/{scope}/admin/... is a row here, and a JAX-RS route
@@ -26,11 +27,12 @@
 #   path        the route, exactly as it must be registered
 #   permission  the permission of the call (REA-0001 A2); restore, unprotect,
 #               empty, unreferenced, erase, export, export_read, export_list,
-#               export_fetch and export_delete are reserved besides for a
-#               person acting directly, a call from the console without a
+#               export_fetch, export_delete, folder_create, folder_withdraw
+#               and folder_restore are reserved besides for a person acting
+#               directly, a call from the console without a
 #               delegated identity, and any other is refused with
 #               ACTOR_DELEGATED (REA-0001 S9); upload is a write and admits a
-#               delegated call
+#               delegated call, and folder_read a read that admits one
 
 call	method	path	permission
 restore	POST	/api/{scope}/admin/{folder}/{document}:restore	documents.document.restore
@@ -59,14 +61,25 @@ export_list	GET	/api/{scope}/admin/exports	documents.scope.export
 export_read	GET	/api/{scope}/admin/exports/{job}	documents.scope.export
 export_delete	DELETE	/api/{scope}/admin/exports/{job}	documents.scope.export
 export_fetch	GET	/api/{scope}/admin/exports/{job}/{file}	documents.scope.export
+# The declaration, the read, the withdrawal and the restore of a folder of the
+# scope (REA-0002 S1, S14: classes administer and restore). The withdrawal and
+# the restore stand on the one segment of the folder with a colon, so that no
+# name of a folder hides another route: a folder may be named folders, exports
+# or attachments, and a restore and an unprotect under it keep their routes.
+folder_create	POST	/api/{scope}/admin/folders	documents.folder.create
+folder_read	GET	/api/{scope}/admin/folders/{folder}	documents.content.read
+folder_withdraw	POST	/api/{scope}/admin/{folder}:withdraw	documents.folder.withdraw
+folder_restore	POST	/api/{scope}/admin/{folder}:restore	documents.folder.restore
 # Every other method and path under the segment admin: VERB_NOT_CARRIED with
 # Allow naming the methods of the calls of the path where the path is the path
 # of one of the calls a colon segment carries with another method or another
 # colon verb (GET for unreferenced, POST for the others), the path of the
 # upload with another method (POST), the path exports with another method
-# (GET, POST), the path of an export job with another method (GET, DELETE), or
-# the path of an object of its archive with another method (GET), else
-# NOT_FOUND (C3.3, C8.4). No path under admin falls through to the verbs.
+# (GET, POST), the path of an export job with another method (GET, DELETE),
+# the path of an object of its archive with another method (GET), the path
+# folders with another method (POST), the path of the read of a folder with
+# another method (GET), or the path of a folder with a colon segment with
+# another method or another colon verb (POST), else NOT_FOUND (C3.3, C8.4). No path under admin falls through to the verbs.
 # HEAD and OPTIONS are carried by no path under admin and are answered so:
 # without their own routes the framework would hand a HEAD to the GET route of
 # the path, a fetch among them, and answer an OPTIONS itself.

@@ -11,7 +11,8 @@
 # platform's read contracts and the seed, and the grants of the runtime role,
 # which the probes hold in both directions.
 #
-# The calls are those of the service, on its one folder default (REA-0001 D8).
+# The calls are those of the service, on the folder default every scope has
+# (REA-0001 D8).
 # A create needs the slug and the three fields title, purpose and language; the
 # probe's {unique} (u and twelve hex digits) is a valid slug. A read names
 # include=meta, which the call requires, and a list target=document; the kit
@@ -36,14 +37,16 @@ database:
     - probe/roles.sql
   after:
     - probe/directory.sql
-  # The privileges of the runtime role per relation, as V1 to V6 grant them,
+  # The privileges of the runtime role per relation, as V1 to V6 and V8 grant them,
   # and the two read contracts of the platform, the scopes and the vocabulary of
   # tags, as the platform grants them.
   grants:
     documents.document: SELECT, INSERT, UPDATE, DELETE
     documents.idempotency_key: SELECT, INSERT, DELETE
     documents.section: SELECT, INSERT, UPDATE, DELETE
-    documents.folder: SELECT
+    # UPDATE on folder is granted on four columns alone (V8), which the table
+    # privileges do not count; SchemaCatalogueGuardIT reads the column grant.
+    documents.folder: SELECT, INSERT
     documents.tag_attachment: SELECT, INSERT, DELETE
     documents.edge: SELECT, INSERT, DELETE
     documents.attachment_reference: SELECT, INSERT, DELETE
