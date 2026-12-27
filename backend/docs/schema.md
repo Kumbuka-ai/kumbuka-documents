@@ -23,7 +23,8 @@ runtime role `INSERT` on it and `UPDATE` on four of its columns, and
 versions of a folder (`schema_version`, `field_definition`,
 `schema_version_field`, `schema_choice_value`, `schema_target_folder`), the
 key `uq_folder_id_scope` on `folder`, the trigger
-`field_definition_acyclic_once`, and gives the runtime role `UPDATE` on three
+`field_definition_acyclic_once`, the three triggers that close a schema version
+once committed, and gives the runtime role `UPDATE` on three
 more columns of `folder`. The migrations are the source; this file describes them and names, for each
 invariant the database holds, the test that proves it against PostgreSQL:
 under the runtime role, except where the section "Invariants and the tests that
@@ -196,8 +197,7 @@ The idempotency ledger: a key per caller, held 24 hours.
 | `first_seen_at` | `timestamptz` | not null |
 
 - Keys: primary key `id`; `uq_idempotency_key_caller` (`tenant_id, caller, key`).
-- Deletion: no reference out; the relations of the schema versions reference it (V9), and no row of
-  either is deleted.
+- Deletion: no reference in or out.
 - Policies: `idempotency_key_tenant_isolation`. No scope policy: the ledger records a call, not content.
 
 | Privilege | Verb that needs it |
@@ -284,7 +284,8 @@ No call deletes a row: a folder is withdrawn and restored, never deleted.
   reference, so that the database refuses one across scopes.
 - Checks: `ck_folder_selector_reserved`, `selector NOT IN ('admin', 'trash')`. `default` stays admissible
   as a row.
-- Deletion: no reference in or out.
+- Deletion: no reference out; the relations of the schema versions reference it (V9), and no row of
+  either is deleted.
 - Policies: `folder_tenant_isolation`, `folder_scope_visible` (V3, `INSERT`),
   `folder_scope_visible_update` (V8, restrictive, `FOR UPDATE`, `USING` and
   `WITH CHECK` on `scope_id IN (SELECT scope_id FROM platform.scope_access)`):
@@ -333,7 +334,9 @@ that declares it; the membership carries what changes freely between
 versions, the values of a choice and the target folders are rows of their own.
 No row of the five is ever deleted -- a schema version is never removed, a
 definition stays when its field is left out -- and none is updated but
-`field_definition.acyclic_from_version`, once. Every relation references its
+`field_definition.acyclic_from_version`, once; and a version is closed once
+the transaction that laid it down has committed: its memberships, values and
+target folders are admitted only in that transaction. Every relation references its
 owner by its identity and its scope, so the database refuses a row across
 scopes. folder_declare writes all five, under the lock of the folder row and
 the lock of the declarations of the scope, in one transaction; folder_read
@@ -408,6 +411,11 @@ restrictive policy for INSERT of the common shape.
   `fk_schema_version_field_schema_version_scope` to `schema_version (id, scope_id)`;
   `fk_schema_version_field_field_definition_scope` to `field_definition (id, scope_id)`.
 - Check: `ck_schema_version_field_maintained` (`caller`, `machine`).
+- Trigger: `schema_version_field_in_its_transaction` (`BEFORE INSERT`, the function
+  `schema_version_child_in_its_transaction`) admits a membership only where its schema version was
+  inserted by the inserting transaction (`xmin` of the version is `pg_current_xact_id()`); the same
+  function stands as `schema_choice_value_in_its_transaction` and `schema_target_folder_in_its_transaction`
+  before an insert of a value and of a target folder, against their membership.
 - Index: `idx_schema_version_field_definition` (`field_definition_id`), for the foreign key to the
   definition and the read of the memberships of the paired definitions of a scope.
 
@@ -997,6 +1005,7 @@ state refused keeps to that form. The tests below depart from it as stated:
 | No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_refused_by_the_database` (V1), `schema/RelationTenancyGuardIT.a_section_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_attachment_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_edge_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_reference_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_redirect_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_export_job_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_machine_field_in_a_scope_the_subject_does_not_see_is_refused`, `schema/SchemaVersionGuardIT.a_row_of_the_schema_versions_in_a_scope_the_subject_does_not_see_is_refused` |
 | No row of the schema versions is deleted, and none updated but `acyclic_from_version`, by the runtime role | no `DELETE` grant on the five relations, the column grant of `UPDATE (acyclic_from_version)` on `field_definition` (V9) | `schema/SchemaVersionGuardIT.the_runtime_role_deletes_no_row_of_the_schema_versions`, `schema/SchemaVersionGuardIT.the_runtime_role_updates_no_column_of_the_schema_versions_but_acyclic_from_version`, `schema/SchemaCatalogueGuardIT.the_runtime_role_updates_of_the_schema_versions_the_one_column_acyclic_from_version` |
 | `acyclic_from_version`, once set, is neither changed nor emptied | the trigger `field_definition_acyclic_once` (V9) | `schema/SchemaVersionGuardIT.acyclic_from_version_once_set_is_neither_changed_nor_emptied` |
+| A membership, a value and a target folder are laid down only in the transaction that lays down their schema version | the triggers `schema_version_field_in_its_transaction`, `schema_choice_value_in_its_transaction`, `schema_target_folder_in_its_transaction` (V9) | `schema/SchemaVersionGuardIT.a_row_of_a_schema_version_is_laid_down_only_in_the_transaction_that_lays_down_the_version` |
 | An `UPDATE` of a field definition reaches a row only in a scope the subject sees | `field_definition_scope_visible_update` (V9) | `schema/SchemaVersionGuardIT.an_update_of_a_field_definition_of_a_scope_the_subject_does_not_see_changes_nothing` |
 | No document deleted in a scope the subject does not see | `document_scope_visible_delete` | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_not_deleted_by_the_database` (V5) |
 | A removed section takes its attachments | `fk_tag_attachment_section_scope ... ON DELETE CASCADE` | `schema/SectionGuardIT.a_removed_section_takes_its_tag_attachments_with_it` |
@@ -1059,9 +1068,11 @@ fifteen relations of the service.
 | A waiting or running export job is never deleted | export_delete, whose `DELETE` is conditional on a state of `done` or `failed` (`repository.ExportJobRepository.delete`) |
 
 No trigger and no function holds any of them; the redirect table and the edge
-table carry no rule for them. The one trigger of the schema,
-`field_definition_acyclic_once` (V9), holds none of them either: it holds
-that `acyclic_from_version` is set once ([The schema versions of a
+table carry no rule for them. The triggers of V9 hold none of them either:
+`field_definition_acyclic_once` holds that `acyclic_from_version` is set
+once, and the three triggers of the function
+`schema_version_child_in_its_transaction` that a schema version is closed
+once committed ([The schema versions of a
 folder](#the-schema-versions-of-a-folder-v9)).
 
 ## What later steps add, and why V4 and V6 are not in their way

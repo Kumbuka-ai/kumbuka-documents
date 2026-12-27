@@ -11,7 +11,7 @@
 -- it, and lays down the next schema version of the folder where its fields
 -- differ from the version in force, numbered 1, 2, 3 per folder. Additive and
 -- N-1 compatible (C18.2): one new key on folder, five new tables with their
--- keys, checks, policies, one trigger and grants, and three more columns in the
+-- keys, checks, policies, two triggers and grants, and three more columns in the
 -- column grant of UPDATE on folder; no table, column, constraint, index, policy
 -- or grant of V1 to V8 is dropped or narrowed, so the image before it reads and
 -- writes what it did and never reads these tables. A document carries no
@@ -204,6 +204,48 @@ $$;
 
 CREATE TRIGGER field_definition_acyclic_once BEFORE UPDATE ON field_definition
     FOR EACH ROW EXECUTE FUNCTION field_definition_acyclic_once();
+
+-- A schema version is closed once the transaction that laid it down has
+-- committed: its memberships, the values of a choice and the target folders
+-- are laid down in that transaction and in no later one, so that nothing a
+-- later INSERT adds is read as part of a version long fixed (REA-0002 S2,
+-- irreversible). A check sees only the new row, so a trigger holds it: before
+-- a membership is inserted, its schema version, and before a value or a
+-- target folder, its membership, must have been inserted by the transaction
+-- that inserts it -- the transaction id of the parent row (xmin) is the
+-- current top-level transaction id (pg_current_xact_id). Every row of the
+-- three is a child of a row so held, so the rule closes the whole version.
+-- The service lays a version down in one transaction without savepoints; a
+-- parent row inserted in a subtransaction carries the id of that
+-- subtransaction and closes its children to the rest of the transaction.
+-- SET search_path FROM CURRENT binds the function to the schema it is
+-- created in, whatever path the inserting session runs with.
+CREATE FUNCTION schema_version_child_in_its_transaction() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+AS $$
+DECLARE
+    parent xid;
+BEGIN
+    IF TG_TABLE_NAME = 'schema_version_field' THEN
+        SELECT v.xmin INTO parent FROM schema_version v WHERE v.id = NEW.schema_version_id;
+    ELSE
+        SELECT m.xmin INTO parent FROM schema_version_field m WHERE m.id = NEW.schema_version_field_id;
+    END IF;
+    IF parent IS NULL OR NOT (parent = pg_current_xact_id()::xid) THEN
+        RAISE EXCEPTION '% is laid down only in the transaction that lays down its schema version', TG_TABLE_NAME
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER schema_version_field_in_its_transaction BEFORE INSERT ON schema_version_field
+    FOR EACH ROW EXECUTE FUNCTION schema_version_child_in_its_transaction();
+CREATE TRIGGER schema_choice_value_in_its_transaction BEFORE INSERT ON schema_choice_value
+    FOR EACH ROW EXECUTE FUNCTION schema_version_child_in_its_transaction();
+CREATE TRIGGER schema_target_folder_in_its_transaction BEFORE INSERT ON schema_target_folder
+    FOR EACH ROW EXECUTE FUNCTION schema_version_child_in_its_transaction();
 
 -- Every relation is bound to its tenant by a forced policy on the binding the
 -- tenancy template sets per transaction (C19.4), and a row is written only

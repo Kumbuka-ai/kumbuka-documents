@@ -15,6 +15,9 @@ import io.quarkus.test.junit.TestProfile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 
 import static ai.kumbuka.documents.DatabaseResource.OTHER_ID;
@@ -41,12 +44,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * row is laid down only in a scope the bound subject sees; the runtime role
  * deletes no row of any of them, and updates none but
  * {@code field_definition.acyclic_from_version}, only in a scope the bound
- * subject sees; and {@code acyclic_from_version}, once set, is neither
- * changed nor emptied. Observed red on every build and put back (C22.4): the
+ * subject sees; {@code acyclic_from_version}, once set, is neither changed
+ * nor emptied; and a membership, a value and a target folder are laid down
+ * only in the transaction that lays down their schema version. Observed red on every build and put back (C22.4): the
  * row level security of each of the five relations switched off, the
  * restrictive policy for INSERT of each dropped, a DELETE granted on
  * {@code schema_choice_value}, the one relation of the five whose rows no
- * other row references, the trigger dropped, and the restrictive policy for
+ * other row references, the trigger of acyclic dropped, the trigger that
+ * closes a schema version dropped on each of its three relations, and the
+ * restrictive policy for
  * UPDATE of {@code field_definition} dropped. The refusal of a DELETE on the
  * other four and of an UPDATE of the other columns is observed here without
  * a red state; {@link SchemaCatalogueGuardIT} reads the grants back, with a
@@ -83,7 +89,7 @@ class SchemaVersionGuardIT {
     /** Lays down, past every policy, a folder of {@code scope} with one row in each of the five relations. */
     private static Seeded seeded(String tenant, String scope, String selector) {
         Seeded rows = new Seeded(id(), id(), id(), id());
-        DatabaseResource.execute(folder(rows.folder(), tenant, scope, selector),
+        DatabaseResource.executeInOne(folder(rows.folder(), tenant, scope, selector),
             schemaVersion(rows.version(), tenant, scope, rows.folder(), 1),
             definition(rows.definition(), tenant, scope, rows.folder(), "status"),
             member(rows.member(), tenant, scope, rows.version(), rows.definition(), 0),
@@ -131,6 +137,22 @@ class SchemaVersionGuardIT {
             target(id(), TENANT, PRIVATE_ID, hidden.member(), second, 1));
         String refusal = "new row violates row-level security policy";
 
+        closure("DISABLE");
+        try {
+            scopePolicies(inserts, refusal);
+        } finally {
+            closure("ENABLE");
+        }
+    }
+
+    /**
+     * That each of {@code inserts}, one per relation, is refused by the
+     * restrictive policy for INSERT of its relation, red without it. The
+     * closure of a schema version is switched off around it by the caller, so
+     * that the rows laid down into versions committed before reach the policy
+     * and not the trigger that would refuse them first.
+     */
+    private static void scopePolicies(List<String> inserts, String refusal) {
         for (int index = 0; index < TABLES.size(); index++) {
             String table = TABLES.get(index);
             String insert = inserts.get(index);
@@ -149,6 +171,67 @@ class SchemaVersionGuardIT {
             }
             assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, insert))
                 .as("the policy " + policy + " is back in force").hasMessageContaining(refusal);
+        }
+    }
+
+    @Test
+    void a_row_of_a_schema_version_is_laid_down_only_in_the_transaction_that_lays_down_the_version()
+            throws SQLException {
+        Seeded fixed = seeded(TENANT, VISIBLE_ID, "schema-closed");
+        String other = id();
+        String elsewhere = id();
+        DatabaseResource.execute(definition(other, TENANT, VISIBLE_ID, fixed.folder(), "later"),
+            folder(elsewhere, TENANT, VISIBLE_ID, "schema-closed-elsewhere"));
+        List<String> later = List.of(member(id(), TENANT, VISIBLE_ID, fixed.version(), other, 1),
+            choice(id(), TENANT, VISIBLE_ID, fixed.member(), "closed-later", 1),
+            target(id(), TENANT, VISIBLE_ID, fixed.member(), elsewhere, 1));
+        List<String> children = TABLES.subList(2, 5);
+        String refusal = "is laid down only in the transaction that lays down its schema version";
+
+        for (int index = 0; index < children.size(); index++) {
+            String table = children.get(index);
+            String insert = later.get(index);
+            assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, insert))
+                .as("a row of " + table + " added to a schema version a committed transaction laid down")
+                .hasMessageContaining(refusal);
+            DatabaseResource.asMigrator("DROP TRIGGER " + table + "_in_its_transaction ON documents." + table);
+            try {
+                assertThat(DatabaseResource.asRuntime(TENANT, WRITER, insert))
+                    .as("RED STATE: without the trigger " + table + "_in_its_transaction, the runtime role adds a "
+                        + "row to a schema version long fixed").isEqualTo(1);
+            } finally {
+                DatabaseResource.asMigrator("CREATE TRIGGER " + table + "_in_its_transaction BEFORE INSERT ON "
+                    + "documents." + table + " FOR EACH ROW EXECUTE FUNCTION "
+                    + "documents.schema_version_child_in_its_transaction()");
+            }
+            assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, insert))
+                .as("the trigger of " + table + " is back in force").hasMessageContaining(refusal);
+        }
+
+        String version = id();
+        String member = id();
+        try (Connection laying = DatabaseResource.openAsRuntime(TENANT, WRITER);
+             Statement statement = laying.createStatement()) {
+            try {
+                assertThat(statement.executeUpdate(schemaVersion(version, TENANT, VISIBLE_ID, fixed.folder(), 2)))
+                    .isEqualTo(1);
+                assertThat(statement.executeUpdate(member(member, TENANT, VISIBLE_ID, version, fixed.definition(), 0)))
+                    .as("a membership in the transaction that lays its version down").isEqualTo(1);
+                assertThat(statement.executeUpdate(choice(id(), TENANT, VISIBLE_ID, member, "closed-same", 0)))
+                    .as("a value in the same transaction").isEqualTo(1);
+                assertThat(statement.executeUpdate(target(id(), TENANT, VISIBLE_ID, member, fixed.folder(), 0)))
+                    .as("a target folder in the same transaction").isEqualTo(1);
+            } finally {
+                laying.rollback();
+            }
+        }
+    }
+
+    /** Switches the triggers that close a schema version off or on again, as the migrator: DISABLE or ENABLE. */
+    private static void closure(String switched) {
+        for (String table : TABLES.subList(2, 5)) {
+            DatabaseResource.asMigrator("ALTER TABLE documents." + table + " " + switched + " TRIGGER " + table
+                + "_in_its_transaction");
         }
     }
 

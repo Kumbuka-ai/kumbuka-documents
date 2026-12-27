@@ -7,7 +7,9 @@
  */
 package ai.kumbuka.documents.repository;
 
+import ai.kumbuka.documents.domain.DefinedField;
 import ai.kumbuka.documents.domain.FieldDefinition;
+import ai.kumbuka.documents.domain.FolderKey;
 import ai.kumbuka.documents.domain.SchemaChoiceValue;
 import ai.kumbuka.documents.domain.SchemaTargetFolder;
 import ai.kumbuka.documents.domain.SchemaVersion;
@@ -15,6 +17,7 @@ import ai.kumbuka.documents.domain.SchemaVersionField;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
 import java.util.Collection;
@@ -32,6 +35,18 @@ import java.util.UUID;
  * a folder lays rows down ({@link #insert}) and records once from which
  * version {@code acyclic} holds ({@link #save}); nothing is deleted.
  *
+ * <p>The checks of a declaration are driven by the declaration: every
+ * statement reads only what the names and the target folders of the
+ * declaration concern -- the definitions of its names, the definitions that
+ * take the name of one of its inverses in its target folders, the pairings
+ * that point into them --, joins the memberships and target folders it needs
+ * in the statement, and never loads the history of the scope or binds a list
+ * of identities it read before; a list it binds is a list of the declaration
+ * (at most 200 names, at most 50 target folders of one field). The values a
+ * check reads beside another folder ({@link DefinedField}, {@link FolderKey})
+ * are read as values with the selector a folder carries at the moment of the
+ * read, never from an entity this transaction may hold from earlier.
+ *
  * <p>Every statement binds the scope in its own statement: the tables carry a
  * restrictive policy for INSERT alone (and {@code field_definition} one for
  * UPDATE), so without that binding a session of the tenant would read the
@@ -46,6 +61,12 @@ import java.util.UUID;
 public class SchemaRepository {
 
     private static final String SCOPE = "scope";
+    private static final String FOLDER = "folder";
+    private static final String VERSION = "version";
+
+    /** The values a check reads of a field definition beside another folder, with the selector of its folder. */
+    private static final String DEFINED = "new ai.kumbuka.documents.domain.DefinedField(d.id, d.folderId, d.name, "
+        + "d.inverse, d.createdIn, f.selector)";
 
     private final EntityManager entities;
 
@@ -58,26 +79,84 @@ public class SchemaRepository {
     public Optional<SchemaVersion> inForce(UUID scopeId, UUID folderId) {
         return entities.createQuery("SELECT v FROM SchemaVersion v WHERE v.scopeId = :scope AND v.folderId = :folder "
                 + "ORDER BY v.number DESC", SchemaVersion.class)
-            .setParameter(SCOPE, scopeId).setParameter("folder", folderId).setMaxResults(1).getResultStream()
+            .setParameter(SCOPE, scopeId).setParameter(FOLDER, folderId).setMaxResults(1).getResultStream()
             .findFirst();
     }
 
-    /** Every field definition of every folder of the scope {@code scopeId}, in no particular order. */
+    /**
+     * The field definitions of the folder {@code folderId} whose names are
+     * among {@code names}, the names of a declaration: the definitions it
+     * declares again, whose fixed properties it is held against.
+     */
     @Transactional
-    public List<FieldDefinition> definitions(UUID scopeId) {
-        return entities.createQuery("SELECT d FROM FieldDefinition d WHERE d.scopeId = :scope", FieldDefinition.class)
-            .setParameter(SCOPE, scopeId).getResultList();
-    }
-
-    /** The field definitions of identity in {@code ids} of the scope {@code scopeId}. */
-    @Transactional
-    public List<FieldDefinition> definitions(UUID scopeId, Collection<UUID> ids) {
-        if (ids.isEmpty()) {
+    public List<FieldDefinition> definitionsNamed(UUID scopeId, UUID folderId, Collection<String> names) {
+        if (names.isEmpty()) {
             return List.of();
         }
-        return entities.createQuery("SELECT d FROM FieldDefinition d WHERE d.scopeId = :scope AND d.id IN :ids",
-                FieldDefinition.class)
-            .setParameter(SCOPE, scopeId).setParameter("ids", ids).getResultList();
+        return entities.createQuery("SELECT d FROM FieldDefinition d WHERE d.scopeId = :scope "
+                + "AND d.folderId = :folder AND d.name IN :names", FieldDefinition.class)
+            .setParameter(SCOPE, scopeId).setParameter(FOLDER, folderId).setParameter("names", names)
+            .getResultList();
+    }
+
+    /**
+     * The field definitions named {@code name} in the folders {@code folderIds},
+     * the target folders of one field of a declaration, ever declared: the
+     * definitions that take the name of its inverse there.
+     */
+    @Transactional
+    public List<DefinedField> named(UUID scopeId, String name, Collection<UUID> folderIds) {
+        if (folderIds.isEmpty()) {
+            return List.of();
+        }
+        return entities.createQuery("SELECT " + DEFINED + " FROM FieldDefinition d, Folder f WHERE f.id = d.folderId "
+                + "AND f.scopeId = :scope AND d.scopeId = :scope AND d.name = :name AND d.folderId IN :folders",
+                DefinedField.class)
+            .setParameter(SCOPE, scopeId).setParameter("name", name).setParameter("folders", folderIds)
+            .getResultList();
+    }
+
+    /**
+     * The field definitions of the scope paired under the inverse
+     * {@code inverse} that pointed, in any schema version, into one of the
+     * folders {@code folderIds} or, where {@code intoDefault}, into
+     * {@code default}: the target folders of one field of a declaration,
+     * where the name of its inverse is taken by another pairing.
+     */
+    @Transactional
+    public List<DefinedField> pairing(UUID scopeId, String inverse, Collection<UUID> folderIds,
+                                      boolean intoDefault) {
+        if (folderIds.isEmpty() && !intoDefault) {
+            return List.of();
+        }
+        String into = folderIds.isEmpty() ? "t.targetDefault = true"
+            : intoDefault ? "(t.folderId IN :folders OR t.targetDefault = true)" : "t.folderId IN :folders";
+        TypedQuery<DefinedField> query = entities.createQuery("SELECT " + DEFINED + " FROM FieldDefinition d, "
+                + "Folder f WHERE f.id = d.folderId AND f.scopeId = :scope AND d.scopeId = :scope "
+                + "AND d.inverse = :inverse AND " + pointing(into), DefinedField.class)
+            .setParameter(SCOPE, scopeId).setParameter("inverse", inverse);
+        if (!folderIds.isEmpty()) {
+            query.setParameter("folders", folderIds);
+        }
+        return query.getResultList();
+    }
+
+    /**
+     * The field definitions of the scope paired under one of the inverses
+     * {@code inverses} -- the names a declaration declares for the first
+     * time -- that pointed, in any schema version, into the folder
+     * {@code folderId}: the names a foreign pairing takes there.
+     */
+    @Transactional
+    public List<DefinedField> pairingInto(UUID scopeId, Collection<String> inverses, UUID folderId) {
+        if (inverses.isEmpty()) {
+            return List.of();
+        }
+        return entities.createQuery("SELECT " + DEFINED + " FROM FieldDefinition d, Folder f WHERE f.id = d.folderId "
+                + "AND f.scopeId = :scope AND d.scopeId = :scope AND d.inverse IN :inverses AND "
+                + pointing("t.folderId = :folder"), DefinedField.class)
+            .setParameter(SCOPE, scopeId).setParameter("inverses", inverses).setParameter(FOLDER, folderId)
+            .getResultList();
     }
 
     /** The memberships of the schema version {@code versionId}, by their place in the declaration. */
@@ -85,42 +164,59 @@ public class SchemaRepository {
     public List<SchemaVersionField> members(UUID scopeId, UUID versionId) {
         return entities.createQuery("SELECT m FROM SchemaVersionField m WHERE m.scopeId = :scope "
                 + "AND m.schemaVersionId = :version ORDER BY m.ordinal", SchemaVersionField.class)
-            .setParameter(SCOPE, scopeId).setParameter("version", versionId).getResultList();
+            .setParameter(SCOPE, scopeId).setParameter(VERSION, versionId).getResultList();
     }
 
-    /** The memberships, in every schema version, of the field definitions of identity in {@code definitionIds}. */
+    /** The field definitions the memberships of the schema version {@code versionId} name. */
     @Transactional
-    public List<SchemaVersionField> membersOf(UUID scopeId, Collection<UUID> definitionIds) {
-        if (definitionIds.isEmpty()) {
-            return List.of();
-        }
-        return entities.createQuery("SELECT m FROM SchemaVersionField m WHERE m.scopeId = :scope "
-                + "AND m.fieldDefinitionId IN :definitions", SchemaVersionField.class)
-            .setParameter(SCOPE, scopeId).setParameter("definitions", definitionIds).getResultList();
+    public List<FieldDefinition> definitionsOf(UUID scopeId, UUID versionId) {
+        return entities.createQuery("SELECT d FROM FieldDefinition d, SchemaVersionField m "
+                + "WHERE m.fieldDefinitionId = d.id AND m.scopeId = :scope AND d.scopeId = :scope "
+                + "AND m.schemaVersionId = :version", FieldDefinition.class)
+            .setParameter(SCOPE, scopeId).setParameter(VERSION, versionId).getResultList();
     }
 
-    /** The choice values of the memberships of identity in {@code memberIds}, by membership and place. */
+    /** The choice values of the memberships of the schema version {@code versionId}, by membership and place. */
     @Transactional
-    public List<SchemaChoiceValue> choices(UUID scopeId, Collection<UUID> memberIds) {
-        if (memberIds.isEmpty()) {
-            return List.of();
-        }
-        return entities.createQuery("SELECT c FROM SchemaChoiceValue c WHERE c.scopeId = :scope "
-                + "AND c.schemaVersionFieldId IN :members ORDER BY c.schemaVersionFieldId, c.ordinal",
+    public List<SchemaChoiceValue> choicesOf(UUID scopeId, UUID versionId) {
+        return entities.createQuery("SELECT c FROM SchemaChoiceValue c, SchemaVersionField m "
+                + "WHERE c.schemaVersionFieldId = m.id AND m.scopeId = :scope AND c.scopeId = :scope "
+                + "AND m.schemaVersionId = :version ORDER BY c.schemaVersionFieldId, c.ordinal",
                 SchemaChoiceValue.class)
-            .setParameter(SCOPE, scopeId).setParameter("members", memberIds).getResultList();
+            .setParameter(SCOPE, scopeId).setParameter(VERSION, versionId).getResultList();
     }
 
-    /** The target folders of the memberships of identity in {@code memberIds}, by membership and place. */
+    /** The target folders of the memberships of the schema version {@code versionId}, by membership and place. */
     @Transactional
-    public List<SchemaTargetFolder> targets(UUID scopeId, Collection<UUID> memberIds) {
-        if (memberIds.isEmpty()) {
-            return List.of();
-        }
-        return entities.createQuery("SELECT t FROM SchemaTargetFolder t WHERE t.scopeId = :scope "
-                + "AND t.schemaVersionFieldId IN :members ORDER BY t.schemaVersionFieldId, t.ordinal",
+    public List<SchemaTargetFolder> targetsOf(UUID scopeId, UUID versionId) {
+        return entities.createQuery("SELECT t FROM SchemaTargetFolder t, SchemaVersionField m "
+                + "WHERE t.schemaVersionFieldId = m.id AND m.scopeId = :scope AND t.scopeId = :scope "
+                + "AND m.schemaVersionId = :version ORDER BY t.schemaVersionFieldId, t.ordinal",
                 SchemaTargetFolder.class)
-            .setParameter(SCOPE, scopeId).setParameter("members", memberIds).getResultList();
+            .setParameter(SCOPE, scopeId).setParameter(VERSION, versionId).getResultList();
+    }
+
+    /**
+     * The folders the schema version {@code versionId} names as target
+     * folders, each with the selector it carries at the moment of the read.
+     */
+    @Transactional
+    public List<FolderKey> targetFolders(UUID scopeId, UUID versionId) {
+        return entities.createQuery("SELECT DISTINCT new ai.kumbuka.documents.domain.FolderKey(f.id, f.selector, "
+                + "f.withdrawn) FROM Folder f, SchemaTargetFolder t, SchemaVersionField m "
+                + "WHERE f.id = t.folderId AND t.schemaVersionFieldId = m.id AND f.scopeId = :scope "
+                + "AND m.scopeId = :scope AND t.scopeId = :scope AND m.schemaVersionId = :version", FolderKey.class)
+            .setParameter(SCOPE, scopeId).setParameter(VERSION, versionId).getResultList();
+    }
+
+    /**
+     * The condition that the definition {@code d} has a membership, in any
+     * schema version of its folder, with a target folder {@code t} that
+     * satisfies {@code into}.
+     */
+    private static String pointing(String into) {
+        return "EXISTS (SELECT 1 FROM SchemaVersionField m, SchemaTargetFolder t WHERE m.fieldDefinitionId = d.id "
+            + "AND m.scopeId = :scope AND t.schemaVersionFieldId = m.id AND t.scopeId = :scope AND " + into + ")";
     }
 
     /** Lays down a row of a schema version, a field definition, a membership, a choice value or a target folder. */

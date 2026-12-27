@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.repository;
 
 import ai.kumbuka.documents.domain.Folder;
+import ai.kumbuka.documents.domain.FolderKey;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
@@ -31,7 +32,7 @@ import java.util.UUID;
  * under the same lock and sets the time of its first document.
  *
  * <p>Every statement that finds a row binds the scope in its own statement
- * ({@link #of}, {@link #find}, {@link #findById}, {@link #findByIds},
+ * ({@link #of}, {@link #find}, {@link #findById}, {@link #keys},
  * {@link #lock}); the refresh
  * under a lock and the update of a row address the row such a statement found,
  * by its identity. The table's restrictive
@@ -122,14 +123,21 @@ public class FolderRepository {
         advisory(LockText.of("folder-declarations", scopeId.toString()));
     }
 
-    /** The rows of identity in {@code ids} of the scope {@code scopeId}: the target folders a schema version names. */
+    /**
+     * The folders of the scope {@code scopeId} that carry one of the
+     * selectors {@code selectors}, the target folders a declaration names,
+     * read as values at the moment of the read -- after the locks of the
+     * declaration are held --, never from a folder this transaction holds
+     * from earlier, so that a rename that committed before the locks is seen.
+     */
     @Transactional
-    public List<Folder> findByIds(UUID scopeId, Collection<UUID> ids) {
-        if (ids.isEmpty()) {
+    public List<FolderKey> keys(UUID scopeId, Collection<String> selectors) {
+        if (selectors.isEmpty()) {
             return List.of();
         }
-        return entities.createQuery("SELECT f FROM Folder f WHERE f.scopeId = :scope AND f.id IN :ids", Folder.class)
-            .setParameter(SCOPE, scopeId).setParameter("ids", ids).getResultList();
+        return entities.createQuery("SELECT new ai.kumbuka.documents.domain.FolderKey(f.id, f.selector, f.withdrawn) "
+                + "FROM Folder f WHERE f.scopeId = :scope AND f.selector IN :selectors", FolderKey.class)
+            .setParameter(SCOPE, scopeId).setParameter("selectors", selectors).getResultList();
     }
 
     /** Lays down the row of a folder. */

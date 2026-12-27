@@ -115,6 +115,27 @@ class FolderDeclarationIT {
     }
 
     @Test
+    void a_repeated_creation_answers_the_folder_with_its_schema_version_in_force() {
+        String scope = "declare-repeat";
+        DatabaseResource.scope(scope);
+        String body = FolderCalls.body("reports", "Reports", "The monthly reports.");
+        Response created = FolderCalls.createWith(scope, body, "declare-repeat-key");
+        assertThat(created.statusCode()).as(created.asString()).isEqualTo(201);
+        assertThat(created.jsonPath().getMap("$")).as("a new folder has no schema version")
+            .doesNotContainKeys("schema_version", "meta_schema_version", "fields");
+        Response declaredNow = declare(scope, "reports", token(created), declaration("reports", null, NOTE));
+        assertThat(declaredNow.statusCode()).as(declaredNow.asString()).isEqualTo(200);
+
+        Response repeated = FolderCalls.createWith(scope, body, "declare-repeat-key");
+        assertThat(repeated.statusCode()).as(repeated.asString()).isEqualTo(201);
+        assertThat(repeated.jsonPath().getLong("schema_version")).as("the version in force").isEqualTo(1);
+        assertThat(repeated.jsonPath().getInt("meta_schema_version")).isEqualTo(1);
+        assertThat(repeated.jsonPath().getMap("fields").keySet()).containsExactly("note");
+        assertThat(repeated.jsonPath().getMap("$")).as("as folder_read answers it")
+            .isEqualTo(read(scope, "reports").jsonPath().getMap("$"));
+    }
+
+    @Test
     void a_field_left_out_and_its_successor_are_one_version_and_a_name_keeps_its_type() {
         String scope = "declare-successor";
         String scopeId = DatabaseResource.scope(scope);

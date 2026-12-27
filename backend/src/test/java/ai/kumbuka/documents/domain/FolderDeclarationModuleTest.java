@@ -60,7 +60,7 @@ class FolderDeclarationModuleTest {
     private static final Optional<CallFacts> DIRECT = Optional.of(new CallFacts(false, true));
 
     private final MemoryFolders folders = new MemoryFolders();
-    private final MemorySchemas schemas = new MemorySchemas();
+    private final MemorySchemas schemas = new MemorySchemas(folders);
     private final ScopeAccessRepository scopes = mock(ScopeAccessRepository.class);
     private final Scope scope = mock(Scope.class);
     private final DocumentService service = new DocumentService(mock(DocumentRepository.class),
@@ -72,6 +72,7 @@ class FolderDeclarationModuleTest {
     void anOpenScopeWithFolders() {
         when(scope.id()).thenReturn(SCOPE_ID);
         when(scopes.find(SCOPE)).thenReturn(Optional.of(scope));
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.WRITABLE);
         folders.declare("reports");
         folders.declare("people");
         folders.declare("teams");
@@ -317,6 +318,18 @@ class FolderDeclarationModuleTest {
             Optional.of(new CallFacts(true, true))), DocumentsException.Reason.ACTOR_DELEGATED);
     }
 
+    @Test
+    void a_scope_locked_or_gone_when_the_locks_are_held_takes_no_declaration() {
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.LOCKED);
+        refusal(() -> declare("reports", draft(text("note"))), DocumentsException.Reason.SCOPE_LOCKED);
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.ABSENT);
+        refusal(() -> declare("reports", draft(text("note"))), DocumentsException.Reason.NOT_FOUND);
+
+        assertThat(schemas.versions).as("no version, although the read before the locks found the scope open")
+            .isEmpty();
+        assertThat(folders.row("reports").updatedAt()).isEqualTo(Instant.parse("2026-12-20T08:00:00Z"));
+    }
+
     private FolderDeclared declare(String folder, SchemaDraft draft) {
         return service.folderDeclare(SCOPE, WRITER, folder, draft, Optional.of(token(folder)), DIRECT);
     }
@@ -408,8 +421,13 @@ class FolderDeclarationModuleTest {
         }
 
         @Override
-        public List<Folder> findByIds(UUID scopeId, Collection<UUID> ids) {
-            return ids.stream().map(rows::get).toList();
+        public List<FolderKey> keys(UUID scopeId, Collection<String> selectors) {
+            return rows.values().stream().filter(row -> selectors.contains(row.selector()))
+                .map(row -> new FolderKey(row.id(), row.selector(), row.withdrawn())).toList();
+        }
+
+        String selectorOf(UUID id) {
+            return rows.get(id).selector();
         }
 
         @Override
@@ -437,8 +455,11 @@ class FolderDeclarationModuleTest {
         private final List<SchemaChoiceValue> choices = new ArrayList<>();
         private final List<SchemaTargetFolder> targets = new ArrayList<>();
 
-        MemorySchemas() {
+        private final MemoryFolders folderRows;
+
+        MemorySchemas(MemoryFolders folderRows) {
             super(mock(EntityManager.class));
+            this.folderRows = folderRows;
         }
 
         @Override
@@ -448,13 +469,28 @@ class FolderDeclarationModuleTest {
         }
 
         @Override
-        public List<FieldDefinition> definitions(UUID scopeId) {
-            return List.copyOf(definitions);
+        public List<FieldDefinition> definitionsNamed(UUID scopeId, UUID folderId, Collection<String> names) {
+            return definitions.stream().filter(defined -> defined.folderId().equals(folderId)
+                && names.contains(defined.name())).toList();
         }
 
         @Override
-        public List<FieldDefinition> definitions(UUID scopeId, Collection<UUID> ids) {
-            return definitions.stream().filter(defined -> ids.contains(defined.id())).toList();
+        public List<DefinedField> named(UUID scopeId, String name, Collection<UUID> folderIds) {
+            return definitions.stream().filter(defined -> defined.name().equals(name)
+                && folderIds.contains(defined.folderId())).map(this::defined).toList();
+        }
+
+        @Override
+        public List<DefinedField> pairing(UUID scopeId, String inverse, Collection<UUID> folderIds,
+                                          boolean intoDefault) {
+            return definitions.stream().filter(defined -> defined.inverse().filter(inverse::equals).isPresent()
+                && pointsInto(defined, folderIds, intoDefault)).map(this::defined).toList();
+        }
+
+        @Override
+        public List<DefinedField> pairingInto(UUID scopeId, Collection<String> inverses, UUID folderId) {
+            return definitions.stream().filter(defined -> defined.inverse().filter(inverses::contains).isPresent()
+                && pointsInto(defined, List.of(folderId), false)).map(this::defined).toList();
         }
 
         @Override
@@ -464,20 +500,47 @@ class FolderDeclarationModuleTest {
         }
 
         @Override
-        public List<SchemaVersionField> membersOf(UUID scopeId, Collection<UUID> definitionIds) {
-            return members.stream().filter(member -> definitionIds.contains(member.fieldDefinitionId())).toList();
+        public List<FieldDefinition> definitionsOf(UUID scopeId, UUID versionId) {
+            List<UUID> named = members(scopeId, versionId).stream().map(SchemaVersionField::fieldDefinitionId)
+                .toList();
+            return definitions.stream().filter(defined -> named.contains(defined.id())).toList();
         }
 
         @Override
-        public List<SchemaChoiceValue> choices(UUID scopeId, Collection<UUID> memberIds) {
-            return choices.stream().filter(choice -> memberIds.contains(choice.schemaVersionFieldId()))
+        public List<SchemaChoiceValue> choicesOf(UUID scopeId, UUID versionId) {
+            List<UUID> ids = memberIds(versionId);
+            return choices.stream().filter(choice -> ids.contains(choice.schemaVersionFieldId()))
                 .sorted(Comparator.comparingInt(SchemaChoiceValue::ordinal)).toList();
         }
 
         @Override
-        public List<SchemaTargetFolder> targets(UUID scopeId, Collection<UUID> memberIds) {
-            return targets.stream().filter(target -> memberIds.contains(target.schemaVersionFieldId()))
+        public List<SchemaTargetFolder> targetsOf(UUID scopeId, UUID versionId) {
+            List<UUID> ids = memberIds(versionId);
+            return targets.stream().filter(target -> ids.contains(target.schemaVersionFieldId()))
                 .sorted(Comparator.comparingInt(SchemaTargetFolder::ordinal)).toList();
+        }
+
+        @Override
+        public List<FolderKey> targetFolders(UUID scopeId, UUID versionId) {
+            return targetsOf(scopeId, versionId).stream().flatMap(target -> target.folderId().stream()).distinct()
+                .map(id -> new FolderKey(id, folderRows.selectorOf(id), false)).toList();
+        }
+
+        private List<UUID> memberIds(UUID versionId) {
+            return members.stream().filter(member -> member.schemaVersionId().equals(versionId))
+                .map(SchemaVersionField::id).toList();
+        }
+
+        private boolean pointsInto(FieldDefinition defined, Collection<UUID> folderIds, boolean intoDefault) {
+            List<UUID> ids = members.stream().filter(member -> member.fieldDefinitionId().equals(defined.id()))
+                .map(SchemaVersionField::id).toList();
+            return targets.stream().filter(target -> ids.contains(target.schemaVersionFieldId()))
+                .anyMatch(target -> target.folderId().map(folderIds::contains).orElse(intoDefault));
+        }
+
+        private DefinedField defined(FieldDefinition defined) {
+            return new DefinedField(defined.id(), defined.folderId(), defined.name(), defined.inverse().orElse(null),
+                defined.createdIn(), folderRows.selectorOf(defined.folderId()));
         }
 
         @Override

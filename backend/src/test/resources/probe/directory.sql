@@ -144,7 +144,10 @@ INSERT INTO documents.machine_field (id, tenant_id, scope_id, document_id, secti
 -- A declared folder per tenant with its schema version 1 (V9): a field of type
 -- choice with one value, and a field of type ref whose target folder is the
 -- folder itself, each in the scope of its folder, so that every relation of
--- the schema versions holds rows of both tenants.
+-- the schema versions holds rows of both tenants. One transaction: the
+-- database admits the rows of a schema version only in the transaction that
+-- lays the version down (V9).
+BEGIN;
 INSERT INTO documents.folder (id, tenant_id, scope_id, selector, title, purpose, withdrawn, conflict_token,
                               created_at, updated_at) VALUES
     ('0c2e4a6b-8d1f-4b3c-9e5a-7f9b1d3e5c7a', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f', 'seed-declared',
@@ -201,3 +204,5 @@ INSERT INTO documents.schema_target_folder (id, tenant_id, scope_id, schema_vers
      'a0c2e4f6-8b1d-4f3a-9c5e-9d1f3b5c7e0a', '0c2e4a6b-8d1f-4b3c-9e5a-7f9b1d3e5c7a', false, 0),
     ('f5b7d9e1-3a6c-4e8f-8b0d-4c6e8a0b2d5f', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
      'b1d3f5a7-9c2e-4a4b-8d6f-0e2a4c6d8f1b', '1d3f5b7c-9e2a-4c4d-8f6b-0a2c4e6f8b1d', false, 0);
+
+COMMIT;

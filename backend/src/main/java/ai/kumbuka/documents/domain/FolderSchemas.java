@@ -9,12 +9,13 @@ package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.SchemaRepository;
+import ai.kumbuka.documents.repository.ScopeAccessRepository;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -30,6 +31,9 @@ import java.util.stream.Collectors;
  *
  * <p>In this order, each stage complete before the next:
  * <ol>
+ *   <li>the state of the scope, read again once the lock of the folder row
+ *       and the lock of the declarations of the scope are held
+ *       ({@code SCOPE_LOCKED}, {@code NOT_FOUND});</li>
  *   <li>the rename, where the declaration names another selector: refused
  *       with {@code DECLARATION_CONFLICT} naming {@code selector} once a
  *       document was laid down under the folder, even where it is empty
@@ -58,6 +62,12 @@ import java.util.stream.Collectors;
  *       title, the purpose and the selector on the folder row.</li>
  * </ol>
  *
+ * <p>Every read of these stages is driven by the declaration: the target
+ * folders by the selectors it names, the definitions by its names, the
+ * conflicts of an inverse by its name and its target folders
+ * ({@link SchemaRepository}); nothing loads the folders, the definitions or
+ * the history of the scope as a whole.
+ *
  * <p>The values of a field that a version declares -- {@code required},
  * {@code many}, the description, {@code maintained}, the values of a
  * choice, the target folders and the resolution obligation -- change freely
@@ -74,10 +84,12 @@ final class FolderSchemas {
 
     private final FolderRepository folders;
     private final SchemaRepository schemas;
+    private final ScopeAccessRepository scopes;
 
-    FolderSchemas(FolderRepository folders, SchemaRepository schemas) {
+    FolderSchemas(FolderRepository folders, SchemaRepository schemas, ScopeAccessRepository scopes) {
         this.folders = folders;
         this.schemas = schemas;
+        this.scopes = scopes;
     }
 
     /** The folder of {@code row}, with what its row stores and its schema version in force where it has one. */
@@ -90,26 +102,27 @@ final class FolderSchemas {
      * {@code scopeId}, whose row the caller holds under its lock and whose
      * conflict token it has compared; {@code at} is the time its token moves
      * to where the declaration changes anything. Takes the lock of the
-     * declarations of the scope before it reads anything of another folder.
+     * declarations of the scope before it reads anything of another folder,
+     * and, once both locks are held, reads the state of the scope again
+     * ({@code SCOPE_LOCKED}, {@code NOT_FOUND}): the read before the locks
+     * may have come from a copy this transaction held, and the scope may have
+     * been locked while the call waited for them.
      */
     FolderDeclared declare(UUID scopeId, Folder folder, SchemaDraft draft, Instant at, MetaSchema meta) {
         folders.lockDeclarations(scopeId);
-        String selector = renamed(scopeId, folder, draft);
-        Map<String, Folder> bySelector = new HashMap<>();
-        Map<UUID, String> selectorOf = new HashMap<>();
-        for (Folder row : folders.of(scopeId)) {
-            String now = row.id().equals(folder.id()) ? selector : row.selector();
-            if (!Folders.DEFAULT.equals(now)) {
-                bySelector.put(now, row);
-                selectorOf.put(row.id(), now);
+        switch (scopes.stateNow(scopeId)) {
+            case ABSENT -> throw new DocumentsException(DocumentsException.Reason.NOT_FOUND);
+            case LOCKED -> throw new DocumentsException(DocumentsException.Reason.SCOPE_LOCKED);
+            case WRITABLE -> {
+                // the scope takes the write at its write boundary
             }
         }
-        List<FieldDeclaration> resolved = targets(draft, bySelector);
-        List<FieldDefinition> definitions = schemas.definitions(scopeId);
-        Map<String, FieldDefinition> own = definitions.stream()
-            .filter(defined -> defined.folderId().equals(folder.id()))
+        String selector = renamed(scopeId, folder, draft);
+        List<FieldDeclaration> resolved = targets(scopeId, folder, selector, draft);
+        Map<String, FieldDefinition> own = schemas.definitionsNamed(scopeId, folder.id(), draft.fields().stream()
+            .map(FieldDeclaration::name).toList()).stream()
             .collect(Collectors.toMap(FieldDefinition::name, defined -> defined));
-        inverses(folder, resolved, definitions, selectorOf, scopeId, meta);
+        inverses(scopeId, folder, selector, resolved, own, meta);
         invariants(resolved, own, selector, meta);
 
         Optional<SchemaVersion> inForce = schemas.inForce(scopeId, folder.id());
@@ -153,19 +166,31 @@ final class FolderSchemas {
     /**
      * Stage (d): the fields of {@code draft} with their target folders
      * resolved to the keys of their folders, every selector a declared folder
-     * of {@code bySelector} or {@code default}, none withdrawn.
+     * of the scope or {@code default}, none withdrawn. The folders are read
+     * by the selectors the declaration names, after the locks are held, as
+     * values ({@link FolderRepository#keys}); the folder declared carries
+     * {@code selector}, its selector after the declaration, and no other.
      */
-    private static List<FieldDeclaration> targets(SchemaDraft draft, Map<String, Folder> bySelector) {
+    private List<FieldDeclaration> targets(UUID scopeId, Folder folder, String selector, SchemaDraft draft) {
+        Set<String> named = draft.fields().stream().flatMap(field -> field.target().stream())
+            .filter(target -> !Folders.DEFAULT.equals(target)).collect(Collectors.toCollection(LinkedHashSet::new));
+        Map<String, FolderKey> bySelector = new HashMap<>();
+        for (FolderKey row : folders.keys(scopeId, named)) {
+            if (!row.id().equals(folder.id())) {
+                bySelector.put(row.selector(), row);
+            }
+        }
+        bySelector.put(selector, new FolderKey(folder.id(), selector, folder.withdrawn()));
         List<String> undeclared = new ArrayList<>();
         List<String> withdrawn = new ArrayList<>();
         List<FieldDeclaration> resolved = new ArrayList<>();
         for (FieldDeclaration field : draft.fields()) {
             List<String> keys = new ArrayList<>();
             for (int index = 0; index < field.target().size(); index++) {
-                String named = field.target().get(index);
+                String target = field.target().get(index);
                 String path = field.path(TARGET) + "[" + index + "]";
-                Folder row = bySelector.get(named);
-                if (Folders.DEFAULT.equals(named)) {
+                FolderKey row = bySelector.get(target);
+                if (Folders.DEFAULT.equals(target)) {
                     keys.add(DEFAULT_KEY);
                 } else if (row == null) {
                     undeclared.add(path);
@@ -187,122 +212,69 @@ final class FolderSchemas {
         return List.copyOf(resolved);
     }
 
-    /** Stage (e): the freedom of the names of the inverses, both ways. */
-    private void inverses(Folder folder, List<FieldDeclaration> resolved, List<FieldDefinition> definitions,
-                          Map<UUID, String> selectorOf, UUID scopeId, MetaSchema meta) {
-        Map<String, Map<String, FieldDefinition>> named = new HashMap<>();
-        for (FieldDefinition defined : definitions) {
-            named.computeIfAbsent(defined.folderId().toString(), key -> new HashMap<>()).put(defined.name(), defined);
-        }
-        List<FieldDefinition> paired = definitions.stream().filter(defined -> defined.inverse().isPresent()).toList();
-        InverseCheck check = new InverseCheck(folder, resolved, named, paired, pointedInto(scopeId, paired),
-            selectorOf);
+    /**
+     * Stage (e): the freedom of the names of the inverses, both ways, read
+     * from the names and the target folders of the declaration alone: for
+     * each inverse, the definitions that take its name in its target folders
+     * and the pairings of the scope under its name that pointed into them;
+     * for the names the folder declares for the first time, the pairings
+     * under them that pointed into the folder.
+     */
+    private void inverses(UUID scopeId, Folder folder, String selector, List<FieldDeclaration> resolved,
+                          Map<String, FieldDefinition> own, MetaSchema meta) {
+        String home = folder.id().toString();
+        Set<String> names = resolved.stream().map(FieldDeclaration::name).collect(Collectors.toSet());
         Conflicts conflicts = new Conflicts();
         for (FieldDeclaration field : resolved) {
             field.inverse().ifPresent(inverse -> {
+                String path = field.path(INVERSE);
                 if (meta.reserved(inverse)) {
-                    conflicts.add(field.path(INVERSE), Optional.empty());
+                    conflicts.add(path, Optional.empty());
                 }
-                new HashSet<>(field.target()).forEach(into -> check.occupying(field, inverse, into, conflicts));
+                Set<String> into = new LinkedHashSet<>(field.target());
+                List<UUID> intoFolders = into.stream().filter(key -> !DEFAULT_KEY.equals(key)).map(UUID::fromString)
+                    .toList();
+                schemas.named(scopeId, inverse, intoFolders)
+                    .forEach(occupant -> conflicts.add(path, fixedBy(occupant, folder, selector)));
+                if (into.contains(home) && names.contains(inverse)) {
+                    conflicts.add(path, Optional.empty());
+                }
+                schemas.pairing(scopeId, inverse, intoFolders, into.contains(DEFAULT_KEY)).stream()
+                    .filter(other -> !other.folderId().equals(folder.id()) || !other.name().equals(field.name()))
+                    .forEach(other -> conflicts.add(path, fixedBy(other, folder, selector)));
+                if (resolved.stream().anyMatch(sibling -> sibling != field && pairs(sibling, inverse, into))) {
+                    conflicts.add(path, Optional.empty());
+                }
             });
         }
-        Map<String, FieldDefinition> own = named.getOrDefault(check.home(), Map.of());
-        resolved.stream().filter(field -> !own.containsKey(field.name()))
-            .forEach(field -> check.pairedInto(field, conflicts));
-        conflicts.refuse();
-    }
-
-    /**
-     * What stage (e) holds a declaration against: the folder declared, the
-     * fields of the declaration with their targets resolved, the field
-     * definitions of the scope by the key of their folder and their name, the
-     * paired ones among them with the keys of the folders each pointed into,
-     * and the selectors of the folders after the declaration.
-     */
-    private record InverseCheck(Folder folder, List<FieldDeclaration> resolved,
-                                Map<String, Map<String, FieldDefinition>> named,
-                                List<FieldDefinition> paired, Map<UUID, Set<String>> pointedInto,
-                                Map<UUID, String> selectorOf) {
-
-        /** The key of the folder declared. */
-        String home() {
-            return folder.id().toString();
-        }
-
-        /**
-         * The conflicts of the name {@code inverse} of {@code field} in the
-         * target folder {@code into}: a field defined there under the name,
-         * a field name of this declaration where the target is the folder
-         * itself, another paired definition or another field of this
-         * declaration whose inverse of the name points into it.
-         */
-        void occupying(FieldDeclaration field, String inverse, String into, Conflicts conflicts) {
-            String path = field.path(INVERSE);
-            FieldDefinition occupant = named.getOrDefault(into, Map.of()).get(inverse);
-            if (occupant != null) {
-                conflicts.add(path, fixedBy(occupant));
-            }
-            if (into.equals(home()) && resolved.stream().anyMatch(other -> other.name().equals(inverse))) {
-                conflicts.add(path, Optional.empty());
-            }
-            paired.stream().filter(other -> !itself(other, field) && pairs(other, inverse, into))
-                .forEach(other -> conflicts.add(path, fixedBy(other)));
-            if (resolved.stream().anyMatch(sibling -> sibling != field && pairs(sibling, inverse, into))) {
-                conflicts.add(path, Optional.empty());
-            }
-        }
-
-        /**
-         * The conflicts of the name of {@code field}, which the folder declares
-         * for the first time: an inverse of the name that a paired definition
-         * or a field of this declaration points into the folder.
-         */
-        void pairedInto(FieldDeclaration field, Conflicts conflicts) {
-            paired.stream().filter(other -> pairs(other, field.name(), home()))
-                .forEach(other -> conflicts.add(field.path(), fixedBy(other)));
-            if (resolved.stream().anyMatch(sibling -> pairs(sibling, field.name(), home()))) {
+        List<FieldDeclaration> fresh = resolved.stream().filter(field -> !own.containsKey(field.name())).toList();
+        Map<String, List<DefinedField>> foreign = schemas.pairingInto(scopeId, fresh.stream()
+                .map(FieldDeclaration::name).toList(), folder.id()).stream()
+            .collect(Collectors.groupingBy(other -> other.paired().orElseThrow()));
+        for (FieldDeclaration field : fresh) {
+            foreign.getOrDefault(field.name(), List.of())
+                .forEach(other -> conflicts.add(field.path(), fixedBy(other, folder, selector)));
+            if (resolved.stream().anyMatch(sibling -> pairs(sibling, field.name(), Set.of(home)))) {
                 conflicts.add(field.path(), Optional.empty());
             }
         }
+        conflicts.refuse();
+    }
 
-        /** The folder, by its selector after the declaration, and the version that laid down {@code defined}. */
-        private Optional<DocumentsException.FixedBy> fixedBy(FieldDefinition defined) {
-            return Optional.ofNullable(selectorOf.get(defined.folderId()))
-                .map(selector -> new DocumentsException.FixedBy(selector, defined.createdIn()));
-        }
-
-        /** Whether {@code defined} is the definition of {@code field} in the folder declared. */
-        private boolean itself(FieldDefinition defined, FieldDeclaration field) {
-            return defined.folderId().equals(folder.id()) && defined.name().equals(field.name());
-        }
-
-        /** Whether {@code defined} pairs {@code inverse} into {@code into}, in any schema version. */
-        private boolean pairs(FieldDefinition defined, String inverse, String into) {
-            return defined.inverse().filter(inverse::equals).isPresent()
-                && pointedInto.getOrDefault(defined.id(), Set.of()).contains(into);
-        }
-
-        /** Whether {@code field} of this declaration pairs {@code inverse} into {@code into}. */
-        private static boolean pairs(FieldDeclaration field, String inverse, String into) {
-            return field.inverse().filter(inverse::equals).isPresent() && field.target().contains(into);
-        }
+    /** Whether {@code field} of the declaration pairs {@code inverse} into one of the folders {@code into}. */
+    private static boolean pairs(FieldDeclaration field, String inverse, Set<String> into) {
+        return field.inverse().filter(inverse::equals).isPresent() && field.target().stream().anyMatch(into::contains);
     }
 
     /**
-     * The keys of the folders each paired definition of {@code paired}
-     * pointed into, in any schema version of its folder.
+     * The folder, by its selector after the declaration, and the version that
+     * laid down {@code defined}: the selector read with it, or, for the folder
+     * declared, {@code selector}.
      */
-    private Map<UUID, Set<String>> pointedInto(UUID scopeId, List<FieldDefinition> paired) {
-        List<SchemaVersionField> members = schemas.membersOf(scopeId, paired.stream().map(FieldDefinition::id)
-            .toList());
-        Map<UUID, UUID> definitionOf = members.stream()
-            .collect(Collectors.toMap(SchemaVersionField::id, SchemaVersionField::fieldDefinitionId));
-        Map<UUID, Set<String>> pointed = new HashMap<>();
-        for (SchemaTargetFolder target : schemas.targets(scopeId, definitionOf.keySet())) {
-            pointed.computeIfAbsent(definitionOf.get(target.schemaVersionFieldId()), key -> new HashSet<>())
-                .add(key(target));
-        }
-        return pointed;
+    private static Optional<DocumentsException.FixedBy> fixedBy(DefinedField defined, Folder folder,
+                                                                 String selector) {
+        String named = defined.folderId().equals(folder.id()) ? selector : defined.selector();
+        return Optional.of(new DocumentsException.FixedBy(named, defined.createdIn()));
     }
 
     /** Stage (f): the invariants of the meta-schema for every name the folder declared before. */
@@ -396,12 +368,10 @@ final class FolderSchemas {
             return Optional.empty();
         }
         List<StoredField> stored = stored(scopeId, inForce.get());
-        Set<UUID> targeted = stored.stream().flatMap(field -> field.declaration().target().stream())
-            .filter(key -> !DEFAULT_KEY.equals(key)).map(UUID::fromString).collect(Collectors.toSet());
         Map<String, String> selectors = new HashMap<>();
         selectors.put(DEFAULT_KEY, Folders.DEFAULT);
-        folders.findByIds(scopeId, targeted).forEach(target -> selectors.put(target.id().toString(),
-            target.selector()));
+        schemas.targetFolders(scopeId, inForce.get().id())
+            .forEach(target -> selectors.put(target.id().toString(), target.selector()));
         List<FolderSchemaView.Field> fields = stored.stream().map(field -> new FolderSchemaView.Field(
             field.declaration().withTarget(field.declaration().target().stream().map(selectors::get).toList()),
             field.definition().acyclicFrom())).toList();
@@ -415,15 +385,13 @@ final class FolderSchemas {
      */
     private List<StoredField> stored(UUID scopeId, SchemaVersion version) {
         List<SchemaVersionField> members = schemas.members(scopeId, version.id());
-        List<UUID> memberIds = members.stream().map(SchemaVersionField::id).toList();
-        Map<UUID, FieldDefinition> definitions = schemas.definitions(scopeId, members.stream()
-            .map(SchemaVersionField::fieldDefinitionId).toList()).stream()
+        Map<UUID, FieldDefinition> definitions = schemas.definitionsOf(scopeId, version.id()).stream()
             .collect(Collectors.toMap(FieldDefinition::id, defined -> defined));
         Map<UUID, List<ChoiceValue>> choices = new LinkedHashMap<>();
-        schemas.choices(scopeId, memberIds).forEach(choice -> choices
+        schemas.choicesOf(scopeId, version.id()).forEach(choice -> choices
             .computeIfAbsent(choice.schemaVersionFieldId(), key -> new ArrayList<>()).add(choice.value()));
         Map<UUID, List<String>> targets = new LinkedHashMap<>();
-        schemas.targets(scopeId, memberIds).forEach(target -> targets
+        schemas.targetsOf(scopeId, version.id()).forEach(target -> targets
             .computeIfAbsent(target.schemaVersionFieldId(), key -> new ArrayList<>()).add(key(target)));
         List<StoredField> stored = new ArrayList<>();
         for (SchemaVersionField member : members) {

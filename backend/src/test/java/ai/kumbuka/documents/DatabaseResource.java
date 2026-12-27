@@ -304,6 +304,40 @@ public class DatabaseResource implements QuarkusTestResourceLifecycleManager {
         run(database.getUsername(), database.getPassword(), statements);
     }
 
+    /**
+     * Runs {@code statements} as the superuser of the container, past every
+     * policy, in one transaction, committed once all have run: for the rows
+     * of a schema version, whose memberships, values and target folders the
+     * database admits only in the transaction that lays the version down (V9).
+     */
+    public static void executeInOne(String... statements) {
+        try (Connection connection = openAsSuperuser();
+             Statement statement = connection.createStatement()) {
+            for (String sql : statements) {
+                statement.execute(sql);
+            }
+            connection.commit();
+        } catch (SQLException e) {
+            throw new IllegalStateException("a statement of the test failed: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * A connection as the superuser of the container, outside autocommit:
+     * for a test that holds a lock in a transaction of its own while the
+     * service waits for it. The caller commits or rolls back and closes it.
+     */
+    public static Connection openAsSuperuser() {
+        try {
+            Connection connection = DriverManager.getConnection(database.getJdbcUrl(), database.getUsername(),
+                database.getPassword());
+            connection.setAutoCommit(false);
+            return connection;
+        } catch (SQLException e) {
+            throw new IllegalStateException(e.getMessage(), e);
+        }
+    }
+
     /** Runs {@code statements} as the migrator, the owner of the service's schema. */
     public static void asMigrator(String... statements) {
         run(MIGRATOR, MIGRATOR_PASSWORD, statements);

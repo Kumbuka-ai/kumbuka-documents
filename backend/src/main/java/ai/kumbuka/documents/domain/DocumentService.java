@@ -252,7 +252,7 @@ public class DocumentService {
         this.machineFields = machineFields;
         this.folderRows = folders;
         this.folders = new Folders(folders);
-        this.schemas = new FolderSchemas(folders, schemas);
+        this.schemas = new FolderSchemas(folders, schemas, scopes);
         this.tenants = tenants;
         this.clock = clock;
     }
@@ -1312,17 +1312,18 @@ public class DocumentService {
 
     /**
      * The answer of a repeated idempotency key of {@code folder_create}: the
-     * folder its first call created, read under the scope this call
-     * authorised, {@code scopeId}, never under the scope the ledger names;
-     * {@code IDEMPOTENCY_KEY_REUSED} where the ledger names another scope, or
-     * where the folder is gone (C10.4).
+     * folder its first call created, as it now stands with its schema
+     * version in force, as every answer about a folder shows it, read under
+     * the scope this call authorised, {@code scopeId}, never under the scope
+     * the ledger names; {@code IDEMPOTENCY_KEY_REUSED} where the ledger names
+     * another scope, or where the folder is gone (C10.4).
      */
     private FolderDeclaration repeatedFolder(UUID scopeId, IdempotencyKey first) {
         if (!first.scopeId().equals(scopeId)) {
             throw new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED);
         }
         return folderRows.findById(scopeId, first.objectId())
-            .map(row -> new FolderDeclaration(FolderView.of(row), false))
+            .map(row -> new FolderDeclaration(schemas.shown(scopeId, row), false))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED));
     }
 
@@ -1369,7 +1370,9 @@ public class DocumentService {
      * withdrawn folder ({@code TRANSITION_REFUSED}: it is restored first);
      * the token compared under the lock, a stale one refused with the folder
      * as it stands, the number of its schema version in force among its
-     * fields (C10.2); then the stages of {@link FolderSchemas#declare}. A
+     * fields (C10.2); then the stages of {@link FolderSchemas#declare}, the
+     * first of which reads the state of the scope again once the lock of the
+     * declarations of the scope is held. A
      * declaration that changes something moves the time and the token of the
      * folder to {@code max(now, token + 1 µs)} (C10.1), {@code now} read once
      * the lock is held; one that changes nothing writes nothing and keeps the

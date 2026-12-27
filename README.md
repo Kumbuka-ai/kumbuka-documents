@@ -1516,7 +1516,10 @@ schema versions -- `schema_version`, `field_definition`,
 `schema_version_field`, `schema_choice_value`, `schema_target_folder` -- it
 reads and inserts, deletes nothing, and updates only
 `field_definition.acyclic_from_version`, which a trigger lets be set once and
-never changed or emptied ([backend/docs/schema.md](backend/docs/schema.md)).
+never changed or emptied; another trigger admits a membership, a value and a
+target folder only in the transaction that lays down their schema version, so
+a version is closed once it has committed
+([backend/docs/schema.md](backend/docs/schema.md)).
 
 - **folder_create** creates a folder without a schema version. It takes
   `{"selector", "title", "purpose"}`, all three; a
@@ -1585,9 +1588,13 @@ never changed or emptied ([backend/docs/schema.md](backend/docs/schema.md)).
   obligation), booleans. A member at a type that does not take it is
   `ARGUMENT_UNKNOWN`, naming under `accepts` the paths of the members the
   type takes. The title and the purpose take the bounds of folder_create.
-  Every refusal names the path of what it refuses under `offenders`
-  (`fields.status.choices`, `fields.status.choices[1].name`), never a value
-  the caller sent, and a field name outside its form as `fields`.
+  Every refusal names paths, never a value the caller sent: `ARGUMENT_MISSING`,
+  `ARGUMENT_INVALID`, `VALUE_UNDECLARED`, `VALUE_WITHDRAWN` and
+  `DECLARATION_CONFLICT` name the path of what they refuse under `offenders`
+  (`fields.status.choices`, `fields.status.choices[1].name`; a field name
+  outside its form as `fields`); `ARGUMENT_UNKNOWN` names under `accepts`
+  what the place takes -- the members of the body, or the paths of the
+  members the field or the choice value takes.
 
   The checks run in this order, each complete before the next: (a) the form
   above; (b) the types against the catalogue of the build -- in this edition
@@ -1615,7 +1622,12 @@ never changed or emptied ([backend/docs/schema.md](backend/docs/schema.md)).
   `CONFLICT_TOKEN_STALE` with the folder as it stands, the number of its
   schema version in force among its `fields`; the token is compared and the
   folder written under the lock of its row, and the declarations of one
-  scope wait for each other. Then a new selector: the same as the folder's
+  scope wait for each other; once both locks are held, the declaration reads
+  the state of the scope again (`SCOPE_LOCKED` where it was locked or
+  archived while the call waited) and resolves its target folders by their
+  selectors as they stand then. Every check reads only what the names and
+  the target folders of the declaration concern, never the whole history of
+  the scope. Then a new selector: the same as the folder's
   changes nothing; another one only while no document was ever laid down
   under the folder, else `DECLARATION_CONFLICT` naming `selector`, even where
   the folder is empty again; `default` and a selector the scope carries,
