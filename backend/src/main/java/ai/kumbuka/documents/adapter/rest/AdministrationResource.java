@@ -11,11 +11,13 @@ import ai.kumbuka.documents.adapter.payload.AdministrationForm;
 import ai.kumbuka.documents.adapter.payload.AttachmentForm;
 import ai.kumbuka.documents.adapter.payload.EmptiedPayload;
 import ai.kumbuka.documents.adapter.payload.ErasedPayload;
+import ai.kumbuka.documents.adapter.payload.ExportPagePayload;
 import ai.kumbuka.documents.adapter.payload.ExportPayload;
 import ai.kumbuka.documents.adapter.payload.UnreferencedPayload;
 import ai.kumbuka.documents.adapter.payload.UploadedPayload;
 import ai.kumbuka.documents.domain.AttachmentUpload;
 import ai.kumbuka.documents.domain.DocumentsException;
+import ai.kumbuka.documents.domain.ExportObject;
 import ai.kumbuka.documents.domain.Uploaded;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.AdministrationCall;
@@ -25,16 +27,23 @@ import ai.kumbuka.documents.surface.AttachmentCall;
 import ai.kumbuka.documents.surface.Caller;
 import ai.kumbuka.documents.surface.Erasure;
 import ai.kumbuka.documents.surface.ExportCall;
+import ai.kumbuka.documents.surface.ExportFetched;
+import ai.kumbuka.documents.surface.ExportFetching;
+import ai.kumbuka.documents.surface.ExportPaging;
 import ai.kumbuka.documents.surface.ExportReading;
 import ai.kumbuka.documents.surface.Exporting;
 import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
+import ai.kumbuka.documents.surface.UnexpectedFailures;
 import ai.kumbuka.documents.surface.Unreferencing;
 import ai.kumbuka.documents.surface.VerbName;
 import io.quarkus.security.identity.SecurityIdentity;
+import io.vertx.ext.web.RoutingContext;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.HEAD;
+import jakarta.ws.rs.OPTIONS;
 import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
@@ -57,9 +66,13 @@ import java.util.Optional;
 /**
  * The REST exposition of the administration surface of the lifecycle (C1.6,
  * C3.5; REA-0001 S10, S11, S12, S13, A1, D10), under {@code /api/{scope}/admin/},
- * the literal segment {@code admin} reserved and never a folder. Eight routes,
- * six {@code POST} and two {@code GET}, each a row of
- * {@code administration-surface.tsv}:
+ * the literal segment {@code admin} reserved and never a folder. Eighteen
+ * routes, each a row of {@code administration-surface.tsv}: eleven of the
+ * calls, six {@code POST}, four {@code GET} and one {@code DELETE}, listed
+ * here, and seven catch-alls on {@code {path: .*}}, one per method --
+ * {@code GET}, {@code HEAD}, {@code OPTIONS}, {@code POST}, {@code PATCH},
+ * {@code PUT} and {@code DELETE} --, which carry no call of their own (the
+ * paragraph after the list). The calls:
  *
  * <ul>
  *   <li>{@code POST /api/{scope}/admin/{folder}/{document}:restore} restores a
@@ -95,25 +108,47 @@ import java.util.Optional;
  *       no argument in the query; a conflict token or an idempotency key it is
  *       sent is not read. It answers {@code 202} and the job as it stands
  *       ({@link ExportPayload});</li>
+ *   <li>{@code GET /api/{scope}/admin/exports} answers a page of the export
+ *       jobs of the scope, the newest first ({@link ExportPagePayload}), its
+ *       page size and its cursor in the query as {@code page_size} and
+ *       {@code after}, both optional;</li>
  *   <li>{@code GET /api/{scope}/admin/exports/{job}} reads an export job of the
- *       scope ({@link ExportPayload}), no argument in the query.</li>
+ *       scope ({@link ExportPayload}), no argument in the query;</li>
+ *   <li>{@code DELETE /api/{scope}/admin/exports/{job}} deletes an export job of
+ *       the scope with every object of its archive and answers the job as it
+ *       stood just before ({@link ExportPayload}), no argument in the query and
+ *       an empty body; a conflict token or an idempotency key it is sent is not
+ *       read;</li>
+ *   <li>{@code GET /api/{scope}/admin/exports/{job}/{file}} answers the object
+ *       {@code file} -- {@code manifest.json} or {@code part-<n>.zip} -- of the
+ *       archive of a done export job of the scope, streamed through the
+ *       service from the store ({@link ExportDelivery}), never through the
+ *       redirect of a delivery of an attachment, no argument in the query;
+ *       {@code If-None-Match} and {@code Range} are not read.</li>
  * </ul>
  *
- * <p>Every other path and every other method under {@code /api/{scope}/admin}
+ * <p>Every other path and every other method under {@code /api/{scope}/admin},
+ * {@code HEAD} and {@code OPTIONS} on every path among them (their own
+ * routes, so that a {@code HEAD} never reaches a {@code GET} route and the
+ * framework answers no {@code OPTIONS} itself),
  * is answered here and falls through to no verb: {@code VERB_NOT_CARRIED} with
- * {@code Allow} naming the one method the path carries where the path is the
+ * {@code Allow} naming the methods the path carries where the path is the
  * path of one of the calls a colon segment carries -- its object and a colon
  * segment on the last segment -- with another method or another colon verb,
- * the path of the upload or of the start of an export with another method,
- * or the path of the read of an export job with another method, {@code GET}
- * the one it carries (C3.3), else {@code NOT_FOUND}. The segment
+ * the path of the upload with another method ({@code POST}), the path
+ * {@code exports} with another method ({@code GET, POST}), the path of an
+ * export job with another method ({@code GET, DELETE}), or the path of an
+ * object of its archive with another method ({@code GET}) (C3.3), else
+ * {@code NOT_FOUND}. The segment
  * {@code attachments} is no reserved folder:
  * on a path of three segments under a folder of that name the colon segment
  * alone decides between an erasure, {@code :erase}, and an unprotect, every
  * other colon segment; a restore of a document of that folder is a restore.
  * Nor is the segment {@code exports}: only a path of two segments without a
- * colon, {@code exports/{job}}, is the read of an export job, and a restore and
- * an unprotect under a folder of that name keep their routes.
+ * colon, {@code exports/{job}}, is the path of an export job, only a path of
+ * three segments without a colon, {@code exports/{job}/{file}}, the path of an
+ * object of its archive, and a restore and an unprotect under a folder of that
+ * name keep their routes.
  * The rules of the verb routes hold the same: the
  * challenge to an anonymous call (C15.4), then the header
  * {@code Kumbuka-Surface} (C14.5), the route, the form of the arguments
@@ -133,11 +168,23 @@ public class AdministrationResource {
     /** The path of the query of the unreferenced objects below {@code admin}. */
     private static final String UNREFERENCED_PATH = ATTACHMENTS + ":unreferenced";
 
-    /** The method every call of this surface but the query of the unreferenced objects is carried on. */
+    /** The method of the upload and of every call a colon segment carries but the query of the unreferenced objects. */
     private static final String POST = "POST";
 
-    /** The one segment of the path of the start of an export, and the first of the path of the read of a job. */
+    /** The path of the start and of the listing of the export, and the first segment of every other path of it. */
     private static final String EXPORTS = ExportCall.SEGMENT;
+
+    /** The calls of the path {@code exports}: the listing and the start. */
+    private static final List<ExportCall> EXPORTS_CALLS = List.of(ExportCall.LIST, ExportCall.START);
+
+    /** The calls of the path {@code exports/{job}}: the read and the deletion. */
+    private static final List<ExportCall> JOB_CALLS = List.of(ExportCall.READ, ExportCall.DELETE);
+
+    /** The call of the path {@code exports/{job}/{file}}: the fetch. */
+    private static final List<ExportCall> FILE_CALLS = List.of(ExportCall.FETCH);
+
+    /** A browser and every cache keep no copy of an object of an archive. */
+    private static final String NO_STORE = "no-store";
 
     private final AdministrationSurface administration;
     private final SecurityIdentity identity;
@@ -264,15 +311,62 @@ public class AdministrationResource {
     }
 
     @GET
+    @Path(EXPORTS)
+    public Response listed(@PathParam("scope") String scope, @Context HttpHeaders headers, @Context UriInfo uri) {
+        return listing(scope, headers, uri);
+    }
+
+    /**
+     * The fetch of an object of the archive of an export job. A path one of
+     * whose last two segments holds a colon is no fetch but the path of an
+     * unprotect under a folder named {@code exports}, refused with
+     * {@code VERB_NOT_CARRIED} on {@code GET}, as {@link #exported} decides
+     * it for a restore.
+     */
+    @GET
+    @Path(EXPORTS + "/{job:[^/:]+}/{file:[^/:]+}")
+    public Response fetched(@PathParam("scope") String scope, @PathParam("job") String job,
+                            @PathParam("file") String file, @Context HttpHeaders headers, @Context UriInfo uri,
+                            @Context RoutingContext routing) {
+        if (job.contains(":") || file.contains(":")) {
+            return notCarried(EXPORTS + "/" + job + "/" + file, headers);
+        }
+        return fetching(scope, job, file, headers, uri, routing);
+    }
+
+    /**
+     * The deletion of an export job with its archive. A path whose last
+     * segment holds a colon is no deletion but the path of a restore under a
+     * folder named {@code exports}, refused with {@code VERB_NOT_CARRIED}, as
+     * {@link #exported} decides it.
+     */
+    @DELETE
+    @Path(EXPORTS + "/{job:[^/:]+}")
+    @Consumes(MediaType.WILDCARD)
+    public Response deleted(@PathParam("scope") String scope, @PathParam("job") String job,
+                            @Context HttpHeaders headers, @Context UriInfo uri, @Nullable String body) {
+        if (job.contains(":")) {
+            return notCarried(EXPORTS + "/" + job, headers);
+        }
+        return deleting(scope, job, headers, uri, body);
+    }
+
+    @GET
     @Path("{path: .*}")
     public Response get(@PathParam("scope") String scope, @PathParam("path") String path,
-                        @Context HttpHeaders headers, @Context UriInfo uri) {
+                        @Context HttpHeaders headers, @Context UriInfo uri, @Context RoutingContext routing) {
         if (path.equals(UNREFERENCED_PATH)) {
             return unreferencing(scope, headers, uri);
+        }
+        if (path.equals(EXPORTS)) {
+            return listing(scope, headers, uri);
         }
         String[] segments = segments(path);
         if (exportJob(segments)) {
             return reading(scope, segments[1], headers, uri);
+        }
+        if (exportFile(segments)) {
+            return fetching(scope, segments[1], segments[2], headers, uri, routing);
         }
         return notCarried(path, headers);
     }
@@ -311,10 +405,118 @@ public class AdministrationResource {
             MediaType.APPLICATION_JSON).build();
     }
 
-    /** Whether {@code segments} is the path of the read of an export job: {@code exports/{job}}, no colon in it. */
+    /**
+     * The listing of the export jobs of a scope, reached from {@link #listed}
+     * and from {@link #get}, as the query of the unreferenced objects is
+     * reached from the catch-all of its method too: a page of the jobs,
+     * {@code 200}.
+     */
+    private Response listing(String scope, HttpHeaders headers, UriInfo uri) {
+        if (identity.isAnonymous()) {
+            return RestCall.challenge();
+        }
+        Caller caller = caller(headers);
+        call.attempted(ExportCall.LIST.callName());
+        ExportPaging paging = AdministrationForm.exportList(scope, uri.getQueryParameters());
+        return Response.ok(ExportPagePayload.of(paging.scope(), administration.exports(paging, caller)),
+            MediaType.APPLICATION_JSON).build();
+    }
+
+    /**
+     * The fetch of an object of the archive of an export job, reached from
+     * {@link #fetched} and from {@link #get}: {@code 200} and the object as the
+     * store keeps it, streamed through the service ({@link ExportDelivery}),
+     * never through the redirect of a delivery of an attachment; its media
+     * type, its number of bytes as the store answered it, the download's file
+     * name {@code <scope>-export-<job>-<file>}, for the manifest the digest of
+     * the archive as {@code Repr-Digest}, and the headers that keep a browser
+     * from storing, sniffing or running it. {@code If-None-Match} and
+     * {@code Range} are not read. The first block of the object is read before
+     * the answer is built ({@link ExportDelivery#opened}), so that a store that
+     * fails it is answered {@code UNEXPECTED_FAILURE}; from then on the bytes of
+     * the store are released once in every exit: by the copy, by the end of
+     * the request where the copy never runs -- its end handler, registered
+     * before the object is opened and meeting the copy in an
+     * {@link ExportHandover}, so that an end before the handover releases it
+     * at the handover; it also runs where the connection closes first --, or
+     * here where the answer cannot be built.
+     */
+    private Response fetching(String scope, String job, String file, HttpHeaders headers, UriInfo uri,
+                              RoutingContext routing) {
+        if (identity.isAnonymous()) {
+            return RestCall.challenge();
+        }
+        Caller caller = caller(headers);
+        call.attempted(ExportCall.FETCH.callName());
+        ExportFetching fetching = AdministrationForm.exportFetch(scope, job, file, uri.getQueryParameters());
+        ExportHandover handover = new ExportHandover();
+        routing.addEndHandler(ended -> handover.ended());
+        ExportFetched fetched = administration.fetch(fetching, caller);
+        ExportObject object = fetched.object();
+        ExportDelivery delivery = ExportDelivery.opened(object, () -> routing.response().reset(),
+            UnexpectedFailures::report);
+        boolean built = false;
+        try {
+            if (routing.response().closed()) {
+                handover.ended();
+            }
+            handover.hand(delivery);
+            Response.ResponseBuilder answer = Response.ok(delivery)
+                .header(HttpHeaders.CONTENT_TYPE, object.file().mediaType())
+                .header(HttpHeaders.CONTENT_LENGTH, object.size())
+                .header("Content-Disposition", "attachment; filename=\"" + fetching.scope() + "-export-"
+                    + fetched.job().id() + "-" + object.file().name() + "\"")
+                .header(HttpHeaders.CACHE_CONTROL, NO_STORE)
+                .header("X-Content-Type-Options", AttachmentHeaders.NO_SNIFF)
+                .header("Content-Security-Policy", AttachmentHeaders.CONTENT_SECURITY_POLICY);
+            if (object.file().manifest()) {
+                fetched.job().archiveDigest().ifPresent(digest -> answer.header("Repr-Digest",
+                    AttachmentHeaders.reprDigest(digest)));
+            }
+            Response granted = answer.build();
+            built = true;
+            return granted;
+        } finally {
+            if (!built) {
+                delivery.release();
+            }
+        }
+    }
+
+    /**
+     * The deletion of an export job with every object of its archive, reached
+     * from {@link #deleted} and from {@link #delete}: {@code 200} and the job
+     * as its row stood just before it was deleted. A conflict token or an
+     * idempotency key it is sent is not read.
+     */
+    private Response deleting(String scope, String job, HttpHeaders headers, UriInfo uri, @Nullable String body) {
+        if (identity.isAnonymous()) {
+            return RestCall.challenge();
+        }
+        Caller caller = caller(headers);
+        call.attempted(ExportCall.DELETE.callName());
+        ExportReading deletion = AdministrationForm.exportDelete(scope, job, uri.getQueryParameters(), body);
+        return Response.ok(ExportPayload.of(deletion.scope(), administration.delete(deletion, caller)),
+            MediaType.APPLICATION_JSON).build();
+    }
+
+    /**
+     * Whether {@code segments} is the path of the read and of the deletion of
+     * an export job: {@code exports/{job}}, no colon in it.
+     */
     private static boolean exportJob(String[] segments) {
         return segments.length == 2 && segments[0].equals(EXPORTS) && !segments[1].isEmpty()
             && !segments[1].contains(":");
+    }
+
+    /**
+     * Whether {@code segments} is the path of the fetch of an object of the
+     * archive of an export job: {@code exports/{job}/{file}}, no segment empty
+     * and no colon in it.
+     */
+    private static boolean exportFile(String[] segments) {
+        return segments.length == 3 && segments[0].equals(EXPORTS) && !segments[1].isEmpty()
+            && !segments[2].isEmpty() && !segments[1].contains(":") && !segments[2].contains(":");
     }
 
     @POST
@@ -331,7 +533,10 @@ public class AdministrationResource {
         caller(headers);
         String[] segments = segments(path);
         if (exportJob(segments)) {
-            throw notCarried(ExportCall.READ.callName(), ExportCall.READ.method());
+            throw notCarried(JOB_CALLS);
+        }
+        if (exportFile(segments)) {
+            throw notCarried(FILE_CALLS);
         }
         AdministrationCall carried = carried(segments)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
@@ -357,6 +562,31 @@ public class AdministrationResource {
         return notCarried(path, headers);
     }
 
+    /**
+     * {@code HEAD} on every path under {@code /api/{scope}/admin}: refused as
+     * every method a path does not carry. Without this route the framework
+     * would hand a {@code HEAD} to the {@code GET} route of the path and drop
+     * the body it answers -- for a fetch, an object opened in the store and
+     * never copied -- so the route stands here and no {@code GET} is reached
+     * by a {@code HEAD}.
+     */
+    @HEAD
+    @Path("{path: .*}")
+    public Response head(@PathParam("path") String path, @Context HttpHeaders headers) {
+        return notCarried(path, headers);
+    }
+
+    /**
+     * {@code OPTIONS} on every path under {@code /api/{scope}/admin}: refused
+     * as every method a path does not carry, with {@code Allow} naming what
+     * the path carries, in place of the framework's own answer.
+     */
+    @OPTIONS
+    @Path("{path: .*}")
+    public Response options(@PathParam("path") String path, @Context HttpHeaders headers) {
+        return notCarried(path, headers);
+    }
+
     @PUT
     @Path("{path: .*}")
     @Consumes(MediaType.WILDCARD)
@@ -366,7 +596,13 @@ public class AdministrationResource {
 
     @DELETE
     @Path("{path: .*}")
-    public Response delete(@PathParam("path") String path, @Context HttpHeaders headers) {
+    @Consumes(MediaType.WILDCARD)
+    public Response delete(@PathParam("scope") String scope, @PathParam("path") String path,
+                           @Context HttpHeaders headers, @Context UriInfo uri, @Nullable String body) {
+        String[] segments = segments(path);
+        if (exportJob(segments)) {
+            return deleting(scope, segments[1], headers, uri, body);
+        }
         return notCarried(path, headers);
     }
 
@@ -408,10 +644,10 @@ public class AdministrationResource {
 
     /**
      * A method the routes of a path under {@code /api/{scope}/admin} do not
-     * take: {@code VERB_NOT_CARRIED} with {@code Allow} naming the method of
-     * the call where the path is the path of a call, its object and a colon
-     * segment, or the path of the upload (C3.3), else {@code NOT_FOUND},
-     * before its arguments are read.
+     * take: {@code VERB_NOT_CARRIED} with {@code Allow} naming the methods of
+     * the calls of the path where the path is the path of a call, its object
+     * and a colon segment, the path of the upload or a path of the export
+     * (C3.3), else {@code NOT_FOUND}, before its arguments are read.
      */
     private Response notCarried(String path, HttpHeaders headers) {
         if (identity.isAnonymous()) {
@@ -422,13 +658,27 @@ public class AdministrationResource {
             throw notCarried(AttachmentCall.UPLOAD.callName(), POST);
         }
         if (path.equals(EXPORTS)) {
-            throw notCarried(ExportCall.START.callName(), ExportCall.START.method());
+            throw notCarried(EXPORTS_CALLS);
         }
         if (exportJob(segments(path))) {
-            throw notCarried(ExportCall.READ.callName(), ExportCall.READ.method());
+            throw notCarried(JOB_CALLS);
+        }
+        if (exportFile(segments(path))) {
+            throw notCarried(FILE_CALLS);
         }
         throw notCarried(carried(segments(path))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND)));
+    }
+
+    /**
+     * The refusal of a method a path of the export does not carry (C3.3):
+     * {@code Allow} names the methods of {@code calls}, the path's calls, in
+     * their order, the read first, and {@code accepts} their names.
+     */
+    private SurfaceException notCarried(List<ExportCall> calls) {
+        call.allow(String.join(", ", calls.stream().map(ExportCall::method).toList()));
+        return SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED,
+            calls.stream().map(carried -> carried.callName().toString()).toList()).beforeTheRoute();
     }
 
     /** The refusal of a method or a colon verb the path of {@code carried} does not carry (C3.3). */

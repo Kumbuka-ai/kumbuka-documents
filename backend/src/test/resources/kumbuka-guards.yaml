@@ -139,7 +139,7 @@ exceptions:
     reason: No call draws. Permanent by design of the service, which hands out no next object of a queue (REA-0001); it falls only with a drawing verb, which the concept would have to introduce first.
   - guard: SharedCodeTableProbe
     target: ROLE_INSUFFICIENT not carried
-    reason: Measured again with export and export_read and their permission documents.scope.export (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all fifteen (documents.content.read, documents.document.create, documents.document.edit, documents.section.write, documents.section.curate, documents.section.protect, documents.document.trash, documents.content.tag, documents.derived.write, documents.document.restore, documents.section.unprotect, documents.trash.empty, documents.attachment.upload, documents.attachment.erase, documents.scope.export) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty, upload, unreferenced, erase, export and export_read (C8.7), an upload into a locked or archived scope with SCOPE_LOCKED, since the upload decides the lock first; a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. The reserved path of restore, unprotect, empty, unreferenced, erase, export and export_read is no permission and answers ACTOR_DELEGATED. Falls with the first role that grants a write permission without another, such as a role that holds documents.section.write without documents.section.curate (REA-0001 A2), which the platform's catalogue does not name yet.
+    reason: Measured again with export, export_list, export_read, export_fetch and export_delete and their permission documents.scope.export (platform.SystemRoles, mapping()). Two roles grant a permission of this service, owner all fifteen (documents.content.read, documents.document.create, documents.document.edit, documents.section.write, documents.section.curate, documents.section.protect, documents.document.trash, documents.content.tag, documents.derived.write, documents.document.restore, documents.section.unprotect, documents.trash.empty, documents.attachment.upload, documents.attachment.erase, documents.scope.export) and documents-reader documents.content.read alone. A caller with owner holds every permission a call declares; a caller with documents-reader alone holds read permissions only and is answered SCOPE_READ_ONLY on create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty, upload, unreferenced, erase, export, export_list, export_read, export_fetch and export_delete (C8.7), an upload into a locked or archived scope with SCOPE_LOCKED, since the upload decides the lock first; a caller with neither sees no scope (NOT_FOUND). So no caller holds a permission of the service, not the one a call declares, and a permission beyond reading, the condition of ROLE_INSUFFICIENT. The reserved path of restore, unprotect, empty, unreferenced, erase, export, export_list, export_read, export_fetch and export_delete is no permission and answers ACTOR_DELEGATED. Falls with the first role that grants a write permission without another, such as a role that holds documents.section.write without documents.section.curate (REA-0001 A2), which the platform's catalogue does not name yet.
   - guard: SharedCodeTableProbe
     target: PROCESS_RULE_VIOLATED not carried
     reason: The service carries no process rule (DEC-0054). Permanent, since process rules are the process engine's and this service decides none; it falls only if the contract gives a documents verb a process rule of the instance.
@@ -153,7 +153,7 @@ settings:
   # schema guards under schema (named *GuardIT, so the gate word finds them),
   # each with its red state observed on every build (C22.4).
   RedStateAnnotationProbe:
-    minimumGates: 35
+    minimumGates: 36
   RefusalCoverageProbe:
     marked: contract/RefusalMarkIT.java
     marker: MARK
@@ -178,12 +178,18 @@ settings:
   # among them, documents.attachment.upload of the upload into the attachment store,
   # documents.attachment.erase, of the class destroy, of the query of its
   # unreferenced objects and of the erasure of one, and documents.scope.export, of
-  # the class export, of the start of an export and of the read of an export job;
+  # the class export, of the start of an export, of the listing of the export
+  # jobs, of the read of one, of the fetch of an object of its archive and of its
+  # deletion with its archive;
   # domain.AttachmentService is the gate of the attachment store, its upload under
   # documents.attachment.upload, its locate, the lookup of a delivery, under
   # documents.content.read, and its unreferenced and its erase under
   # documents.attachment.erase (REA-0001 S11); domain.ExportService is the gate of
-  # the export, its start and its read under documents.scope.export (REA-0001 S13);
+  # the export, its start, its read, its list, its fetch and its open -- the job
+  # checked, then the object opened in the store, outside the transaction of the
+  # check --, and its delete, its purge and its forget -- the three steps of a
+  # deletion: the job checked, its objects deleted outside any transaction, its
+  # row deleted -- all under documents.scope.export (REA-0001 S13);
   # domain.ExportRun, the steps of the run of a job in the background, which no
   # call of a person reaches and which carries no identity, is no gate;
   # DocumentService.vocabulary, the read of
@@ -194,14 +200,15 @@ settings:
   # role of the platform grants none of them.
   PermissionConformanceProbe:
     gates: domain.DocumentService, domain.AttachmentService, domain.ExportService
-    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.querySections=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash, DocumentService.restore=documents.document.restore, DocumentService.unprotect=documents.section.unprotect, DocumentService.empty=documents.trash.empty, DocumentService.vocabulary=documents.content.read, DocumentService.tagAttach=documents.content.tag, DocumentService.tagDetach=documents.content.tag, DocumentService.digest=documents.content.read, DocumentService.derive=documents.derived.write, AttachmentService.upload=documents.attachment.upload, AttachmentService.locate=documents.content.read, AttachmentService.unreferenced=documents.attachment.erase, AttachmentService.erase=documents.attachment.erase, ExportService.start=documents.scope.export, ExportService.read=documents.scope.export
+    catalogue: DocumentService.create=documents.document.create, DocumentService.read=documents.content.read, DocumentService.edit=documents.document.edit, DocumentService.query=documents.content.read, DocumentService.querySections=documents.content.read, DocumentService.readSection=documents.content.read, DocumentService.write=documents.section.write, DocumentService.remove=documents.document.edit, DocumentService.outline=documents.content.read, DocumentService.refs=documents.content.read, DocumentService.moved=documents.content.read, DocumentService.curate=documents.section.curate, DocumentService.protect=documents.section.protect, DocumentService.trash=documents.document.trash, DocumentService.restore=documents.document.restore, DocumentService.unprotect=documents.section.unprotect, DocumentService.empty=documents.trash.empty, DocumentService.vocabulary=documents.content.read, DocumentService.tagAttach=documents.content.tag, DocumentService.tagDetach=documents.content.tag, DocumentService.digest=documents.content.read, DocumentService.derive=documents.derived.write, AttachmentService.upload=documents.attachment.upload, AttachmentService.locate=documents.content.read, AttachmentService.unreferenced=documents.attachment.erase, AttachmentService.erase=documents.attachment.erase, ExportService.start=documents.scope.export, ExportService.read=documents.scope.export, ExportService.list=documents.scope.export, ExportService.fetch=documents.scope.export, ExportService.open=documents.scope.export, ExportService.delete=documents.scope.export, ExportService.purge=documents.scope.export, ExportService.forget=documents.scope.export
     roleSource: platform.SystemRoles
     roles: owner=documents.content.read documents.document.create documents.document.edit documents.section.write documents.section.curate documents.section.protect documents.document.trash documents.content.tag documents.derived.write documents.document.restore documents.section.unprotect documents.trash.empty documents.attachment.upload documents.attachment.erase documents.scope.export; documents-reader=documents.content.read
     rolesWithoutPermission: administration, memory-reader, memory-author, memory-curator, worklist-reader, worklist-item-author, worklist-planner, dispatch-reader, dispatch-commissioner, dispatch-decider, dispatch-executor, platform-tag-steward
   # The service keeps the administration surface of the lifecycle (C1.6, C3.5):
   # restore, unprotect, empty, the upload into the attachment store, the query
-  # of its unreferenced objects, the erasure of one, the start of an export and
-  # the read of an export job under /api/{scope}/admin, closed against
+  # of its unreferenced objects, the erasure of one, the start of an export, the
+  # listing of the export jobs, the read of one, the fetch of an object of its
+  # archive and its deletion under /api/{scope}/admin, closed against
   # verb-surface.tsv and administration-surface.tsv in the test resources, both
   # written by hand. The binding and the literal paths of the verb file are its
   # routes; its rows of the class carried are the verbs they route.

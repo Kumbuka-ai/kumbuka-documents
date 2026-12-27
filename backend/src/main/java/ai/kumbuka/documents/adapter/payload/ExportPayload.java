@@ -15,9 +15,11 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * The answer of the start of an export and of the read of an export job, the
- * same for both (REA-0001 S13): the job as it stands. A member without a value
- * is absent (C7.2). It carries no number of documents, sections or parts.
+ * The answer of the start of an export, of the read of an export job and of
+ * its deletion, and each job of a page of the listing, the same for all four
+ * (REA-0001 S13): the job as it stands, or for a deletion as its row stood
+ * just before it was deleted. A member without a value is absent (C7.2). It
+ * carries no number of documents, sections or parts.
  *
  * @param path          the path of the read of the job, {@code /api/<scope>/admin/exports/<job>}
  * @param job           the job

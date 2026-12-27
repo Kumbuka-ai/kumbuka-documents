@@ -11,6 +11,7 @@ import ai.kumbuka.documents.domain.ExportJob;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.TypedQuery;
 import jakarta.transaction.Transactional;
 
 import java.time.Instant;
@@ -23,8 +24,10 @@ import java.util.UUID;
  * access API lives here and nowhere else (C17.1), bound to the tenant and in a
  * transaction on every public method (C19.3). The runtime role holds SELECT,
  * INSERT, UPDATE and DELETE on the table (V4); the start inserts a job, the
- * read and the run read it, and every change of its state is a conditional
- * statement on the state it expects, which answers whether it found the row.
+ * read, the listing and the run read it, every change of its state is a
+ * conditional statement on the state it expects, which answers whether it
+ * found the row, and so is its deletion, which takes a job that is
+ * {@code done} or {@code failed} alone.
  *
  * <p>Every statement binds the scope of the job besides its identity, but for
  * {@link #find(UUID)}, by which the run of a job reads its row by its identity
@@ -88,6 +91,25 @@ public class ExportJobRepository {
             .setParameter(ID, id).getResultStream().findFirst();
     }
 
+    /**
+     * At most {@code limit} jobs of the scope {@code scopeId}, the newest
+     * first: by {@code created_at} descending, and by {@code id} descending
+     * where two share it, after the job created at {@code createdAt} with the
+     * identity {@code id} in that order where {@code after} names one -- a
+     * keyset over both, with no offset, so that no job is handed out twice
+     * and none is skipped while the caller pages.
+     */
+    @Transactional
+    public List<ExportJob> page(UUID scopeId, Optional<Keyset> after, int limit) {
+        String keyset = after.isPresent()
+            ? " AND (j.createdAt < :at OR (j.createdAt = :at AND j.id < :id))" : "";
+        TypedQuery<ExportJob> query = entities.createQuery("SELECT j FROM ExportJob j WHERE j.scopeId = :scope" + keyset
+                + " ORDER BY j.createdAt DESC, j.id DESC", ExportJob.class)
+            .setParameter(SCOPE, scopeId).setMaxResults(limit);
+        after.ifPresent(last -> query.setParameter("at", last.createdAt()).setParameter(ID, last.id()));
+        return query.getResultList();
+    }
+
     /** Stores a new job. */
     @Transactional
     public ExportJob insert(ExportJob job) {
@@ -139,6 +161,29 @@ public class ExportJobRepository {
                 + " AND j.state = :from")
             .setParameter("to", ExportJob.FAILED).setParameter(NOW, now).setParameter("error", error)
             .setParameter(SCOPE, scopeId).setParameter(ID, id).setParameter(FROM, from).executeUpdate());
+    }
+
+    /**
+     * Deletes the row of the job {@code id} of the scope {@code scopeId}
+     * where it stands {@code done} or {@code failed}; whether it found it so.
+     * A job that waits or runs is never deleted here.
+     */
+    @Transactional
+    public boolean delete(UUID scopeId, UUID id) {
+        return changed(entities.createQuery("DELETE FROM ExportJob j WHERE j.scopeId = :scope AND j.id = :id"
+                + " AND j.state IN :states")
+            .setParameter(SCOPE, scopeId).setParameter(ID, id)
+            .setParameter("states", List.of(ExportJob.DONE, ExportJob.FAILED)).executeUpdate());
+    }
+
+    /**
+     * Where a page of jobs goes on: after the job created at
+     * {@code createdAt} with the identity {@code id}.
+     *
+     * @param createdAt when that job was started, as its row keeps it
+     * @param id        its identity
+     */
+    public record Keyset(Instant createdAt, UUID id) {
     }
 
     /**

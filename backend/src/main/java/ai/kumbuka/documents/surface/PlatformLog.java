@@ -10,10 +10,13 @@ package ai.kumbuka.documents.surface;
 import ai.kumbuka.documents.domain.AttachmentObject;
 import ai.kumbuka.documents.domain.AttachmentView;
 import ai.kumbuka.documents.domain.DocumentView;
+import ai.kumbuka.documents.domain.ExportFile;
 import ai.kumbuka.documents.domain.ExportJobView;
 import ai.kumbuka.documents.domain.SectionView;
 import ai.kumbuka.documents.platform.ScopeDirectory;
 import org.jboss.logging.Logger;
+import org.jboss.logging.MDC;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,11 +28,16 @@ import java.util.UUID;
  * (C13.2): every parameter is one of the types below, the code catalogue or a
  * declared verb, none of which a value a caller chose can become; every
  * message is a constant, written in the call that logs it. The request id reaches the line through the MDC and
- * the format, the service through the logger's category.
+ * the format, the service through the logger's category; the lines that name
+ * the acting subject of a fetch or a deletion of an export job are written
+ * without it ({@link Unattributed}).
  */
 public final class PlatformLog {
 
     private static final Logger LOG = Logger.getLogger(PlatformLog.class);
+
+    /** The key of the request id in the logging context, as {@code adapter.rest.RestCall} puts it there. */
+    private static final String REQUEST_ID = "request_id";
 
     private PlatformLog() {
     }
@@ -37,6 +45,98 @@ public final class PlatformLog {
     /** INFO: one line per completed write, with the verb, the object's technical address and the scope's id (C13.3). */
     public static void written(VerbName verb, TechnicalAddress object, ScopeId scope) {
         LOG.infof("write completed: %s %s scope %s", verb, object, scope);
+    }
+
+    /**
+     * INFO: one line per object of the archive of an export job opened for its
+     * fetch, with the call, the job's technical address, the name of the
+     * object in the archive, the acting subject and the scope's id (C13.3).
+     */
+    public static void delivered(VerbName call, TechnicalAddress job, TechnicalAddress object, TechnicalAddress actor,
+                                 ScopeId scope) {
+        Unattributed context = Unattributed.leave();
+        try {
+            LOG.infof("delivered: %s %s %s by %s scope %s", call, job, object, actor, scope);
+        } finally {
+            context.restore();
+        }
+    }
+
+    /**
+     * INFO: the deletion of an export job has checked the job and begins to
+     * delete the objects of its archive, with the call, the job's technical
+     * address, the acting subject and the scope's id (C13.3).
+     */
+    public static void deletionBegun(VerbName call, TechnicalAddress job, TechnicalAddress actor, ScopeId scope) {
+        Unattributed context = Unattributed.leave();
+        try {
+            LOG.infof("deletion begun: %s %s by %s scope %s", call, job, actor, scope);
+        } finally {
+            context.restore();
+        }
+    }
+
+    /**
+     * WARN: the deletion of an export job stopped after it began, the row of
+     * the job left standing, with the call, the job's technical address, the
+     * acting subject, the scope's id and why it stopped, never with the text
+     * of an exception; beside it the one line of an unexpected failure (C8.3)
+     * where the call is answered so, every reason but a row not found.
+     */
+    public static void deletionInterrupted(VerbName call, TechnicalAddress job, TechnicalAddress actor,
+                                           ScopeId scope, Status outcome) {
+        Unattributed context = Unattributed.leave();
+        try {
+            LOG.warnf("deletion interrupted: %s %s by %s scope %s: %s", call, job, actor, scope, outcome);
+        } finally {
+            context.restore();
+        }
+    }
+
+    /**
+     * INFO: the deletion of an export job deleted the objects of its archive
+     * and its row, with the call, the job's technical address, the acting
+     * subject and the scope's id (C13.3).
+     */
+    public static void deleted(VerbName call, TechnicalAddress job, TechnicalAddress actor, ScopeId scope) {
+        Unattributed context = Unattributed.leave();
+        try {
+            LOG.infof("deletion completed: %s %s by %s scope %s", call, job, actor, scope);
+        } finally {
+            context.restore();
+        }
+    }
+
+    /**
+     * The logging context of a line that names the acting subject of a fetch
+     * or a deletion of an export job, without the request id of the call:
+     * that id may be the one a caller sent ({@code Kumbuka-Request-Id}), and a
+     * line that holds a person to account carries no value a caller chose, not
+     * in its context either. The request id leaves the context for the one
+     * line ({@link #leave}) and is put back after it ({@link #restore}), so
+     * that every other line of the call carries it as before.
+     */
+    private static final class Unattributed {
+
+        private final @Nullable Object requestId;
+
+        private Unattributed(@Nullable Object requestId) {
+            this.requestId = requestId;
+        }
+
+        /** Takes the request id out of the context of the thread, and keeps it. */
+        static Unattributed leave() {
+            Object requestId = MDC.get(REQUEST_ID);
+            MDC.remove(REQUEST_ID);
+            return new Unattributed(requestId);
+        }
+
+        /** Puts the request id it keeps back into the context, where there was one. */
+        void restore() {
+            if (requestId != null) {
+                MDC.put(REQUEST_ID, requestId);
+            }
+        }
     }
 
     /** DEBUG: every refusal, by its code (C13.3). */
@@ -88,6 +188,35 @@ public final class PlatformLog {
         /** The technical address of an export job: {@code export_job/<id>}. */
         public static TechnicalAddress of(ExportJobView job) {
             return new TechnicalAddress("export_job/" + job.id());
+        }
+
+        /**
+         * The technical address of an object of the archive of an export job:
+         * its name in the archive, {@code manifest.json} or
+         * {@code part-<n>.zip}, as the service forms it ({@link ExportFile}),
+         * never as a caller sent it; beside the address of its job.
+         */
+        public static TechnicalAddress of(ExportFile file) {
+            return new TechnicalAddress(file.name());
+        }
+
+        /**
+         * The technical address of the acting subject of a call:
+         * {@code subject/<sub>}, the principal of its verified token -- the
+         * same principal whose name the service stores raw in
+         * {@code export_job.requested_by} for who started an export job --,
+         * shown marked by {@code subject/} and cleaned: a character outside
+         * printable ASCII, and a blank, stands as {@code _}, so that no subject
+         * breaks a line. The cleaning is not reversible: two different
+         * subjects that differ only in such characters look alike here, and the
+         * line alone does not tell them apart. Never a name, an address or a
+         * value of the request.
+         */
+        public static TechnicalAddress of(Caller actor) {
+            StringBuilder subject = new StringBuilder("subject/");
+            actor.subject().codePoints().forEach(point -> subject.append(point > ' ' && point < 0x7F
+                ? (char) point : '_'));
+            return new TechnicalAddress(subject.toString());
         }
 
         /** The technical address of an object of the attachment store named by its kind and its digest. */
@@ -161,6 +290,18 @@ public final class PlatformLog {
         public String toString() {
             return String.join(" <- ", chain);
         }
+    }
+
+    /** Why the deletion of an export job stopped after it began, the row of the job left standing. */
+    public enum Status {
+        /** A request to the store failed, or the store answered what it must not. */
+        STORE_FAILED,
+        /** The time of the deletion of the objects ran out before every object was deleted. */
+        DEADLINE_PASSED,
+        /** The statement that deletes the row found no such row. */
+        ROW_NOT_FOUND,
+        /** The statement that deletes the row failed. */
+        ROW_FAILED
     }
 
     /** What a start was refused for, without the value that was wrong. */

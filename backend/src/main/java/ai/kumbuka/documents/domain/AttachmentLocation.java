@@ -48,7 +48,16 @@ public record AttachmentLocation(String bucket, String key) {
      * {@code part-<n>.zip} or the manifest {@code manifest.json}.
      */
     public static AttachmentLocation export(UUID scope, UUID job, String name) {
-        return new AttachmentLocation(bucket(scope), EXPORT_PREFIX + job.toString().toLowerCase(Locale.ROOT) + "/" + name);
+        return new AttachmentLocation(bucket(scope), exportPrefix(job) + name);
+    }
+
+    /**
+     * What the key of every object of the archive of the export job
+     * {@code job} begins with, and of no object of another job:
+     * {@code export/<job>/}, the slash closing the identity.
+     */
+    public static String exportPrefix(UUID job) {
+        return EXPORT_PREFIX + job.toString().toLowerCase(Locale.ROOT) + "/";
     }
 
     /**

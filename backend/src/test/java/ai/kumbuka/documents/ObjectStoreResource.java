@@ -237,6 +237,11 @@ public class ObjectStoreResource implements QuarkusTestResourceLifecycleManager 
             RequestBody.fromBytes(bytes));
     }
 
+    /** Deletes the object at {@code key} in {@code bucket}, past the service: for a test that needs it gone. */
+    public static void remove(String bucket, String key) {
+        client.deleteObject(request -> request.bucket(bucket).key(key));
+    }
+
     /** Writes {@code bytes} to {@code key} in {@code bucket} with {@code checksum} as their SHA-256 checksum. */
     public static void put(String bucket, String key, byte[] bytes, String checksum) {
         client.putObject(request -> request.bucket(bucket).key(key).checksumSHA256(checksum),

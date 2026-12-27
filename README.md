@@ -103,7 +103,7 @@ by it on every build.
 | **A catalogue of each scope** | `digest` answers what there is in a scope -- its folders, and its live documents with their title, purpose and tags, a page at a time, with the number that follows -- so that an assistant can look before it loads a text. |
 | **An administration surface for people** | `restore`, `unprotect` and `empty` under `/api/{scope}/admin`, on REST alone, no tool and no verb; only a call from the console without a delegated identity is admitted. |
 | **Attachments, delivered without bytes through the service** | An upload under `/api/{scope}/admin/attachments` puts an image or a file into the bucket of its scope, one object per kind and content; a delivery on `/attachments/...` answers without a body and hands the proxy an internal redirect to the store, with the cache and security headers. |
-| **Export of a scope** | `POST /api/{scope}/admin/exports`, from the console alone, writes every stored field of the documents of a scope, or of what a `query` filter selects, as canonical JSON into ZIP parts with a manifest in the bucket of the scope, in the background; `GET /api/{scope}/admin/exports/{job}` reads the state of the job. |
+| **Export of a scope** | `POST /api/{scope}/admin/exports`, from the console alone, writes every stored field of the documents of a scope, or of what a `query` filter selects, as canonical JSON into ZIP parts with a manifest in the bucket of the scope, in the background; `GET /api/{scope}/admin/exports/{job}` reads the state of the job, `GET /api/{scope}/admin/exports` lists the jobs of the scope, `GET /api/{scope}/admin/exports/{job}/{file}` streams an object of the archive through the service, and `DELETE /api/{scope}/admin/exports/{job}` deletes the job with its archive. |
 | **Tenant isolation in the database** | Row-level security, `FORCE`d, on every table; neither the migrator nor the runtime role may carry superuser or `BYPASSRLS`. |
 | **Scopes and tags from the platform** | Scopes are read from the platform's view `platform.scope_access`, the tag vocabulary of a scope from `platform.tag_access`; the service keeps no scope table and no copy of the vocabulary. |
 | **Machine-maintained fields with provenance** | `derive` stores a summary and tag suggestions a model derived from a document or a section, with who wrote them, the model, the node and the version of the text read; `read` with `include=meta` shows them under `derived` and marks each `stale` once its object has moved on. |
@@ -147,8 +147,8 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 
 | Role | Grants | Effect |
 |---|---|---|
-| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.derived.write`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty`, `documents.attachment.upload`, `documents.attachment.erase`, `documents.scope.export` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; writes the machine-maintained fields of documents and sections (`derive`); on the administration surface, from the console alone, restores documents, lifts protections, empties the trash, lists the attachments no section names and erases one of them, starts the export of a scope and reads its export jobs, and, from any client, uploads attachments. |
-| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope, the machine-maintained fields of an object and their provenance among what it reads; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty, upload, unreferenced, erase, export or export_read in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent (and, for an upload, where the scope is locked or archived: `SCOPE_LOCKED`): an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach, tag_detach or derive of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
+| `owner` | `documents.content.read`, `documents.document.create`, `documents.document.edit`, `documents.section.write`, `documents.section.curate`, `documents.section.protect`, `documents.document.trash`, `documents.content.tag`, `documents.derived.write`, `documents.document.restore`, `documents.section.unprotect`, `documents.trash.empty`, `documents.attachment.upload`, `documents.attachment.erase`, `documents.scope.export` | Reads, lists and reads the catalogue of a scope; creates and edits documents and moves them into the trash; writes, removes, curates and protects sections; attaches tags to documents and sections and detaches them; writes the machine-maintained fields of documents and sections (`derive`); on the administration surface, from the console alone, restores documents, lifts protections, empties the trash, lists the attachments no section names and erases one of them, starts the export of a scope, lists and reads its export jobs, fetches the objects of their archives and deletes them with their archives, and, from any client, uploads attachments. |
+| `documents-reader` | `documents.content.read` | Reads, lists and reads the catalogue of a scope, the machine-maintained fields of an object and their provenance among what it reads; a create, edit, write, remove, curate, protect, trash, tag_attach, tag_detach, derive, restore, unprotect, empty, upload, unreferenced, erase, export, export_list, export_read, export_fetch or export_delete in a scope it sees is refused with `SCOPE_READ_ONLY`, except where its target is absent (and, for an upload, where the scope is locked or archived: `SCOPE_LOCKED`): an edit, write or trash of an absent document, a remove, curate or protect of an absent section and a tag_attach, tag_detach or derive of either answer `NOT_FOUND`. On a former address it is refused with `SCOPE_READ_ONLY`. A tag_attach or tag_detach of a token the scope does not declare answers `VALUE_UNDECLARED` to it as to every caller, before its target is resolved. |
 
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
@@ -1257,11 +1257,12 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 
 Three calls change the lifecycle the other way round, a fourth uploads an
 attachment, two more list the attachments no section names and erase one of
-them, and the last two start the export of a scope and read an export job;
+them, and the last five start the export of a scope, list its export jobs,
+read one, fetch an object of its archive and delete it with its archive;
 none of them is a verb: they are not in the declaration and not in
-`tools/list`, and no answer or refusal names one under `next` but one: the
-refusal `EXPORT_RUNNING` of a start names the read of the job that waits or
-runs ([Export](#export)). They stand under `/api/{scope}/admin`, on REST
+`tools/list`, and no answer or refusal names one under `next` but one,
+`export_read`: the refusal `EXPORT_RUNNING` of a start, a fetch and a
+deletion names the read of the job that waits or runs ([Export](#export)). They stand under `/api/{scope}/admin`, on REST
 alone; the MCP surface never reaches them.
 
 | Call | REST | Permission |
@@ -1273,9 +1274,12 @@ alone; the MCP surface never reaches them.
 | unreferenced | `GET /api/{scope}/admin/attachments:unreferenced` | `documents.attachment.erase` |
 | erase | `POST /api/{scope}/admin/attachments/{kind}/{sha256}:erase` | `documents.attachment.erase` |
 | export | `POST /api/{scope}/admin/exports` | `documents.scope.export` |
+| export_list | `GET /api/{scope}/admin/exports` | `documents.scope.export` |
 | export_read | `GET /api/{scope}/admin/exports/{job}` | `documents.scope.export` |
+| export_fetch | `GET /api/{scope}/admin/exports/{job}/{file}` | `documents.scope.export` |
+| export_delete | `DELETE /api/{scope}/admin/exports/{job}` | `documents.scope.export` |
 
-**Who may call restore, unprotect, empty, unreferenced, erase, export and export_read.** A person acting directly, and nobody else: the call
+**Who may call restore, unprotect, empty, unreferenced, erase, export, export_list, export_read, export_fetch and export_delete.** A person acting directly, and nobody else: the call
 must come from the console's client, without a delegated identity. The
 service reads both facts from the verified token: the claim `azp` must equal
 `DOCUMENTS_CONSOLE_CLIENT_ID`, and the name `act` must be absent from the
@@ -1296,9 +1300,10 @@ the content surface, and a delegated call is admitted
 the erasure are of the class destroy, under `documents.attachment.erase`, and
 both take the reserved path, the query too, though it only reads
 ([Unreferenced objects](#unreferenced-objects), [Erasure](#erasure)). The
-start of an export and the read of an export job are of the class export,
-under `documents.scope.export`, and both take the reserved path, the read
-too ([Export](#export)).
+start of an export, the listing of the export jobs, the read of one, the
+fetch of an object of its archive and its deletion are of the class export,
+under `documents.scope.export`, and all five take the reserved path, the
+listing, the read and the fetch too ([Export](#export)).
 
 **The order of the checks of restore, unprotect and empty.** The challenge to a call without a token, the
 header `Kumbuka-Surface`, the route, the form of the arguments; a scope the
@@ -1310,11 +1315,18 @@ and the idempotency key; the object under its lock (`NOT_FOUND`,
 `ADDRESS_MOVED`); its state (`TRANSITION_REFUSED`); the token
 (`CONFLICT_TOKEN_STALE`). Every other method or colon verb on the path of one
 of the calls a colon segment carries, `GET`, `PUT`, `PATCH` and `DELETE`
-on the path of the upload and on `exports`, and `POST`, `PUT`, `PATCH` and
-`DELETE` on `exports/{job}`, are refused with `VERB_NOT_CARRIED` and `Allow`
-naming the one method of the call -- `GET` on `attachments:...` and on
-`exports/{job}`, `POST` on every other --; every other path under
-`/api/{scope}/admin` is `NOT_FOUND`. A
+on the path of the upload, `PUT`, `PATCH` and `DELETE` on `exports`, `POST`,
+`PUT` and `PATCH` on `exports/{job}`, and `POST`, `PUT`, `PATCH` and `DELETE`
+on `exports/{job}/{file}`, are refused with `VERB_NOT_CARRIED` and `Allow`
+naming the methods the path carries -- `GET` on `attachments:...`,
+`GET, POST` on `exports`, `GET, DELETE` on `exports/{job}`, `GET` on
+`exports/{job}/{file}`, `POST` on every other --; every other path under
+`/api/{scope}/admin` is `NOT_FOUND`. `HEAD` and `OPTIONS` are carried by no
+path under `/api/{scope}/admin` and are answered the same way, on a path of
+the export `VERB_NOT_CARRIED` with the `Allow` of the path: a `HEAD` never
+reaches the `GET` of a path, so a `HEAD` on the path of a fetch opens no
+object in the store (a `HEAD` answer carries no body, so its code is the
+same as that of the `OPTIONS`). A
 query parameter, and a member of the body a call does not take, is refused
 with `ARGUMENT_UNKNOWN`. The segment `attachments` is no reserved folder: a
 document of a folder of that name is restored at
@@ -1323,8 +1335,9 @@ document of a folder of that name is restored at
 the colon segment alone decides, and only `:erase` makes it an erasure. The
 segment `exports` is no reserved folder either: `exports/{document}:restore`
 and `exports/{document}/{section}:unprotect` are a restore and an unprotect,
-and only a path of two segments without a colon, `exports/{job}`, is the read
-of an export job.
+only a path of two segments without a colon, `exports/{job}`, is the path of
+an export job, and only a path of three segments without a colon,
+`exports/{job}/{file}`, the path of an object of its archive.
 
 - **restore** takes the document's conflict token in `If-Match`, an optional
   `Idempotency-Key`, and no member in the body. The document's `existence`
@@ -1621,19 +1634,22 @@ one `HEAD`), the references, then `DeleteObject`.
 
 The export of a scope writes everything the service stores of its documents
 into an archive in the bucket of the scope, in the background (REA-0001 S13).
-Two calls of the administration surface carry it, both under
-`documents.scope.export` (of the class export) and both on the reserved path
--- the read too, since its class is export: a call that is no console call
-without a delegated identity is refused with `ACTOR_DELEGATED`
-([The administration surface](#the-administration-surface)). Neither is in
-the declaration or in `tools/list`, and the MCP surface never reaches them.
-Fetching an archive, deleting a job with its archive and listing the jobs of
-a scope are not built yet.
+Five calls of the administration surface carry it, all under
+`documents.scope.export` (of the class export) and all on the reserved path
+-- the listing, the read and the fetch too, since their class is export: a
+call that is no console call without a delegated identity is refused with
+`ACTOR_DELEGATED` ([The administration surface](#the-administration-surface)).
+None is in the declaration or in `tools/list`, and the MCP surface never
+reaches them. A locked or archived scope is exported, listed, fetched from
+and deleted from as any other: the archive is a copy, no content.
 
 | Call | REST | Answer |
 |---|---|---|
 | export | `POST /api/{scope}/admin/exports` | `202` and the job |
+| export_list | `GET /api/{scope}/admin/exports` | `200` and a page of jobs |
 | export_read | `GET /api/{scope}/admin/exports/{job}` | `200` and the job |
+| export_fetch | `GET /api/{scope}/admin/exports/{job}/{file}` | `200` and the object |
+| export_delete | `DELETE /api/{scope}/admin/exports/{job}` | `200` and the job as it stood |
 
 ### Start
 
@@ -1666,8 +1682,9 @@ while the job of the first waits or runs it is refused with
   `running` refuses a start with `EXPORT_RUNNING` (409), whose `data.next`
   carries one step, the read of that job, its path in the call:
   `{"call": "export_read /api/<scope>/admin/exports/<job>", "does": "..."}`.
-  That is the one place where an answer names a call of the administration
-  surface. Two starts at the same time are serialised by a transaction-bound
+  That refusal, of a start and of a fetch or a deletion of a job that waits
+  or runs, is the one place where an answer names a call of the
+  administration surface. Two starts at the same time are serialised by a transaction-bound
   lock over the scope, under which the second finds the job of the first; the
   partial unique index `uq_export_job_one_running` stands behind it as the
   last wall.
@@ -1687,9 +1704,165 @@ naming `job`; a parameter in the query is `ARGUMENT_UNKNOWN`. The order of
 the checks is that of the start without a filter, then the job: one this
 scope of this tenant does not hold is `NOT_FOUND`.
 
+### List
+
+`GET /api/{scope}/admin/exports` answers a page of the export jobs of the
+scope, the newest first, so that a job whose identity is lost is found
+again.
+
+- **Arguments**, in the query alone: `page_size`, 1 to 200, 50 where absent
+  (`PAGE_SIZE_REJECTED`), and `after`, the `next_cursor` of the page before;
+  any other parameter is `ARGUMENT_UNKNOWN`. The cursor is a form of its
+  own, bound to the tenant and the scope; a cursor of another call, scope or
+  tenant is `CURSOR_FOREIGN`, any other text `CURSOR_MALFORMED`.
+- **The order** is `created_at` descending and, between two jobs of the same
+  time, `id` descending, read by keyset over both, never by an offset and
+  never as a list of all jobs.
+- **The answer** is exactly `{"objects", "next_cursor"}`, each job in the form
+  of [The job](#the-job); `next_cursor` is absent on the last page. Nothing
+  is counted: there is no number and no total anywhere.
+- **An overdue job.** Where the waiting or running job of the scope is
+  overdue, the listing fails it first with `DEADLINE_EXCEEDED`, by the change
+  a read makes, and lists it as it then stands; it changes no other row.
+
+The order of the checks: the challenge, `Kumbuka-Surface`, the route, the
+arguments (`ARGUMENT_UNKNOWN`, `ADDRESS_MALFORMED` for the scope,
+`PAGE_SIZE_REJECTED`, `CURSOR_MALFORMED`, `CURSOR_FOREIGN`), a scope the caller
+does not see (`NOT_FOUND`), the permission (`SCOPE_READ_ONLY`), the reserved
+path (`ACTOR_DELEGATED`).
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  "https://documents.example/api/handbook/admin/exports?page_size=20"
+```
+
+### Fetch
+
+`GET /api/{scope}/admin/exports/{job}/{file}` answers one object of the
+archive of a done job: `{file}` is exactly `manifest.json` or `part-<n>.zip`,
+`n` a decimal number without a leading zero from 1 to 2147483647, else
+`ADDRESS_MALFORMED` naming `file`; `{job}` is read as for a read. It takes no
+argument (`ARGUMENT_UNKNOWN`).
+
+- **The job.** One this scope of this tenant does not hold is `NOT_FOUND`; an
+  overdue one is failed first, as a read fails it; one that then waits or
+  runs is `EXPORT_RUNNING` (409), with that job under `next`, as for a start;
+  a failed one has nothing to fetch and is `NOT_FOUND`. Of a done job, a part
+  whose number the archive does not have, and an object gone from the store,
+  are `NOT_FOUND`: the answer of the store decides, and the manifest is
+  neither read nor parsed for it.
+- **Through the service.** The object is streamed from the store through the
+  service, not handed to the proxy by the internal redirect of a delivery,
+  which the proxy evaluates on `/attachments/...` alone: the service reads it
+  with one `GetObject` and copies it into the answer through one buffer of
+  64 KiB, so that the copy holds no more of it than that buffer at a time.
+  The stream of the store is released once in every exit from its opening:
+  at its end by the copy, dropped and closed where the copy ends before --
+  the store breaks off, or the client goes away --, and, where the copy never
+  runs, by the end of the request (also where the connection closes before
+  the answer is written) or where the answer cannot be built. The job is read
+  and checked in a transaction of its own that has ended before the store is
+  asked: no database connection is held while the bytes travel. The request that opens the object is bounded by 30 seconds
+  until the store answers; each read of its bytes by the socket timeout of
+  the store's client (60 seconds); a stream as a whole has no deadline, and
+  there is no bound of fetches at the same time, both provisional until a
+  measurement sets them. The first block of the object is read before the
+  answer is begun: a store out of reach for the `GetObject`, or one that
+  fails that first read, is answered with `UNEXPECTED_FAILURE` in the
+  envelope, with its reference, logged once, its stream released; a store
+  that breaks off after the first block ends the answer short of its
+  `Content-Length`, the connection dropped, and that is logged once with its
+  reference and the class names of its causes.
+- **The headers** of the answer `200`: `Content-Type` `application/json` for
+  the manifest and `application/zip` for a part; `Content-Length` as the store
+  answered it; `Content-Disposition: attachment;
+  filename="<scope>-export-<job>-<file>"`; for the manifest `Repr-Digest`,
+  the `archive_digest` of the job as `sha-256=:<Base64>:` (a part carries
+  none, the manifest carries its SHA-256); `Cache-Control: no-store`;
+  `X-Content-Type-Options: nosniff`; `Content-Security-Policy: default-src
+  'none'; sandbox`. Never `Kumbuka-Attachment-Redirect`. `If-None-Match` and
+  `Range` are not read.
+- Each object the store opened for a fetch is logged once, before its bytes
+  travel, with the call, the technical address `export_job/<job>`, the name of
+  the object, the acting subject as `subject/<sub>` -- the principal of the
+  verified token, the same principal whose name `requested_by` stores raw for
+  who started a job, shown here marked by `subject/` and cleaned (a character
+  outside printable ASCII, and a blank, stands as `_`, so two subjects that
+  differ only in such characters look alike in the log), never a name, an
+  address or a value of the request -- and the identity of the scope. The
+  line carries no request id: the id of a call may be the one a caller sent
+  in `Kumbuka-Request-Id`, and these lines carry no value a caller chose,
+  not in their logging context either.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -OJ \
+  "https://documents.example/api/handbook/admin/exports/0b1c2d3e-4f50-4617-8899-aabbccddeeff/manifest.json"
+```
+
+The order of the checks: the challenge, `Kumbuka-Surface`, the route, the
+arguments and the form of the path, a scope the caller does not see
+(`NOT_FOUND`), the permission (`SCOPE_READ_ONLY`), the reserved path
+(`ACTOR_DELEGATED`), the job and the object.
+
+### Delete
+
+`DELETE /api/{scope}/admin/exports/{job}` deletes a job with every object of
+its archive. The body is empty; a body that is not, and any argument, is
+`ARGUMENT_UNKNOWN`. `If-Match` and `Idempotency-Key` are not read, and a
+second deletion is `NOT_FOUND`.
+
+- **The job.** One this scope of this tenant does not hold is `NOT_FOUND`; an
+  overdue one is failed first, as a read fails it; one that then waits or
+  runs is `EXPORT_RUNNING` (409), with that job under `next`, and is never
+  aborted. A done and a failed job are deleted.
+- **Three steps**, none holding a database connection across a request to
+  the store: the job is read and checked in a transaction of its own; then,
+  outside any transaction, every object of the bucket of the scope under
+  exactly `export/<job>/` is deleted, listed page by page with
+  `ListObjectsV2`, never derived from the manifest, so that what a failed run
+  left goes as well -- a scope without a bucket has nothing to delete --,
+  every request and the whole within five minutes, after which no request
+  is sent; every key of a page is checked against that prefix before any of
+  the page is deleted, and a page that names another key, or none while it
+  says that more follow, is a failure of the store and nothing of it is
+  deleted; then the row is deleted in a transaction of its own by a
+  statement bound to the scope, the identity and a state of `done` or
+  `failed`, and where it finds none the answer is `NOT_FOUND`.
+- **A failure of the store**, or the five minutes passing, in the second step
+  leaves the row as it stood and answers `UNEXPECTED_FAILURE`, logged once, so
+  does a failure of the statement in the third; a further deletion goes on
+  with what is left. The row never goes before its
+  objects. No other key of the bucket is touched: neither the archives of
+  other jobs nor `file/` and `image/`, and no content is destroyed.
+- **The answer** is `200` with the job as its row stood just before it was
+  deleted, in the form of [The job](#the-job).
+- **The log.** Every line names the call, the technical address
+  `export_job/<job>`, the acting subject as `subject/<sub>` (as for a fetch)
+  and the identity of the scope, and for an interruption its reason, and
+  nothing else: no content, no filter, no
+  number, no key, and no request id (as for a fetch). `deletion begun`
+  (INFO) once the job is checked, before any
+  object is deleted; `deletion completed` (INFO) once the row is gone;
+  `deletion interrupted` (WARN) where it stops after it began, with why --
+  `STORE_FAILED`, `DEADLINE_PASSED`, `ROW_NOT_FOUND` or `ROW_FAILED` --,
+  never with the text of an exception; beside it the line of the unexpected
+  failure where the call is answered `UNEXPECTED_FAILURE` (every reason but
+  `ROW_NOT_FOUND`, which is answered `NOT_FOUND`).
+
+```bash
+curl -X DELETE -H "Authorization: Bearer $TOKEN" \
+  "https://documents.example/api/handbook/admin/exports/0b1c2d3e-4f50-4617-8899-aabbccddeeff"
+```
+
+The order of the checks: the challenge, `Kumbuka-Surface`, the route, the
+arguments and the form of the path, a scope the caller does not see
+(`NOT_FOUND`), the permission (`SCOPE_READ_ONLY`), the reserved path
+(`ACTOR_DELEGATED`), the job.
+
 ### The job
 
-Both calls answer the job in one form:
+The start, the read and the deletion answer the job in one form, and the
+listing each job of its page:
 
 ```json
 {
@@ -1739,7 +1912,7 @@ caller sent.
   well, and the key of a part or the manifest cut off is deleted. A time left
   below one millisecond counts as passed: the request is not sent, since the
   timer of the store's client counts whole milliseconds and runs none for a
-  bound of none. A start or a read that
+  bound of none. A start, a read, a listing, a fetch or a deletion that
   finds an overdue job -- its run is gone, with a restart for instance --
   fails it first with `DEADLINE_EXCEEDED`, so that a restart holds a scope for
   an hour at most. A failed job that waited is started and finished at the
@@ -1789,7 +1962,7 @@ caller sent.
   of the instance for long; the name of each object is formed only when its
   request is about to be sent. Where the deletion fails,
   the job stays `failed`, and what is left in the bucket goes with the
-  deletion of the job, which is not built yet. Where setting the job to
+  deletion of the job ([Delete](#delete)). Where setting the job to
   `failed` fails itself, or the binding or the release of the tenant, that
   failure is logged once, and the job stays as it is; it becomes overdue only
   where it still stands `queued` or `running` -- the release of the tenant
@@ -1837,7 +2010,10 @@ in the store, and `archive_digest` is the SHA-256 of the bytes of
 `manifest.json`, in lower-case hexadecimal digits. No key under `export/` is
 an object of the attachment store: the delivery refuses the kind `export`
 with `ADDRESS_MALFORMED`, and the query of unreferenced objects never shows
-such a key. The attachments themselves are not in the archive, only their
+such a key. The archive is fetched through the service on its own route of
+the administration surface ([Fetch](#fetch)), never through the internal
+redirect of the proxy, and stays in the bucket until its job is deleted
+([Delete](#delete)). The attachments themselves are not in the archive, only their
 references in the texts of the sections.
 
 - **Parts.** A part is closed as soon as its units reach 64 MiB before
@@ -1955,7 +2131,9 @@ references in the texts of the sections.
 The bounds of a part, the deadline, the two runs at a time and the 100
 waiting runs per instance, the bound of a unit, the bound of the tags of a
 document or a section and the bound of the directory are provisional constants
-until a measurement sets them; there is no limit of starts per day.
+until a measurement sets them; there is no limit of starts per day, no bound
+of fetches at the same time and no deadline of the stream of a fetch as a
+whole, provisional as well.
 
 ## Quick start
 
@@ -2017,7 +2195,7 @@ another client and admitted to the console's, trash again, empty and read.
 | `DOCUMENTS_MIGRATOR_PASSWORD` | `change-me-documents-migrator` | The migrating role's password. |
 | `DOCUMENTS_OIDC_ISSUER` | none, **required** | The issuer whose tokens are accepted. |
 | `DOCUMENTS_OIDC_AUDIENCE` | none, **required** | The audience a token must carry. |
-| `DOCUMENTS_CONSOLE_CLIENT_ID` | none, **required** | The client the console's tokens are issued to (claim `azp`); restore, unprotect, empty, unreferenced, erase, export and export_read admit a call from this client without `act` alone. The service does not start without it. |
+| `DOCUMENTS_CONSOLE_CLIENT_ID` | none, **required** | The client the console's tokens are issued to (claim `azp`); restore, unprotect, empty, unreferenced, erase, export, export_list, export_read, export_fetch and export_delete admit a call from this client without `act` alone. The service does not start without it. |
 | `DOCUMENTS_STORE_ENDPOINT` | `http://localhost:8333` | The S3 API of the attachment store, addressed path-style. |
 | `DOCUMENTS_STORE_REGION` | `us-east-1` | The region the requests to the store are signed for. |
 | `DOCUMENTS_STORE_ACCESS_KEY` | `documents` | The access key of the service's one identity at the store. |

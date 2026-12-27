@@ -454,8 +454,10 @@ The export of a scope or of a filtered selection of it. `selection` is the
 filter in the form of the query filter, exactly as the start was sent it,
 `NULL` for the whole scope. `requested_by` is the subject, as
 `idempotency_key.caller` is. The entity `domain.ExportJob` maps the table;
-the start lays a job down `queued`, and every later change of its state is
-a conditional `UPDATE` on the state it expects (`repository.ExportJobRepository`).
+the start lays a job down `queued`, every later change of its state is
+a conditional `UPDATE` on the state it expects (`repository.ExportJobRepository`),
+and export_delete deletes the row by a conditional `DELETE` on a job that is
+`done` or `failed`, once every object of its archive is deleted.
 `error` holds `DEADLINE_EXCEEDED`, `UNEXPECTED_FAILURE`, `UNIT_OVERSIZE` or `ARCHIVE_OVERSIZE` alone --
 the column has no list of values, so the third and the fourth need no migration --, and
 `archive_digest` the SHA-256 of the manifest of the archive.
@@ -494,10 +496,10 @@ the column has no list of values, so the third and the fourth need no migration 
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | export, which looks for the waiting or running job of the scope; export_read, which reads the job; the run of a job, which reads its row first |
+| `SELECT` | export, which looks for the waiting or running job of the scope; export_read, export_fetch and export_delete, which read the job; export_list, which looks for the waiting or running job of the scope and reads a page of its jobs by keyset over `created_at` and `id` (served by the table alone: a scope holds few jobs, and an index would need a migration); the run of a job, which reads its row first |
 | `INSERT` | export, which lays the job down `queued` |
-| `UPDATE` | the run of a job, which moves it from `queued` to `running` and to `done` or `failed`; export and export_read, which fail an overdue job with `DEADLINE_EXCEEDED` before anything else; export, which fails a job the instance did not take for its run with `UNEXPECTED_FAILURE` |
-| `DELETE` | no verb yet: the deletion of the job with its archive |
+| `UPDATE` | the run of a job, which moves it from `queued` to `running` and to `done` or `failed`; export, export_read, export_list, export_fetch and export_delete, which fail an overdue job with `DEADLINE_EXCEEDED` before anything else; export, which fails a job the instance did not take for its run with `UNEXPECTED_FAILURE` |
+| `DELETE` | export_delete, which deletes the row of a `done` or `failed` job once every object of its archive is deleted, by a statement bound to the scope, the identity and those two states |
 
 ### `machine_field` (V6)
 
@@ -841,6 +843,8 @@ relations of the service.
 | A former address is never given to a new object | the verbs create and move, which are to refuse an address held as a former address; move is not built yet |
 | `edge.field_definition_id` names a field definition of the scope | nothing yet: the relation of field definitions arises with the folder declarations, and the composite foreign key with it is added additively then. Until it stands, no verb writes an edge with origin `field` |
 | The target of an edge exists | nobody: a target may vanish, and the edge is then read as unresolved |
+| The row of an export job goes only after every object of its archive | export_delete, which deletes every object under `export/<job>/` first and the row last, and leaves the row where the store fails: the order of the steps is held by `surface.AdministrationSurface.delete`, which runs `domain.ExportService.forget` only once `purge` answered that every object is deleted |
+| A waiting or running export job is never deleted | export_delete, whose `DELETE` is conditional on a state of `done` or `failed` (`repository.ExportJobRepository.delete`) |
 
 No trigger and no function holds any of them; the redirect table and the edge
 table carry no rule for them.

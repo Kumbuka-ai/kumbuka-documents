@@ -327,7 +327,9 @@ final class ExportArchive {
      * the block left with a failure, a failure of the deletion, of whatever
      * kind, does not take its place: the {@code try} adds it to that failure
      * as suppressed. Where the block ended without one and handed nothing on,
-     * a failure of the deletion is swallowed.
+     * an {@link IOException} or a {@link SecurityException} of the deletion
+     * is swallowed, and nothing else: every other {@link RuntimeException} of
+     * the deletion leaves {@link #close} and takes the place of the result.
      */
     private static final class Left implements AutoCloseable {
 

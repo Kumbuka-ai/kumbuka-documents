@@ -81,9 +81,10 @@ import java.util.stream.Collectors;
  * permissions it holds. A restore and an unprotect move the time and the
  * token and not the version, as their counterparts do; the emptying deletes.
  * The query of the unreferenced objects of the attachment store and the
- * erasure of one of them ({@link AttachmentService}), and the start and the
- * read of an export job ({@link ExportService}), are reserved by the same
- * rule, which they call here.
+ * erasure of one of them ({@link AttachmentService}), and the start, the
+ * listing, the read, the fetch and the deletion of an export job
+ * ({@link ExportService}), are reserved by the same rule, which they call
+ * here.
  *
  * <p>A tag attach and a tag detach write the relation between a token of the
  * scope's vocabulary and one document or one section (ADR-0054), and nothing
@@ -1160,7 +1161,8 @@ public class DocumentService {
      * refused with {@code ACTOR_DELEGATED}. Nothing here has a default that
      * admits. Restore, unprotect and empty call it here, the query of the
      * unreferenced objects and the erasure in {@link AttachmentService}, the
-     * start and the read of an export job in {@link ExportService}.
+     * start, the listing, the read, the fetch and the deletion of an export
+     * job in {@link ExportService}.
      */
     static void requireDirect(Optional<CallFacts> facts) {
         if (facts.filter(fact -> !fact.actor() && fact.console()).isEmpty()) {

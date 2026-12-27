@@ -40,8 +40,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * scope's visibility, the permission, the reserved path -- a token of the
  * console with {@code act}, a token of another client and a token without
  * {@code azp} --, the resolution of the filter, the waiting or running job,
- * the methods the paths do not carry, and the unexpected failure; and no
- * refused start lays a job down. The segment {@code exports} is no reserved
+ * the methods the paths do not carry -- the path of the start carries the
+ * listing on {@code GET} beside it, the path of a job its deletion on
+ * {@code DELETE} beside its read, and a path of three segments the fetch on
+ * {@code GET} --, and the unexpected failure; and no refused start lays a job
+ * down. The segment {@code exports} is no reserved
  * folder: a document of a folder of that name is restored and its section
  * unprotected on their own routes.
  */
@@ -92,12 +95,16 @@ class ExportRefusalIT {
         refused(running, "EXPORT_RUNNING", 409, "export");
         assertThat(running.jsonPath().getList("data.next.call"))
             .containsExactly("export_read /api/" + busyScope + "/admin/exports/" + busy);
-        for (Response method : List.of(given().get(exports(SCOPE)), given().body("{}").put(exports(SCOPE)),
+        for (Response method : List.of(given().body("{}").put(exports(SCOPE)),
                 given().body("{}").patch(exports(SCOPE)), given().delete(exports(SCOPE)))) {
             refused(method, "VERB_NOT_CARRIED", 405, null);
-            assertThat(method.header("Allow")).as(method.asString()).isEqualTo("POST");
-            assertThat(method.jsonPath().getList("data.accepts")).containsExactly("export");
+            assertThat(method.header("Allow")).as(method.asString()).isEqualTo("GET, POST");
+            assertThat(method.jsonPath().getList("data.accepts")).containsExactly("export_list", "export");
         }
+        Response listing = given().get(exports(SCOPE));
+        assertThat(listing.statusCode()).as("a GET on the path of the start is the listing: " + listing.asString())
+            .isEqualTo(200);
+        assertThat(listing.jsonPath().getList("objects")).isEmpty();
         DatabaseResource.execute("REVOKE INSERT ON documents.export_job FROM " + DatabaseResource.RUNTIME);
         try {
             Response failed = start(SCOPE, "{}");
@@ -138,10 +145,10 @@ class ExportRefusalIT {
         refused(read(SCOPE, job), "NOT_FOUND", 404, null);
         refused(read(DatabaseResource.PRIVATE, job), "NOT_FOUND", 404, null);
         for (Response method : List.of(given().post(path), given().body("{}").put(path),
-                given().body("{}").patch(path), given().delete(path))) {
+                given().body("{}").patch(path))) {
             refused(method, "VERB_NOT_CARRIED", 405, null);
-            assertThat(method.header("Allow")).as(method.asString()).isEqualTo("GET");
-            assertThat(method.jsonPath().getList("data.accepts")).containsExactly("export_read");
+            assertThat(method.header("Allow")).as(method.asString()).isEqualTo("GET, DELETE");
+            assertThat(method.jsonPath().getList("data.accepts")).containsExactly("export_read", "export_delete");
         }
         DatabaseResource.execute("REVOKE SELECT ON documents.export_job FROM " + DatabaseResource.RUNTIME);
         try {
@@ -227,7 +234,11 @@ class ExportRefusalIT {
         refused(restoreByGet, "VERB_NOT_CARRIED", 405, null);
         assertThat(restoreByGet.header("Allow")).as("a GET on the path of a restore is no read of a job")
             .isEqualTo("POST");
-        refused(given().body("{}").post("/api/" + DatabaseResource.VISIBLE + "/admin/exports/a/b"), "NOT_FOUND",
+        Response fetchPath = given().body("{}").post("/api/" + DatabaseResource.VISIBLE + "/admin/exports/a/b");
+        refused(fetchPath, "VERB_NOT_CARRIED", 405, null);
+        assertThat(fetchPath.header("Allow")).as("a path of three segments without a colon is the path of a fetch")
+            .isEqualTo("GET");
+        refused(given().body("{}").post("/api/" + DatabaseResource.VISIBLE + "/admin/exports/a/b/c"), "NOT_FOUND",
             404, null);
     }
 

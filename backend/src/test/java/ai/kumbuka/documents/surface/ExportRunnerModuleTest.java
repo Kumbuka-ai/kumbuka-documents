@@ -522,6 +522,25 @@ class ExportRunnerModuleTest {
     }
 
     @Test
+    void a_rest_below_a_microsecond_before_the_deadline_is_no_full_millisecond_in_the_bound_of_a_request() {
+        ExportJobView job = begun();
+        stores(job);
+        Instant almost = DEADLINE.minusMillis(1).plusNanos(1);
+        when(steps.bucket(eq(job), any())).thenAnswer(call -> {
+            clock.at(almost);
+            return true;
+        });
+        org.mockito.ArgumentCaptor<Duration> within = org.mockito.ArgumentCaptor.forClass(Duration.class);
+
+        runner(1).run(TICKET);
+
+        verify(steps).put(eq(job), eq("part-1.zip"), any(), anyString(), anyString(), within.capture());
+        assertThat(within.getValue()).as("one millisecond less one nanosecond is left, at the clock's precision")
+            .isEqualTo(Duration.ofNanos(999_999))
+            .isLessThan(Duration.ofMillis(1));
+    }
+
+    @Test
     void a_bucket_whose_requests_are_cut_off_at_the_deadline_ends_the_run_with_it_and_reads_no_page() {
         ExportJobView job = begun();
         when(steps.bucket(eq(job), any())).thenReturn(false);
@@ -549,6 +568,21 @@ class ExportRunnerModuleTest {
             "no list of the names of 2147483647 parts is built before the time of the deletion is asked");
 
         verify(steps, never()).delete(any(), anyString(), any());
+    }
+
+    @Test
+    void the_deletion_of_the_parts_ends_at_the_last_number_an_int_holds_without_counting_past_it() {
+        ExportRunner runner = runner(1);
+        ExportJobView job = job("failed");
+
+        boolean left = assertTimeoutPreemptively(Duration.ofSeconds(10),
+            () -> runner.removeParts(job, Integer.MAX_VALUE - 1, Integer.MAX_VALUE, BEGUN.plus(Duration.ofMinutes(5))),
+            "the count of the parts ends at 2147483647 and does not run over into the negative numbers");
+
+        assertThat(left).isTrue();
+        verify(steps).delete(eq(job), eq("part-2147483646.zip"), any());
+        verify(steps).delete(eq(job), eq("part-2147483647.zip"), any());
+        verify(steps, org.mockito.Mockito.times(2)).delete(eq(job), anyString(), any());
     }
 
     @Test
