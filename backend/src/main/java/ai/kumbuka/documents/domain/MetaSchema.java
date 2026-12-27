@@ -25,7 +25,8 @@ import java.util.Set;
 /**
  * The meta-schema of the folder declarations (REA-0002 D9), read from the
  * artefact {@value #RESOURCE} of the service: a declared, versioned artefact
- * that only grows, and that defines no type -- it names a type of the
+ * that is to grow only -- an obligation on the author of its next version,
+ * which no guard holds yet --, and that defines no type -- it names a type of the
  * catalogue of the build only where a modifier is admitted at it. It names the modifiers a field
  * declaration takes and the types each is admitted at, the properties of a
  * field name that stay fixed across the schema versions of its folder

@@ -55,9 +55,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * restrictive policy for
  * UPDATE of {@code field_definition} dropped. The refusal of a DELETE on the
  * other four and of an UPDATE of the other columns is observed here without
- * a red state; {@link SchemaCatalogueGuardIT} reads the grants back, with a
- * red state for the table privileges of all five and for an UPDATE granted on
- * {@code field_definition.type} and {@code schema_version.number}. Every
+ * a red state; {@link SchemaCatalogueGuardIT} reads the table privileges and
+ * the column grants of all five back, with a red state for an UPDATE granted
+ * on {@code field_definition.type} and {@code schema_version.number}. Every
  * statement of the runtime role runs in a transaction of its own that is
  * rolled back ({@link DatabaseResource#asRuntime}), so a state a check needs
  * -- a definition a membership names, a version from which acyclic holds --
@@ -200,7 +200,7 @@ class SchemaVersionGuardIT {
                     .as("RED STATE: without the trigger " + table + "_in_its_transaction, the runtime role adds a "
                         + "row to a schema version long fixed").isEqualTo(1);
             } finally {
-                DatabaseResource.asMigrator("CREATE TRIGGER " + table + "_in_its_transaction BEFORE INSERT ON "
+                DatabaseResource.asMigrator("CREATE TRIGGER " + table + "_in_its_transaction AFTER INSERT ON "
                     + "documents." + table + " FOR EACH ROW EXECUTE FUNCTION "
                     + "documents.schema_version_child_in_its_transaction()");
             }

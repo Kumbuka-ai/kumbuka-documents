@@ -411,7 +411,7 @@ restrictive policy for INSERT of the common shape.
   `fk_schema_version_field_schema_version_scope` to `schema_version (id, scope_id)`;
   `fk_schema_version_field_field_definition_scope` to `field_definition (id, scope_id)`.
 - Check: `ck_schema_version_field_maintained` (`caller`, `machine`).
-- Trigger: `schema_version_field_in_its_transaction` (`BEFORE INSERT`, the function
+- Trigger: `schema_version_field_in_its_transaction` (`AFTER INSERT`, after the policies have decided, the function
   `schema_version_child_in_its_transaction`) admits a membership only where its schema version was
   inserted by the inserting transaction (`xmin` of the version is `pg_current_xact_id()`); the same
   function stands as `schema_choice_value_in_its_transaction` and `schema_target_folder_in_its_transaction`
@@ -1064,7 +1064,7 @@ fifteen relations of the service.
 | A former address is never given to a new object | the verbs create and move, which are to refuse an address held as a former address; move is not built yet |
 | `edge.field_definition_id` names a field definition of the scope | nothing yet: the relation of field definitions stands since V9, and the composite foreign key to it is added additively with the step of the reference fields, which writes the first edge with origin `field`. Until it stands, no verb writes an edge with origin `field` |
 | The name of an inverse is free in its target folders, and a field name keeps its type, its pairing and `acyclic` once added | folder_declare (`domain.FolderSchemas`), under the lock of the folder row and the lock of the declarations of the scope; `uq_field_definition_folder_name` makes the type and the pairing a property of the one definition of a name |
-| The type of a field is one the build carries, and its modifiers are compatible | folder_declare, against the type catalogue of the build and `meta-schema.json`; no check names a type or a modifier, so a later version of the meta-schema arrives without a check having to fall |
+| The type of a field is one the build carries, and its modifiers are compatible | folder_declare, against the type catalogue of the build and `meta-schema.json`; no check names a type or a compatibility rule, and the one check on the value of a modifier, `ck_schema_version_field_maintained`, holds the two values of `maintained`. Stage (f) maps the invariant properties of the meta-schema (`type`, `inverse`, `acyclic`) to the columns of a field definition in code, so an invariant on another property needs a change of the service |
 | The target of an edge exists | nobody: a target may vanish, and the edge is then read as unresolved |
 | The row of an export job goes only after every object of its archive | export_delete, which deletes every object under `export/<job>/` first and the row last, and leaves the row where the store fails: the order of the steps is held by `surface.AdministrationSurface.delete`, which runs `domain.ExportService.forget` only once `purge` answered that every object is deleted |
 | A waiting or running export job is never deleted | export_delete, whose `DELETE` is conditional on a state of `done` or `failed` (`repository.ExportJobRepository.delete`) |

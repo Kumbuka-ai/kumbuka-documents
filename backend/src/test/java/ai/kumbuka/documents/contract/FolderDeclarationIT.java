@@ -56,8 +56,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * both ways; a target folder is declared and open; a folder is renamed before
  * its first document and never after, and a declaration pointing to it names
  * the new selector; two declarations with one token and two renames onto one
- * selector at the same moment end with one success; and the declarations of
- * two scopes and two tenants with the same names stay apart. The numbers of
+ * selector at the same moment end with one success; the declarations of two
+ * scopes with the same names stay apart, and the rows of another tenant stay
+ * unread; a repeated creation answers the folder with its schema version in
+ * force. The numbers of
  * the versions, the paths and the codes are written here from the order that
  * builds the declaration; the rows are read under the runtime role.
  */
@@ -394,7 +396,7 @@ class FolderDeclarationIT {
     }
 
     @Test
-    void the_declarations_of_two_scopes_and_two_tenants_with_the_same_names_stay_apart() {
+    void the_declarations_of_two_scopes_with_the_same_names_stay_apart_and_rows_of_another_tenant_stay_unread() {
         String one = "declare-apart-one";
         String two = "declare-apart-two";
         for (String scope : List.of(one, two)) {
@@ -417,8 +419,13 @@ class FolderDeclarationIT {
 
     /**
      * That the declarations of the scopes {@code one} and {@code two} of the
-     * bound tenant, and the folder of the same name with a field of the same
-     * name in the scope {@code otherScope} of the other tenant, stay apart.
+     * bound tenant stay apart -- a field of one occupies no name of an inverse
+     * in the other --, and that the folder of the same name with a field of the
+     * same name in the scope {@code otherScope} of the other tenant is read by
+     * no call. The rows of the other tenant lie in a scope of their own, so
+     * this shows the separation by scope; that a session of one tenant reads
+     * no row of the schema versions of another, the scope aside, is the guard
+     * {@code schema.SchemaVersionGuardIT} with its red state.
      */
     private static void apart(String one, String two, String otherScope) {
         Response free = declaredWith(two, "reports", "{\"author\":{\"type\":\"ref\",\"target\":[\"people\"],"

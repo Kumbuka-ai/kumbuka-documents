@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "The meta-schema of the folder declarations of the documents service: the modifiers a field declaration takes, the types each is admitted at and whether it is required there, the properties of a field name that are fixed across the schema versions of its folder, the names a declared field may not take, and the compatibility rules of the modifiers. It grows only: a later version adds and changes nothing it holds, and every schema version stores the version it was checked against. It defines no type: the types are the catalogue of the build, and a type is named here only where a modifier is admitted at it.",
+  "about": "The meta-schema of the folder declarations of the documents service: the modifiers a field declaration takes, the types each is admitted at and whether it is required there, the properties of a field name that are fixed across the schema versions of its folder, the names a declared field may not take, and the compatibility rules of the modifiers. It is to grow only (REA-0002 D9): a later version is to add and change nothing it holds -- an obligation on the author of the next version, which no guard holds yet --, and every schema version stores the version it was checked against. It defines no type: the types are the catalogue of the build, and a type is named here only where a modifier is admitted at it.",
   "modifiers": {
     "type": {"parameter": "the name of a type of the catalogue of the build", "types": "*"},
     "many": {"parameter": "boolean", "types": "*"},

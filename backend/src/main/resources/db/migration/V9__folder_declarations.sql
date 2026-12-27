@@ -11,8 +11,8 @@
 -- it, and lays down the next schema version of the folder where its fields
 -- differ from the version in force, numbered 1, 2, 3 per folder. Additive and
 -- N-1 compatible (C18.2): one new key on folder, five new tables with their
--- keys, checks, policies, two triggers and grants, and three more columns in the
--- column grant of UPDATE on folder; no table, column, constraint, index, policy
+-- keys, checks, policies, four triggers of two functions and grants, and three
+-- more columns in the column grant of UPDATE on folder; no table, column, constraint, index, policy
 -- or grant of V1 to V8 is dropped or narrowed, so the image before it reads and
 -- writes what it did and never reads these tables. A document carries no
 -- schema version yet, and no value is checked against one: both come with a
@@ -35,8 +35,9 @@
 -- WHAT THE DATABASE DELIBERATELY DOES NOT HOLD HERE, AND WHO DOES. The type
 -- names, the modifiers admitted at a type and their compatibility are the
 -- service's -- the catalogue of the build and the versioned meta-schema
--- (meta-schema.json) --, so no check pins them, and a later version of the
--- meta-schema arrives without a check having to fall. The freedom of the name
+-- (meta-schema.json) --, so no check pins a type or a rule; the one check on
+-- the value of a modifier, ck_schema_version_field_maintained, holds the two
+-- values of maintained the service writes. The freedom of the name
 -- of an inverse and the invariants across the versions are decided by the
 -- service under the lock of the folder row and the lock of the declarations of
 -- the scope. The foreign key of edge.field_definition_id (V4) is left to the
@@ -209,17 +210,16 @@ CREATE TRIGGER field_definition_acyclic_once BEFORE UPDATE ON field_definition
 -- committed: its memberships, the values of a choice and the target folders
 -- are laid down in that transaction and in no later one, so that nothing a
 -- later INSERT adds is read as part of a version long fixed (REA-0002 S2,
--- irreversible). A check sees only the new row, so a trigger holds it: before
--- a membership is inserted, its schema version, and before a value or a
--- target folder, its membership, must have been inserted by the transaction
--- that inserts it -- the transaction id of the parent row (xmin) is the
--- current top-level transaction id (pg_current_xact_id). Every row of the
+-- irreversible). A check sees only the new row, so a trigger holds it: for a
+-- membership, its schema version, and for a value or a target folder, its
+-- membership, must have been inserted by the transaction that inserts it --
+-- the transaction id of the parent row (xmin) is the current top-level
+-- transaction id (pg_current_xact_id). Every row of the
 -- three is a child of a row so held, so the rule closes the whole version.
--- A parent the inserting session cannot see -- of another tenant, or with no
--- tenant bound -- is left to the policies and the foreign keys, which refuse
--- the row for that reason: the parent policy that hides it is the tenant
--- policy, so a row whose parent is hidden lies outside the bound tenant, and
--- a parent that does not exist is refused by the foreign key.
+-- The triggers fire after the row is inserted, so the policies of the
+-- relation have decided first: a row outside the bound tenant or the visible
+-- scopes is refused by them, never by the closure. A parent the session
+-- cannot see is left to them and to the foreign keys.
 -- The service lays a version down in one transaction without savepoints; a
 -- parent row inserted in a subtransaction carries the id of that
 -- subtransaction and closes its children to the rest of the transaction.
@@ -248,11 +248,11 @@ BEGIN
 END
 $$;
 
-CREATE TRIGGER schema_version_field_in_its_transaction BEFORE INSERT ON schema_version_field
+CREATE TRIGGER schema_version_field_in_its_transaction AFTER INSERT ON schema_version_field
     FOR EACH ROW EXECUTE FUNCTION schema_version_child_in_its_transaction();
-CREATE TRIGGER schema_choice_value_in_its_transaction BEFORE INSERT ON schema_choice_value
+CREATE TRIGGER schema_choice_value_in_its_transaction AFTER INSERT ON schema_choice_value
     FOR EACH ROW EXECUTE FUNCTION schema_version_child_in_its_transaction();
-CREATE TRIGGER schema_target_folder_in_its_transaction BEFORE INSERT ON schema_target_folder
+CREATE TRIGGER schema_target_folder_in_its_transaction AFTER INSERT ON schema_target_folder
     FOR EACH ROW EXECUTE FUNCTION schema_version_child_in_its_transaction();
 
 -- Every relation is bound to its tenant by a forced policy on the binding the
