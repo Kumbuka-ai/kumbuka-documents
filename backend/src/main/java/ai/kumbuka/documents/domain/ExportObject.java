@@ -14,8 +14,8 @@ import java.io.InputStream;
  * fetch (REA-0001 S13): the bytes as the store sends them, read once, never
  * held whole by the service, and its number of bytes as the store answered
  * it. The adapter closes it: {@link #content} closed where it was read to its
- * end, {@link #abort} first where the read ends before or the answer cannot
- * be built.
+ * end, {@link #abort} first where the read ends before, the request ends
+ * without it, or the answer cannot be built.
  */
 public final class ExportObject {
 

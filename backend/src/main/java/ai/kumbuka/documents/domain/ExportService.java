@@ -79,11 +79,14 @@ import java.util.UUID;
  * request to the store: {@link #delete} reads the job, an overdue one failed
  * first, and refuses one that then waits or runs with {@code EXPORT_RUNNING},
  * naming it, which is never aborted; {@link #purge} deletes every object
- * under {@code export/<job>/}, listed, within {@link #DELETION_BOUND}; {@link #forget}
- * deletes the row, conditional on a state of {@code done} or {@code failed}.
- * Where the second step fails, the third never runs: the row never goes
- * before its objects, and a further deletion goes on with what is left. No
- * other key of the bucket is touched.
+ * under {@code export/<job>/}, listed and each key checked against that
+ * prefix, within {@link #DELETION_BOUND}, and answers whether it deleted them
+ * all; {@link #forget} deletes the row, conditional on a state of
+ * {@code done} or {@code failed}, and answers the job, or nothing where it
+ * finds no such row. Where the second step fails or runs out of its time, the
+ * surface does not run the third: the row never goes before its objects, and
+ * a further deletion goes on with what is left. No other key of the bucket is
+ * touched.
  *
  * <p>The class is not transactional: the surface runs each step in a
  * transaction of its own where it reads or writes a table -- the lock, the
@@ -278,36 +281,57 @@ public class ExportService {
      * {@code export/<job>/}, listed page by page, each listing after the last
      * key of the one before, never derived from the manifest, so that what a
      * failed run left goes as well; an absent bucket holds nothing to delete.
-     * Every request is bounded by the time left of {@link #DELETION_BOUND}, counted
-     * from the first, and none is sent once less than
-     * {@link AttachmentRepository#SHORTEST} is left: the deletion then fails
-     * with an {@link IllegalStateException}, as it fails with the exception of
-     * the store where a request fails, and the row of the job stays.
+     * Every key of a page is checked against that prefix before any of the
+     * page is deleted: a page that names another key, and a page that names
+     * none but says that more follow, are a failure of the store
+     * ({@link IllegalStateException}), and nothing of that page is deleted.
+     * Every request is bounded by the time left of {@link #DELETION_BOUND},
+     * counted from the first, and none is sent once less than
+     * {@link AttachmentRepository#SHORTEST} is left: the deletion then answers
+     * {@code false}. A request that fails throws the exception of the store.
+     * In either case the row of the job stays, and a further deletion goes on
+     * with what is left.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
      * @param job     the job, as {@link #delete} answered it
      * @param facts   the facts of the call, where they could be established
+     * @return {@code true} where every object of the job is deleted, {@code false} where the time ran out first
      */
     @PermissionsAllowed(value = DocumentService.PERMISSION_SCOPE_EXPORT, permission = ScopePermission.class,
         params = "scope")
-    public void purge(String scope, UUID scopeId, ExportJobView job, Optional<CallFacts> facts) {
+    public boolean purge(String scope, UUID scopeId, ExportJobView job, Optional<CallFacts> facts) {
         DocumentService.requireDirect(facts);
         Instant until = clock.instant().plus(DELETION_BOUND);
         String bucket = AttachmentLocation.bucket(scopeId);
         String prefix = AttachmentLocation.exportPrefix(job.id());
         Optional<String> after = Optional.empty();
         while (true) {
-            Optional<AttachmentRepository.Listing> listing = objects.list(bucket, prefix, after, left(until));
+            Optional<Duration> listingWithin = left(until);
+            if (listingWithin.isEmpty()) {
+                return false;
+            }
+            Optional<AttachmentRepository.Listing> listing = objects.list(bucket, prefix, after,
+                listingWithin.get());
             if (listing.isEmpty()) {
-                return;
+                return true;
             }
             List<AttachmentRepository.Listed> listed = listing.get().objects();
-            for (AttachmentRepository.Listed object : listed) {
-                objects.delete(new AttachmentLocation(bucket, object.key()), left(until));
+            if (listed.isEmpty() && listing.get().truncated()) {
+                throw new IllegalStateException("the store answered an empty page of a listing that goes on");
             }
-            if (!listing.get().truncated() || listed.isEmpty()) {
-                return;
+            if (listed.stream().anyMatch(object -> !object.key().startsWith(prefix))) {
+                throw new IllegalStateException("the store listed a key outside the prefix of the export job");
+            }
+            for (AttachmentRepository.Listed object : listed) {
+                Optional<Duration> within = left(until);
+                if (within.isEmpty()) {
+                    return false;
+                }
+                objects.delete(new AttachmentLocation(bucket, object.key()), within.get());
+            }
+            if (!listing.get().truncated()) {
+                return true;
             }
             after = Optional.of(listed.get(listed.size() - 1).key());
         }
@@ -317,22 +341,21 @@ public class ExportService {
      * The third step of the deletion: deletes the row of the job {@code job}
      * of the scope of identity {@code scopeId} by a statement conditional on
      * the scope, the identity and a state of {@code done} or {@code failed},
-     * and answers the job as its row stood just before.
+     * and answers the job as its row stood just before; empty where the
+     * statement finds no such row.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
      * @param job     the job, as {@link #delete} answered it
      * @param facts   the facts of the call, where they could be established
-     * @throws DocumentsException {@code NOT_FOUND} where the statement finds no such row
      */
     @PermissionsAllowed(value = DocumentService.PERMISSION_SCOPE_EXPORT, permission = ScopePermission.class,
         params = "scope")
-    public ExportJobView forget(String scope, UUID scopeId, ExportJobView job, Optional<CallFacts> facts) {
+    public Optional<ExportJobView> forget(String scope, UUID scopeId, ExportJobView job, Optional<CallFacts> facts) {
         DocumentService.requireDirect(facts);
-        ExportJobView standing = jobs.find(scopeId, job.id()).map(ExportJobView::of)
-            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
-        if (!jobs.delete(scopeId, job.id())) {
-            throw new DocumentsException(DocumentsException.Reason.NOT_FOUND);
+        Optional<ExportJobView> standing = jobs.find(scopeId, job.id()).map(ExportJobView::of);
+        if (standing.isEmpty() || !jobs.delete(scopeId, job.id())) {
+            return Optional.empty();
         }
         return standing;
     }
@@ -370,16 +393,13 @@ public class ExportService {
     }
 
     /**
-     * The time left until {@code until}, at the clock's full precision; where
-     * less than {@link AttachmentRepository#SHORTEST} is left, no request may
-     * be sent, and the deletion fails with an {@link IllegalStateException}.
+     * The time left until {@code until}, at the clock's full precision; empty
+     * where less than {@link AttachmentRepository#SHORTEST} is left, when no
+     * request may be sent.
      */
-    private Duration left(Instant until) {
+    private Optional<Duration> left(Instant until) {
         Duration left = Duration.between(clock.instant(), until);
-        if (left.compareTo(AttachmentRepository.SHORTEST) < 0) {
-            throw new IllegalStateException("the deletion of the objects of an export job ran out of its time");
-        }
-        return left;
+        return left.compareTo(AttachmentRepository.SHORTEST) < 0 ? Optional.empty() : Optional.of(left);
     }
 
     private Instant now() {

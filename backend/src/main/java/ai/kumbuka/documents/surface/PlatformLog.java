@@ -43,10 +43,40 @@ public final class PlatformLog {
     /**
      * INFO: one line per object of the archive of an export job opened for its
      * fetch, with the call, the job's technical address, the name of the
-     * object in the archive and the scope's id (C13.3).
+     * object in the archive, the acting subject and the scope's id (C13.3).
      */
-    public static void delivered(VerbName call, TechnicalAddress job, TechnicalAddress object, ScopeId scope) {
-        LOG.infof("delivered: %s %s %s scope %s", call, job, object, scope);
+    public static void delivered(VerbName call, TechnicalAddress job, TechnicalAddress object, TechnicalAddress actor,
+                                 ScopeId scope) {
+        LOG.infof("delivered: %s %s %s by %s scope %s", call, job, object, actor, scope);
+    }
+
+    /**
+     * INFO: the deletion of an export job has checked the job and begins to
+     * delete the objects of its archive, with the call, the job's technical
+     * address, the acting subject and the scope's id (C13.3).
+     */
+    public static void deletionBegun(VerbName call, TechnicalAddress job, TechnicalAddress actor, ScopeId scope) {
+        LOG.infof("deletion begun: %s %s by %s scope %s", call, job, actor, scope);
+    }
+
+    /**
+     * WARN: the deletion of an export job stopped after it began, the row of
+     * the job left standing, with the call, the job's technical address, the
+     * acting subject, the scope's id and why it stopped; beside the one line
+     * of an unexpected failure (C8.3), never with the text of an exception.
+     */
+    public static void deletionInterrupted(VerbName call, TechnicalAddress job, TechnicalAddress actor,
+                                           ScopeId scope, Status outcome) {
+        LOG.warnf("deletion interrupted: %s %s by %s scope %s: %s", call, job, actor, scope, outcome);
+    }
+
+    /**
+     * INFO: the deletion of an export job deleted the objects of its archive
+     * and its row, with the call, the job's technical address, the acting
+     * subject and the scope's id (C13.3).
+     */
+    public static void deleted(VerbName call, TechnicalAddress job, TechnicalAddress actor, ScopeId scope) {
+        LOG.infof("deletion completed: %s %s by %s scope %s", call, job, actor, scope);
     }
 
     /** DEBUG: every refusal, by its code (C13.3). */
@@ -108,6 +138,21 @@ public final class PlatformLog {
          */
         public static TechnicalAddress of(ExportFile file) {
             return new TechnicalAddress(file.name());
+        }
+
+        /**
+         * The technical address of the acting subject of a call:
+         * {@code subject/<sub>}, the opaque subject of its verified token, the
+         * form in which the service stores who started an export job
+         * ({@code export_job.requested_by}), never a name, an address or a
+         * value of the request; a character outside printable ASCII, and a
+         * blank, stands as {@code _}, so that no subject breaks a line.
+         */
+        public static TechnicalAddress of(Caller actor) {
+            StringBuilder subject = new StringBuilder("subject/");
+            actor.subject().codePoints().forEach(point -> subject.append(point > ' ' && point < 0x7F
+                ? (char) point : '_'));
+            return new TechnicalAddress(subject.toString());
         }
 
         /** The technical address of an object of the attachment store named by its kind and its digest. */
@@ -181,6 +226,18 @@ public final class PlatformLog {
         public String toString() {
             return String.join(" <- ", chain);
         }
+    }
+
+    /** Why the deletion of an export job stopped after it began, the row of the job left standing. */
+    public enum Status {
+        /** A request to the store failed, or the store answered what it must not. */
+        STORE_FAILED,
+        /** The time of the deletion of the objects ran out before every object was deleted. */
+        DEADLINE_PASSED,
+        /** The statement that deletes the row found no such row. */
+        ROW_NOT_FOUND,
+        /** The statement that deletes the row failed. */
+        ROW_FAILED
     }
 
     /** What a start was refused for, without the value that was wrong. */

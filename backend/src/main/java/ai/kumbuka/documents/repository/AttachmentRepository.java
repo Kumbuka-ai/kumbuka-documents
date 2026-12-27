@@ -28,6 +28,7 @@ import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Path;
@@ -336,18 +337,38 @@ public class AttachmentRepository {
             ResponseInputStream<GetObjectResponse> stream = client.getObject(request -> request
                 .bucket(location.bucket()).key(location.key())
                 .overrideConfiguration(call -> call.apiCallTimeout(within)));
-            Long size = stream.response().contentLength();
-            if (size == null) {
-                stream.abort();
-                throw new IllegalStateException("the store answered an object without its number of bytes");
-            }
-            return Optional.of(new Opened(stream, size));
+            return Optional.of(opened(stream));
         } catch (S3Exception failed) {
             if (failed.statusCode() == ABSENT) {
                 return Optional.empty();
             }
             throw failed;
         }
+    }
+
+    /**
+     * The object {@code stream} answers, with the number of bytes the store
+     * answered for it; where the store answered none, the connection is
+     * dropped and the stream closed, also where dropping it fails, and the
+     * opening fails.
+     *
+     * @throws IllegalStateException where the answer carries no number of bytes
+     */
+    static Opened opened(ResponseInputStream<GetObjectResponse> stream) {
+        Long size = stream.response().contentLength();
+        if (size == null) {
+            try {
+                stream.abort();
+            } finally {
+                try {
+                    stream.close();
+                } catch (IOException unclosed) {
+                    // The answer without its number of bytes is the failure reported.
+                }
+            }
+            throw new IllegalStateException("the store answered an object without its number of bytes");
+        }
+        return new Opened(stream, size);
     }
 
     /** Deletes the object at {@code location} ({@code DeleteObject}); its bucket stays. */

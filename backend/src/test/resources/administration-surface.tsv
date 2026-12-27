@@ -67,7 +67,12 @@ export_fetch	GET	/api/{scope}/admin/exports/{job}/{file}	documents.scope.export
 # (GET, POST), the path of an export job with another method (GET, DELETE), or
 # the path of an object of its archive with another method (GET), else
 # NOT_FOUND (C3.3, C8.4). No path under admin falls through to the verbs.
+# HEAD and OPTIONS are carried by no path under admin and are answered so:
+# without their own routes the framework would hand a HEAD to the GET route of
+# the path, a fetch among them, and answer an OPTIONS itself.
 -	GET	/api/{scope}/admin/{path}	-
+-	HEAD	/api/{scope}/admin/{path}	-
+-	OPTIONS	/api/{scope}/admin/{path}	-
 -	POST	/api/{scope}/admin/{path}	-
 -	PATCH	/api/{scope}/admin/{path}	-
 -	PUT	/api/{scope}/admin/{path}	-

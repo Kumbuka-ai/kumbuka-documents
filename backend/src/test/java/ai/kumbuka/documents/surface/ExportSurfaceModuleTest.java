@@ -181,13 +181,13 @@ class ExportSurfaceModuleTest {
             steps.add("delete in a transaction: " + transactions.open);
             return DONE;
         });
-        doAnswer(call -> {
+        when(exports.purge(SCOPE, SCOPE_ID, DONE, DIRECT)).thenAnswer(call -> {
             steps.add("purge in a transaction: " + transactions.open);
-            return null;
-        }).when(exports).purge(SCOPE, SCOPE_ID, DONE, DIRECT);
+            return true;
+        });
         when(exports.forget(SCOPE, SCOPE_ID, DONE, DIRECT)).thenAnswer(call -> {
             steps.add("forget in a transaction: " + transactions.open);
-            return DONE;
+            return Optional.of(DONE);
         });
 
         ExportJobView deleted = administration.delete(new ExportReading(SCOPE, JOB), CALLER);
@@ -215,15 +215,123 @@ class ExportSurfaceModuleTest {
     }
 
     @Test
-    void a_running_job_refuses_the_deletion_and_nothing_is_deleted() {
+    void a_running_job_refuses_the_deletion_and_nothing_is_deleted_or_logged() {
         seen();
         when(exports.delete(SCOPE, SCOPE_ID, JOB, DIRECT)).thenThrow(DocumentsException.running(SCOPE, DONE));
 
-        refused(() -> administration.delete(new ExportReading(SCOPE, JOB), CALLER),
-            DocumentsException.Reason.EXPORT_RUNNING);
+        List<String> lines = logged(() -> refused(() -> administration.delete(new ExportReading(SCOPE, JOB), CALLER),
+            DocumentsException.Reason.EXPORT_RUNNING));
+
         verify(exports, never()).purge(anyString(), any(), any(), any());
         verify(exports, never()).forget(anyString(), any(), any(), any());
         verify(exports, never()).open(anyString(), any(), any(), any(), eq(DIRECT));
+        assertThat(lines).as("no deletion began").isEmpty();
+    }
+
+    @Test
+    void a_completed_deletion_logs_its_begin_and_its_end_with_the_acting_subject_and_no_value_of_the_caller() {
+        seen();
+        when(exports.delete(SCOPE, SCOPE_ID, JOB, DIRECT)).thenReturn(DONE);
+        when(exports.purge(SCOPE, SCOPE_ID, DONE, DIRECT)).thenReturn(true);
+        when(exports.forget(SCOPE, SCOPE_ID, DONE, DIRECT)).thenReturn(Optional.of(DONE));
+
+        List<String> lines = logged(() -> administration.delete(new ExportReading(SCOPE, JOB), CALLER));
+
+        assertThat(lines).containsExactly(
+            "INFO deletion begun: export_delete export_job/" + JOB + " by subject/probe-writer scope " + SCOPE_ID,
+            "INFO deletion completed: export_delete export_job/" + JOB + " by subject/probe-writer scope "
+                + SCOPE_ID);
+        assertThat(String.join("\n", lines)).as("the name of the scope is a value a caller chose")
+            .doesNotContain(SCOPE + " ", "documents://");
+    }
+
+    @Test
+    void a_deletion_the_store_breaks_off_logs_it_as_interrupted_by_the_store() {
+        seen();
+        when(exports.delete(SCOPE, SCOPE_ID, JOB, DIRECT)).thenReturn(DONE);
+        doThrow(new IllegalStateException("probe: the store went away, secret text"))
+            .when(exports).purge(SCOPE, SCOPE_ID, DONE, DIRECT);
+
+        List<String> lines = logged(() -> assertThatThrownBy(() -> administration.delete(new ExportReading(SCOPE, JOB),
+            CALLER)).isInstanceOf(IllegalStateException.class));
+
+        assertThat(lines).containsExactly(
+            "INFO deletion begun: export_delete export_job/" + JOB + " by subject/probe-writer scope " + SCOPE_ID,
+            "WARN deletion interrupted: export_delete export_job/" + JOB + " by subject/probe-writer scope "
+                + SCOPE_ID + ": STORE_FAILED");
+        assertThat(String.join("\n", lines)).as("no text of the exception").doesNotContain("secret", "probe:");
+    }
+
+    @Test
+    void a_deletion_whose_time_runs_out_logs_it_as_interrupted_by_the_deadline_and_fails() {
+        seen();
+        when(exports.delete(SCOPE, SCOPE_ID, JOB, DIRECT)).thenReturn(DONE);
+        when(exports.purge(SCOPE, SCOPE_ID, DONE, DIRECT)).thenReturn(false);
+
+        List<String> lines = logged(() -> assertThatThrownBy(() -> administration.delete(new ExportReading(SCOPE, JOB),
+            CALLER)).isInstanceOf(IllegalStateException.class));
+
+        assertThat(lines).last().isEqualTo("WARN deletion interrupted: export_delete export_job/" + JOB
+            + " by subject/probe-writer scope " + SCOPE_ID + ": DEADLINE_PASSED");
+        verify(exports, never()).forget(anyString(), any(), any(), any());
+    }
+
+    @Test
+    void a_deletion_whose_row_is_gone_logs_it_as_interrupted_and_is_not_found() {
+        seen();
+        when(exports.delete(SCOPE, SCOPE_ID, JOB, DIRECT)).thenReturn(DONE);
+        when(exports.purge(SCOPE, SCOPE_ID, DONE, DIRECT)).thenReturn(true);
+        when(exports.forget(SCOPE, SCOPE_ID, DONE, DIRECT)).thenReturn(Optional.empty());
+
+        List<String> lines = logged(() -> refused(() -> administration.delete(new ExportReading(SCOPE, JOB), CALLER),
+            DocumentsException.Reason.NOT_FOUND));
+
+        assertThat(lines).last().isEqualTo("WARN deletion interrupted: export_delete export_job/" + JOB
+            + " by subject/probe-writer scope " + SCOPE_ID + ": ROW_NOT_FOUND");
+    }
+
+    @Test
+    void a_fetch_logs_the_object_it_opened_with_the_acting_subject() {
+        seen();
+        when(exports.fetch(SCOPE, SCOPE_ID, JOB, DIRECT)).thenReturn(DONE);
+        ExportObject object = new ExportObject(MANIFEST, new ByteArrayInputStream(new byte[0]), 0, () -> { });
+        when(exports.open(SCOPE, SCOPE_ID, DONE, MANIFEST, DIRECT)).thenReturn(object);
+
+        List<String> lines = logged(() -> administration.fetch(new ExportFetching(SCOPE, JOB, MANIFEST), CALLER));
+
+        assertThat(lines).containsExactly("INFO delivered: export_fetch export_job/" + JOB
+            + " manifest.json by subject/probe-writer scope " + SCOPE_ID);
+    }
+
+    /** The lines the surface logs while {@code work} runs, each its level and its formatted message. */
+    private static List<String> logged(Runnable work) {
+        java.util.logging.Logger logger = java.util.logging.Logger.getLogger(PlatformLog.class.getName());
+        List<String> lines = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.logging.Handler handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord entry) {
+                Object[] parameters = entry.getParameters();
+                String message = parameters == null || parameters.length == 0 ? entry.getMessage()
+                    : String.format(entry.getMessage(), parameters);
+                lines.add((entry.getLevel().intValue() >= java.util.logging.Level.WARNING.intValue() ? "WARN "
+                    : "INFO ") + message);
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        logger.addHandler(handler);
+        try {
+            work.run();
+        } finally {
+            logger.removeHandler(handler);
+        }
+        return lines;
     }
 
     private void seen() {

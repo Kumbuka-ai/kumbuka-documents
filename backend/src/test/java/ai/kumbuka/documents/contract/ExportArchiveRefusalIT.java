@@ -45,7 +45,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * ({@code SCOPE_READ_ONLY} for {@code documents-reader}), the reserved path --
  * a token of the console with {@code act}, a token of another client and a
  * token without {@code azp} --, the waiting or running job, the methods each
- * path does not carry with its {@code Allow}, and the unexpected failure; no
+ * path does not carry with its {@code Allow} -- {@code HEAD} and
+ * {@code OPTIONS} among them, whose code a {@code HEAD} answers without a
+ * body, so that it is read on the {@code OPTIONS} --, and the unexpected
+ * failure; no
  * refused deletion deletes a row. A path with a colon stays what it was: a
  * {@code GET} or a {@code DELETE} on the path of a restore or an unprotect
  * under a folder named {@code exports} is refused with {@code Allow: POST}.
@@ -286,6 +289,37 @@ class ExportArchiveRefusalIT {
             assertThat(unprotect.header("Allow")).as(unprotect.asString()).isEqualTo("POST");
             assertThat(unprotect.jsonPath().getList("data.accepts")).containsExactly("unprotect");
         }
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
+    void head_and_options_are_not_carried_on_the_three_paths_of_the_export_with_the_allow_of_each() {
+        String scope = "archive-refusals-head";
+        String scopeId = DatabaseResource.scope(scope);
+        String done = "0b1c2d3e-4f50-4617-8899-aabbccdd3007";
+        ExportCalls.seedEnded(TENANT, scopeId, done, "done", "2026-12-20T10:00:00Z", DIGEST);
+        Map<String, String> allow = new java.util.LinkedHashMap<>();
+        allow.put(exports(scope), "GET, POST");
+        allow.put(exports(scope) + "/" + done, "GET, DELETE");
+        allow.put(filePath(scope, done, "manifest.json"), "GET");
+        Map<String, List<String>> accepts = Map.of(exports(scope), List.of("export_list", "export"),
+            exports(scope) + "/" + done, List.of("export_read", "export_delete"),
+            filePath(scope, done, "manifest.json"), List.of("export_fetch"));
+
+        for (Map.Entry<String, String> path : allow.entrySet()) {
+            Response head = given().head(path.getKey());
+            assertThat(head.statusCode()).as("HEAD " + path.getKey()).isEqualTo(405);
+            assertThat(head.header("Allow")).as("HEAD " + path.getKey()).isEqualTo(path.getValue());
+            assertThat(head.header(AttachmentCalls.REDIRECT)).isNull();
+            assertThat(head.header("Content-Disposition")).as("no object is answered").isNull();
+
+            Response options = given().options(path.getKey());
+            refused(options, "VERB_NOT_CARRIED", 405, null);
+            assertThat(options.header("Allow")).as("OPTIONS " + path.getKey()).isEqualTo(path.getValue());
+            assertThat(options.jsonPath().getList("data.accepts")).containsExactlyElementsOf(accepts.get(path.getKey()));
+        }
+        assertThat(rows(done)).isEqualTo(1);
     }
 
     /** That the listing, the fetch and the deletion are refused with ACTOR_DELEGATED, and nothing is deleted. */

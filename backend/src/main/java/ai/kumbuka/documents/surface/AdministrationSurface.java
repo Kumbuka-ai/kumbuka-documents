@@ -111,7 +111,8 @@ import java.util.function.Supplier;
  * that reads or writes the table is a transaction of its own, committed also
  * where it refuses, so that an overdue job failed before the refusal stays
  * failed, and none spans a request to the store; a fetch writes one log line
- * per object it opened, a deletion one per job it deleted.
+ * per object it opened, a deletion one when it begins to delete objects and
+ * one when it completed or stopped, each naming the acting subject.
  */
 @ApplicationScoped
 @Transactional
@@ -293,7 +294,8 @@ public class AdministrationSurface {
     /**
      * Opens the object of the archive of the done export job of
      * {@code fetching} in the bucket of its scope (REA-0001 S13), for the
-     * adapter to stream; one log line per object opened. The job is read and
+     * adapter to stream; one log line per object opened, naming the acting
+     * subject. The job is read and
      * checked in a transaction of its own, an overdue job failed first, which
      * has ended before the one request to the store is sent; the call holds no
      * transaction while it waits for the store, nor while the bytes travel.
@@ -306,19 +308,30 @@ public class AdministrationSurface {
             target.id(), fetching.job(), call)));
         ExportObject opened = permitted(() -> exports.open(target.slug(), target.id(), job, fetching.file(), call));
         PlatformLog.delivered(ExportCall.FETCH.callName(), PlatformLog.TechnicalAddress.of(job),
-            PlatformLog.TechnicalAddress.of(opened.file()), PlatformLog.ScopeId.of(target));
+            PlatformLog.TechnicalAddress.of(opened.file()), PlatformLog.TechnicalAddress.of(caller),
+            PlatformLog.ScopeId.of(target));
         return new ExportFetched(job, opened);
     }
 
     /**
      * Deletes the export job of {@code deleting} with every object of its
      * archive (REA-0001 S13) and answers the job as its row stood just before
-     * it was deleted; one log line. Three steps, no transaction across a
-     * request to the store: the job read, an overdue job failed first, and
-     * its state checked in a transaction of its own; every object under
-     * {@code export/<job>/} deleted outside any transaction; then the row
-     * deleted in a transaction of its own. Where the second step fails, the
-     * row stays and a further deletion goes on with what is left.
+     * it was deleted. Three steps, no transaction across a request to the
+     * store: the job read, an overdue job failed first, and its state checked
+     * in a transaction of its own; every object under {@code export/<job>/}
+     * deleted outside any transaction; then the row deleted in a transaction
+     * of its own. Where the second step fails or runs out of its time, or the
+     * third finds no row or fails, the row stays and a further deletion goes
+     * on with what is left: a failure of the store or of the statement reaches
+     * the edge as it was thrown, the time run out as an
+     * {@link IllegalStateException}, both answered as a failure nobody
+     * foresaw, and a row not found as {@code NOT_FOUND}.
+     *
+     * <p>The log names the acting subject on every line: one line once the
+     * job is checked, before any object is deleted ({@code deletion begun});
+     * one where the deletion stops after that, with why it stopped
+     * ({@code deletion interrupted}, beside the line of an unexpected
+     * failure); one where it completed.
      */
     @Transactional(Transactional.TxType.NOT_SUPPORTED)
     public ExportJobView delete(ExportReading deleting, Caller caller) {
@@ -326,15 +339,33 @@ public class AdministrationSurface {
         Optional<CallFacts> call = facts.facts();
         ExportJobView job = transactions().inOneKeepingRefusals(() -> permitted(() -> exports.delete(target.slug(),
             target.id(), deleting.job(), call)));
-        permitted(() -> {
-            exports.purge(target.slug(), target.id(), job, call);
-            return job;
-        });
-        ExportJobView deleted = transactions().inOne(() -> permitted(() -> exports.forget(target.slug(), target.id(),
-            job, call)));
-        PlatformLog.written(ExportCall.DELETE.callName(), PlatformLog.TechnicalAddress.of(deleted),
-            PlatformLog.ScopeId.of(target));
-        return deleted;
+        VerbName named = ExportCall.DELETE.callName();
+        PlatformLog.TechnicalAddress address = PlatformLog.TechnicalAddress.of(job);
+        PlatformLog.TechnicalAddress actor = PlatformLog.TechnicalAddress.of(caller);
+        PlatformLog.ScopeId scope = PlatformLog.ScopeId.of(target);
+        PlatformLog.deletionBegun(named, address, actor, scope);
+        PlatformLog.Status interrupted = PlatformLog.Status.STORE_FAILED;
+        boolean completed = false;
+        try {
+            if (!permitted(() -> exports.purge(target.slug(), target.id(), job, call))) {
+                interrupted = PlatformLog.Status.DEADLINE_PASSED;
+                throw new IllegalStateException("the deletion of the objects of an export job ran out of its time");
+            }
+            interrupted = PlatformLog.Status.ROW_FAILED;
+            Optional<ExportJobView> deleted = transactions().inOne(() -> permitted(() -> exports.forget(
+                target.slug(), target.id(), job, call)));
+            if (deleted.isEmpty()) {
+                interrupted = PlatformLog.Status.ROW_NOT_FOUND;
+                throw new DocumentsException(DocumentsException.Reason.NOT_FOUND);
+            }
+            completed = true;
+            PlatformLog.deleted(named, address, actor, scope);
+            return deleted.get();
+        } finally {
+            if (!completed) {
+                PlatformLog.deletionInterrupted(named, address, actor, scope, interrupted);
+            }
+        }
     }
 
     /**

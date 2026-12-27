@@ -38,10 +38,12 @@ import ai.kumbuka.documents.surface.UnexpectedFailures;
 import ai.kumbuka.documents.surface.Unreferencing;
 import ai.kumbuka.documents.surface.VerbName;
 import io.quarkus.security.identity.SecurityIdentity;
-import io.vertx.core.http.HttpServerResponse;
+import io.vertx.ext.web.RoutingContext;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.HEAD;
+import jakarta.ws.rs.OPTIONS;
 import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
@@ -121,7 +123,10 @@ import java.util.Optional;
  *       {@code If-None-Match} and {@code Range} are not read.</li>
  * </ul>
  *
- * <p>Every other path and every other method under {@code /api/{scope}/admin}
+ * <p>Every other path and every other method under {@code /api/{scope}/admin},
+ * {@code HEAD} and {@code OPTIONS} on every path among them (their own
+ * routes, so that a {@code HEAD} never reaches a {@code GET} route and the
+ * framework answers no {@code OPTIONS} itself),
  * is answered here and falls through to no verb: {@code VERB_NOT_CARRIED} with
  * {@code Allow} naming the methods the path carries where the path is the
  * path of one of the calls a colon segment carries -- its object and a colon
@@ -318,11 +323,11 @@ public class AdministrationResource {
     @Path(EXPORTS + "/{job:[^/:]+}/{file:[^/:]+}")
     public Response fetched(@PathParam("scope") String scope, @PathParam("job") String job,
                             @PathParam("file") String file, @Context HttpHeaders headers, @Context UriInfo uri,
-                            @Context HttpServerResponse response) {
+                            @Context RoutingContext routing) {
         if (job.contains(":") || file.contains(":")) {
             return notCarried(EXPORTS + "/" + job + "/" + file, headers);
         }
-        return fetching(scope, job, file, headers, uri, response);
+        return fetching(scope, job, file, headers, uri, routing);
     }
 
     /**
@@ -345,7 +350,7 @@ public class AdministrationResource {
     @GET
     @Path("{path: .*}")
     public Response get(@PathParam("scope") String scope, @PathParam("path") String path,
-                        @Context HttpHeaders headers, @Context UriInfo uri, @Context HttpServerResponse response) {
+                        @Context HttpHeaders headers, @Context UriInfo uri, @Context RoutingContext routing) {
         if (path.equals(UNREFERENCED_PATH)) {
             return unreferencing(scope, headers, uri);
         }
@@ -357,7 +362,7 @@ public class AdministrationResource {
             return reading(scope, segments[1], headers, uri);
         }
         if (exportFile(segments)) {
-            return fetching(scope, segments[1], segments[2], headers, uri, response);
+            return fetching(scope, segments[1], segments[2], headers, uri, routing);
         }
         return notCarried(path, headers);
     }
@@ -422,10 +427,16 @@ public class AdministrationResource {
      * name {@code <scope>-export-<job>-<file>}, for the manifest the digest of
      * the archive as {@code Repr-Digest}, and the headers that keep a browser
      * from storing, sniffing or running it. {@code If-None-Match} and
-     * {@code Range} are not read.
+     * {@code Range} are not read. The first block of the object is read before
+     * the answer is built ({@link ExportDelivery#opened}), so that a store that
+     * fails it is answered {@code UNEXPECTED_FAILURE}; from then on the bytes of
+     * the store are released once in every exit: by the copy, by the end of
+     * the request where the copy never runs (its end handler, which also runs
+     * where the connection closes first), or here where the answer cannot be
+     * built.
      */
     private Response fetching(String scope, String job, String file, HttpHeaders headers, UriInfo uri,
-                              HttpServerResponse response) {
+                              RoutingContext routing) {
         if (identity.isAnonymous()) {
             return RestCall.challenge();
         }
@@ -434,10 +445,12 @@ public class AdministrationResource {
         ExportFetching fetching = AdministrationForm.exportFetch(scope, job, file, uri.getQueryParameters());
         ExportFetched fetched = administration.fetch(fetching, caller);
         ExportObject object = fetched.object();
+        ExportDelivery delivery = ExportDelivery.opened(object, () -> routing.response().reset(),
+            UnexpectedFailures::report);
         boolean built = false;
         try {
-            Response.ResponseBuilder answer = Response.ok(new ExportDelivery(object, response::reset,
-                    UnexpectedFailures::report))
+            routing.addEndHandler(ended -> delivery.release());
+            Response.ResponseBuilder answer = Response.ok(delivery)
                 .header(HttpHeaders.CONTENT_TYPE, object.file().mediaType())
                 .header(HttpHeaders.CONTENT_LENGTH, object.size())
                 .header("Content-Disposition", "attachment; filename=\"" + fetching.scope() + "-export-"
@@ -454,20 +467,7 @@ public class AdministrationResource {
             return granted;
         } finally {
             if (!built) {
-                released(object);
-            }
-        }
-    }
-
-    /** Drops and closes the bytes of {@code object}, whose answer could not be built. */
-    private static void released(ExportObject object) {
-        try {
-            object.abort();
-        } finally {
-            try {
-                object.content().close();
-            } catch (IOException unclosed) {
-                // The failure that kept the answer from being built is the one answered.
+                delivery.release();
             }
         }
     }
@@ -548,6 +548,31 @@ public class AdministrationResource {
     @Path("{path: .*}")
     @Consumes(MediaType.WILDCARD)
     public Response patch(@PathParam("path") String path, @Context HttpHeaders headers, @Nullable String body) {
+        return notCarried(path, headers);
+    }
+
+    /**
+     * {@code HEAD} on every path under {@code /api/{scope}/admin}: refused as
+     * every method a path does not carry. Without this route the framework
+     * would hand a {@code HEAD} to the {@code GET} route of the path and drop
+     * the body it answers -- for a fetch, an object opened in the store and
+     * never copied -- so the route stands here and no {@code GET} is reached
+     * by a {@code HEAD}.
+     */
+    @HEAD
+    @Path("{path: .*}")
+    public Response head(@PathParam("path") String path, @Context HttpHeaders headers) {
+        return notCarried(path, headers);
+    }
+
+    /**
+     * {@code OPTIONS} on every path under {@code /api/{scope}/admin}: refused
+     * as every method a path does not carry, with {@code Allow} naming what
+     * the path carries, in place of the framework's own answer.
+     */
+    @OPTIONS
+    @Path("{path: .*}")
+    public Response options(@PathParam("path") String path, @Context HttpHeaders headers) {
         return notCarried(path, headers);
     }
 

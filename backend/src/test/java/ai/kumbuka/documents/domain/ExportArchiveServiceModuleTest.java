@@ -166,7 +166,7 @@ class ExportArchiveServiceModuleTest {
         when(objects.list(eq(BUCKET), eq(PREFIX), eq(Optional.of(PREFIX + "part-1.zip")), any()))
             .thenReturn(Optional.of(listing(false, PREFIX + "part-2.zip")));
 
-        exports.purge(SCOPE, SCOPE_ID, view("failed"), DIRECT);
+        assertThat(exports.purge(SCOPE, SCOPE_ID, view("failed"), DIRECT)).as("every object deleted").isTrue();
 
         InOrder order = inOrder(objects);
         order.verify(objects).list(eq(BUCKET), eq(PREFIX), eq(Optional.empty()), eq(Duration.ofMinutes(5)));
@@ -182,13 +182,13 @@ class ExportArchiveServiceModuleTest {
     void the_deletion_of_a_job_whose_bucket_is_absent_deletes_nothing() {
         when(objects.list(eq(BUCKET), eq(PREFIX), eq(Optional.empty()), any())).thenReturn(Optional.empty());
 
-        exports.purge(SCOPE, SCOPE_ID, view("done"), DIRECT);
+        assertThat(exports.purge(SCOPE, SCOPE_ID, view("done"), DIRECT)).as("nothing to delete").isTrue();
 
         verify(objects, never()).delete(any(), any());
     }
 
     @Test
-    void the_deletion_sends_no_request_once_its_five_minutes_have_passed_and_fails() {
+    void the_deletion_sends_no_request_once_its_five_minutes_have_passed_and_answers_that_it_ran_out() {
         when(objects.list(eq(BUCKET), eq(PREFIX), eq(Optional.empty()), any())).thenReturn(Optional.of(listing(true,
             PREFIX + "part-1.zip", PREFIX + "part-2.zip")));
         doAnswer(call -> {
@@ -196,8 +196,7 @@ class ExportArchiveServiceModuleTest {
             return null;
         }).when(objects).delete(eq(new AttachmentLocation(BUCKET, PREFIX + "part-1.zip")), any());
 
-        assertThatThrownBy(() -> exports.purge(SCOPE, SCOPE_ID, view("done"), DIRECT))
-            .isInstanceOf(IllegalStateException.class);
+        assertThat(exports.purge(SCOPE, SCOPE_ID, view("done"), DIRECT)).as("the time ran out").isFalse();
 
         verify(objects).delete(eq(new AttachmentLocation(BUCKET, PREFIX + "part-1.zip")), eq(Duration.ofMinutes(5)));
         verify(objects, never()).delete(eq(new AttachmentLocation(BUCKET, PREFIX + "part-2.zip")), any());
@@ -223,15 +222,42 @@ class ExportArchiveServiceModuleTest {
         when(jobs.find(SCOPE_ID, JOB)).thenReturn(Optional.of(done));
         when(jobs.delete(SCOPE_ID, JOB)).thenReturn(true, false);
 
-        ExportJobView deleted = exports.forget(SCOPE, SCOPE_ID, view("done"), DIRECT);
+        ExportJobView deleted = exports.forget(SCOPE, SCOPE_ID, view("done"), DIRECT).orElseThrow();
         assertThat(deleted.id()).isEqualTo(JOB);
         assertThat(deleted.state()).isEqualTo("done");
         assertThat(deleted.archiveDigest()).contains(DIGEST);
 
-        notFound(() -> exports.forget(SCOPE, SCOPE_ID, view("done"), DIRECT));
+        assertThat(exports.forget(SCOPE, SCOPE_ID, view("done"), DIRECT)).as("the statement found no row").isEmpty();
         when(jobs.find(SCOPE_ID, JOB)).thenReturn(Optional.empty());
-        notFound(() -> exports.forget(SCOPE, SCOPE_ID, view("done"), DIRECT));
+        assertThat(exports.forget(SCOPE, SCOPE_ID, view("done"), DIRECT)).as("no such row").isEmpty();
         verify(jobs, times(2)).delete(SCOPE_ID, JOB);
+    }
+
+    @Test
+    void a_page_that_names_a_key_outside_the_prefix_of_the_job_stops_the_deletion_and_nothing_of_it_is_deleted() {
+        for (String foreign : List.of("file/" + DIGEST, "export/0b1c2d3e-4f50-4617-8899-aabbccddeef0/part-1.zip",
+                "export/0b1c2d3e-4f50-4617-8899-aabbccddeeff", "Export/0b1c2d3e-4f50-4617-8899-aabbccddeeff/x")) {
+            AttachmentRepository store = mock(AttachmentRepository.class);
+            ExportService service = new ExportService(jobs, mock(ScopeAccessRepository.class), store, clock);
+            when(store.list(eq(BUCKET), eq(PREFIX), eq(Optional.empty()), any())).thenReturn(Optional.of(listing(false,
+                PREFIX + "manifest.json", foreign, PREFIX + "part-1.zip")));
+
+            assertThatThrownBy(() -> service.purge(SCOPE, SCOPE_ID, view("done"), DIRECT)).as(foreign)
+                .isInstanceOf(IllegalStateException.class);
+
+            verify(store, never()).delete(any(), any());
+        }
+    }
+
+    @Test
+    void an_empty_page_that_says_more_follow_is_a_failure_of_the_store_and_no_end() {
+        when(objects.list(eq(BUCKET), eq(PREFIX), eq(Optional.empty()), any())).thenReturn(Optional.of(listing(true)));
+
+        assertThatThrownBy(() -> exports.purge(SCOPE, SCOPE_ID, view("done"), DIRECT))
+            .isInstanceOf(IllegalStateException.class);
+
+        verify(objects, times(1)).list(any(), any(), any(), any());
+        verify(objects, never()).delete(any(), any());
     }
 
     @Test

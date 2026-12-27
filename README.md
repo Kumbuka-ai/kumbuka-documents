@@ -1321,7 +1321,12 @@ on `exports/{job}/{file}`, are refused with `VERB_NOT_CARRIED` and `Allow`
 naming the methods the path carries -- `GET` on `attachments:...`,
 `GET, POST` on `exports`, `GET, DELETE` on `exports/{job}`, `GET` on
 `exports/{job}/{file}`, `POST` on every other --; every other path under
-`/api/{scope}/admin` is `NOT_FOUND`. A
+`/api/{scope}/admin` is `NOT_FOUND`. `HEAD` and `OPTIONS` are carried by no
+path under `/api/{scope}/admin` and are answered the same way, on a path of
+the export `VERB_NOT_CARRIED` with the `Allow` of the path: a `HEAD` never
+reaches the `GET` of a path, so a `HEAD` on the path of a fetch opens no
+object in the store (a `HEAD` answer carries no body, so its code is the
+same as that of the `OPTIONS`). A
 query parameter, and a member of the body a call does not take, is refused
 with `ARGUMENT_UNKNOWN`. The segment `attachments` is no reserved folder: a
 document of a folder of that name is restored at
@@ -1750,18 +1755,24 @@ argument (`ARGUMENT_UNKNOWN`).
   service, not handed to the proxy by the internal redirect of a delivery,
   which the proxy evaluates on `/attachments/...` alone: the service reads it
   with one `GetObject` and copies it into the answer through one buffer of
-  64 KiB, so that the copy holds no more of it than that buffer at a time, and
-  it closes the stream of the store in every exit of the copy, also where the
-  client goes away, and where the answer cannot be built. The job is read and checked in a transaction of its own that has
-  ended before the store is asked: no database connection is held while the
-  bytes travel. The request that opens the object is bounded by 30 seconds
+  64 KiB, so that the copy holds no more of it than that buffer at a time.
+  The stream of the store is released once in every exit from its opening:
+  at its end by the copy, dropped and closed where the copy ends before --
+  the store breaks off, or the client goes away --, and, where the copy never
+  runs, by the end of the request (also where the connection closes before
+  the answer is written) or where the answer cannot be built. The job is read
+  and checked in a transaction of its own that has ended before the store is
+  asked: no database connection is held while the bytes travel. The request that opens the object is bounded by 30 seconds
   until the store answers; each read of its bytes by the socket timeout of
   the store's client (60 seconds); a stream as a whole has no deadline, and
   there is no bound of fetches at the same time, both provisional until a
-  measurement sets them. A store out of reach before the first byte is
-  answered with `UNEXPECTED_FAILURE`; a store that breaks off after it ends
-  the answer short of its `Content-Length`, the connection dropped, and that
-  is logged once with its reference and the class names of its causes.
+  measurement sets them. The first block of the object is read before the
+  answer is begun: a store out of reach for the `GetObject`, or one that
+  fails that first read, is answered with `UNEXPECTED_FAILURE` in the
+  envelope, with its reference, logged once, its stream released; a store
+  that breaks off after the first block ends the answer short of its
+  `Content-Length`, the connection dropped, and that is logged once with its
+  reference and the class names of its causes.
 - **The headers** of the answer `200`: `Content-Type` `application/json` for
   the manifest and `application/zip` for a part; `Content-Length` as the store
   answered it; `Content-Disposition: attachment;
@@ -1773,7 +1784,10 @@ argument (`ARGUMENT_UNKNOWN`).
   `Range` are not read.
 - Each object the store opened for a fetch is logged once, before its bytes
   travel, with the call, the technical address `export_job/<job>`, the name of
-  the object and the identity of the scope.
+  the object, the acting subject as `subject/<sub>` -- the opaque subject of
+  the verified token, the form in which `requested_by` stores who started a
+  job, never a name, an address or a value of the request -- and the identity
+  of the scope.
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" -OJ \
@@ -1803,17 +1817,29 @@ second deletion is `NOT_FOUND`.
   `ListObjectsV2`, never derived from the manifest, so that what a failed run
   left goes as well -- a scope without a bucket has nothing to delete --,
   every request and the whole within five minutes, after which no request
-  is sent; then the row is deleted in a transaction of its own by a
+  is sent; every key of a page is checked against that prefix before any of
+  the page is deleted, and a page that names another key, or none while it
+  says that more follow, is a failure of the store and nothing of it is
+  deleted; then the row is deleted in a transaction of its own by a
   statement bound to the scope, the identity and a state of `done` or
   `failed`, and where it finds none the answer is `NOT_FOUND`.
 - **A failure of the store**, or the five minutes passing, in the second step
-  leaves the row as it stood and answers `UNEXPECTED_FAILURE`, logged once; a
-  further deletion goes on with what is left. The row never goes before its
+  leaves the row as it stood and answers `UNEXPECTED_FAILURE`, logged once, so
+  does a failure of the statement in the third; a further deletion goes on
+  with what is left. The row never goes before its
   objects. No other key of the bucket is touched: neither the archives of
   other jobs nor `file/` and `image/`, and no content is destroyed.
 - **The answer** is `200` with the job as its row stood just before it was
-  deleted, in the form of [The job](#the-job). Each deletion is logged once,
-  with the technical address `export_job/<job>` and the identity of the scope.
+  deleted, in the form of [The job](#the-job).
+- **The log.** Every line names the call, the technical address
+  `export_job/<job>`, the acting subject as `subject/<sub>` (as for a fetch)
+  and the identity of the scope, and nothing else: no content, no filter, no
+  number, no key. `deletion begun` (INFO) once the job is checked, before any
+  object is deleted; `deletion completed` (INFO) once the row is gone;
+  `deletion interrupted` (WARN) where it stops after it began, with why --
+  `STORE_FAILED`, `DEADLINE_PASSED`, `ROW_NOT_FOUND` or `ROW_FAILED` --,
+  beside the one line of the unexpected failure and never with the text of
+  an exception.
 
 ```bash
 curl -X DELETE -H "Authorization: Bearer $TOKEN" \
