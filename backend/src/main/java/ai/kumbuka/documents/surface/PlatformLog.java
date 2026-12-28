@@ -226,6 +226,9 @@ public final class PlatformLog {
      */
     public static final class TechnicalAddress {
 
+        /** The prefix of the technical address of a schema version. */
+        private static final String SCHEMA_VERSION = "schema_version/";
+
         private final String text;
 
         private TechnicalAddress(String text) {
@@ -290,7 +293,7 @@ public final class PlatformLog {
          * the number the service gave it.
          */
         public static TechnicalAddress of(FolderSchemaView version) {
-            return new TechnicalAddress("schema_version/" + version.number());
+            return new TechnicalAddress(SCHEMA_VERSION + version.number());
         }
 
         /**
@@ -301,12 +304,12 @@ public final class PlatformLog {
          * document that carried none.
          */
         public static TechnicalAddress before(DocumentRaised.Transition raise) {
-            return new TechnicalAddress("schema_version/" + raise.from().map(String::valueOf).orElse("none"));
+            return new TechnicalAddress(SCHEMA_VERSION + raise.from().map(String::valueOf).orElse("none"));
         }
 
         /** The technical address of the schema version a raised document carries after the raise. */
         public static TechnicalAddress after(DocumentRaised.Transition raise) {
-            return new TechnicalAddress("schema_version/" + raise.to());
+            return new TechnicalAddress(SCHEMA_VERSION + raise.to());
         }
 
         /** The technical address of the row of a folder: {@code folder/<id>}, never its selector. */
