@@ -52,4 +52,7 @@ public interface ToolDescriptions {
 
     @Message
     String derive();
+
+    @Message
+    String raise();
 }

@@ -12,6 +12,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -24,7 +25,7 @@ import java.util.UUID;
 public class CommunityReadFilter implements ReadFilter {
 
     @Override
-    public Map<String, Object> filter(UUID scopeId, UUID document, List<Membership> members,
+    public Map<String, Object> filter(UUID scopeId, UUID document, Optional<UUID> section, List<Membership> members,
                                       Map<String, Object> values) {
         return values;
     }

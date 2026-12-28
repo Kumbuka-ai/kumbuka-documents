@@ -46,7 +46,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  * field maintained by machine. Every one of these 20 fields takes a valid
  * value through create and through edit and answers it in its answer form, on
  * REST and on MCP, and a field sent as {@code null} on an edit loses its
- * value. Every refusal of the order of the values is observed with its code
+ * value. The write path of a section is held the same way (REA-0002 S3): every
+ * type takes a valid value through write on a section and answers it in its
+ * answer form, and every refusal but those of a required field, which binds
+ * the document alone, is observed with its code and its path on a write of a
+ * section, on both surfaces, each with its red state on a write over REST,
+ * the check of that one case switched off. Every refusal of the order of the values is observed with its code
  * and its path, on create and on edit, on both surfaces, each with its red
  * state on a create over REST: the check of that one case switched off by the
  * test double of the type check ({@link SwitchableTypeCheck}, a replaceable
@@ -277,6 +282,81 @@ class ValueConformanceGuardIT {
             assertThat(removed.refused()).as(removed.raw()).isFalse();
             assertThat(removed.body().getMap("fields.values")).as("null removed days, the fields left out stay")
                 .doesNotContainKey("days").containsEntry("level", "low").containsEntry("note", "edited text");
+        }
+    }
+
+    @Test
+    void every_type_takes_its_value_through_write_on_a_section_and_every_refusal_holds_there_with_its_red_state() {
+        ready();
+        String document = slug("sectioned");
+        ValueCalls.created(Surface.REST, SCOPE, FOLDER, document, "{" + REQUIRED + "}");
+        for (Surface surface : Surface.values()) {
+            String section = "valid-" + surface.name().toLowerCase();
+            MoveCalls.Answer laid = ValueCalls.written(surface, SCOPE, FOLDER, document, section, null,
+                "{\"title\":\"S\",\"body\":\"B\"}", "{\"flag\":true,\"flags\":[false],\"amount\":1.50,"
+                    + "\"amounts\":[1e3],\"day\":\"2026-12-10\",\"days\":[\"2024-02-29\"],"
+                    + "\"at\":\"2026-12-20T10:18:00+01:00\",\"ats\":[\"2026-12-20t10:18:00z\"],"
+                    + "\"clock\":\"12:00:00.5\",\"clocks\":[\"23:59:59.999\"],\"span\":\"PT90M\","
+                    + "\"spans\":[\"PT0.500S\"],\"note\":\"e\\u0301 stays\",\"notes\":[\"b\",\"a\"],"
+                    + "\"level\":\"high\",\"levels\":[\"low\"],\"link\":\"" + LINK + "\",\"links\":[\""
+                    + LINK + "\"],\"secret\":\"vault:prod/db.password\",\"secrets\":[],"
+                    + "\"needed_many\":[]}");
+            String raw = laid.raw();
+            assertThat(laid.body().getBoolean("fields.values.flag")).as(raw).isTrue();
+            assertThat(laid.body().getList("fields.values.flags")).containsExactly(false);
+            assertThat(raw).contains("\"amount\":1.50").contains("\"amounts\":[1000]");
+            assertThat(laid.body().getString("fields.values.day")).isEqualTo("2026-12-10");
+            assertThat(laid.body().getList("fields.values.days")).containsExactly("2024-02-29");
+            assertThat(laid.body().getString("fields.values.at")).isEqualTo("2026-12-20T09:18:00.000Z");
+            assertThat(laid.body().getList("fields.values.ats")).containsExactly("2026-12-20T10:18:00.000Z");
+            assertThat(laid.body().getString("fields.values.clock")).isEqualTo("12:00:00.500");
+            assertThat(laid.body().getList("fields.values.clocks")).containsExactly("23:59:59.999");
+            assertThat(laid.body().getString("fields.values.span")).isEqualTo("PT1H30M");
+            assertThat(laid.body().getList("fields.values.spans")).containsExactly("PT0.5S");
+            assertThat(laid.body().getString("fields.values.note")).isEqualTo("e\u0301 stays");
+            assertThat(laid.body().getList("fields.values.notes")).containsExactly("b", "a");
+            assertThat(laid.body().getString("fields.values.level")).isEqualTo("high");
+            assertThat(laid.body().getList("fields.values.levels")).containsExactly("low");
+            assertThat(laid.body().getString("fields.values.link")).isEqualTo(LINK);
+            assertThat(laid.body().getList("fields.values.links")).containsExactly(LINK);
+            assertThat(laid.body().getString("fields.values.secret")).isEqualTo("vault:prod/db.password");
+            assertThat(laid.body().getList("fields.values.secrets")).isEmpty();
+            assertThat(laid.body().getList("fields.values.needed_many"))
+                .as("a required list takes the empty list on a section").isEmpty();
+            assertThat(laid.body().getMap("fields.values")).as("a required field is not asked of a section")
+                .doesNotContainKey("needed");
+            MoveCalls.Answer read = ValueCalls.readSection(surface, SCOPE, FOLDER, document, section);
+            assertThat(read.body().getMap("fields.values")).as("read answers what write answered")
+                .isEqualTo(laid.body().getMap("fields.values"));
+        }
+
+        MoveCalls.Answer standing = ValueCalls.written(Surface.REST, SCOPE, FOLDER, document, "refused", null,
+            "{\"title\":\"S\",\"body\":\"B\"}", null);
+        String token = ValueCalls.token(standing);
+        for (Case refusal : CASES) {
+            if (MISSING.equals(refusal.reason())) {
+                continue;
+            }
+            for (Surface surface : Surface.values()) {
+                refused(surface, ValueCalls.write(surface, SCOPE, FOLDER, document, "refused", token, null,
+                    "{" + refusal.member() + "}", null), refusal);
+            }
+            SwitchableTypeCheck.bypass(refusal.path());
+            MoveCalls.Answer bypassed = ValueCalls.write(Surface.REST, SCOPE, FOLDER, document, slug("bypassed"),
+                null, "{\"title\":\"S\",\"body\":\"B\"}", "{" + refusal.member() + "}", null);
+            assertThat(!bypassed.refused() || "UNEXPECTED_FAILURE".equals(bypassed.reason()))
+                .as("RED STATE, observed: the check of " + refusal.path() + " switched off, the same write of a "
+                    + "section is no longer refused with " + refusal.reason() + ": " + bypassed.raw()).isTrue();
+            SwitchableTypeCheck.restore();
+            refused(Surface.REST, ValueCalls.write(Surface.REST, SCOPE, FOLDER, document, "refused", token, null,
+                "{" + refusal.member() + "}", null), refusal);
+        }
+        for (Surface surface : Surface.values()) {
+            MoveCalls.Answer optional = ValueCalls.write(surface, SCOPE, FOLDER, document, "refused", token, null,
+                "{\"needed\":null,\"needed_many\":[]}", null);
+            assertThat(optional.refused()).as("the refusals of a required field do not hold on a section: "
+                + optional.raw()).isFalse();
+            token = ValueCalls.token(optional);
         }
     }
 

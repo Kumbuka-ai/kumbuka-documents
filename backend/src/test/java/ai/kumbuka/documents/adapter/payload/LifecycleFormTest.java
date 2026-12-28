@@ -103,7 +103,7 @@ class LifecycleFormTest {
             sent.put("address", DOCUMENT);
             accepts(() -> ArgumentForm.close(verb, sent, ASSISTANT), RefusalCode.ADDRESS_TRUNCATED,
                 List.of("documents_read", "documents_edit", "documents_trash", "documents_tag_attach",
-                    "documents_tag_detach", "documents_derive"));
+                    "documents_tag_detach", "documents_derive", "documents_raise"));
         }
         accepts(() -> ArgumentForm.close(Verb.TRASH, addressed(SECTION), ASSISTANT), RefusalCode.VERB_NOT_CARRIED,
             List.of("documents_read", "documents_write", "documents_remove", "documents_curate", "documents_protect",

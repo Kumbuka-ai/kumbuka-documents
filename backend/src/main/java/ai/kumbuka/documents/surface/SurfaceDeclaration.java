@@ -40,7 +40,9 @@ import java.util.Optional;
  * (C4.2).
  *
  * <p>The calls are those of this step: {@code create}, {@code read},
- * {@code edit}, {@code query} and {@code trash} on documents, {@code write},
+ * {@code edit}, {@code query}, {@code trash} and {@code raise} on documents,
+ * {@code raise} moving a document to the schema version in force of its
+ * folder (REA-0002 S4), {@code write},
  * {@code remove}, {@code curate} and {@code protect} on sections,
  * {@code read} on a section address, and {@code tag_attach} and
  * {@code tag_detach} on a document and on a section address,
@@ -203,13 +205,15 @@ public class SurfaceDeclaration {
                 argument(ArgumentNames.ADDRESS, true, arguments.sectionAddress()),
                 argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.sectionConflictToken()),
                 argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey()),
+                values(arguments.sectionValues(Bound.of(SentValues.FIELDS_MAXIMUM),
+                    Bound.of(SentValues.ELEMENTS_MAXIMUM))),
                 field(ArgumentNames.TITLE, false, arguments.sectionTitle(Bound.of(SectionWrite.TITLE_MAXIMUM))),
                 field("body", false, arguments.sectionBody(Bound.of(SectionWrite.BODY_MAXIMUM),
                     Bound.of(SectionWrite.BODY_GUIDANCE)))),
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.BODY_OVERSIZE, RefusalCode.BODY_MALFORMED,
                     RefusalCode.REFERENCE_MALFORMED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED,
                     RefusalCode.ADDRESS_MOVED, RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
-                    RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED, RefusalCode.VALUE_UNDECLARED)),
             call(Verb.REMOVE, tools.remove(), ANSWER_OBJECT, List.of(
                 argument(ArgumentNames.ADDRESS, true, arguments.sectionAddress()),
                 argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.sectionConflictToken()),
@@ -260,7 +264,17 @@ public class SurfaceDeclaration {
                     RefusalCode.CURSOR_MALFORMED)),
             call(Verb.DERIVE, tools.derive(), ANSWER_OBJECT, derived(),
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED,
-                    RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED))));
+                    RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED)),
+            call(Verb.RAISE, tools.raise(), ANSWER_OBJECT, List.of(
+                argument(ArgumentNames.ADDRESS, true, arguments.address()),
+                argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.documentConflictToken()),
+                argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey()),
+                values(arguments.raiseValues(Bound.of(SentValues.FIELDS_MAXIMUM),
+                    Bound.of(SentValues.ELEMENTS_MAXIMUM)))),
+                codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.VERB_NOT_CARRIED, RefusalCode.SCOPE_READ_ONLY,
+                    RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED,
+                    RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED, RefusalCode.VALUE_UNDECLARED))));
         List<Map<String, Object>> reasons = new ArrayList<>();
         for (RefusalCode code : RefusalCode.values()) {
             Map<String, Object> reason = new LinkedHashMap<>();
@@ -407,11 +421,21 @@ public class SurfaceDeclaration {
      * {@code values} of a create and an edit, an object at the top level
      * (REA-0002 S3): the values of the declared fields by field name, which
      * the schema version of the document decides, so the declaration names
-     * the object and not its members.
+     * the object and not its members; so too for a write and a raise
+     * ({@link #values(String)}).
      */
     private Map<String, Object> values() {
-        return argument(ArgumentNames.VALUES, TYPE_OBJECT, false, arguments.values(Bound.of(SentValues.FIELDS_MAXIMUM),
-            Bound.of(SentValues.ELEMENTS_MAXIMUM)));
+        return values(arguments.values(Bound.of(SentValues.FIELDS_MAXIMUM), Bound.of(SentValues.ELEMENTS_MAXIMUM)));
+    }
+
+    /**
+     * {@code values} as an object at the top level with {@code description}:
+     * of a create and an edit ({@link #values()}), of a write, the values of
+     * the declared fields of the section, and of a raise, the values it writes
+     * in the same act (REA-0002 S3, S4).
+     */
+    private Map<String, Object> values(String description) {
+        return argument(ArgumentNames.VALUES, TYPE_OBJECT, false, description);
     }
 
     /** {@code order}, an array of slugs under {@code fields} (C5.4: {@code item_pattern}). */

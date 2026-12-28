@@ -10,6 +10,7 @@ package ai.kumbuka.documents.domain;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,18 +53,25 @@ import java.util.UUID;
  * @param tags              the tokens attached to the section itself, by {@link TagAttachment#BYTE_ORDER}
  * @param derived           its own machine-maintained fields, where the answer reads them: a read with
  *                          {@code include=meta} or {@code body} and a derive; empty otherwise
+ * @param values            the values of its declared fields as a reader is shown them, where the answer shows
+ *                          them: every answer of the domain service that shows a section -- its read, the answers
+ *                          of write, curate, protect, tag_attach, tag_detach and derive on it, and the section a
+ *                          repeated idempotency key or a refusal {@code CONFLICT_TOKEN_STALE} carries --, the
+ *                          empty object for a section that holds none ({@link FieldValues#shown(Document, Section)});
+ *                          empty for an object of a query, which shows no value
  */
 public record SectionView(String scope, String folder, String document, String slug, UUID id, String title,
                           String body, long size, long ordinal, String languageEffective, String availability,
                           Optional<Instant> validFrom, Optional<Instant> validUntil, boolean guarded,
                           String existence, long version, Instant createdAt, Instant updatedAt,
                           Optional<String> creator, Optional<String> contributor, Instant conflictToken,
-                          List<String> tags, List<DerivedField> derived)
+                          List<String> tags, List<DerivedField> derived, Optional<Map<String, Object>> values)
     implements Tagged, Derived {
 
     public SectionView {
         tags = List.copyOf(tags);
         derived = List.copyOf(derived);
+        values = values.map(shown -> Collections.unmodifiableMap(new LinkedHashMap<>(shown)));
     }
 
     /**
@@ -79,14 +87,21 @@ public record SectionView(String scope, String folder, String document, String s
             section.validFrom().map(SectionView::micros), section.validUntil().map(SectionView::micros),
             section.guarded(), document.trashed() ? Document.TRASHED : section.existence(), section.version(),
             micros(section.createdAt()), micros(section.updatedAt()), section.creator(), section.contributor(),
-            micros(section.conflictToken()), TagAttachment.inByteOrder(tags), List.of());
+            micros(section.conflictToken()), TagAttachment.inByteOrder(tags), List.of(), Optional.empty());
     }
 
     /** The section as this view shows it, with {@code fields} as its machine-maintained fields. */
     SectionView withDerived(List<DerivedField> fields) {
         return new SectionView(scope, folder, document, slug, id, title, body, size, ordinal, languageEffective,
             availability, validFrom, validUntil, guarded, existence, version, createdAt, updatedAt, creator,
-            contributor, conflictToken, tags, fields);
+            contributor, conflictToken, tags, fields, values);
+    }
+
+    /** The section as this view shows it, with {@code shown} as the values of its declared fields. */
+    SectionView withValues(Map<String, Object> shown) {
+        return new SectionView(scope, folder, document, slug, id, title, body, size, ordinal, languageEffective,
+            availability, validFrom, validUntil, guarded, existence, version, createdAt, updatedAt, creator,
+            contributor, conflictToken, tags, derived, Optional.of(shown));
     }
 
     /** The conflict token, as the answer carries it. */
@@ -98,7 +113,9 @@ public record SectionView(String scope, String folder, String document, String s
      * The content of {@code fields}, in its order, the body where
      * {@code withBody} asks for it; a member without a value is absent (C7.2):
      * {@code creator} and {@code contributor} where the section carries none,
-     * {@code derived} where the view carries machine-maintained fields.
+     * {@code derived} where the view carries machine-maintained fields, and
+     * {@code values} where the view carries the values of the declared
+     * fields, the empty object where the section holds none.
      */
     public Map<String, Object> fields(boolean withBody) {
         Map<String, Object> fields = new LinkedHashMap<>();
@@ -118,6 +135,7 @@ public record SectionView(String scope, String folder, String document, String s
         creator.ifPresent(subject -> fields.put("creator", subject));
         contributor.ifPresent(subject -> fields.put("contributor", subject));
         fields.put("tags", tags);
+        values.ifPresent(shown -> fields.put(SentValues.ARGUMENT, shown));
         if (!derived.isEmpty()) {
             fields.put("derived", DerivedField.shown(derived));
         }

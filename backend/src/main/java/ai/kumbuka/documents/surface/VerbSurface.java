@@ -19,6 +19,7 @@ import ai.kumbuka.documents.domain.DocumentDraft;
 import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.DocumentService;
 import ai.kumbuka.documents.domain.DocumentHit;
+import ai.kumbuka.documents.domain.DocumentRaised;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.domain.EdgeCursor;
@@ -59,10 +60,11 @@ import java.util.function.Supplier;
  * body -- and the object rules the domain service holds. The transaction opens
  * on its public methods (C1.4), with the tenant bound (C19.3).
  *
- * <p>An edit, a write and a trash resolve their document, a remove, a
+ * <p>An edit, a raise, a write and a trash resolve their document, a remove, a
  * curate and a protect their section, and a tag attach, a tag detach and a derive their
- * document or section, through the read before their own
- * permission is checked, so that an absent
+ * document or section, under the read permission before their own
+ * permission is checked ({@code DocumentService.resolve}, which reads the
+ * row of the object alone, no value and no schema version), so that an absent
  * document or section answers {@code NOT_FOUND} to every caller who sees the
  * scope, and a reader is refused {@code SCOPE_READ_ONLY} only for an object
  * that stands (C8.7, status class 403). A query decides a foreign cursor
@@ -76,9 +78,9 @@ import java.util.function.Supplier;
  * the scope holds it -- answers the redirect, whatever the read asks for,
  * where the read of the object would answer {@code NOT_FOUND}, after the
  * scope's visibility and the form of every argument (REA-0001 A1). An edit, a
- * write, a remove, a curate, a protect, a trash, a tag attach, a tag detach
- * and a derive on a former address pass
- * the resolution through the read, and the domain service refuses them with
+ * raise, a write, a remove, a curate, a protect, a trash, a tag attach, a tag
+ * detach and a derive on a former address pass
+ * the resolution under the read permission, and the domain service refuses them with
  * {@code ADDRESS_MOVED} where it would refuse an absent object, after the
  * permission and the lock of the scope.
  *
@@ -86,12 +88,12 @@ import java.util.function.Supplier;
  * the scope's visibility and the resolution of the object (C1.3): a token the
  * scope does not declare is {@code VALUE_UNDECLARED}, and a withdrawn one on an
  * attach {@code VALUE_WITHDRAWN}, whether the object stands or not, and before
- * the permission of the call. Then the object is resolved through the read,
+ * the permission of the call. Then the object is resolved under the read permission,
  * as for a protect or a trash, and the domain service decides the permission,
  * the lock of the scope, the object under its lock and its state.
  *
  * <p>A derive takes the check order of a tag attach without its vocabulary
- * (C1.3): the scope's visibility; the object resolved through the read, a
+ * (C1.3): the scope's visibility; the object resolved under the read permission, a
  * former address passing through; then the domain service, which decides the
  * permission, the lock of the scope, the object under its lock and its state,
  * and the input version against the version of the object.
@@ -106,6 +108,7 @@ public class VerbSurface {
     private final AnswerShape shape;
     private final TenantContext tenants;
     private final AttachmentService attachments;
+    private final Transactions transactions = new Transactions();
 
     public VerbSurface(DocumentService documents, ScopeDirectory directory, AnswerShape shape,
                        TenantContext tenants, AttachmentService attachments) {
@@ -263,7 +266,7 @@ public class VerbSurface {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();
         if (moved(scope, address).isEmpty()) {
-            permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+            resolved(scope, address, Optional.empty());
         }
         DocumentView document = permitted(() -> documents.edit(scope.slug(), caller.subject(), address.folder(),
             address.slug(), arguments.conflictToken(), arguments.changed(), arguments.idempotencyKey()));
@@ -273,17 +276,58 @@ public class VerbSurface {
     }
 
     /**
+     * Raises a document to the schema version in force of its folder under
+     * its conflict token, with the values the call sends (REA-0002 S4, A3),
+     * and answers it as it then stands. The document is resolved first, as
+     * for an edit, so that an absent one answers {@code NOT_FOUND} before the
+     * permission of the raise; the domain service decides the permission --
+     * {@code documents.document.edit}, which the act implies --, the lock of
+     * the scope, the token, the state of the document and of its folder, and
+     * the values against the version in force.
+     *
+     * <p>The call runs in a transaction of its own, as the declaration of a
+     * folder does: a raise changes the rules every later write of the
+     * document is held to, so once that transaction has committed, and only
+     * where the call raised the document, one attributable line is written
+     * ({@link PlatformLog#raised}): the call, the technical address of the
+     * document, the schema version it carried before and carries now, the
+     * acting subject and the scope's id. A raise that is refused rolls back
+     * and writes no line; the repetition of an idempotency key, which raises
+     * nothing, writes none either.
+     */
+    @Transactional(Transactional.TxType.NOT_SUPPORTED)
+    public Answer raise(Arguments arguments, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        AddressParser.Address address = arguments.target();
+        DocumentRaised raised = transactions.inOne(() -> {
+            if (moved(scope, address).isEmpty()) {
+                resolved(scope, address, Optional.empty());
+            }
+            return permitted(() -> documents.raise(scope.slug(), caller.subject(), address.folder(), address.slug(),
+                arguments.conflictToken(), arguments.raised(), arguments.idempotencyKey()));
+        });
+        raised.transition().ifPresent(transition -> PlatformLog.raised(Verb.RAISE.name(false),
+            PlatformLog.TechnicalAddress.of(raised.document()),
+            PlatformLog.TechnicalAddress.before(transition), PlatformLog.TechnicalAddress.after(transition),
+            PlatformLog.TechnicalAddress.of(caller), PlatformLog.ScopeId.of(scope)));
+        return shape.of(raised.document(), caller);
+    }
+
+    /**
      * Writes a section: lays it down on a free address of a document that
-     * stands, or writes it in place under its conflict token (REA-0001 S6, D7).
-     * The document is resolved through the read first, so that an absent one
-     * answers {@code NOT_FOUND} before the permission of the write.
+     * stands, or writes it in place under its conflict token (REA-0001 S6, D7),
+     * with the values of its declared fields where the call sends them,
+     * checked by the domain service against the schema version the document
+     * carries (REA-0002 S3). The document is resolved under the read permission first,
+     * so that an absent one answers {@code NOT_FOUND} before the permission of
+     * the write.
      */
     public Written write(Arguments arguments, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();
         if (moved(scope, new DocumentPath(address.folder(), address.slug(), Optional.of(arguments.section())))
                 .isEmpty()) {
-            permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+            resolved(scope, address, Optional.empty());
         }
         SectionWritten written = permitted(() -> documents.write(scope.slug(), caller.subject(), address.folder(),
             address.slug(), arguments.section(), arguments.conflictToken(), arguments.written(),
@@ -296,7 +340,7 @@ public class VerbSurface {
     /**
      * Removes a section from its document under the section's conflict token
      * (REA-0001 S12) and answers the document as it then stands. The section
-     * is resolved through the read first, so that an absent one answers
+     * is resolved under the read permission first, so that an absent one answers
      * {@code NOT_FOUND} before the permission of the remove.
      */
     public Answer remove(Arguments arguments, Caller caller) {
@@ -313,7 +357,7 @@ public class VerbSurface {
     /**
      * Curates a section under its conflict token (REA-0001 S10) and answers it
      * as it then stands, its availability computed at the time of the call.
-     * The section is resolved through the read first, so that an absent one
+     * The section is resolved under the read permission first, so that an absent one
      * answers {@code NOT_FOUND} before the permission of the curate.
      */
     public Answer curate(Arguments arguments, Caller caller) {
@@ -330,7 +374,7 @@ public class VerbSurface {
 
     /**
      * Protects a section under its conflict token (REA-0001 S10) and answers
-     * it as it then stands. The section is resolved through the read first,
+     * it as it then stands. The section is resolved under the read permission first,
      * as for a curate.
      */
     public Answer protect(Arguments arguments, Caller caller) {
@@ -354,7 +398,7 @@ public class VerbSurface {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();
         if (moved(scope, address).isEmpty()) {
-            permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+            resolved(scope, address, Optional.empty());
         }
         DocumentView document = permitted(() -> documents.trash(scope.slug(), caller.subject(), address.folder(),
             address.slug(), arguments.conflictToken(), arguments.idempotencyKey()));
@@ -385,7 +429,7 @@ public class VerbSurface {
     /**
      * A tag attach or a tag detach, in the check order of the two (C1.3): the
      * scope's visibility; the vocabulary of the scope; the object resolved
-     * through the read, a former address passing through; then the domain
+     * under the read permission, a former address passing through; then the domain
      * service, which checks the permission before anything else.
      */
     private Answer tagged(Verb verb, DeclaredTag.Use use, Arguments arguments, Caller caller) {
@@ -395,7 +439,7 @@ public class VerbSurface {
         if (address.section().isPresent()) {
             resolvedSection(scope, address, address.section().get());
         } else if (moved(scope, address).isEmpty()) {
-            permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+            resolved(scope, address, Optional.empty());
         }
         Tagged tagged = permitted(() -> use == DeclaredTag.Use.ATTACH
             ? documents.tagAttach(scope.slug(), caller.subject(), address.folder(), address.slug(),
@@ -427,7 +471,7 @@ public class VerbSurface {
         if (address.section().isPresent()) {
             resolvedSection(scope, address, address.section().get());
         } else if (moved(scope, address).isEmpty()) {
-            permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+            resolved(scope, address, Optional.empty());
         }
         Derived derived = permitted(() -> documents.derive(scope.slug(), caller.subject(), address.folder(),
             address.slug(), address.section(), arguments.derived()));
@@ -446,15 +490,30 @@ public class VerbSurface {
     }
 
     /**
-     * Resolves the section a call on a section names through the read, where
+     * Resolves the section a call on a section names under the read permission, where
      * its address is no former address: an absent section answers
      * {@code NOT_FOUND} to every caller who sees the scope (C8.7).
      */
     private void resolvedSection(ScopeDirectory.VisibleScope scope, AddressParser.Address address, String section) {
         if (moved(scope, new DocumentPath(address.folder(), address.slug(), Optional.of(section))).isEmpty()) {
-            permitted(() -> documents.readSection(scope.slug(), scope.id(), address.folder(), address.slug(),
-                section));
+            resolved(scope, address, Optional.of(section));
         }
+    }
+
+    /**
+     * Resolves the document of {@code address}, and with {@code section} its
+     * section, through the read permission and nothing more
+     * ({@link DocumentService#resolve}): an absent object answers
+     * {@code NOT_FOUND} to every caller who sees the scope, before the
+     * permission of the call (C8.7). It reads no value and no schema version;
+     * the answer of the call shows what the call reads under its lock.
+     */
+    private void resolved(ScopeDirectory.VisibleScope scope, AddressParser.Address address,
+                          Optional<String> section) {
+        permitted(() -> {
+            documents.resolve(scope.slug(), scope.id(), address.folder(), address.slug(), section);
+            return Boolean.TRUE;
+        });
     }
 
     /**

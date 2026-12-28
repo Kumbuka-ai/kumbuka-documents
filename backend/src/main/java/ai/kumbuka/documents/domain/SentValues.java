@@ -19,11 +19,12 @@ import java.util.Optional;
 import java.util.TreeMap;
 
 /**
- * The member {@code values} of a create or an edit, as the adapter read it
- * from the wire (REA-0002 S3): the JSON tree of each field the call names,
- * not yet checked against any schema version. A field sent as JSON
- * {@code null} is held as empty: an edit removes its value, a create holds it
- * as a field not sent. The value of a field is a scalar -- a text, a truth
+ * The member {@code values} of a create, an edit, a write or a raise, as the
+ * adapter read it from the wire (REA-0002 S3): the JSON tree of each field the
+ * call names, not yet checked against any schema version. A field sent as
+ * JSON {@code null} is held as empty: an edit, a write in place and a raise
+ * remove its value, a create and a write that lays a section down hold it as
+ * a field not sent. The value of a field is a scalar -- a text, a truth
  * value, a number read as an exact decimal ({@link BigDecimal}, DEC-0060
  * C12) -- or a list of scalars, as the adapter hands it over; its form against
  * a type is the type check's ({@link TypeCheck}). Its shape is held before
@@ -37,7 +38,11 @@ import java.util.TreeMap;
  */
 public record SentValues(Map<String, Optional<Object>> fields) {
 
-    /** The name of the argument, and the first part of the path of every refusal of a value. */
+    /**
+     * The name of the argument, and the first part of the path of every
+     * refusal of a value but of a value a raise finds on a section, whose
+     * path begins with {@code sections.<section>.}.
+     */
     public static final String ARGUMENT = "values";
 
     /** The most fields one call names, a bound against overload. */

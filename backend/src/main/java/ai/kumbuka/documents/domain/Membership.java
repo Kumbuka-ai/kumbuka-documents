@@ -21,7 +21,7 @@ import java.util.UUID;
  * @param name       its name, the member of {@code values} that carries its value
  * @param type       the name of its type, as the declaration gave it
  * @param many       whether it takes a list of values
- * @param required   whether a document must carry it
+ * @param required   whether a document must carry it; never for a section ({@link #ofSection})
  * @param maintained who writes its value: {@link FieldDeclaration#CALLER} or {@link FieldDeclaration#MACHINE}
  * @param choices    the names of the values of a choice, in their order; empty at every other type
  */
@@ -32,7 +32,19 @@ public record Membership(UUID definition, String name, String type, boolean many
         choices = List.copyOf(choices);
     }
 
-    /** Whether a caller writes its value through create and edit; a field maintained by machine is not. */
+    /**
+     * The field as a section carries it: the same field, never required. A
+     * required field binds the document alone; a section carries declared
+     * fields freely, checked by type, many, choice, bounds and
+     * {@code maintained} as on its document (REA-0002 S3), so that no section
+     * that stands under a declared folder becomes invalid at its next write
+     * (REA-0002 section 4, additive).
+     */
+    public Membership ofSection() {
+        return new Membership(definition, name, type, many, false, maintained, choices);
+    }
+
+    /** Whether a caller writes its value through its calls; a field maintained by machine is not. */
     public boolean byCaller() {
         return FieldDeclaration.CALLER.equals(maintained);
     }

@@ -87,7 +87,7 @@ class FieldValuesModuleTest {
             new SchemaChoiceValue(UUID.randomUUID(), SCOPE, statusMember.id(), new ChoiceValue("done",
                 Optional.empty()), 1)));
         when(schemas.version(SCOPE, version.id())).thenReturn(Optional.of(version));
-        when(filter.filter(any(), any(), anyList(), anyMap())).thenAnswer(call -> call.getArgument(3));
+        when(filter.filter(any(), any(), any(), anyList(), anyMap())).thenAnswer(call -> call.getArgument(4));
     }
 
     private Document document(Optional<UUID> carried) {
@@ -135,8 +135,8 @@ class FieldValuesModuleTest {
         assertThat(written).filteredOn(FieldValueItem.class::isInstance).extracting(row -> ((FieldValueItem) row)
             .value()).containsExactly("open", "1.50");
         verify(rows, never()).delete(any(), any());
-        verify(storage).written(eq(SCOPE), eq(laid.id()), anyList(), eq(Map.of("status", Optional.of(List.of("open")),
-            "labels", Optional.of(List.of()), "amount", Optional.of(List.of("1.50")))));
+        verify(storage).written(eq(SCOPE), eq(laid.id()), eq(Optional.empty()), anyList(), eq(Map.of("status",
+            Optional.of(List.of("open")), "labels", Optional.of(List.of()), "amount", Optional.of(List.of("1.50")))));
     }
 
     @Test
@@ -216,7 +216,7 @@ class FieldValuesModuleTest {
         verify(rows, times(2)).insert(inserted.capture());
         assertThat(inserted.getAllValues().get(1)).isInstanceOfSatisfying(FieldValueItem.class,
             item -> assertThat(item.value()).isEqualTo("b"));
-        verify(storage).written(eq(SCOPE), eq(carried.id()), anyList(), eq(Map.of("labels",
+        verify(storage).written(eq(SCOPE), eq(carried.id()), eq(Optional.empty()), anyList(), eq(Map.of("labels",
             Optional.of(List.of("b")))));
     }
 
@@ -247,14 +247,14 @@ class FieldValuesModuleTest {
         assertThat(shown.values().get("status")).isEqualTo("done");
         assertThat(shown.values().get("labels")).isEqualTo(List.of());
         assertThat(shown.values().get("amount")).isEqualTo(new BigDecimal("1.50"));
-        verify(filter).filter(eq(SCOPE), eq(carried.id()), anyList(), anyMap());
+        verify(filter).filter(eq(SCOPE), eq(carried.id()), eq(Optional.empty()), anyList(), anyMap());
     }
 
     @Test
     void the_read_filter_decides_what_a_reader_is_shown() {
         Document carried = document(Optional.of(version.id()));
         when(rows.ofDocument(SCOPE, carried.id())).thenReturn(List.of(stored(status, "done")));
-        when(filter.filter(any(), any(), anyList(), anyMap())).thenReturn(Map.of());
+        when(filter.filter(any(), any(), any(), anyList(), anyMap())).thenReturn(Map.of());
 
         assertThat(values.shown(carried).values()).isEmpty();
     }

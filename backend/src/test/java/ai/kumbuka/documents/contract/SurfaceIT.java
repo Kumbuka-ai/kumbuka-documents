@@ -35,7 +35,7 @@ class SurfaceIT {
 
     @Test
     @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
-    void the_mcp_protocol_answers_its_methods_and_lists_the_thirteen_tools() {
+    void the_mcp_protocol_answers_its_methods_and_lists_the_fourteen_tools() {
         Response initialized = rpc("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}");
         assertThat(initialized.jsonPath().getString("result.protocolVersion")).isEqualTo("2025-06-18");
         assertThat(initialized.jsonPath().getString("result.serverInfo.name")).isEqualTo("documents");
@@ -45,7 +45,7 @@ class SurfaceIT {
         assertThat(tools.jsonPath().getList("result.tools.name")).containsExactly("documents_create", "documents_read",
             "documents_edit", "documents_query", "documents_write", "documents_remove", "documents_curate",
             "documents_protect", "documents_trash", "documents_tag_attach", "documents_tag_detach",
-            "documents_digest", "documents_derive");
+            "documents_digest", "documents_derive", "documents_raise");
         assertThat(tools.jsonPath().getList("result.tools[0].inputSchema.required"))
             .containsExactly("scope", "folder", "slug", "fields");
         assertThat(tools.jsonPath().getList("result.tools[1].inputSchema.properties.include.enum"))
@@ -60,6 +60,14 @@ class SurfaceIT {
         assertThat(tools.jsonPath().getList("result.tools[4].inputSchema.required")).containsExactly("address");
         assertThat(tools.jsonPath().getMap("result.tools[4].inputSchema.properties.fields.properties").keySet())
             .containsExactlyInAnyOrder("title", "body");
+        assertThat(tools.jsonPath().getString("result.tools[4].inputSchema.properties.values.type"))
+            .as("write takes the values of the section").isEqualTo("object");
+        assertThat(tools.jsonPath().getList("result.tools[13].inputSchema.required")).containsExactly("address");
+        assertThat(tools.jsonPath().getMap("result.tools[13].inputSchema.properties").keySet())
+            .as("raise names no version and takes no fields")
+            .containsExactlyInAnyOrder("address", "conflict_token", "idempotency_key", "values");
+        assertThat(tools.jsonPath().getString("result.tools[13].inputSchema.properties.values.type"))
+            .isEqualTo("object");
         assertThat(tools.jsonPath().getMap("result.tools[5].inputSchema.properties").keySet())
             .containsExactlyInAnyOrder("address", "conflict_token", "idempotency_key");
         assertThat(tools.jsonPath().getList("result.tools[3].inputSchema.required"))
@@ -122,7 +130,7 @@ class SurfaceIT {
         assertThat(unknown.jsonPath().getList("error.data.accepts")).containsExactly("documents_create",
             "documents_read", "documents_edit", "documents_query", "documents_write", "documents_remove",
             "documents_curate", "documents_protect", "documents_trash", "documents_tag_attach",
-            "documents_tag_detach", "documents_digest", "documents_derive");
+            "documents_tag_detach", "documents_digest", "documents_derive", "documents_raise");
         Response notArguments = rpc("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":"
             + "\"documents_read\",\"arguments\":7}}");
         assertThat(notArguments.jsonPath().getString("result.structuredContent.reason")).isEqualTo("PAYLOAD_MALFORMED");
@@ -164,7 +172,7 @@ class SurfaceIT {
         assertThat(change.statusCode()).as(change.asString()).isEqualTo(405);
         assertThat(change.header("Allow")).isEqualTo("GET, PATCH, POST");
         assertThat(change.jsonPath().getList("data.accepts")).containsExactly("read", "edit", "trash", "tag_attach",
-            "tag_detach", "derive");
+            "tag_detach", "derive", "raise");
         Response folderTag = given().body("{\"tag\":\"x\"}").post(folder + ":tag_attach");
         assertThat(folderTag.statusCode()).as("a folder carries no tag_attach: " + folderTag.asString())
             .isEqualTo(405);

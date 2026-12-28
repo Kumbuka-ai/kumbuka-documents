@@ -67,7 +67,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * comparison of the folders taken out of both trigger functions, the share
  * lock taken out of the function of the applicable schema, the trigger of the
  * schema version of a document dropped, the check of {@code default} dropped,
- * and the check of the one owner dropped. Every statement of the runtime role
+ * and the check of the one owner dropped. The update of the schema version
+ * of a document that a raise makes (REA-0002 S4) is carried by the column
+ * grant of V10 alone, observed with the grant of V2 on every column withdrawn,
+ * and refused once that column grant is withdrawn as well. Every statement of
+ * the runtime role
  * runs in a transaction of its own that is rolled back
  * ({@link DatabaseResource#asRuntime}); the state a check needs is laid down
  * past every policy beforehand, a membership that crosses two folders and a
@@ -268,6 +272,39 @@ class FieldValueGuardIT {
             + value + "'")).as("the value went with its section").isZero();
         assertThat(DatabaseResource.countPastPolicies("SELECT count(*) FROM documents.field_value_item WHERE "
             + "field_value_id = '" + value + "'")).as("and its element with it").isZero();
+    }
+
+    @Test
+    void the_update_of_the_schema_version_a_raise_makes_is_carried_by_the_column_grant_of_the_runtime_role() {
+        Seeded rows = seeded(TENANT, VISIBLE_ID);
+        String second = id();
+        DatabaseResource.executeInOne(schemaVersion(second, TENANT, VISIBLE_ID, rows.folder(), 2),
+            member(id(), TENANT, VISIBLE_ID, second, note(rows), 0));
+        String raise = "UPDATE document SET schema_version_id = '" + second + "' WHERE id = '" + rows.document()
+            + "'";
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, "SELECT count(*) FROM (SELECT has_column_privilege("
+            + "'kumbuka_documents', 'documents.document', 'schema_version_id', 'UPDATE') AS granted) g WHERE "
+            + "granted")).as("the runtime role holds UPDATE on schema_version_id").isEqualTo(1);
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, raise))
+            .as("the runtime role raises the document to version 2, whose member its value is").isEqualTo(1);
+
+        DatabaseResource.asMigrator("REVOKE UPDATE ON documents.document FROM kumbuka_documents",
+            "GRANT UPDATE (schema_version_id) ON documents.document TO kumbuka_documents");
+        try {
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, raise))
+                .as("with the grant of V2 on every column withdrawn, the column grant of V10 carries the update alone")
+                .isEqualTo(1);
+            DatabaseResource.asMigrator("REVOKE UPDATE (schema_version_id) ON documents.document FROM "
+                + "kumbuka_documents");
+            assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, raise))
+                .as("RED STATE: without the column grant the runtime role cannot raise a document")
+                .hasMessageContaining("permission denied");
+        } finally {
+            DatabaseResource.asMigrator("GRANT UPDATE ON documents.document TO kumbuka_documents",
+                "GRANT UPDATE (schema_version_id) ON documents.document TO kumbuka_documents");
+        }
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, raise)).as("the grants are back in force")
+            .isEqualTo(1);
     }
 
     @Test

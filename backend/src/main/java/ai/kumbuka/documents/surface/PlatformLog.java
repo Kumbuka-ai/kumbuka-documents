@@ -9,6 +9,7 @@ package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.AttachmentObject;
 import ai.kumbuka.documents.domain.AttachmentView;
+import ai.kumbuka.documents.domain.DocumentRaised;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.ExportFile;
 import ai.kumbuka.documents.domain.ExportJobView;
@@ -136,6 +137,26 @@ public final class PlatformLog {
     }
 
     /**
+     * INFO: a raise of a document has committed and moved its schema version
+     * (REA-0002 S4), with the call, the technical address of the document,
+     * the schema version it carried before and the one it carries now, the
+     * acting subject, the scope's id and the outcome {@code committed}
+     * (C13.3), as {@link #declared} writes the declaration of a folder;
+     * written once the transaction of the raise has committed, never for one
+     * that rolled back and never for the repetition of an idempotency key.
+     * Never a request id a caller sent, a field name, a value or a count.
+     */
+    public static void raised(VerbName call, TechnicalAddress document, TechnicalAddress before,
+                              TechnicalAddress after, TechnicalAddress actor, ScopeId scope) {
+        Unattributed context = Unattributed.leave();
+        try {
+            LOG.infof("write committed: %s %s %s %s by %s scope %s", call, document, before, after, actor, scope);
+        } finally {
+            context.restore();
+        }
+    }
+
+    /**
      * INFO: the deletion of an export job deleted the objects of its archive
      * and its row, with the call, the job's technical address, the acting
      * subject and the scope's id (C13.3).
@@ -151,8 +172,9 @@ public final class PlatformLog {
 
     /**
      * The logging context of a line that names the acting subject of a fetch
-     * or a deletion of an export job, or of a committed change of a folder
-     * ({@link #committed}), without the request id of the call:
+     * or a deletion of an export job, of a committed change of a folder
+     * ({@link #committed}) or of a committed raise ({@link #raised}), without
+     * the request id of the call:
      * that id may be the one a caller sent ({@code Kumbuka-Request-Id}), and a
      * line that holds a person to account carries no value a caller chose, not
      * in its context either. The request id leaves the context for the one
@@ -203,6 +225,9 @@ public final class PlatformLog {
      * caller chose (DEC-0051 C7).
      */
     public static final class TechnicalAddress {
+
+        /** The prefix of the technical address of a schema version. */
+        private static final String SCHEMA_VERSION = "schema_version/";
 
         private final String text;
 
@@ -268,7 +293,23 @@ public final class PlatformLog {
          * the number the service gave it.
          */
         public static TechnicalAddress of(FolderSchemaView version) {
-            return new TechnicalAddress("schema_version/" + version.number());
+            return new TechnicalAddress(SCHEMA_VERSION + version.number());
+        }
+
+        /**
+         * The technical address of the schema version a raised document
+         * carried before the raise, beside the address of the document:
+         * {@code schema_version/<number>}, the number the service gave it in
+         * the folder of the document, or {@code schema_version/none} for a
+         * document that carried none.
+         */
+        public static TechnicalAddress before(DocumentRaised.Transition raise) {
+            return new TechnicalAddress(SCHEMA_VERSION + raise.from().map(String::valueOf).orElse("none"));
+        }
+
+        /** The technical address of the schema version a raised document carries after the raise. */
+        public static TechnicalAddress after(DocumentRaised.Transition raise) {
+            return new TechnicalAddress(SCHEMA_VERSION + raise.to());
         }
 
         /** The technical address of the row of a folder: {@code folder/<id>}, never its selector. */

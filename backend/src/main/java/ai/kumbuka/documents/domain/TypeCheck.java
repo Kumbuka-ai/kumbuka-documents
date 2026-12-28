@@ -15,10 +15,13 @@ import java.util.Set;
  * REA-0002 S3): a part replaceable at build time. The community edition's
  * implementation, {@link CommunityTypeCheck}, is the default bean and checks
  * the community part of the catalogue; another edition replaces it with its
- * own, which knows its own types. The service calls it on every create and
- * edit that sends {@code values}, before anything is written, and calls it
- * again for the stored form of each value it writes and for the answer form of
- * each value it reads.
+ * own, which knows its own types. The service calls it on every create, edit
+ * and write that sends {@code values} and on every raise, before anything is
+ * written -- on a section with the fields of the version of its document as a
+ * section carries them ({@link Membership#ofSection}), on a raise for the
+ * values the call sends and, in their answer form, for the values that stand --,
+ * and calls it again for the stored form of each value it writes and for the
+ * answer form of each value it reads.
  */
 public interface TypeCheck {
 
@@ -38,8 +41,9 @@ public interface TypeCheck {
     /**
      * The refusals of the required fields of {@code members} the document
      * holds no value of after the call: {@code held} names the fields that
-     * hold one then -- on a create those the call sends, on an edit those
-     * that stand with those the call writes, less those it removes.
+     * hold one then -- on a create those the call sends, on an edit and a
+     * raise those that stand with those the call writes, less those it
+     * removes. Never asked for a section, which no field is required of.
      *
      * @param members the fields of the schema version the document carries
      * @param held    the names of the fields that hold a value after the call

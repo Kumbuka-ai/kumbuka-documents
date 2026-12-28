@@ -178,13 +178,16 @@ public class DocumentsException extends RuntimeException {
         this.accepts = null;
     }
 
-    /** The refusal of undeclared members of {@code values}, naming the members that are declared. */
-    private DocumentsException(Reason reason, List<String> accepts) {
+    /**
+     * The refusal of undeclared members of {@code values}, naming the members
+     * that are declared and the stored values of fields no longer declared.
+     */
+    private DocumentsException(Reason reason, List<String> accepts, List<String> offenders) {
         super(reason.name(), null, false, false);
         this.reason = reason;
         this.standing = null;
         this.section = null;
-        this.offenders = List.of();
+        this.offenders = List.copyOf(offenders);
         this.moved = null;
         this.addresses = List.of();
         this.job = null;
@@ -232,7 +235,22 @@ public class DocumentsException extends RuntimeException {
      * no offender names either.
      */
     public static DocumentsException unknown(List<String> accepts) {
-        return new DocumentsException(Reason.ARGUMENT_UNKNOWN, accepts);
+        return new DocumentsException(Reason.ARGUMENT_UNKNOWN, accepts, List.of());
+    }
+
+    /**
+     * The refusal of a raise of a document whose values name a field the
+     * schema version it is raised to does not declare ({@code ARGUMENT_UNKNOWN},
+     * REA-0002 S4): {@code accepts} the paths that version declares, and under
+     * {@code offenders} the paths of the stored values of fields it no longer
+     * declares -- {@code values.<field>} on the document,
+     * {@code sections.<section>.values.<field>} on a section --, each the name
+     * of a field the folder declared, never a name a caller sent; a member of
+     * {@code values} the call sends that no version declares is named nowhere,
+     * as {@link #unknown(List)} holds it.
+     */
+    public static DocumentsException unknown(List<String> accepts, List<String> standing) {
+        return new DocumentsException(Reason.ARGUMENT_UNKNOWN, accepts, standing);
     }
 
     /** The refusal of an argument decided against what stands, naming the arguments it concerns. */

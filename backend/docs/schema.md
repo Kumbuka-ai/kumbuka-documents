@@ -186,8 +186,13 @@ The head of a document.
   `folder`, of the same tenant and scope, and, on an update, only where every value of the document and
   of its sections stays one of a member of the version the document then carries ("Applicable schema",
   under the values below). create sets the column to the version in force of the folder, read under the
-  lock of its row in the transaction of the create; no call of V10 changes it, and the entity maps it
-  `updatable = false`, so an edit names it in no `UPDATE`.
+  lock of its row in the transaction of the create. raise alone changes it, to the version in force of
+  the folder read under a shared lock of its row (`repository.FolderRepository.share`), by an `UPDATE`
+  of that one column of its own (`repository.DocumentRepository.raise`), after it has written the
+  version, the time and the token of the document; the entity maps the column `updatable = false`, so
+  no other change of a document names it in an `UPDATE` and no other call fires the trigger by it. The
+  comments of V10 that say no call changes the column, and that a section writes values with a later
+  step, describe the state before raise and the values of sections; V10 stays as it was applied.
 - Index: `idx_document_folder_created_at` (`tenant_id, scope_id, folder, created_at, slug`), the listing
   of a folder by creation time (V2).
 - Deletion: nothing references out of it but its schema version. A document is deleted with its
@@ -201,7 +206,7 @@ The head of a document.
 |---|---|
 | `SELECT` | read, query, digest |
 | `INSERT` | create |
-| `UPDATE` (V2, on every column; V10 adds the column grant `UPDATE (schema_version_id)`, which changes no privilege the table grant gives and keeps the column granted where a later step narrows that grant to columns) | edit, trash and restore (the row lock and the change); write that lays a section down and remove, which set `updated_at` and `contributor` of the document; the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, that tag_attach, tag_detach and derive take on the document, on a section address before its section, without changing the row, and that empty takes on every document of its list before it deletes them |
+| `UPDATE` (V2, on every column; V10 adds the column grant `UPDATE (schema_version_id)`, which changes no privilege the table grant gives and keeps the column granted where a later step narrows that grant to columns, and which carries the `UPDATE` of `schema_version_id` that raise makes also without the table grant: `schema/FieldValueGuardIT.the_update_of_the_schema_version_a_raise_makes_is_carried_by_the_column_grant_of_the_runtime_role`; the change of the version, the time and the token that raise makes beside it rests on the table grant of V2, as an edit does) | edit, trash and restore (the row lock and the change); raise (the row lock, the change of the version, the time and the token, and the `UPDATE` of `schema_version_id`); write that lays a section down and remove, which set `updated_at` and `contributor` of the document; the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, that tag_attach, tag_detach and derive take on the document, on a section address before its section, without changing the row, and that empty takes on every document of its list before it deletes them |
 | `DELETE` | empty, on the administration surface, the one call that deletes a document (V5), in a scope the subject sees (`document_scope_visible_delete`, V5); the cascades of V3, V4, V6 and V10 take its sections, tag attachments, edges, attachment references, machine fields and the values of its declared fields with their elements with it |
 
 ### `idempotency_key` (V1)
@@ -799,11 +804,16 @@ definition it is a value of; its elements are rows of their own, one per
 element at its position from 0: a field that is not many holds one, a field
 that is many holds its list in order, and the empty list of a field that is
 many is a value without an element, distinct from a field never written,
-which has no value. In this step only a document writes values, through
-create and edit; a section follows with a later step. A field is written as
-a whole: edit deletes the value that stands of a field it writes anew or
-sends as `null`, its elements going with it by the cascade, and lays the new
-one down; no row is updated. The form of a value -- its type, the bounds of
+which has no value. A document writes its values through create, edit and
+raise, a section its own through write (REA-0002 S3), the section owning
+them by `section_id`. A field is written as a whole: edit, raise and write
+delete the value that stands of a field they write anew or send as `null`,
+its elements going with it by the cascade, and lay the new one down; no row
+is updated. A raise deletes what it replaces or removes before it updates
+the schema version of the document, and lays down what it sends after, so
+that `document_schema_version_held` checks the values that stay against the
+new version and `field_value_applicable` checks each new value against it
+(`domain.FieldValues.raise`). The form of a value -- its type, the bounds of
 DEC-0060 C7, the values of a choice, one element for a field that is not
 many, no repetition in the list of a choice or a reference -- and the
 required fields are the service's: the type check of the build decides them
@@ -879,9 +889,9 @@ owner of the table.
 
 | Relation | Privilege | Call that needs it |
 |---|---|---|
-| both | `SELECT` | every answer that shows a document as a read with `include=meta` does, the read itself, its outline and its full document, the answers of create, edit, remove, trash, restore, tag_attach, tag_detach and derive on a document, a repeated idempotency key and the document a `CONFLICT_TOKEN_STALE` carries; edit, which compares the values that stand with those it writes; the export, which writes them |
-| both | `INSERT` | create and edit, which lay a value and its elements down |
-| `field_value` | `DELETE` | edit, which deletes the value that stands of a field it writes anew or sends as `null`, in a scope the subject sees; the elements go with their value by the cascade |
+| both | `SELECT` | every answer that shows a document as a read with `include=meta` does, the read itself, its outline and its full document, the answers of create, edit, raise, remove, trash, restore, tag_attach, tag_detach and derive on a document, a repeated idempotency key and the document a `CONFLICT_TOKEN_STALE` carries; every answer that shows a section, the rows of an outline and a full document among them; edit, raise and write, which compare the values that stand with those they write, and raise, which checks the values of the document and of its sections against the version in force; the export, which writes them |
+| both | `INSERT` | create, edit, raise and write, which lay a value and its elements down |
+| `field_value` | `DELETE` | edit, raise and write, which delete the value that stands of a field they write anew or send as `null`, in a scope the subject sees; the elements go with their value by the cascade |
 
 No `DELETE` on `field_value_item`
 (`schema/FieldValueGuardIT.the_runtime_role_deletes_no_element_itself_and_the_elements_go_with_their_value_and_their_document`),
@@ -896,8 +906,9 @@ down and on every update of its schema version, its folder or its scope, not by
 the service alone. Both compare the folder of the definition with the folder of
 the version, beside the membership. The selector of a folder changes only before its first
 document (V8, V9), so the folder of a document keeps naming the folder row of
-its schema version. The act that raises a document to a later version comes
-with a later step and meets the second trigger.
+its schema version. raise, the act that moves a document to the version in
+force of its folder, meets the second trigger on its `UPDATE` of
+`schema_version_id` and the first on every value it lays down after it.
 
 ## Indexes
 
@@ -1264,7 +1275,11 @@ state refused keeps to that form. The tests below depart from it as stated:
 | A document carries only a schema version of its own folder, and none in `default` | `fk_document_schema_version_scope`, the trigger `document_schema_version_held`, `ck_document_schema_version_not_default` (V10) | `schema/FieldValueGuardIT.a_document_carries_only_a_schema_version_of_its_own_folder_and_none_in_default` |
 | Exactly one owner of a value, and the value and its elements go with their owner | `ck_field_value_one_owner`, `fk_field_value_document_scope`, `fk_field_value_section_scope`, `fk_field_value_item_field_value_scope ... ON DELETE CASCADE` (V10) | `schema/FieldValueGuardIT.a_value_has_exactly_one_owner_and_goes_with_it`; through the emptying of the trash, `contract/DocumentValuesIT.an_emptied_document_leaves_no_row_of_its_values` |
 | No value or element is updated by the runtime role: a field is written as a whole | no `UPDATE` grant on `field_value` and `field_value_item` (V10) | `schema/FieldValueGuardIT.the_runtime_role_updates_no_value_and_no_element_so_a_field_is_written_as_a_whole`, `schema/SchemaCatalogueGuardIT.the_runtime_role_updates_no_column_of_a_value_and_the_schema_version_of_a_document_by_its_grants` |
-| The values of one scope and one tenant stay out of every other, and the check of a write sees the schema version of its own folder alone | `field_value_item_tenant_isolation`, `fk_field_value_document_scope`, `field_value_applicable`, and the statements of `repository.FieldValueRepository`, each bound to its scope | `architecture/FieldValueSeparationGuardIT` |
+| The values of one scope and one tenant stay out of every other, and the check of a write sees the schema version of its own folder alone | `field_value_item_tenant_isolation`, `fk_field_value_document_scope`, `field_value_applicable`, and the statements of `repository.FieldValueRepository`, each bound to its scope | `architecture/FieldValueSeparationGuardIT.the_values_of_one_scope_and_one_tenant_stay_out_of_every_other` |
+| The values of a section stay in its scope and tenant, the check of a write of a section sees the version of its own folder, and a raise reads the version in force of its own folder | `field_value_tenant_isolation`, `fk_field_value_section_scope`, `field_value_applicable`, and the statements of `repository.FieldValueRepository` and `repository.SchemaRepository`, each bound to its scope | `architecture/FieldValueSeparationGuardIT.the_values_of_a_section_stay_in_its_scope_and_tenant_and_a_raise_reads_the_version_of_its_own_folder` |
+| A section writes values; a value of a section belongs to a member of the version its document carries | `field_value_applicable`, which reads the section and its document (V10) | `schema/FieldValueGuardIT.a_value_of_a_section_is_held_to_the_version_of_its_document_and_goes_with_the_section`; through write, `contract/SectionValuesIT`, and the conformance of every type through write, `contract/ValueConformanceGuardIT.every_type_takes_its_value_through_write_on_a_section_and_every_refusal_holds_there_with_its_red_state` |
+| raise sets `schema_version_id`, carried by the column grant of the runtime role, and every value that stays holds under the new version | the column grant `UPDATE (schema_version_id)` on `document`, `document_schema_version_held` (V10) | `schema/FieldValueGuardIT.the_update_of_the_schema_version_a_raise_makes_is_carried_by_the_column_grant_of_the_runtime_role`; through raise, `contract/DocumentRaiseIT` |
+| A write of the values of a section and a raise of its document leave every value of a section fitting the version its document carries | the row lock of the document, which write and raise take first, and under which write reads the version (`repository.DocumentRepository.lock`); the choice of a value is the service's, not the database's | `contract/ConcurrentRaiseIT` |
 | Every refusal of the type check carries no value and names its path -- for a field the version does not declare, the paths it declares instead of the name that arrived --, and a type the build does not carry is refused on every write | the type check of the build (`domain.CommunityTypeCheck`), no rule of the database | `contract/ValueConformanceGuardIT` |
 
 The conformance kit checks the relations of the service from outside on every
@@ -1290,7 +1305,7 @@ seventeen relations of the service.
 | The name of an inverse is free in its target folders, and a field name keeps its type, its pairing and `acyclic` once added | folder_declare (`domain.FolderSchemas`), under the lock of the folder row and the lock of the declarations of the scope; `uq_field_definition_folder_name` makes the type and the pairing a property of the one definition of a name |
 | The type of a field is one the build carries, and its modifiers are compatible | folder_declare, against the type catalogue of the build and `meta-schema.json`; no check names a type or a compatibility rule, and the one check on the value of a modifier, `ck_schema_version_field_maintained`, holds the two values of `maintained`. Stage (f) maps the invariant properties of the meta-schema (`type`, `inverse`, `acyclic`) to the columns of a field definition in code, so an invariant on another property needs a change of the service |
 | The target of an edge exists | nobody: a target may vanish, and the edge is then read as unresolved |
-| The form of a value of a declared field -- its type, its bounds, one element for a field that is not many, the values of a choice, no repetition in the list of a choice or a reference -- and the required fields | create and edit, through the type check of the build (`domain.TypeCheck`, the community default `domain.CommunityTypeCheck`) before anything is written; no check of V10 names a type |
+| The form of a value of a declared field -- its type, its bounds, one element for a field that is not many, the values of a choice, no repetition in the list of a choice or a reference -- and the required fields | create, edit, write and raise, through the type check of the build (`domain.TypeCheck`, the community default `domain.CommunityTypeCheck`) before anything is written; no check of V10 names a type |
 | A `ref` value names a target that exists | nobody in this step: a `ref` value is checked in its form alone and lays down no edge; the target restriction, the resolution obligation and the edges come with the step of the reference fields |
 | The row of an export job goes only after every object of its archive | export_delete, which deletes every object under `export/<job>/` first and the row last, and leaves the row where the store fails: the order of the steps is held by `surface.AdministrationSurface.delete`, which runs `domain.ExportService.forget` only once `purge` answered that every object is deleted |
 | A waiting or running export job is never deleted | export_delete, whose `DELETE` is conditional on a state of `done` or `failed` (`repository.ExportJobRepository.delete`) |
@@ -1310,9 +1325,9 @@ folder](#the-schema-versions-of-a-folder-v9)).
 - **What the folder declarations still leave open.** The declaration, its schema versions, the
   rename of a selector before the first document and the change of the title and the purpose stand
   since V9, the schema version a document carries and the values of its declared fields since V10.
-  Open, each in a later step: raise, which moves a document to a later version and meets the trigger
-  `document_schema_version_held`; the values of sections, which `field_value` already admits as an
-  owner; the filter and the sort by values; the edges of the reference fields, with the
+  raise and the values of sections stand since the step after V10 and need no migration of their own:
+  `field_value` admitted a section as an owner, and `document_schema_version_held` and the column grant
+  of V10 hold the `UPDATE` of raise. Open, each in a later step: the filter and the sort by values; the edges of the reference fields, with the
   composite foreign key of `edge.field_definition_id` (`ck_edge_one_origin` already admits an edge
   with origin `field`), the query of the inverses and the check of cycles; the number circle, added as
   a new nullable column or a new relation; the digest extended by the schema; the settings of a scope;

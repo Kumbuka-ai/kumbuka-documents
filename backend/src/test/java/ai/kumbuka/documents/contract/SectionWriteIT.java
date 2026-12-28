@@ -341,7 +341,9 @@ class SectionWriteIT {
         JsonPath meta = section("write-read", "intro");
         assertThat(meta.getMap("fields").keySet()).containsExactlyInAnyOrder("slug", "title", "ordinal", "size",
             "language_effective", "availability", "protected", "existence", "version", "created_at", "updated_at",
-            "creator", "contributor", "tags");
+            "creator", "contributor", "tags", "values");
+        assertThat(meta.getMap("fields.values")).as("a section of a document without a schema version holds none")
+            .isEmpty();
         assertThat(meta.getString("conflict_token")).isNotBlank();
         JsonPath body = read("write-read", "intro", "body").jsonPath();
         assertThat(body.getString("fields.body")).isEqualTo("Body");
@@ -375,7 +377,7 @@ class SectionWriteIT {
         assertThat(truncated.jsonPath().getString("result.structuredContent.reason")).isEqualTo("ADDRESS_TRUNCATED");
         assertThat(truncated.jsonPath().getList("result.structuredContent.data.accepts"))
             .containsExactly("documents_read", "documents_edit", "documents_trash", "documents_tag_attach",
-                "documents_tag_detach", "documents_derive");
+                "documents_tag_detach", "documents_derive", "documents_raise");
         Response put = SectionCalls.json().body(SectionCalls.text(Map.of("fields", Map.of("title", "t"))))
             .put(SectionCalls.FOLDER + "/write-address");
         assertThat(put.statusCode()).as("a document path carries no write: " + put.asString()).isEqualTo(405);

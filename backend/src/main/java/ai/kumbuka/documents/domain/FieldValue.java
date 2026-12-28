@@ -30,8 +30,9 @@ import java.util.UUID;
  * down again (DEC-0060 C3). It carries no {@code @Immutable}: the edit deletes
  * it with a bulk statement of the query language, which the ORM guards on an
  * entity marked immutable (its setting
- * {@code hibernate.query.immutable_entity_update_query_handling_mode}). In this
- * step only a document writes values.
+ * {@code hibernate.query.immutable_entity_update_query_handling_mode}). A
+ * document writes its values through create, edit and raise, a section its
+ * own through write.
  */
 @Entity
 @Table(name = "field_value")
@@ -73,6 +74,14 @@ public class FieldValue {
         this.id = id;
         this.scopeId = document.scopeId();
         this.documentId = document.id();
+        this.fieldDefinitionId = fieldDefinitionId;
+    }
+
+    /** A new value of the field definition {@code fieldDefinitionId} on the section {@code section}. */
+    FieldValue(UUID id, Section section, UUID fieldDefinitionId) {
+        this.id = id;
+        this.scopeId = section.scopeId();
+        this.sectionId = section.id();
         this.fieldDefinitionId = fieldDefinitionId;
     }
 

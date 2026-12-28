@@ -43,7 +43,7 @@ public final class ArgumentNames {
     /** The size of a page of a query and of a digest. */
     public static final String PAGE_SIZE = "page_size";
 
-    /** The values of the declared fields a create and an edit write (REA-0002 S3). */
+    /** The values of the declared fields a create, an edit, a write and a raise write (REA-0002 S3, S4). */
     public static final String VALUES = SentValues.ARGUMENT;
 
     private ArgumentNames() {

@@ -32,8 +32,10 @@ import java.util.UUID;
  * the empty object where it holds none;
  * {@code sections} holds every section of the document in the order of its
  * outline, each {@code {address, conflict_token, fields}}, its {@code fields}
- * with its slug, its title, its body and every other stored field, its tags
- * and its machine fields. A field without a value is absent, as in an answer;
+ * with its slug, its title, its body and every other stored field, its tags,
+ * its machine fields and the values of its declared fields under
+ * {@code values}, the empty object where it holds none. A field without a
+ * value is absent, as in an answer;
  * a document or a section without a machine field carries no {@code derived}.
  * Texts stand as they are stored: nothing is normalised, trimmed or changed in
  * its line ends. Instants are ISO-8601 in UTC at the microsecond, as an answer
@@ -114,10 +116,13 @@ public final class ExportUnit {
      * {@code document}, its complete address: {@code {address,
      * conflict_token, fields}}, {@code tags} the tokens attached to the
      * sections by the identity of their owner, {@code machineFields} machine
-     * fields of which those of the section are taken.
+     * fields of which those of the section are taken, {@code values} the
+     * values of its declared fields as a reader is shown them
+     * ({@link FieldValues#shown(Document, List)}), each written as the values
+     * of the document are.
      */
     static Map<String, Object> section(String document, Section section, Map<UUID, List<String>> tags,
-                                       List<MachineField> machineFields) {
+                                       List<MachineField> machineFields, Map<String, Object> values) {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("slug", section.slug());
         fields.put("title", section.title());
@@ -136,6 +141,9 @@ public final class ExportUnit {
         fields.put("tags", TagAttachment.inByteOrder(tags.getOrDefault(section.id(), List.of())));
         derived(machineFields.stream().filter(field -> field.sectionId().filter(section.id()::equals).isPresent())
             .toList()).ifPresent(derived -> fields.put("derived", derived));
+        Map<String, Object> written = new LinkedHashMap<>();
+        values.forEach((name, value) -> written.put(name, exact(value)));
+        fields.put(SentValues.ARGUMENT, written);
         Map<String, Object> member = new LinkedHashMap<>();
         member.put("address", document + "/" + section.slug());
         member.put("conflict_token", instant(section.conflictToken()));

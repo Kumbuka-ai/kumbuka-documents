@@ -174,6 +174,7 @@ public class McpAdapter {
                 case TAG_DETACH -> DocumentPayload.of(surface.tagDetach(arguments, caller));
                 case DIGEST -> DigestPayload.of(surface.digest(arguments, caller));
                 case DERIVE -> DocumentPayload.of(surface.derive(arguments, caller));
+                case RAISE -> DocumentPayload.of(surface.raise(arguments, caller));
             };
             return result(id, tool(answer, false));
         } catch (SurfaceException refused) {

@@ -193,6 +193,31 @@ class ExportIT {
     }
 
     @Test
+    void the_values_of_a_section_and_a_field_a_later_version_withdrew_are_exported_as_stored() {
+        String scope = "export-section-values";
+        String scopeId = DatabaseResource.scope(scope);
+        ValueCalls.declared(scope, "valued", "{\"note\":{\"type\":\"text\"},\"amount\":{\"type\":\"number\"}}");
+        ValueCalls.created(Surface.REST, scope, "valued", "carrier", "{\"note\":\"kept\"}");
+        ValueCalls.written(Surface.REST, scope, "valued", "carrier", "intro", null, "{\"title\":\"Intro\","
+            + "\"body\":\"Text.\"}", "{\"note\":\"on the section\",\"amount\":1.50}");
+        ValueCalls.written(Surface.REST, scope, "valued", "carrier", "outro", null, "{\"title\":\"Outro\","
+            + "\"body\":\"Text.\"}", null);
+        assertThat(ValueCalls.declared(scope, "valued", "{\"amount\":{\"type\":\"number\"}}"))
+            .as("version 2 withdraws note").isEqualTo(2);
+
+        String job = started(scope, "{}");
+        Response done = ended(scope, job);
+        assertThat(done.jsonPath().getString("state")).as(done.asString()).isEqualTo("done");
+        String unit = text(entries(scopeId, job, "part-1.zip").get("valued/carrier.json"));
+        assertThat(unit).as("the document carries version 1 and its withdrawn field")
+            .contains("\"schema_version\":1,").contains("\"values\":{\"note\":\"kept\"}");
+        assertThat(unit).as("every section writes its values in the answer form, a number as the string of its "
+            + "decimal, the withdrawn field among them, the empty object where it holds none")
+            .contains("\"values\":{\"amount\":\"1.50\",\"note\":\"on the section\"}")
+            .contains("\"title\":\"Outro\",\"updated_at\"").containsPattern("\"values\":\\{},\"version\":1}}]}$");
+    }
+
+    @Test
     void a_filter_selects_what_query_selects_and_the_trash_only_where_it_names_existence() {
         String scope = "export-filtered";
         String scopeId = DatabaseResource.scope(scope);
@@ -543,12 +568,13 @@ class ExportIT {
             + "\"fields\":{\"availability\":\"active\",\"body\":\"Line one\\r\\nLine two  \\r\\n\",\"created_at\":"
             + "\"2026-12-24T08:10:00Z\",\"existence\":\"live\",\"language_effective\":\"en\",\"protected\":false,"
             + "\"slug\":\"intro\",\"tags\":[],\"title\":\"Intro\",\"updated_at\":\"2026-12-24T08:10:00Z\","
-            + "\"valid_until\":\"2027-01-01T00:00:00Z\",\"version\":1}},{\"address\":\"documents://" + scope
+            + "\"valid_until\":\"2027-01-01T00:00:00Z\",\"values\":{},\"version\":1}},{\"address\":"
+            + "\"documents://" + scope
             + "/default/alpha/outro\",\"conflict_token\":\"2026-12-24T08:20:00Z\",\"fields\":{\"availability\":"
             + "\"inactive\",\"body\":\"Done.\",\"contributor\":\"probe-writer\",\"created_at\":"
             + "\"2026-12-24T08:20:00Z\",\"creator\":\"probe-writer\",\"existence\":\"live\",\"language_effective\":"
             + "\"en\",\"protected\":true,\"slug\":\"outro\",\"tags\":[],\"title\":\"Outro\",\"updated_at\":"
-            + "\"2026-12-24T08:20:00Z\",\"version\":3}}]}";
+            + "\"2026-12-24T08:20:00Z\",\"values\":{},\"version\":3}}]}";
     }
 
     /** The unit of beta of {@code scope}, written by hand in the canonical form of RFC 8785. */

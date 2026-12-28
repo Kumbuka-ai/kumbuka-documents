@@ -39,10 +39,16 @@ import java.util.Optional;
  * services: each lays down or deletes a relation of the object at the
  * address, a document or a section, and changes none of its fields
  * (ADR-0054 C16); they take the address and the token alone (ADR-0054 C17).
- * {@code create} and {@code edit} take {@code values} at the top level beside
- * {@code fields}: the values of the declared fields, by field name, which the
- * schema version of the document decides and the declaration therefore
- * describes as one object rather than member by member (REA-0002 S3).
+ * {@code create}, {@code edit} and {@code write} take {@code values} at the
+ * top level beside {@code fields}: the values of the declared fields of the
+ * document or of the section, by field name, which the schema version of the
+ * document decides and the declaration therefore describes as one object
+ * rather than member by member (REA-0002 S3). {@code raise} is
+ * {@code ITEM_UPDATE}: it raises the document at the address the caller names
+ * to the schema version in force of its folder, under its conflict token, and
+ * takes {@code values} too, so that a field that version requires can be set
+ * and a field it withdrew removed in the same act (REA-0002 S4, A3); it takes
+ * no {@code fields}.
  * {@code derive} is {@code ITEM_UPDATE}: it writes the machine-maintained
  * fields of the object at the address the caller names, a document or a
  * section, with the provenance the caller states, and takes no conflict token
@@ -58,7 +64,7 @@ public enum Verb {
         List.of(TITLE, "purpose", "summary", "order")),
     QUERY("query", Effect.COLLECTION_READ, List.of(SCOPE, "folder", "target", "filter", "select", "expand", "count",
         PAGE_SIZE, AFTER, "sort", "direction"), List.of()),
-    WRITE("write", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
+    WRITE("write", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, VALUES, IDEMPOTENCY_KEY),
         List.of(TITLE, "body")),
     REMOVE("remove", "ITEM_DELETE", List.of(ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY), List.of()),
     CURATE("curate", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
@@ -69,7 +75,8 @@ public enum Verb {
     TAG_DETACH("tag_detach", Effect.ITEM_TRANSITION, List.of(ADDRESS, TAG), List.of()),
     DIGEST("digest", Effect.COLLECTION_READ, List.of(SCOPE, PAGE_SIZE, AFTER), List.of()),
     DERIVE("derive", Effect.ITEM_UPDATE, List.of(ADDRESS, FIELDS, "model", "node", "input_version"),
-        List.of("summary", "tag_suggestions"));
+        List.of("summary", "tag_suggestions")),
+    RAISE("raise", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, VALUES, IDEMPOTENCY_KEY), List.of());
 
     /** The effect class several verbs share, named once. */
     private static final class Effect {
@@ -127,7 +134,8 @@ public enum Verb {
         return switch (this) {
             case CURATE -> List.of("valid_from", "valid_until");
             case DERIVE -> fields;
-            case CREATE, READ, EDIT, QUERY, WRITE, REMOVE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST -> List.of();
+            case CREATE, READ, EDIT, QUERY, WRITE, REMOVE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST, RAISE ->
+                List.of();
         };
     }
 

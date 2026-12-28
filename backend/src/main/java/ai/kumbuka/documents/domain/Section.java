@@ -29,7 +29,9 @@ import java.util.UUID;
  * document. The time is read from the injected clock, and the conflict token is
  * the moment of the last change (C10.1).
  *
- * <p>A write changes the title or the body through {@link #change}; a curate
+ * <p>A write changes the title or the body through {@link #change}, which
+ * also counts a changed value of a declared field of the section, written by
+ * the caller before, as a change of its content; a curate
  * sets the availability and the validity window through {@link #curate}, a
  * protect sets the protection through {@link #protect}, and an unprotect of the
  * administration surface lifts it through {@link #unprotect} (REA-0001 S10). The
@@ -167,39 +169,48 @@ public class Section {
 
     /** What a write in place moved (REA-0001 S6, the sections concept, section 8). */
     enum Outcome {
-        /** Nothing: every field sent equals what stands. */
+        /** Nothing: every field sent equals what stands, and no value changed. */
         NOTHING,
         /** The title alone: the time and the token, not the version. */
         TITLE,
+        /** A value of a declared field, perhaps the title, not the body: the version, the time and the token. */
+        VALUES,
         /** The body: the version, the time and the token. */
         BODY
     }
 
     /**
      * Writes {@code write} in place. A write whose every field equals what
-     * stands moves nothing, neither the version nor the time nor the token nor
-     * {@code contributor}; a changed body raises the version and sets the time,
-     * the token and {@code contributor} from {@code change}; a changed title
-     * alone sets the time, the token and {@code contributor} and leaves the
-     * version standing, since the version counts the content (REA-0001 S6).
+     * stands and that changed no value moves nothing, neither the version nor
+     * the time nor the token nor {@code contributor}; a changed body, or a
+     * changed value of a declared field (REA-0002 S3), raises the version and
+     * sets the time, the token and {@code contributor} from {@code change}; a
+     * changed title alone sets the time, the token and {@code contributor} and
+     * leaves the version standing, since the version counts the content
+     * (REA-0001 S6).
      *
-     * @param write  what the call sends
-     * @param change who changes it and when, the time never earlier than the token it replaces
+     * @param write     what the call sends
+     * @param revalued  whether the write changed a value of a declared field of the section, which the caller has
+     *                  already written
+     * @param change    who changes it and when, the time never earlier than the token it replaces
      * @return what the write moved
      */
-    Outcome change(SectionWrite write, Stamp change) {
+    Outcome change(SectionWrite write, boolean revalued, Stamp change) {
         boolean newTitle = write.title().filter(text -> !text.equals(title)).isPresent();
         boolean newBody = write.body().filter(text -> !text.equals(body)).isPresent();
-        if (!newTitle && !newBody) {
+        if (!newTitle && !newBody && !revalued) {
             return Outcome.NOTHING;
         }
         write.title().ifPresent(text -> this.title = text);
         write.body().ifPresent(text -> this.body = text);
-        if (newBody) {
+        if (newBody || revalued) {
             this.version = version + 1;
         }
         stamp(change);
-        return newBody ? Outcome.BODY : Outcome.TITLE;
+        if (newBody) {
+            return Outcome.BODY;
+        }
+        return revalued ? Outcome.VALUES : Outcome.TITLE;
     }
 
     /**
