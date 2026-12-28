@@ -132,14 +132,11 @@ public class FieldValues {
         }
         Map<Membership, Optional<List<String>>> fields = new LinkedHashMap<>();
         for (Membership member : members) {
-            if (!sent.fields().containsKey(member.name())) {
-                continue;
-            }
             Optional<Object> tree = sent.fields().getOrDefault(member.name(), Optional.empty());
-            if (creating && tree.isEmpty()) {
-                continue;
+            boolean written = sent.fields().containsKey(member.name()) && (tree.isPresent() || !creating);
+            if (written) {
+                fields.put(member, tree.map(value -> check.stored(member, value)));
             }
-            fields.put(member, tree.map(value -> check.stored(member, value)));
         }
         return new Write(members, standing, fields);
     }

@@ -109,8 +109,11 @@ public class CommunityTypeCheck implements TypeCheck {
         + "([Zz]|[+-]\\d{2}:\\d{2})");
     private static final int DATE_LENGTH = 10;
     private static final Pattern TIME = Pattern.compile("(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{1,3}))?");
-    private static final Pattern DURATION = Pattern.compile("P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?"
-        + "(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?");
+    /** The days of a duration, and what follows its {@code T}, which {@link #DURATION_TIME} reads. */
+    private static final Pattern DURATION = Pattern.compile("P(?:(\\d+)D)?(?:T([0-9HMS.]+))?");
+    /** The hours, the minutes and the seconds of a duration after its {@code T}, each where it is given. */
+    private static final Pattern DURATION_TIME = Pattern.compile("(?:(\\d+)H)?(?:(\\d+)M)?"
+        + "(?:(\\d+)(?:\\.(\\d{1,3}))?S)?");
     private static final Pattern SECRET = Pattern.compile("[A-Za-z0-9._/:-]{1,255}");
 
     private static final Instant EARLIEST = Instant.parse("0001-01-01T00:00:00Z");
@@ -381,13 +384,18 @@ public class CommunityTypeCheck implements TypeCheck {
      */
     static Optional<Long> millis(String text) {
         Matcher form = DURATION.matcher(text);
-        if (!form.matches() || (form.group(1) == null && form.group(2) == null && form.group(3) == null
-                && form.group(4) == null) || text.endsWith("T")) {
+        if (!form.matches() || (form.group(1) == null && form.group(2) == null)) {
             return Optional.empty();
         }
-        BigInteger total = component(form.group(1), DAY).add(component(form.group(2), HOUR))
-            .add(component(form.group(3), MINUTE)).add(component(form.group(4), SECOND))
-            .add(BigInteger.valueOf(millisOf(form.group(5))));
+        BigInteger total = component(form.group(1), DAY);
+        if (form.group(2) != null) {
+            Matcher time = DURATION_TIME.matcher(form.group(2));
+            if (!time.matches() || (time.group(1) == null && time.group(2) == null && time.group(3) == null)) {
+                return Optional.empty();
+            }
+            total = total.add(component(time.group(1), HOUR)).add(component(time.group(2), MINUTE))
+                .add(component(time.group(3), SECOND)).add(BigInteger.valueOf(millisOf(time.group(4))));
+        }
         return total.bitLength() < Long.SIZE ? Optional.of(total.longValueExact()) : Optional.empty();
     }
 
@@ -414,39 +422,41 @@ public class CommunityTypeCheck implements TypeCheck {
             return "PT0S";
         }
         long days = millis / DAY;
-        long rest = millis % DAY;
-        long hours = rest / HOUR;
-        rest %= HOUR;
-        long minutes = rest / MINUTE;
-        rest %= MINUTE;
-        long seconds = rest / SECOND;
-        long fraction = rest % SECOND;
         StringBuilder text = new StringBuilder("P");
         if (days > 0) {
             text.append(days).append('D');
         }
-        if (hours > 0 || minutes > 0 || seconds > 0 || fraction > 0) {
+        long rest = millis % DAY;
+        if (rest > 0) {
             text.append('T');
-            if (hours > 0) {
-                text.append(hours).append('H');
-            }
-            if (minutes > 0) {
-                text.append(minutes).append('M');
-            }
-            if (seconds > 0 || fraction > 0) {
-                text.append(seconds);
-                if (fraction > 0) {
-                    String digits = String.format("%03d", fraction);
-                    int end = digits.length();
-                    while (digits.charAt(end - 1) == '0') {
-                        end--;
-                    }
-                    text.append('.').append(digits, 0, end);
-                }
-                text.append('S');
+            appendUnit(text, rest / HOUR, 'H');
+            appendUnit(text, rest % HOUR / MINUTE, 'M');
+            long seconds = rest % MINUTE;
+            if (seconds > 0) {
+                text.append(seconds / SECOND).append(fraction(seconds % SECOND)).append('S');
             }
         }
         return text.toString();
+    }
+
+    /** Appends {@code count} and {@code unit} where {@code count} is not zero. */
+    private static void appendUnit(StringBuilder text, long count, char unit) {
+        if (count > 0) {
+            text.append(count).append(unit);
+        }
+    }
+
+    /** The fraction of a second of {@code millis} milliseconds: a point and its digits without trailing zeros. */
+    private static String fraction(long millis) {
+        if (millis == 0) {
+            return "";
+        }
+        String digits = String.format("%03d", millis);
+        int end = digits.length();
+        while (digits.charAt(end - 1) == '0') {
+            end--;
+        }
+        return "." + digits.substring(0, end);
     }
 
     private static ValueRefusal invalid(String path) {
