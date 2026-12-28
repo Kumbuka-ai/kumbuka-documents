@@ -100,10 +100,11 @@ public class FolderRepository {
      * The row of the folder {@code selector} of the scope {@code scopeId},
      * under a shared lock for the transaction ({@code PESSIMISTIC_READ}) and
      * read again under it (C11.1): the raise of a document reads the schema
-     * version in force of the folder under it, and a declaration, which
-     * locks the row to change it ({@link #lock}), waits until the raise ends,
-     * so that no version is laid down between the read and the end of the
-     * raise; other raises and reads do not wait.
+     * version in force of the folder under it. A shared lock and the lock a
+     * declaration takes to change the row ({@link #lock}) exclude each other,
+     * so a raise waits for a declaration that holds the row and reads the
+     * version it committed, and a declaration waits for a raise that holds
+     * it; raises and reads do not wait for each other.
      */
     @Transactional
     public Optional<Folder> share(UUID scopeId, String selector) {

@@ -19,6 +19,9 @@ import io.quarkus.test.security.oidc.Claim;
 import io.quarkus.test.security.oidc.OidcSecurity;
 import io.restassured.path.json.JsonPath;
 import io.restassured.response.Response;
+import jakarta.inject.Inject;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.jboss.logmanager.ExtLogRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +30,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -46,9 +50,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * not asked of a section; {@code null} removes a value; a write that changes
  * nothing moves nothing; the idempotency key holds the values; a section of a
  * document without a schema version takes no field; the read of the section,
- * the answers of curate and protect and the rows of an outline show the
- * values; and a removed section and an emptied document leave no row of the
- * values behind, counted as the migrator. The numbers, codes and paths are
+ * the answers of tag_attach, tag_detach, derive, curate, protect and unprotect,
+ * the section a stale token carries and the rows of an outline show the
+ * values, the rows of a page read with as many statements for ten rows as for
+ * two; and a removed section and an emptied document leave no row of the
+ * values behind, counted past every policy. The numbers, codes and paths are
  * the order's literals.
  */
 @QuarkusTest
@@ -65,6 +71,9 @@ class SectionValuesIT {
         + "\"maintained\":\"machine\"}}";
     private static final String DOCUMENT_VALUES = "{\"status\":\"open\",\"labels\":[\"d\"]}";
     private static final String TITLED = "{\"title\":\"Intro\",\"body\":\"Some text.\"}";
+
+    @Inject
+    SessionFactory factory;
 
     private final List<String> lines = new CopyOnWriteArrayList<>();
     private final Handler catcher = new Handler() {
@@ -262,11 +271,28 @@ class SectionValuesIT {
     @Test
     void every_answer_that_shows_a_section_shows_its_values_and_an_outline_shows_them_on_each_row() {
         String scope = "section-values-shown";
-        ready(scope);
+        String scopeId = ready(scope);
+        DatabaseResource.declare(scopeId, "shown-tag", "declared");
         ValueCalls.created(Surface.REST, scope, FOLDER, "shown", DOCUMENT_VALUES);
         MoveCalls.Answer intro = ValueCalls.written(Surface.REST, scope, FOLDER, "shown", "intro", null, TITLED,
             "{\"note\":\"on intro\"}");
         ValueCalls.written(Surface.REST, scope, FOLDER, "shown", "outro", null, TITLED, null);
+        String sectionPath = "/api/" + scope + "/" + FOLDER + "/shown/intro";
+        for (String verb : List.of("tag_attach", "tag_detach")) {
+            Response tagged = given().contentType("application/json").body("{\"tag\":\"shown-tag\"}")
+                .post(sectionPath + ":" + verb);
+            assertThat(tagged.statusCode()).as(verb + ": " + tagged.asString()).isEqualTo(200);
+            assertThat(tagged.jsonPath().getString("fields.values.note")).as(verb).isEqualTo("on intro");
+        }
+        Response derived = given().contentType("application/json").body("{\"fields\":{\"summary\":\"A summary."
+            + "\"},\"model\":\"model-a\",\"input_version\":1}").post(sectionPath + ":derive");
+        assertThat(derived.statusCode()).as(derived.asString()).isEqualTo(200);
+        assertThat(derived.jsonPath().getString("fields.values.note")).isEqualTo("on intro");
+        Response stale = given().contentType("application/json").header("If-Match", "\"2000-01-01T00:00:00Z\"")
+            .body("{\"fields\":{\"title\":\"Other\"}}").put(sectionPath);
+        assertThat(stale.statusCode()).as(stale.asString()).isEqualTo(412);
+        assertThat(stale.jsonPath().getString("data.fields.values.note"))
+            .as("the section a stale token carries shows its values").isEqualTo("on intro");
 
         Response curated = given().contentType("application/json").header("If-Match", "\""
             + ValueCalls.token(intro) + "\"").body("{\"fields\":{\"availability\":\"inactive\"}}")
@@ -277,6 +303,10 @@ class SectionValuesIT {
             + "\"").post("/api/" + scope + "/" + FOLDER + "/shown/intro:protect");
         assertThat(protectedNow.statusCode()).as(protectedNow.asString()).isEqualTo(200);
         assertThat(protectedNow.jsonPath().getString("fields.values.note")).isEqualTo("on intro");
+        Response unprotected = given().header("If-Match", "\"" + protectedNow.jsonPath()
+            .getString("conflict_token") + "\"").post("/api/" + scope + "/admin/" + FOLDER + "/shown/intro:unprotect");
+        assertThat(unprotected.statusCode()).as(unprotected.asString()).isEqualTo(200);
+        assertThat(unprotected.jsonPath().getString("fields.values.note")).isEqualTo("on intro");
 
         for (String include : List.of("outline", "fulldocument")) {
             Response outline = given().queryParam("include", include).get("/api/" + scope + "/" + FOLDER + "/shown");
@@ -324,5 +354,49 @@ class SectionValuesIT {
             .isZero();
         assertThat(DatabaseResource.countPastPolicies("SELECT count(*) FROM documents.field_value_item WHERE "
             + "scope_id = '" + scopeId + "'")).isZero();
+    }
+
+    @Test
+    void a_page_of_the_outline_reads_the_values_of_its_sections_with_as_many_statements_for_ten_rows_as_for_two() {
+        String scope = "section-values-counted";
+        ready(scope);
+        long two = 0;
+        long ten = 0;
+        for (int rows : new int[] {2, 10}) {
+            String slug = "counted-" + rows;
+            ValueCalls.created(Surface.REST, scope, FOLDER, slug, DOCUMENT_VALUES);
+            for (int i = 0; i < rows; i++) {
+                ValueCalls.written(Surface.REST, scope, FOLDER, slug, "part-" + i, null, TITLED,
+                    "{\"note\":\"n" + i + "\",\"labels\":[\"a\",\"b\"]}");
+            }
+            long statements = counted(() -> given().queryParam("include", "outline")
+                .get("/api/" + scope + "/" + FOLDER + "/" + slug));
+            Response page = given().queryParam("include", "outline").get("/api/" + scope + "/" + FOLDER + "/" + slug);
+            assertThat(page.jsonPath().getList("fields.sections.values.note")).as("every row carries its values: "
+                + page.asString()).hasSize(rows);
+            if (rows == 2) {
+                two = statements;
+            } else {
+                ten = statements;
+            }
+        }
+        assertThat(ten).as("the statements of an outline of ten rows with values and of two").isEqualTo(two);
+    }
+
+    /** The statements the service prepares for {@code call}, which must answer 200. */
+    private long counted(Supplier<Response> call) {
+        Statistics statistics = factory.getStatistics();
+        boolean enabled = statistics.isStatisticsEnabled();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+        try {
+            Response answer = call.get();
+            assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(200);
+            long prepared = statistics.getPrepareStatementCount();
+            assertThat(prepared).as("the statistics measured the call; zero would mean they did not").isPositive();
+            return prepared;
+        } finally {
+            statistics.setStatisticsEnabled(enabled);
+        }
     }
 }

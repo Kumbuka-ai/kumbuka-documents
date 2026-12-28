@@ -180,6 +180,25 @@ class RaiseModuleTest {
     }
 
     @Test
+    void a_required_list_that_stands_empty_is_missing_and_a_single_value_becomes_a_list_of_one() {
+        when(schemas.inForce(SCOPE, TwoVersions.FOLDER)).thenReturn(Optional.of(versions.third));
+        standing(stored(versions.status, "parked"), stored(versions.labels));
+        refused(() -> raise(SentValues.NONE), DocumentsException.Reason.ARGUMENT_MISSING, List.of("values.labels"));
+
+        StoredValue note = stored(versions.note, "single");
+        Document document = standing(stored(versions.status, "parked"), stored(versions.labels, "a"), note);
+        DocumentView raised = raise(SentValues.NONE);
+
+        assertThat(raised.version()).isEqualTo(2);
+        assertThat(document.schemaVersionId()).contains(versions.third.id());
+        verify(rows, never()).delete(any(), any());
+        verify(rows, never()).insert(any());
+        assertThat(raised.fields()).containsEntry("schema_version", 3L);
+        assertThat(((Map<?, ?>) raised.fields().get("values")).get("note"))
+            .as("the single value stands as a list of one under version 3").isEqualTo(List.of("single"));
+    }
+
+    @Test
     void a_name_the_call_sends_that_no_version_declares_is_unknown_and_named_nowhere() {
         standing(stored(versions.status, "open"));
 

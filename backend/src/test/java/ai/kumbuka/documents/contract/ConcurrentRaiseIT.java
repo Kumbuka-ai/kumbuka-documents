@@ -49,7 +49,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * wall of a choice, and a check that read the version before the lock would
  * lay the value down. Then several rounds released together by a barrier: one
  * of the two succeeds, the other is refused, and the store holds a state that
- * fits the version.
+ * fits the version. And a raise that waits for the row of its folder, which a
+ * second connection holds as a declaration holds it while it lays down
+ * version 3, raises the document to version 3: it reads the version in force
+ * under the shared lock of the row, once the declaration has committed.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -162,6 +165,48 @@ class ConcurrentRaiseIT {
         }
     }
 
+    @Test
+    void a_raise_that_waits_for_a_declaration_holding_the_folder_row_raises_to_the_version_it_committed()
+            throws Exception {
+        String scope = "raise-race-declared";
+        String scopeId = DatabaseResource.scope(scope);
+        ValueCalls.declared(scope, FOLDER, VERSION_1);
+        ValueCalls.created(Surface.REST, scope, FOLDER, "waits", "{\"status\":\"open\"}");
+        ValueCalls.declared(scope, FOLDER, VERSION_2);
+        String token = ValueCalls.token(ValueCalls.read(Surface.REST, scope, FOLDER, "waits"));
+        String folder = id(scopeId, "SELECT id::text FROM folder WHERE scope_id = '" + scopeId + "' AND selector = '"
+            + FOLDER + "'");
+        String status = id(scopeId, "SELECT id::text FROM field_definition WHERE folder_id = '" + folder
+            + "' AND name = 'status'");
+        String third = java.util.UUID.randomUUID().toString();
+        String member = java.util.UUID.randomUUID().toString();
+        String rows = "'" + DatabaseResource.TENANT + "', '" + scopeId + "'";
+
+        try (Connection holder = DatabaseResource.openAsSuperuser(); Statement statement = holder.createStatement()) {
+            statement.execute("SELECT 1 FROM documents.folder WHERE id = '" + folder + "' FOR UPDATE");
+            Future<MoveCalls.Answer> waiting = CALLERS.submit(() -> ValueCalls.raise(Surface.REST, scope, FOLDER,
+                "waits", token, null, null));
+            awaitWaiting(waiting);
+            statement.execute("INSERT INTO documents.schema_version (id, tenant_id, scope_id, folder_id, number, "
+                + "meta_schema_version, created_at) VALUES ('" + third + "', " + rows + ", '" + folder + "', 3, 1, "
+                + "now())");
+            statement.execute("INSERT INTO documents.schema_version_field (id, tenant_id, scope_id, "
+                + "schema_version_id, field_definition_id, ordinal, required, many, description, maintained, "
+                + "resolution_obligation) VALUES ('" + member + "', " + rows + ", '" + third + "', '" + status
+                + "', 0, false, false, NULL, 'caller', false)");
+            statement.execute("INSERT INTO documents.schema_choice_value (id, tenant_id, scope_id, "
+                + "schema_version_field_id, name, description, ordinal) VALUES (gen_random_uuid(), " + rows + ", '"
+                + member + "', 'open', NULL, 0)");
+            holder.commit();
+
+            MoveCalls.Answer raised = waiting.get(30, TimeUnit.SECONDS);
+            assertThat(raised.refused()).as(raised.raw()).isFalse();
+            assertThat(raised.body().getLong("fields.schema_version"))
+                .as("the raise reads the version in force once the declaration that held the row has committed")
+                .isEqualTo(3);
+        }
+    }
+
     /** The one text {@code query} answers as the runtime role, which must answer one. */
     private static String id(String scopeId, String query) {
         String found = DatabaseResource.textAsRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER, query);
@@ -183,7 +228,7 @@ class ConcurrentRaiseIT {
             + value + "' FROM laid");
     }
 
-    /** Waits until another session waits for a lock, the write of {@code waiting}, while it runs. */
+    /** Waits until another session waits for a lock, the call of {@code waiting}, while it runs. */
     private static void awaitWaiting(Future<MoveCalls.Answer> waiting) throws InterruptedException,
             ExecutionException {
         for (int attempt = 0; attempt < 200; attempt++) {
@@ -193,12 +238,11 @@ class ConcurrentRaiseIT {
             }
             try {
                 MoveCalls.Answer early = waiting.get(50, TimeUnit.MILLISECONDS);
-                throw new AssertionError("the write ended before it waited for the lock of the document: "
-                    + early.raw());
+                throw new AssertionError("the call ended before it waited for the lock: " + early.raw());
             } catch (TimeoutException stillRunning) {
-                // the write runs on and has not reached the lock yet
+                // the call runs on and has not reached the lock yet
             }
         }
-        throw new AssertionError("the write never waited for the lock of the document");
+        throw new AssertionError("the call never waited for the lock");
     }
 }

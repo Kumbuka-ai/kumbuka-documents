@@ -2226,8 +2226,8 @@ public class DocumentService {
     /**
      * The section as a caller reads it at {@code now}, with its own tags and
      * the values of its declared fields: one statement for the tags, and for
-     * a section of a document with a schema version four for the values
-     * ({@link FieldValues#shown(Document, Section)}).
+     * a section of a document with a schema version the statements of
+     * {@link FieldValues#shown(Document, Section)} for the values.
      */
     private SectionView view(String scope, Document document, Section section, Instant now) {
         return bare(scope, document, section, now).withValues(values.shown(document, section));

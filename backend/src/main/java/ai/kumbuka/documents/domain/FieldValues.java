@@ -445,9 +445,9 @@ public class FieldValues {
      * The values of the sections {@code sections} of {@code document}, by
      * section, as {@link #shown(Document, Section)} shows those of one, every
      * section named, the empty object for one that holds none: the fields of
-     * the version with three statements and the values of every section with
-     * one, whatever their number, and for a document without a schema version
-     * nothing read.
+     * the version as {@link #members} reads them and the values of every
+     * section with one statement, whatever the number of the sections, and
+     * for a document without a schema version nothing read.
      */
     Map<UUID, Map<String, Object>> shown(Document document, List<UUID> sections) {
         Map<UUID, Map<String, Object>> shown = new LinkedHashMap<>();

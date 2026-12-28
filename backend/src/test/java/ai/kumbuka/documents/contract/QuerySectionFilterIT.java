@@ -227,7 +227,7 @@ class QuerySectionFilterIT {
     }
 
     @Test
-    void the_whole_object_of_a_section_is_the_read_with_meta_but_for_derived_its_estimate_state_and_document() {
+    void the_whole_object_of_a_section_is_the_read_with_meta_but_for_derived_values_estimate_state_and_document() {
         for (String path : new String[] {"handbuch/setup", "handbuch/intro", "guide/intro"}) {
             JsonPath read = MoveCalls.readIn(Surface.REST, SCOPE, path, "meta", Optional.empty()).body();
             for (Way way : Way.values()) {
@@ -242,8 +242,11 @@ class QuerySectionFilterIT {
                     + ": the size divided by four, rounded up").isEqualTo((read.getLong("fields.size") + 3) / 4);
                 assertThat(fields.remove("document")).as(way + " " + path).isEqualTo(path.startsWith("guide")
                     ? Map.of("title", "Guide", "purpose", "Operate") : Map.of("title", "Handbook", "purpose", "Install"));
+                Map<String, Object> meta = new LinkedHashMap<>(read.getMap("fields"));
+                assertThat(meta.remove("values")).as("the read with meta shows the values of the section, which no "
+                    + "object of a query carries").isEqualTo(Map.of());
                 assertThat(fields).as(way + " " + path + ": member by member the read with meta, without body")
-                    .isEqualTo(read.getMap("fields")).doesNotContainKey("body").doesNotContainKey("derived");
+                    .isEqualTo(meta).doesNotContainKey("body").doesNotContainKey("derived").doesNotContainKey("values");
                 assertThat(page.getString("objects[0].address")).isEqualTo(read.getString("address"));
                 assertThat(page.getString("objects[0].conflict_token")).isEqualTo(read.getString("conflict_token"));
                 assertThat(page.getList("objects[0].next.call")).containsExactly(way == Way.MCP ? "documents_read"

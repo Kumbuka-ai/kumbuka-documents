@@ -98,6 +98,16 @@ class SectionValuesModuleTest {
     }
 
     @Test
+    void null_on_a_section_the_write_lays_down_is_a_field_not_sent() {
+        FieldValues.Write write = values.prepared(document, Optional.empty(), sent("note", null, "old", null));
+
+        assertThat(write.fields()).isEmpty();
+        assertThat(values.write(document, section, write)).isFalse();
+        verify(rows, never()).insert(any());
+        verifyNoInteractions(storage);
+    }
+
+    @Test
     void a_required_field_that_is_many_takes_the_empty_list_on_a_section_and_null_removes_a_required_value() {
         assertThat(values.prepared(document, Optional.empty(), sent("labels", List.of())).fields()).hasSize(1);
 

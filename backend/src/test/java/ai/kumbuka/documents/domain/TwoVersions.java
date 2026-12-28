@@ -25,9 +25,11 @@ import static org.mockito.Mockito.when;
  * is many; {@code note}, a text; {@code old}, a text; {@code auto}, a text
  * maintained by machine. Version 2 withdraws {@code parked} from the choice,
  * takes {@code labels} as a single text, withdraws {@code old}, keeps
- * {@code note} and {@code auto}, and adds {@code extra}, a required text. A
- * field of both versions is one field definition, as the declaration keeps it
- * by its name. It holds no test.
+ * {@code note} and {@code auto}, and adds {@code extra}, a required text.
+ * Version 3 takes {@code status} with all three values and not required,
+ * {@code labels} as a required text that is many, and {@code note} as a text
+ * that is many. A field of every version is one field definition, as the
+ * declaration keeps it by its name. It holds no test.
  */
 final class TwoVersions {
 
@@ -37,6 +39,7 @@ final class TwoVersions {
 
     final SchemaVersion first = new SchemaVersion(UUID.randomUUID(), SCOPE, FOLDER, 1, 1, AT);
     final SchemaVersion second = new SchemaVersion(UUID.randomUUID(), SCOPE, FOLDER, 2, 1, AT);
+    final SchemaVersion third = new SchemaVersion(UUID.randomUUID(), SCOPE, FOLDER, 3, 1, AT);
     final FieldDefinition status;
     final FieldDefinition labels;
     final FieldDefinition note;
@@ -65,6 +68,11 @@ final class TwoVersions {
             new Declared(note, declaration("note", "text", false, false, FieldDeclaration.CALLER, List.of())),
             new Declared(auto, declaration("auto", "text", false, false, FieldDeclaration.MACHINE, List.of())),
             new Declared(extra, declaration("extra", "text", false, true, FieldDeclaration.CALLER, List.of()))));
+        declare(schemas, third, List.of(
+            new Declared(status, declaration("status", "choice", false, false, FieldDeclaration.CALLER,
+                List.of("open", "done", "parked"))),
+            new Declared(labels, declaration("labels", "text", true, true, FieldDeclaration.CALLER, List.of())),
+            new Declared(note, declaration("note", "text", true, false, FieldDeclaration.CALLER, List.of()))));
     }
 
     /** A document of the folder laid down carrying {@code version}, or none. */

@@ -18,11 +18,20 @@ import io.quarkus.test.security.TestSecurity;
 import io.quarkus.test.security.oidc.Claim;
 import io.quarkus.test.security.oidc.OidcSecurity;
 import io.restassured.response.Response;
+import org.jboss.logmanager.ExtLogRecord;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,15 +49,21 @@ import static org.assertj.core.api.Assertions.assertThat;
  * schema version, the trash and the version in force already refused as a
  * transition; the token, the idempotency key, the permission, the lock of the
  * scope, a former address, the address of a section and the forms of the
- * address and the arguments; and the field a later version withdrew, readable
- * on a document of an earlier version and on its sections, whose text is
- * corrected while its raise is refused naming the field (the acceptance of
- * REA-0002 S4). Every code a raise answers is observed on this call, on both
- * surfaces (C8.8); the numbers, codes and paths are the order's literals.
+ * address and the arguments; a withdrawn folder, which refuses no raise; and
+ * the field a later version withdrew, readable on a document of an earlier
+ * version and on its sections, whose text is corrected while its raise is
+ * refused naming the field (the acceptance of REA-0002 S4). No refusal of the
+ * values carries a value, in the answer or in a log line. Every code a raise
+ * answers is observed on this call, on both surfaces where the surface has a
+ * form of it (C8.8): {@code ADDRESS_TRUNCATED} on MCP, where an address names
+ * a folder, while the folder path on REST carries no raise and answers
+ * {@code VERB_NOT_CARRIED}; {@code UNEXPECTED_FAILURE} is provoked by no call.
+ * The numbers, codes and paths are the order's literals.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
 @TestProfile(WithoutRealm.class)
+@TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
 @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
 class DocumentRaiseIT {
 
@@ -64,6 +79,35 @@ class DocumentRaiseIT {
     private static final String TITLED = "{\"title\":\"Intro\",\"body\":\"Some text.\"}";
     private static final String SEEDED = "raise-seeded";
     private static final String TOKEN = "2026-12-28T06:00:00Z";
+    private static final List<String> MARKS = List.of("old-value-mark", "section-old-mark", "label-a-mark",
+        "label-b-mark");
+
+    private final List<String> lines = new CopyOnWriteArrayList<>();
+    private final Handler catcher = new Handler() {
+        private final SimpleFormatter format = new SimpleFormatter();
+
+        @Override
+        public void publish(LogRecord line) {
+            String message = line instanceof ExtLogRecord formatted ? formatted.getFormattedMessage()
+                : format.formatMessage(line);
+            lines.add(message + " " + Arrays.toString(line.getParameters()));
+        }
+
+        @Override
+        public void flush() {
+            // every line is held as it comes
+        }
+
+        @Override
+        public void close() {
+            // nothing to release
+        }
+    };
+
+    @AfterEach
+    void release() {
+        Logger.getLogger("").removeHandler(catcher);
+    }
 
     @BeforeAll
     static void layDownTheSeededDocuments() {
@@ -88,19 +132,24 @@ class DocumentRaiseIT {
     }
 
     @Test
-    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void every_refusal_of_the_values_names_its_code_and_path_and_the_raise_then_sets_and_removes_in_one_act() {
         String scope = "raise-values";
         String scopeId = DatabaseResource.scope(scope);
         ValueCalls.declared(scope, FOLDER, VERSION_1);
         for (Surface surface : Surface.values()) {
             String slug = "q-" + surface.name().toLowerCase();
-            ValueCalls.created(surface, scope, FOLDER, slug, "{\"status\":\"parked\",\"labels\":[\"a\",\"b\"],"
-                + "\"old\":\"o\"}");
+            ValueCalls.created(surface, scope, FOLDER, slug, "{\"status\":\"parked\",\"labels\":[\"label-a-mark\","
+                + "\"label-b-mark\"],\"old\":\"old-value-mark\"}");
             ValueCalls.written(surface, scope, FOLDER, slug, "intro", null, TITLED,
-                "{\"old\":\"so\",\"status\":\"parked\"}");
+                "{\"old\":\"section-old-mark\",\"status\":\"parked\"}");
         }
         assertThat(ValueCalls.declared(scope, FOLDER, VERSION_2)).isEqualTo(2);
+        Logger service = Logger.getLogger("ai.kumbuka.documents");
+        Level level = service.getLevel();
+        service.setLevel(Level.ALL);
+        catcher.setLevel(Level.ALL);
+        Logger.getLogger("").addHandler(catcher);
+        List<String> refusals = new java.util.ArrayList<>();
 
         for (Surface surface : Surface.values()) {
             String slug = "q-" + surface.name().toLowerCase();
@@ -114,7 +163,7 @@ class DocumentRaiseIT {
                 .containsExactly("values.old", "sections.intro.values.old");
             assertThat(withdrawn.body().<String>getList("data.accepts"))
                 .containsExactlyInAnyOrderElementsOf(DECLARED_2);
-            assertThat(withdrawn.raw()).as("no value in the refusal").doesNotContain("\"so\"").doesNotContain("\"o\"");
+            refusals.add(withdrawn.raw());
             ValueCalls.refused(surface, ValueCalls.raise(surface, scope, FOLDER, slug, token,
                 "{\"extra\":\"x\",\"old\":null}", null), "ARGUMENT_UNKNOWN", 400, List.of("sections.intro.values.old"));
             assertThat(stored(scopeId, slug)).as("no refusal changed the document").isEqualTo(before);
@@ -130,8 +179,10 @@ class DocumentRaiseIT {
                 "{\"old\":null,\"extra\":\"x\",\"invented_mark\":null}", null), DECLARED_2, "invented_mark");
             ValueCalls.refused(surface, ValueCalls.raise(surface, scope, FOLDER, slug, token, "{\"old\":null}", null),
                 "ARGUMENT_MISSING", 400, List.of("values.extra"));
-            ValueCalls.refused(surface, ValueCalls.raise(surface, scope, FOLDER, slug, token,
-                "{\"old\":null,\"extra\":\"x\"}", null), "ARGUMENT_INVALID", 400, List.of("values.labels"));
+            MoveCalls.Answer invalid = ValueCalls.raise(surface, scope, FOLDER, slug, token,
+                "{\"old\":null,\"extra\":\"x\"}", null);
+            ValueCalls.refused(surface, invalid, "ARGUMENT_INVALID", 400, List.of("values.labels"));
+            refusals.add(invalid.raw());
             ValueCalls.refused(surface, ValueCalls.raise(surface, scope, FOLDER, slug, token,
                 "{\"old\":null,\"extra\":\"x\",\"labels\":\"a\"}", null), "VALUE_UNDECLARED", 422,
                 List.of("values.status", "sections.intro.values.status"));
@@ -172,10 +223,19 @@ class DocumentRaiseIT {
             MoveCalls.refused(surface, ValueCalls.raise(surface, scope, FOLDER, slug, null, null, null),
                 "CONFLICT_TOKEN_MISSING", 428);
         }
+        Logger.getLogger("").removeHandler(catcher);
+        service.setLevel(level);
+        for (String mark : MARKS) {
+            assertThat(refusals).as("no refusal of a raise carries the value " + mark)
+                .noneMatch(raw -> raw.contains(mark));
+            assertThat(lines).as("no log line of a raise carries the value " + mark)
+                .noneMatch(line -> line.contains(mark));
+        }
+        assertThat(lines).as("the log lines of the refused raises were caught")
+            .anyMatch(line -> line.contains("refused: ARGUMENT_UNKNOWN"));
     }
 
     @Test
-    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void default_a_folder_without_a_schema_version_and_the_trash_refuse_the_raise_as_a_transition() {
         String scope = "raise-transitions";
         String scopeId = DatabaseResource.scope(scope);
@@ -202,8 +262,7 @@ class DocumentRaiseIT {
     }
 
     @Test
-    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
-    void a_document_laid_down_without_a_schema_version_is_raised_once_its_folder_has_one() {
+    void a_document_laid_down_without_a_schema_version_is_raised_once_its_folder_has_one_also_when_withdrawn() {
         String scope = "raise-late";
         DatabaseResource.scope(scope);
         if (FolderCalls.read(scope, "late").statusCode() == 404) {
@@ -213,6 +272,9 @@ class DocumentRaiseIT {
             ValueCalls.created(surface, scope, "late", "early-" + surface.name().toLowerCase(), null);
         }
         ValueCalls.declared(scope, "late", "{\"note\":{\"type\":\"text\",\"required\":true}}");
+        Response withdrawn = FolderCalls.withdraw(scope, "late", FolderCalls.token(FolderCalls.read(scope, "late")));
+        assertThat(withdrawn.statusCode()).as("a withdrawn folder refuses no raise: " + withdrawn.asString())
+            .isEqualTo(200);
         for (Surface surface : Surface.values()) {
             String slug = "early-" + surface.name().toLowerCase();
             MoveCalls.Answer standing = ValueCalls.read(surface, scope, "late", slug);
@@ -229,7 +291,6 @@ class DocumentRaiseIT {
     }
 
     @Test
-    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void a_repeated_idempotency_key_answers_the_first_raise_and_other_values_under_it_are_refused() {
         String scope = "raise-keys";
         DatabaseResource.scope(scope);
@@ -258,7 +319,6 @@ class DocumentRaiseIT {
     }
 
     @Test
-    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void the_address_the_scope_and_the_arguments_are_decided_as_for_an_edit() {
         String scope = "raise-addresses";
         String scopeId = DatabaseResource.scope(scope);
@@ -297,6 +357,7 @@ class DocumentRaiseIT {
             .post("/api/" + scope + "/" + FOLDER + ":raise");
         assertThat(restTruncated.statusCode()).as("the folder path carries no raise on REST, which has no "
             + "address to truncate: " + restTruncated.asString()).isEqualTo(405);
+        assertThat(restTruncated.jsonPath().getString("reason")).isEqualTo("VERB_NOT_CARRIED");
         Response other = given().header("If-Match", "\"" + token + "\"")
             .put("/api/" + scope + "/" + FOLDER + "/standing:raise");
         assertThat(other.statusCode()).as(other.asString()).isEqualTo(405);
@@ -321,7 +382,6 @@ class DocumentRaiseIT {
     }
 
     @Test
-    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
     void a_field_a_later_version_withdrew_stays_readable_its_text_is_corrected_and_its_raise_names_the_field() {
         String scope = "raise-retired";
         String scopeId = DatabaseResource.scope(scope);

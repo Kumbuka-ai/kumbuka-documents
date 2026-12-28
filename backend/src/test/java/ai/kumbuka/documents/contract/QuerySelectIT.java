@@ -158,7 +158,7 @@ class QuerySelectIT {
     }
 
     @Test
-    void every_member_of_a_section_is_the_read_with_meta_but_for_derived_its_estimate_state_and_document() {
+    void every_member_of_a_section_is_the_read_with_meta_but_for_derived_and_values_its_estimate_state_and_document() {
         for (String section : new String[] {"intro", "expired"}) {
             JsonPath read = MoveCalls.readIn(Surface.REST, SCOPE, "alpha/" + section, "meta", Optional.empty())
                 .body();
@@ -184,6 +184,8 @@ class QuerySelectIT {
                     "What alpha is for."));
                 Map<String, Object> meta = new LinkedHashMap<>(read.getMap("fields"));
                 meta.remove("derived");
+                assertThat(meta.remove("values")).as("the read with meta shows the values of the section, which no "
+                    + "object of a query carries").isEqualTo(Map.of());
                 assertThat(fields).as(way + " " + section + ": member by member the read with meta").isEqualTo(meta);
             }
         }
