@@ -24,16 +24,17 @@ import java.util.UUID;
 /**
  * The values of the declared fields in the store (V10). The access API lives
  * here and nowhere else (C17.1), bound to the tenant and in a transaction on
- * every public method (C19.3). The runtime role holds SELECT, INSERT and
- * DELETE on both tables and no UPDATE (V10): create and edit lay a value and
- * its elements down ({@link #insert}), edit deletes the value that stands of a
- * field it writes anew or removes, its elements with it by the cascade of V10
+ * every public method (C19.3). The runtime role holds SELECT and INSERT on
+ * both tables, DELETE on field_value alone, and no UPDATE (V10): create and
+ * edit lay a value and its elements down ({@link #insert}), edit deletes the value that stands of a
+ * field it writes anew or removes, its elements with it by the cascade of V10,
+ * and fails where the deletion does not take exactly that value
  * ({@link #delete}), and a read reads the values of one document
  * ({@link #ofDocument}).
  *
  * <p>Every statement binds the scope in its own statement, as the statements
  * of the schema versions do: the tables carry restrictive policies for INSERT
- * and DELETE alone, so without that binding a read of a session of the tenant
+ * and, field_value, for DELETE alone, so without that binding a read of a session of the tenant
  * would reach the rows of every scope of the tenant; the tenant policy and the
  * ORM bind the tenant. The values of one document are read with one
  * statement, whatever their number, by the unique index of the owner and the
@@ -89,11 +90,25 @@ public class FieldValueRepository {
         entities.persist(row);
     }
 
-    /** Deletes the value {@code valueId} of the scope {@code scopeId}; its elements go by the cascade of V10. */
+    /**
+     * Deletes the value {@code valueId} of the scope {@code scopeId}; its
+     * elements go by the cascade of V10. The value was read in this
+     * transaction, so the statement must delete exactly it: where it deletes
+     * no row -- a restrictive policy hides it, or a concurrent call took it --
+     * or more than one, the call fails and its transaction rolls back, so that
+     * a field is never laid down a second time beside the value it was to
+     * replace and no write ends as if it had replaced it.
+     *
+     * @throws IllegalStateException where the statement deletes other than one row
+     */
     @Transactional
     public void delete(UUID scopeId, UUID valueId) {
-        entities.createQuery("DELETE FROM FieldValue v WHERE v.scopeId = :scope AND v.id = :value")
+        int deleted = entities.createQuery("DELETE FROM FieldValue v WHERE v.scopeId = :scope AND v.id = :value")
             .setParameter(SCOPE, scopeId).setParameter("value", valueId).executeUpdate();
+        if (deleted != 1) {
+            throw new IllegalStateException("the deletion of a field value read in this transaction deleted "
+                + deleted + " rows");
+        }
     }
 
     /** Writes every row this transaction laid down, so that a refusal of the database falls here. */

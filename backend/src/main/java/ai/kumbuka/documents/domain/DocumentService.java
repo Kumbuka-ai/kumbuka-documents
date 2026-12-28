@@ -271,8 +271,9 @@ public class DocumentService {
 
     /**
      * Lays down a document in {@code scope}. The lock and the retirement of the
-     * scope are read now, from the platform's read contract; either refuses the
-     * write. A repeated idempotency key answers the document its first call laid
+     * scope are read now, from the platform's read contract, and again once the
+     * folder and the address are locked ({@link #requireWritableNow}); either
+     * refuses the write. A repeated idempotency key answers the document its first call laid
      * down while that document stands (C10.4); an occupied address is refused
      * and never numbered, and keeps answering its first document (DEC-0013).
      *
@@ -325,6 +326,7 @@ public class DocumentService {
         Optional<Folder> folder = Folders.DEFAULT.equals(draft.folder()) ? Optional.empty()
             : Optional.of(openFolder(target.id(), draft.folder()));
         documents.lockAddress(target.id(), draft.folder(), draft.slug());
+        requireWritableNow(target.id());
         Optional<Document> occupant = documents.find(target.id(), draft.folder(), draft.slug());
         if (occupant.isPresent()) {
             throw DocumentsException.occupied(view(scope, occupant.get()));
@@ -472,7 +474,8 @@ public class DocumentService {
     /**
      * Changes the head of the document at {@code folder}/{@code slug} of
      * {@code scope} under its conflict token (REA-0001 S6, ADR-0017). The lock
-     * and the retirement of the scope are read now, as for a create. The
+     * and the retirement of the scope are read now, as for a create, and again
+     * once the document is locked ({@link #requireWritableNow}). The
      * document is locked and read again under the lock before its token is
      * compared (C10.2, C11.1), so that of two writers with one token exactly one
      * changes it and the other is answered {@code CONFLICT_TOKEN_STALE} with the
@@ -536,6 +539,7 @@ public class DocumentService {
             }
         }
         Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.empty()));
+        requireWritableNow(target.id());
         DocumentView standing = view(scope, document);
         if (!standing.token().equals(token)) {
             throw DocumentsException.stale(standing.withValues(values.shown(document)));
@@ -2139,6 +2143,26 @@ public class DocumentService {
      * the permission (C8.7, REA-0001 S2). A scope the subject no longer sees
      * answers {@code NOT_FOUND}.
      */
+    /**
+     * Refuses the write where the scope {@code scopeId}, read again now at the
+     * write boundary, once the call holds its locks, no longer takes it: no
+     * longer visible to the bound subject ({@code NOT_FOUND}), or locked or
+     * archived ({@code SCOPE_LOCKED}). The read of {@link #writable} before
+     * the locks may come from a copy this transaction holds, and the scope may
+     * have been locked while the call waited for them; the read here is a
+     * statement of its own ({@link ScopeAccessRepository#stateNow}), as the
+     * declaration of a folder reads it.
+     */
+    private void requireWritableNow(UUID scopeId) {
+        switch (scopes.stateNow(scopeId)) {
+            case ABSENT -> throw new DocumentsException(DocumentsException.Reason.NOT_FOUND);
+            case LOCKED -> throw new DocumentsException(DocumentsException.Reason.SCOPE_LOCKED);
+            case WRITABLE -> {
+                // the scope takes the write at its write boundary
+            }
+        }
+    }
+
     private Scope writable(String scope, String caller) {
         scopes.bindSubject(caller);
         Scope target = scopes.find(scope)

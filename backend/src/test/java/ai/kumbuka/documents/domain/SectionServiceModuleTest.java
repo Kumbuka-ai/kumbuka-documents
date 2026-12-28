@@ -77,6 +77,7 @@ class SectionServiceModuleTest {
     @BeforeEach
     void anOpenScopeAndADocument() {
         when(scope.id()).thenReturn(SCOPE_ID);
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.WRITABLE);
         when(scopes.find(SCOPE)).thenReturn(Optional.of(scope));
         when(documents.lock(SCOPE_ID, "default", "guide")).thenReturn(Optional.of(document));
         when(sections.insert(any())).thenAnswer(call -> call.getArgument(0));

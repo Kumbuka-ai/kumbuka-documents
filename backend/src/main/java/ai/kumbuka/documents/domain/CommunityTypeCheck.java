@@ -11,7 +11,6 @@ import io.quarkus.arc.DefaultBean;
 import jakarta.enterprise.context.ApplicationScoped;
 
 import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -59,7 +58,9 @@ import java.util.stream.Collectors;
  *       value (C12), a number sent as a text refused; the decimal in plain
  *       notation with the scale it was sent with, at most
  *       {@value #NUMBER_MAXIMUM} characters, a bound against a short literal
- *       such as {@code 1e999999999} whose plain notation no store could hold;
+ *       such as {@code 1e999999999} whose plain notation no store could hold,
+ *       decided from precision and scale before it is ever written
+ *       ({@link DecimalForm});
  *       a JSON number in plain notation with the stored scale.</li>
  *   <li>date: {@code YYYY-MM-DD}, a day of the calendar; as sent; as stored.</li>
  *   <li>datetime: the date-time of RFC 3339, {@code T} and {@code Z} also in
@@ -73,7 +74,10 @@ import java.util.stream.Collectors;
  *   <li>duration: {@code P[nD][T[nH][nM][n[.f]S]]} with at least one
  *       component, whole numbers for days, hours and minutes, at most three
  *       digits of a fraction on the seconds alone, no sign, a day of 24 hours,
- *       at most {@value Long#MAX_VALUE} milliseconds; its whole number of
+ *       each component at most {@value #COMPONENT_DIGITS} digits once its
+ *       leading zeros are left out, counted before it is read as a number,
+ *       at most {@value Long#MAX_VALUE} milliseconds, summed with exact
+ *       arithmetic; its whole number of
  *       milliseconds; its normal form (C13): days, then hours below 24,
  *       minutes below 60 and seconds below 60, a fraction only where it is not
  *       zero and without trailing zeros, every component of zero left out, and
@@ -101,7 +105,7 @@ public class CommunityTypeCheck implements TypeCheck {
     public static final int TEXT_MAXIMUM = 4096;
 
     /** The most characters the plain notation of a number holds, the sign and the point included. */
-    public static final int NUMBER_MAXIMUM = 4096;
+    public static final int NUMBER_MAXIMUM = DecimalForm.PLAIN_MAXIMUM;
 
     private static final Pattern DATE = Pattern.compile("(\\d{4})-(\\d{2})-(\\d{2})");
     /** The time of day of a date-time, after its {@code T}: the time with its fraction, then the offset. */
@@ -129,6 +133,8 @@ public class CommunityTypeCheck implements TypeCheck {
     private static final int HOURS = 24;
     private static final int SIXTY = 60;
     private static final int MILLIS_DIGITS = 3;
+    /** The most significant digits a component of a duration holds: as many as {@value Long#MAX_VALUE} has. */
+    private static final int COMPONENT_DIGITS = 19;
 
     private static final String BOOLEAN = "boolean";
     private static final String NUMBER = "number";
@@ -226,7 +232,7 @@ public class CommunityTypeCheck implements TypeCheck {
     private Optional<ValueRefusal> element(Membership member, Object value, String path) {
         boolean valid = switch (member.type()) {
             case BOOLEAN -> value instanceof Boolean;
-            case NUMBER -> value instanceof BigDecimal number && plain(number) <= NUMBER_MAXIMUM;
+            case NUMBER -> value instanceof BigDecimal number && DecimalForm.fits(number);
             case DATE_TYPE -> value instanceof String text && date(text).isPresent();
             case DATETIME_TYPE -> value instanceof String text && instant(text).isPresent();
             case TIME_TYPE -> value instanceof String text && time(text).isPresent();
@@ -289,13 +295,6 @@ public class CommunityTypeCheck implements TypeCheck {
             case DURATION_TYPE -> normal(Long.parseLong(stored));
             default -> stored;
         };
-    }
-
-    /** The characters of the plain notation of {@code number}, computed without writing it. */
-    static long plain(BigDecimal number) {
-        long digits = Math.max((long) number.precision() - number.scale(), 1L);
-        long fraction = Math.max(number.scale(), 0);
-        return digits + fraction + (fraction > 0 ? 1 : 0) + (number.signum() < 0 ? 1 : 0);
     }
 
     /** The day {@code text} names in the form {@code YYYY-MM-DD}; empty where it names none. */
@@ -387,21 +386,53 @@ public class CommunityTypeCheck implements TypeCheck {
         if (!form.matches() || (form.group(1) == null && form.group(2) == null)) {
             return Optional.empty();
         }
-        BigInteger total = component(form.group(1), DAY);
+        Optional<Long> total = component(form.group(1), DAY);
         if (form.group(2) != null) {
             Matcher time = DURATION_TIME.matcher(form.group(2));
             if (!time.matches() || (time.group(1) == null && time.group(2) == null && time.group(3) == null)) {
                 return Optional.empty();
             }
-            total = total.add(component(time.group(1), HOUR)).add(component(time.group(2), MINUTE))
-                .add(component(time.group(3), SECOND)).add(BigInteger.valueOf(millisOf(time.group(4))));
+            total = sum(sum(sum(total, component(time.group(1), HOUR)), component(time.group(2), MINUTE)),
+                sum(component(time.group(3), SECOND), Optional.of((long) millisOf(time.group(4)))));
         }
-        return total.bitLength() < Long.SIZE ? Optional.of(total.longValueExact()) : Optional.empty();
+        return total;
     }
 
-    /** A whole component of a duration in milliseconds; zero where the duration leaves it out. */
-    private static BigInteger component(String digits, long unit) {
-        return digits == null ? BigInteger.ZERO : new BigInteger(digits).multiply(BigInteger.valueOf(unit));
+    /**
+     * A whole component of a duration in milliseconds, zero where the duration
+     * leaves it out; empty where its digits, leading zeros aside, are more than
+     * {@value #COMPONENT_DIGITS} or it exceeds {@value Long#MAX_VALUE}
+     * milliseconds. The digits are counted before any number is formed, so a
+     * component of any length costs no arithmetic beyond its count.
+     */
+    private static Optional<Long> component(String digits, long unit) {
+        if (digits == null) {
+            return Optional.of(0L);
+        }
+        int first = 0;
+        while (first < digits.length() - 1 && digits.charAt(first) == '0') {
+            first++;
+        }
+        if (digits.length() - first > COMPONENT_DIGITS) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(Math.multiplyExact(Long.parseLong(digits, first, digits.length(), 10), unit));
+        } catch (ArithmeticException | NumberFormatException beyond) {
+            return Optional.empty();
+        }
+    }
+
+    /** The sum of two parts of a duration; empty where either is or where it exceeds {@value Long#MAX_VALUE}. */
+    private static Optional<Long> sum(Optional<Long> one, Optional<Long> other) {
+        if (one.isEmpty() || other.isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(Math.addExact(one.get(), other.get()));
+        } catch (ArithmeticException beyond) {
+            return Optional.empty();
+        }
     }
 
     /** The milliseconds of a fraction of a second of at most three digits; zero where there is none. */

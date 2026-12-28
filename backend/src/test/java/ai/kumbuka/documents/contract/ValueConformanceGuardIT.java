@@ -19,12 +19,14 @@ import io.quarkus.test.junit.TestProfile;
 import io.quarkus.test.security.TestSecurity;
 import io.quarkus.test.security.oidc.Claim;
 import io.quarkus.test.security.oidc.OidcSecurity;
+import io.restassured.response.Response;
 import org.jboss.logmanager.ExtLogRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.logging.Handler;
@@ -33,6 +35,7 @@ import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import java.util.logging.SimpleFormatter;
 
+import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -40,23 +43,37 @@ import static org.assertj.core.api.Assertions.assertThat;
  * (DEC-0060 C10): a probe of this service alone, no shared code. A folder
  * declares one field of every type of the catalogue of the build, once single
  * and once many, beside a required text, a required list of a choice and a
- * field maintained by machine; every type takes a valid value through create
- * and through edit and answers it in its answer form, on REST and on MCP; and
- * every refusal of the order of the values is observed with its code and its
- * path, on create and on edit, on both surfaces, each with its red state on a
- * create over REST: the check of that one case switched off by the test
- * double of the type check ({@link SwitchableTypeCheck}, a replaceable part,
- * DEC-0060 C11), the same create is laid down, or fails where the value cannot
- * take its stored form, and switched on again, it is refused as before. The
- * round trips of C12 and C13 and the cases of C4 are read back on both
- * surfaces, and a record and a versioned_ref, which the community build does
- * not carry, are planted by SQL as a schema version past the declaration and
- * refused on every write. The log lines of the refused calls are caught and
- * hold no value sent, nor does any refusal, checked for every case whose value
- * is distinct enough to be found in a text -- a truth value, a duration such
- * as {@code P} or {@code P1M} and the name of a choice are not, and the
- * refusal of a missing field sends no value. The expected forms are literals
- * of DEC-0060 C6, C12 and C13 and of the order that builds the values.
+ * field maintained by machine. Every one of these 20 fields takes a valid
+ * value through create and through edit and answers it in its answer form, on
+ * REST and on MCP, and a field sent as {@code null} on an edit loses its
+ * value. Every refusal of the order of the values is observed with its code
+ * and its path, on create and on edit, on both surfaces, each with its red
+ * state on a create over REST: the check of that one case switched off by the
+ * test double of the type check ({@link SwitchableTypeCheck}, a replaceable
+ * part, DEC-0060 C11), the same create is laid down, or fails where the value
+ * cannot take its stored form, and switched on again, it is refused as
+ * before. The bounds against overload are observed on create and on edit, on
+ * both surfaces: a number whose plain notation would hold a billion
+ * characters, a component of a duration of 100000 digits, a list of 1001
+ * elements, a list nested 990-fold, an object in a list and as a value, each
+ * {@code ARGUMENT_INVALID} with its path; a list nested 1000-fold is refused
+ * by the JSON reader before the adapter sees it, as {@code PAYLOAD_MALFORMED}
+ * on REST and the JSON-RPC parse error on MCP; a JSON-RPC identifier that is
+ * no string of at most 255 characters and no integer of the range of a long
+ * is answered with the refusal of an invalid request and the identifier
+ * {@code null}. The round trips of C12 and C13 and the cases of C4 are read
+ * back on both surfaces. A record and a versioned_ref, which the community
+ * build does not carry, are planted by SQL as a schema version past the
+ * declaration and refused on create and on edit, on both surfaces, with a
+ * value and, on an edit, with {@code null}; the red state of each switches
+ * the refusal of its type off on a create over REST, a record sent as a text,
+ * since an object is refused by its shape before the type check sees it. The
+ * log lines of the refused calls of the order are caught and hold no value
+ * sent, nor does any refusal, checked for every case whose value is distinct
+ * enough to be found in a text -- a truth value, a duration such as {@code P}
+ * or {@code P1M} and the name of a choice are not, and the refusal of a
+ * missing field sends no value. The expected forms are literals of DEC-0060
+ * C6, C12 and C13 and of the order that builds the values.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -225,22 +242,107 @@ class ValueConformanceGuardIT {
                 .as("read answers what create answered").isEqualTo(created.body().getMap("fields.values"));
 
             MoveCalls.Answer edited = ValueCalls.edit(surface, SCOPE, FOLDER, slug, ValueCalls.token(created), null,
-                "{\"flag\":false,\"amount\":-0,\"at\":\"2026-12-20t10:18:00z\",\"clock\":\"00:00:00\","
-                    + "\"span\":\"P1DT0.5S\",\"notes\":[],\"level\":\"low\",\"secret\":\"a\",\"days\":null,"
-                    + "\"day\":\"2027-01-01\",\"link\":\"" + OTHER_LINK + "\",\"flags\":[false]}");
-            assertThat(edited.refused()).as(edited.raw()).isFalse();
-            assertThat(edited.body().getBoolean("fields.values.flag")).isFalse();
-            assertThat(edited.raw()).contains("\"amount\":0");
-            assertThat(edited.body().getString("fields.values.at")).isEqualTo("2026-12-20T10:18:00.000Z");
-            assertThat(edited.body().getString("fields.values.span")).isEqualTo("P1DT0.5S");
-            assertThat(edited.body().getList("fields.values.notes")).isEmpty();
-            assertThat(edited.body().getString("fields.values.day")).isEqualTo("2027-01-01");
-            assertThat(edited.body().getString("fields.values.link")).isEqualTo(OTHER_LINK);
+                "{\"flag\":false,\"flags\":[false],\"amount\":-0,\"amounts\":[12.300,-7],"
+                    + "\"day\":\"2027-01-01\",\"days\":[\"2028-02-29\"],\"at\":\"2026-12-20t10:18:00z\","
+                    + "\"ats\":[\"2026-06-01T02:00:00+02:00\"],\"clock\":\"00:00:00\",\"clocks\":[\"13:14:15.016\"],"
+                    + "\"span\":\"P1DT0.5S\",\"spans\":[\"P2D\",\"PT1M0.250S\"],\"note\":\"edited text\","
+                    + "\"notes\":[],\"level\":\"low\",\"levels\":[\"low\"],\"link\":\"" + OTHER_LINK + "\","
+                    + "\"links\":[\"" + OTHER_LINK + "\",\"" + LINK + "\"],\"secret\":\"a\","
+                    + "\"secrets\":[\"vault:other/key\"]}");
+            String rawEdit = edited.raw();
+            assertThat(edited.refused()).as(rawEdit).isFalse();
+            assertThat(edited.body().getBoolean("fields.values.flag")).as(rawEdit).isFalse();
             assertThat(edited.body().getList("fields.values.flags")).containsExactly(false);
+            assertThat(rawEdit).as("-0 is answered as 0, 12.300 keeps its scale")
+                .contains("\"amount\":0").contains("\"amounts\":[12.300,-7]");
+            assertThat(edited.body().getString("fields.values.day")).isEqualTo("2027-01-01");
+            assertThat(edited.body().getList("fields.values.days")).containsExactly("2028-02-29");
+            assertThat(edited.body().getString("fields.values.at")).isEqualTo("2026-12-20T10:18:00.000Z");
+            assertThat(edited.body().getList("fields.values.ats")).containsExactly("2026-06-01T00:00:00.000Z");
+            assertThat(edited.body().getString("fields.values.clock")).isEqualTo("00:00:00.000");
+            assertThat(edited.body().getList("fields.values.clocks")).containsExactly("13:14:15.016");
+            assertThat(edited.body().getString("fields.values.span")).isEqualTo("P1DT0.5S");
+            assertThat(edited.body().getList("fields.values.spans")).containsExactly("P2D", "PT1M0.25S");
+            assertThat(edited.body().getString("fields.values.note")).isEqualTo("edited text");
+            assertThat(edited.body().getList("fields.values.notes")).isEmpty();
+            assertThat(edited.body().getString("fields.values.level")).isEqualTo("low");
+            assertThat(edited.body().getList("fields.values.levels")).containsExactly("low");
+            assertThat(edited.body().getString("fields.values.link")).isEqualTo(OTHER_LINK);
+            assertThat(edited.body().getList("fields.values.links")).containsExactly(OTHER_LINK, LINK);
             assertThat(edited.body().getString("fields.values.secret")).isEqualTo("a");
-            assertThat(edited.body().getMap("fields.values")).as("null removed days, the fields left out stay")
-                .doesNotContainKey("days").containsEntry("level", "low").containsEntry("note", "e\u0301 stays");
+            assertThat(edited.body().getList("fields.values.secrets")).containsExactly("vault:other/key");
+
+            MoveCalls.Answer removed = ValueCalls.edit(surface, SCOPE, FOLDER, slug, ValueCalls.token(edited), null,
+                "{\"days\":null}");
+            assertThat(removed.refused()).as(removed.raw()).isFalse();
+            assertThat(removed.body().getMap("fields.values")).as("null removed days, the fields left out stay")
+                .doesNotContainKey("days").containsEntry("level", "low").containsEntry("note", "edited text");
         }
+    }
+
+    @Test
+    void a_value_beyond_its_bounds_is_refused_on_both_surfaces_before_it_is_expanded_or_copied() {
+        ready();
+        MoveCalls.Answer standing = ValueCalls.created(Surface.REST, SCOPE, FOLDER, slug("bounded"), "{" + REQUIRED
+            + "}");
+        String edited = standing.body().getString("address").substring(standing.body().getString("address")
+            .lastIndexOf('/') + 1);
+        String token = ValueCalls.token(standing);
+        String thousandAndOne = "[" + String.join(",", Collections.nCopies(1001, "\"e\"")) + "]";
+        String nested = "[".repeat(990) + "\"e\"" + "]".repeat(990);
+        List<Case> bounds = List.of(
+            new Case("\"amount\":1e999999999", INVALID, "values.amount", ""),
+            new Case("\"amount\":1e-999999999", INVALID, "values.amount", ""),
+            new Case("\"amounts\":[1e999999999]", INVALID, "values.amounts.0", ""),
+            new Case("\"span\":\"PT" + "9".repeat(100_000) + "S\"", INVALID, "values.span", ""),
+            new Case("\"notes\":" + thousandAndOne, INVALID, "values.notes", ""),
+            new Case("\"notes\":" + nested, INVALID, "values.notes", ""),
+            new Case("\"notes\":[{\"a\":\"b\"}]", INVALID, "values.notes", ""),
+            new Case("\"note\":{\"a\":\"b\"}", INVALID, "values.note", ""));
+        for (Case bound : bounds) {
+            for (Surface surface : Surface.values()) {
+                refused(surface, ValueCalls.create(surface, SCOPE, FOLDER, slug("bounded"),
+                    createValues(bound.member())), bound);
+                refused(surface, ValueCalls.edit(surface, SCOPE, FOLDER, edited, token, null,
+                    "{" + bound.member() + "}"), bound);
+            }
+        }
+        assertThat(ValueCalls.read(Surface.REST, SCOPE, FOLDER, edited).body().getString("conflict_token"))
+            .as("no refused edit changed the document").isEqualTo(token);
+
+        String deeper = "[".repeat(1000) + "\"e\"" + "]".repeat(1000);
+        MoveCalls.Answer rest = ValueCalls.create(Surface.REST, SCOPE, FOLDER, slug("bounded"),
+            "{" + REQUIRED + ",\"notes\":" + deeper + "}");
+        MoveCalls.refused(Surface.REST, rest, "PAYLOAD_MALFORMED", 400);
+        Response mcp = given().contentType("application/json").body("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":"
+            + "\"tools/call\",\"params\":{\"name\":\"documents_create\",\"arguments\":{\"scope\":\"" + SCOPE
+            + "\",\"folder\":\"" + FOLDER + "\",\"slug\":\"" + slug("bounded") + "\",\"fields\":" + ValueCalls.FIELDS
+            + ",\"values\":{" + REQUIRED + ",\"notes\":" + deeper + "}}}}").post("/mcp");
+        assertThat(mcp.jsonPath().getInt("error.code"))
+            .as("a list nested 1000-fold lies deeper than the JSON reader admits: the parse error of JSON-RPC, "
+                + "before the adapter sees it: " + mcp.asString()).isEqualTo(-32700);
+    }
+
+    @Test
+    void a_request_whose_identifier_is_no_bounded_string_or_integer_is_refused_without_its_identifier() {
+        for (String id : List.of("1e999999999", "\"" + "i".repeat(256) + "\"", "1.5", "{}")) {
+            Response answer = given().contentType("application/json").body("{\"jsonrpc\":\"2.0\",\"id\":" + id
+                + ",\"method\":\"ping\"}").post("/mcp");
+            assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(200);
+            assertThat(answer.jsonPath().getInt("error.code")).as("the identifier " + id.substring(0,
+                Math.min(id.length(), 20)) + ": " + answer.asString().substring(0, Math.min(answer.asString().length(),
+                300))).isEqualTo(-32600);
+            assertThat(answer.asString()).as("the identifier is answered as null").contains("\"id\":null")
+                .hasSizeLessThan(1000);
+        }
+        Response kept = given().contentType("application/json").body("{\"jsonrpc\":\"2.0\",\"id\":\""
+            + "i".repeat(255) + "\",\"method\":\"ping\"}").post("/mcp");
+        assertThat(kept.jsonPath().getString("id")).as("an identifier of 255 characters is echoed")
+            .isEqualTo("i".repeat(255));
+        Response large = given().contentType("application/json").body("{\"jsonrpc\":\"2.0\",\"id\":"
+            + "9223372036854775807,\"method\":\"ping\"}").post("/mcp");
+        assertThat(large.asString()).as("an integer of the range of a long is echoed")
+            .contains("\"id\":9223372036854775807");
     }
 
     @Test
@@ -362,25 +464,39 @@ class ValueConformanceGuardIT {
                 definition(scopeId, row, "rec", "record"), definition(scopeId, row, "vref", "versioned_ref"),
                 member(scopeId, version, row, "rec", 0), member(scopeId, version, row, "vref", 1));
         }
+        String vref = "\"vref\":\"" + ValueCalls.address(SCOPE, folder, "x") + "@1\"";
+        List<String> planted = List.of("\"rec\":\"not-an-object\"", "\"rec\":null", vref, "\"vref\":null");
+        MoveCalls.Answer standing = ValueCalls.created(Surface.MCP, SCOPE, folder, slug("planted"), null);
+        assertThat(standing.body().getLong("fields.schema_version")).as("the planted version is in force")
+            .isEqualTo(1);
+        String edited = standing.body().getString("address").substring(standing.body().getString("address")
+            .lastIndexOf('/') + 1);
+        String token = ValueCalls.token(standing);
         for (Surface surface : Surface.values()) {
+            for (String member : planted) {
+                List<String> path = List.of(member.startsWith("\"rec\"") ? "values.rec" : "values.vref");
+                if (!member.endsWith(":null")) {
+                    ValueCalls.refused(surface, ValueCalls.create(surface, SCOPE, folder, slug("planted"),
+                        "{" + member + "}"), INVALID, 400, path);
+                }
+                ValueCalls.refused(surface, ValueCalls.edit(surface, SCOPE, folder, edited, token, null,
+                    "{" + member + "}"), INVALID, 400, path);
+            }
             ValueCalls.refused(surface, ValueCalls.create(surface, SCOPE, folder, slug("planted"),
                 "{\"rec\":{\"a\":1}}"), INVALID, 400, List.of("values.rec"));
-            ValueCalls.refused(surface, ValueCalls.create(surface, SCOPE, folder, slug("planted"),
-                "{\"vref\":\"" + ValueCalls.address(SCOPE, folder, "x") + "@1\"}"), INVALID, 400,
-                List.of("values.vref"));
         }
-        MoveCalls.Answer plain = ValueCalls.created(Surface.MCP, SCOPE, folder, slug("planted"), null);
-        assertThat(plain.body().getLong("fields.schema_version")).as("the planted version is in force").isEqualTo(1);
-        ValueCalls.refused(Surface.REST, ValueCalls.edit(Surface.REST, SCOPE, folder, plain.body()
-            .getString("address").substring(plain.body().getString("address").lastIndexOf('/') + 1),
-            ValueCalls.token(plain), null, "{\"rec\":null}"), INVALID, 400, List.of("values.rec"));
-        SwitchableTypeCheck.bypass("values.vref");
-        MoveCalls.Answer bypassed = ValueCalls.create(Surface.REST, SCOPE, folder, slug("planted"),
-            "{\"vref\":\"" + ValueCalls.address(SCOPE, folder, "x") + "@1\"}");
-        assertThat(bypassed.refused() && INVALID.equals(bypassed.reason()))
-            .as("RED STATE, observed: the refusal of a type the build does not carry switched off, the create is "
-                + "no longer refused with ARGUMENT_INVALID: " + bypassed.raw()).isFalse();
-        SwitchableTypeCheck.restore();
+        for (String member : List.of("\"rec\":\"not-an-object\"", vref)) {
+            String path = member.startsWith("\"rec\"") ? "values.rec" : "values.vref";
+            SwitchableTypeCheck.bypass(path);
+            MoveCalls.Answer bypassed = ValueCalls.create(Surface.REST, SCOPE, folder, slug("planted"),
+                "{" + member + "}");
+            assertThat(bypassed.refused() && INVALID.equals(bypassed.reason()))
+                .as("RED STATE, observed: the refusal of " + path + ", a type the build does not carry, switched "
+                    + "off, the create is no longer refused with ARGUMENT_INVALID: " + bypassed.raw()).isFalse();
+            SwitchableTypeCheck.restore();
+            ValueCalls.refused(Surface.REST, ValueCalls.create(Surface.REST, SCOPE, folder, slug("planted"),
+                "{" + member + "}"), INVALID, 400, List.of(path));
+        }
     }
 
     /**

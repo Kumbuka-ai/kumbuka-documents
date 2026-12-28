@@ -1316,7 +1316,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 - The MCP surface is JSON-RPC 2.0 at `POST /mcp`, protocol version
   `2025-06-18`, with the methods `initialize`, `ping`, `tools/list` and
   `tools/call`. A refused call is a tool result with `isError` carrying
-  `{ reason, message, data }`.
+  `{ reason, message, data }`. The `id` of a request is a string of at most
+  255 characters or an integer within the range of a 64-bit signed integer;
+  a request with any other `id` is answered with the JSON-RPC error
+  `-32600` (invalid request) and the `id` `null`.
 
 </details>
 
@@ -1377,7 +1380,7 @@ C7, C12, C13):
 | `date` | `YYYY-MM-DD`, a day of the calendar | the same |
 | `datetime` | the date-time of RFC 3339, `T` and `Z` also in lower case, at most three digits of the fraction of a second, any offset; a second of 60 is refused; from `0001-01-01T00:00:00.000Z` to `9999-12-31T23:59:59.999Z` once converted to UTC | in UTC with three digits of the fraction: `2026-12-20T10:18:00+01:00` as `2026-12-20T09:18:00.000Z` |
 | `time` | `HH:MM:SS` with at most three digits of the fraction, no offset, `00:00:00` to `23:59:59.999` | `HH:MM:SS.sss`: `12:00:00.5` as `12:00:00.500` |
-| `duration` | `P[nD][T[nH][nM][n[.f]S]]`, at least one component, whole days, hours and minutes, at most three digits of a fraction on the seconds alone, no sign, no year, month or week; a day is 24 hours; at most 9223372036854775807 milliseconds | its normal form: days, then hours below 24, minutes below 60 and seconds below 60, a fraction only where it is not zero and without trailing zeros, every component of zero left out, `PT0S` for zero: `PT90M` as `PT1H30M`, `PT0.500S` as `PT0.5S` |
+| `duration` | `P[nD][T[nH][nM][n[.f]S]]`, at least one component, whole days, hours and minutes, at most three digits of a fraction on the seconds alone, no sign, no year, month or week; a day is 24 hours; each component at most 19 digits once its leading zeros are left out; at most 9223372036854775807 milliseconds | its normal form: days, then hours below 24, minutes below 60 and seconds below 60, a fraction only where it is not zero and without trailing zeros, every component of zero left out, `PT0S` for zero: `PT90M` as `PT1H30M`, `PT0.500S` as `PT0.5S` |
 | `text` | a JSON string of at most 4096 characters, without U+0000 | as sent, never normalised |
 | `choice` | a JSON string, a name of the values of the choice the schema version declares | the same |
 | `ref` | a JSON string in the form of a platform address, the form a reference in a section body is held to: its form alone, nothing resolved and no edge laid down | the same |
@@ -1400,10 +1403,15 @@ version the document carries, never against the version in force of its
 folder: a value the later version no longer allows is still taken, a field
 only the later version declares is `ARGUMENT_UNKNOWN`. A value that changes
 moves the version, `updated_at` and the conflict token of the document as a
-change of its title does; values that stand move nothing. At most 200
-fields a call and 1000 elements a list, each beyond refused with
-`ARGUMENT_INVALID` naming `values` or `values.<field>`, before the scope is
-looked at.
+change of its title does; values that stand move nothing. The value of a
+field is a scalar or an array of scalars; at most 200 fields a call and 1000
+elements a list. More fields are refused with `ARGUMENT_INVALID` naming
+`values`; a longer list, an object, or an array holding an array or an object
+with `ARGUMENT_INVALID` naming `values.<field>`, before the scope is looked
+at and before anything of the call is copied. A body nested deeper than the
+JSON reader of the service admits (1000 levels) is refused by the reader
+itself as malformed: `PAYLOAD_MALFORMED` on REST, the JSON-RPC parse error
+on MCP.
 
 **The refusals.** The values of a call are checked as a whole before
 anything is written, and a refusal refuses the whole call. It names the path

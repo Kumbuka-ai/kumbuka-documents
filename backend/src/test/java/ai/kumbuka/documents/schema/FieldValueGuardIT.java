@@ -15,7 +15,9 @@ import io.quarkus.test.junit.TestProfile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 
 import static ai.kumbuka.documents.DatabaseResource.OTHER_ID;
@@ -43,25 +45,34 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * The guards of the values of declared fields (V10; REA-0002 S3, S4; the data
  * model of both editions, section 4), held by the database under the runtime
  * role and its grants (C19.4, C22.3): a session of one tenant reads no value
- * and no element of another; a value and an element are laid down and
- * deleted only in a scope the bound subject sees; the runtime role updates neither, so a field
- * is written as a whole; a value belongs to a field definition that is a
- * member of the schema version its owner carries ("applicable schema"), held
- * by a trigger, not by the service alone; a document carries only a schema
- * version of its own folder and its own scope, and none in {@code default};
- * a value of a section is held to the version of its document; a value has exactly
- * one owner; and a document deleted, as the emptying of the trash deletes it,
- * takes its values and their elements with it, a section as well. Observed
- * red on every build and put back (C22.4): the row level security of both
- * relations switched off, the restrictive policies for INSERT and for DELETE
- * of each dropped, UPDATE granted on both, the composite key of the schema
- * version of a document dropped,
- * the trigger of the applicable schema dropped, the trigger of the schema
- * version of a document dropped, the check of {@code default} dropped, and the
- * check of the one owner dropped. Every statement of the runtime role runs in
- * a transaction of its own that is rolled back
+ * and no element of another; a value and an element are laid down only in a
+ * scope the bound subject sees, and a value deleted only there; the runtime
+ * role updates neither and deletes no element itself, so a field is written as
+ * a whole and its elements go only with their value, by the cascade of its
+ * foreign key -- a value deleted, a document deleted as the emptying of the
+ * trash deletes it; a value belongs to a field definition that is a member of
+ * the schema version its owner carries and a definition of the folder of that
+ * version ("applicable schema"), held by a trigger, not by the service alone,
+ * on an insert of a value and on a change of the version of a document; the
+ * check of a value reads its owner under a share lock and waits for an update
+ * of it; a document carries only a schema version of its own folder and its own
+ * scope, and none in {@code default}; a value of a section is held to the
+ * version of its document; a value has exactly one owner; and a document
+ * deleted takes its values and their elements with it, a section as well.
+ * Observed red on every build and put back (C22.4): the row level security of
+ * both relations switched off, the restrictive policies for INSERT of each and
+ * for DELETE of {@code field_value} dropped, UPDATE granted on both, DELETE
+ * granted on {@code field_value_item}, the composite key of the schema version
+ * of a document dropped, the trigger of the applicable schema dropped, the
+ * comparison of the folders taken out of both trigger functions, the share
+ * lock taken out of the function of the applicable schema, the trigger of the
+ * schema version of a document dropped, the check of {@code default} dropped,
+ * and the check of the one owner dropped. Every statement of the runtime role
+ * runs in a transaction of its own that is rolled back
  * ({@link DatabaseResource#asRuntime}); the state a check needs is laid down
- * past every policy beforehand.
+ * past every policy beforehand, a membership that crosses two folders and a
+ * value on it past every trigger as well, as only a role beside the service
+ * could plant them.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -72,6 +83,8 @@ class FieldValueGuardIT {
     private static final String APPLICABLE = "a field value belongs to a member of the schema version its owner "
         + "carries";
     private static final String OWN_FOLDER = "a document carries only a schema version of its own folder";
+    private static final String FOLDER_COMPARISON = "AND fd.folder_id = sv.folder_id";
+    private static final String LOCK_NOT_AVAILABLE = "55P03";
     private static final String SCOPE_VISIBLE = "scope_id IN (SELECT visible.scope_id FROM platform.scope_access "
         + "visible)";
 
@@ -168,30 +181,72 @@ class FieldValueGuardIT {
     }
 
     @Test
-    void a_delete_reaches_no_value_and_no_element_of_a_scope_the_subject_does_not_see() {
+    void a_delete_reaches_no_value_of_a_scope_the_subject_does_not_see() {
         Seeded hidden = seeded(TENANT, PRIVATE_ID);
         Seeded seen = seeded(TENANT, VISIBLE_ID);
-        for (String table : TABLES) {
-            String column = "field_value".equals(table) ? "id" : "field_value_id";
-            String hiddenDelete = "DELETE FROM " + table + " WHERE " + column + " = '" + hidden.value() + "'";
-            String seenDelete = "DELETE FROM " + table + " WHERE " + column + " = '" + seen.value() + "'";
-            String policy = table + "_scope_visible_delete";
-            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, hiddenDelete))
-                .as("a DELETE of " + table + " in the private scope of another member deletes nothing").isZero();
-            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, seenDelete))
-                .as("the same DELETE in the visible scope deletes the row").isEqualTo(1);
+        String hiddenDelete = "DELETE FROM field_value WHERE id = '" + hidden.value() + "'";
+        String seenDelete = "DELETE FROM field_value WHERE id = '" + seen.value() + "'";
+        String policy = "field_value_scope_visible_delete";
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, hiddenDelete))
+            .as("a DELETE of a value in the private scope of another member deletes nothing").isZero();
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, seenDelete))
+            .as("the same DELETE in the visible scope deletes the row").isEqualTo(1);
 
-            DatabaseResource.asMigrator("DROP POLICY " + policy + " ON documents." + table);
-            try {
-                assertThat(DatabaseResource.asRuntime(TENANT, WRITER, hiddenDelete))
-                    .as("RED STATE: without the policy " + policy + ", the runtime role deletes a row of " + table
-                        + " in a scope the subject does not see").isEqualTo(1);
-            } finally {
-                DatabaseResource.asMigrator("CREATE POLICY " + policy + " ON documents." + table + " AS RESTRICTIVE "
-                    + "FOR DELETE USING (" + SCOPE_VISIBLE + ")");
-            }
+        DatabaseResource.asMigrator("DROP POLICY " + policy + " ON documents.field_value");
+        try {
             assertThat(DatabaseResource.asRuntime(TENANT, WRITER, hiddenDelete))
-                .as("the policy " + policy + " is back in force").isZero();
+                .as("RED STATE: without the policy " + policy + ", the runtime role deletes a value in a scope "
+                    + "the subject does not see").isEqualTo(1);
+        } finally {
+            DatabaseResource.asMigrator("CREATE POLICY " + policy + " ON documents.field_value AS RESTRICTIVE "
+                + "FOR DELETE USING (" + SCOPE_VISIBLE + ")");
+        }
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, hiddenDelete))
+            .as("the policy " + policy + " is back in force").isZero();
+    }
+
+    @Test
+    void the_runtime_role_deletes_no_element_itself_and_the_elements_go_with_their_value_and_their_document()
+            throws SQLException {
+        Seeded seen = seeded(TENANT, VISIBLE_ID);
+        String direct = "DELETE FROM field_value_item WHERE field_value_id = '" + seen.value() + "'";
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, direct))
+            .as("a DELETE of an element by the runtime role").hasCauseInstanceOf(SQLException.class)
+            .satisfies(failure -> assertThat(((SQLException) failure.getCause()).getSQLState())
+                .as("insufficient_privilege").isEqualTo("42501"));
+
+        DatabaseResource.asMigrator("GRANT DELETE ON documents.field_value_item TO " + DatabaseResource.RUNTIME);
+        try {
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, direct))
+                .as("RED STATE: with DELETE granted on field_value_item, the runtime role deletes an element "
+                    + "of a value that stands, leaving the value without it").isEqualTo(1);
+        } finally {
+            DatabaseResource.asMigrator("REVOKE DELETE ON documents.field_value_item FROM "
+                + DatabaseResource.RUNTIME);
+        }
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, direct))
+            .as("the grants are back without DELETE on field_value_item").hasMessageContaining("permission denied");
+
+        String elements = "SELECT count(*) FROM documents.field_value_item WHERE field_value_id = '" + seen.value()
+            + "'";
+        assertThat(removedAsRuntime("DELETE FROM documents.field_value WHERE id = '" + seen.value() + "'", elements))
+            .as("a value the runtime role deletes, as a write of a field does, takes its element with it")
+            .isEqualTo("0");
+        assertThat(removedAsRuntime("DELETE FROM documents.document WHERE id = '" + seen.document() + "'", elements))
+            .as("a document the runtime role deletes, as the emptying of the trash does, takes the element of its "
+                + "value with it").isEqualTo("0");
+        assertThat(DatabaseResource.countPastPolicies(elements))
+            .as("both deletions were rolled back; the element stands").isEqualTo(1);
+    }
+
+    /** Runs {@code remove} as the runtime role, answers {@code left} in the same transaction, and rolls back. */
+    private static String removedAsRuntime(String remove, String left) throws SQLException {
+        try (Connection connection = DatabaseResource.openAsRuntime(TENANT, WRITER)) {
+            try {
+                return SchemaRows.query(connection, remove, left);
+            } finally {
+                connection.rollback();
+            }
         }
     }
 
@@ -301,6 +356,129 @@ class FieldValueGuardIT {
         }
         assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, outside))
             .as("the trigger is back in force").hasMessageContaining(APPLICABLE);
+    }
+
+    @Test
+    void a_membership_pairing_a_version_with_a_definition_of_another_folder_carries_no_value() throws SQLException {
+        Seeded rows = seeded(TENANT, VISIBLE_ID);
+        String elsewhere = id();
+        String foreign = id();
+        String crossing = id();
+        DatabaseResource.executeInOne(folder(elsewhere, TENANT, VISIBLE_ID, FOLDER + "-foreign"),
+            definition(foreign, TENANT, VISIBLE_ID, elsewhere, "foreign"),
+            schemaVersion(crossing, TENANT, VISIBLE_ID, rows.folder(), 2),
+            member(id(), TENANT, VISIBLE_ID, crossing, foreign, 0));
+        String carrier = id();
+        DatabaseResource.execute(documentCarrying(carrier, TENANT, VISIBLE_ID, crossing));
+        String value = fieldValue(id(), TENANT, VISIBLE_ID, carrier, null, foreign);
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, value))
+            .as("a value of a definition of another folder, a member of the version by a membership planted past "
+                + "the service").hasMessageContaining(APPLICABLE);
+
+        String applicable = "documents.field_value_applicable()";
+        String original = asMigratorText("SELECT pg_get_functiondef('" + applicable + "'::regprocedure)");
+        assertThat(original).contains(FOLDER_COMPARISON);
+        DatabaseResource.asMigrator(original.replace(FOLDER_COMPARISON, ""));
+        try {
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, value))
+                .as("RED STATE: without the comparison of the folders, the database lays the value down on the "
+                    + "membership that crosses them").isEqualTo(1);
+        } finally {
+            DatabaseResource.asMigrator(original);
+        }
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, value))
+            .as("the comparison is back in force").hasMessageContaining(APPLICABLE);
+
+        String carrying = id();
+        String planted = id();
+        try (Connection past = DatabaseResource.openAsSuperuser(); Statement statement = past.createStatement()) {
+            statement.execute("SET LOCAL session_replication_role = replica");
+            statement.execute(documentCarrying(carrying, TENANT, VISIBLE_ID, crossing));
+            statement.execute(fieldValue(planted, TENANT, VISIBLE_ID, carrying, null, foreign));
+            past.commit();
+        }
+        String kept = "UPDATE document SET schema_version_id = '" + crossing + "' WHERE id = '" + carrying + "'";
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, kept))
+            .as("an update of the version of a document holding a value of the crossing membership")
+            .hasMessageContaining(APPLICABLE);
+        String held = "documents.document_schema_version_held()";
+        String backward = asMigratorText("SELECT pg_get_functiondef('" + held + "'::regprocedure)");
+        assertThat(backward).contains(FOLDER_COMPARISON);
+        DatabaseResource.asMigrator(backward.replace(FOLDER_COMPARISON, ""));
+        try {
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, kept))
+                .as("RED STATE: without the comparison in the backward branch, the update keeps a value of a "
+                    + "definition of another folder").isEqualTo(1);
+        } finally {
+            DatabaseResource.asMigrator(backward);
+        }
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, kept))
+            .as("the comparison of the backward branch is back in force").hasMessageContaining(APPLICABLE);
+    }
+
+    @Test
+    void a_value_waits_for_a_change_of_its_owner_since_its_check_reads_the_owner_under_a_share_lock()
+            throws SQLException {
+        String source = asMigratorText("SELECT prosrc FROM pg_proc WHERE oid = '"
+            + "documents.field_value_applicable()'::regprocedure");
+        assertThat(source).as("the document of a value read with its row lock").contains("WHERE d.id = "
+            + "NEW.document_id FOR SHARE;").as("a section and its document read with their row locks")
+            .contains("FOR SHARE OF s, d;");
+
+        Seeded rows = seeded(TENANT, VISIBLE_ID);
+        String other = id();
+        DatabaseResource.execute(documentCarrying(other, TENANT, VISIBLE_ID, rows.version()));
+        String value = fieldValue(id(), TENANT, VISIBLE_ID, other, null, note(rows));
+        assertThat(insertedBesideAnUpdate(other, value)).as("an insert of a value while an update of its document "
+            + "holds the row waits and gives up after its lock timeout").isEqualTo(LOCK_NOT_AVAILABLE);
+
+        String applicable = "documents.field_value_applicable()";
+        String original = asMigratorText("SELECT pg_get_functiondef('" + applicable + "'::regprocedure)");
+        DatabaseResource.asMigrator(original.replace(" FOR SHARE;", ";"));
+        try {
+            assertThat(insertedBesideAnUpdate(other, value))
+                .as("RED STATE: without the share lock, the check reads the document beside the update and the "
+                    + "value is laid down without waiting").isEqualTo("1");
+        } finally {
+            DatabaseResource.asMigrator(original);
+        }
+        assertThat(insertedBesideAnUpdate(other, value)).as("the share lock is back in force")
+            .isEqualTo(LOCK_NOT_AVAILABLE);
+    }
+
+    /**
+     * Holds the row of {@code document} as an UPDATE holds it, as the
+     * superuser in a transaction of its own, runs {@code insert} as the
+     * runtime role with a lock timeout of half a second, and answers the
+     * count it inserted, or the SQL state it failed with; rolls both back.
+     */
+    private static String insertedBesideAnUpdate(String document, String insert) throws SQLException {
+        try (Connection updating = DatabaseResource.openAsSuperuser();
+             Statement holding = updating.createStatement();
+             Connection inserting = DatabaseResource.openAsRuntime(TENANT, WRITER);
+             Statement statement = inserting.createStatement()) {
+            try {
+                holding.execute("SELECT id FROM documents.document WHERE id = '" + document + "' FOR NO KEY UPDATE");
+                statement.execute("SET LOCAL lock_timeout = '500ms'");
+                return Integer.toString(statement.executeUpdate(insert));
+            } catch (SQLException refused) {
+                return refused.getSQLState();
+            } finally {
+                inserting.rollback();
+                updating.rollback();
+            }
+        }
+    }
+
+    /** The answer of {@code query} as the migrator, as text. */
+    private static String asMigratorText(String query) throws SQLException {
+        try (Connection connection = DatabaseResource.openAsMigrator()) {
+            try {
+                return SchemaRows.query(connection, query);
+            } finally {
+                connection.rollback();
+            }
+        }
     }
 
     @Test

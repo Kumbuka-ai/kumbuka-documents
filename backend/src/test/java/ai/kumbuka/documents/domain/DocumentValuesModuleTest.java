@@ -72,6 +72,7 @@ class DocumentValuesModuleTest {
     @BeforeEach
     void anOpenScopeAndAVersionWithANote() {
         when(scope.id()).thenReturn(SCOPE_ID);
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.WRITABLE);
         when(scopes.find("probe-documents")).thenReturn(Optional.of(scope));
         when(documents.insert(any())).thenAnswer(call -> call.getArgument(0));
         FieldDeclaration field = new FieldDeclaration("note", "text", false, false, Optional.empty(),

@@ -12,6 +12,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,6 +21,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
  * The type check of the community edition against the rules of the order
@@ -120,8 +123,12 @@ class CommunityTypeCheckTest {
             .containsExactly(refusal(DocumentsException.Reason.ARGUMENT_INVALID, "values.b"));
         assertThat(refusals(field("t", "text", false), new BigDecimal("7")))
             .containsExactly(refusal(DocumentsException.Reason.ARGUMENT_INVALID, "values.t"));
-        assertThat(refusals(field("d", "date", false), Map.of("y", "2026")))
-            .containsExactly(refusal(DocumentsException.Reason.ARGUMENT_INVALID, "values.d"));
+        assertThatThrownBy(() -> sent("d", Map.of("y", "2026")))
+            .as("an object, which no type takes, is refused before the type check sees it")
+            .isInstanceOfSatisfying(DocumentsException.class, refused -> {
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_INVALID);
+                assertThat(refused.offenders()).containsExactly("values.d");
+            });
         assertThat(refusals(field("b", "boolean", false), true)).isEmpty();
         assertThat(refusals(field("n", "number", false), new BigDecimal("-12.3400"))).isEmpty();
     }
@@ -131,8 +138,52 @@ class CommunityTypeCheckTest {
         assertThat(refusals(field("n", "number", false), new BigDecimal("1E+4095"))).as("4096 digits").isEmpty();
         assertThat(refusals(field("n", "number", false), new BigDecimal("1E+4096")))
             .containsExactly(refusal(DocumentsException.Reason.ARGUMENT_INVALID, "values.n"));
-        assertThat(refusals(field("n", "number", false), new BigDecimal("1E-999999999")))
+        assertThat(refusals(field("n", "number", false), new BigDecimal("-1E+4094"))).as("a sign and 4095 digits")
+            .isEmpty();
+        assertThat(refusals(field("n", "number", false), new BigDecimal("-1E+4095")))
             .containsExactly(refusal(DocumentsException.Reason.ARGUMENT_INVALID, "values.n"));
+        assertThat(refusals(field("n", "number", false), new BigDecimal("1E-4094"))).as("0, a point, 4094 digits")
+            .isEmpty();
+        assertThat(refusals(field("n", "number", false), new BigDecimal("1E-4095")))
+            .containsExactly(refusal(DocumentsException.Reason.ARGUMENT_INVALID, "values.n"));
+    }
+
+    @Test
+    void a_short_literal_of_an_unbounded_plain_notation_is_refused_without_writing_it() {
+        BigDecimal huge = new BigDecimal("1e999999999");
+        BigDecimal tiny = new BigDecimal("1e-999999999");
+        assertTimeoutPreemptively(Duration.ofSeconds(1), () -> {
+            assertThat(refusals(field("n", "number", false), huge))
+                .containsExactly(refusal(DocumentsException.Reason.ARGUMENT_INVALID, "values.n"));
+            assertThat(refusals(field("n", "number", true), List.of(tiny)))
+                .containsExactly(refusal(DocumentsException.Reason.ARGUMENT_INVALID, "values.n.0"));
+            assertThat(sent("n", huge).fingerprint()).as("the fingerprint writes the unscaled value and the scale")
+                .isEqualTo("1:n13:n1e-999999999");
+            assertThat(sent("n", tiny).fingerprint()).isEqualTo("1:n12:n1e999999999");
+        }, "a plain notation of a billion characters, which toPlainString would write");
+    }
+
+    @Test
+    void a_component_of_a_duration_holds_19_significant_digits_and_its_milliseconds_a_long() {
+        String zeros = "0".repeat(100_000);
+        assertTimeoutPreemptively(Duration.ofSeconds(1), () -> {
+            assertThat(refusals(field("f", "duration", false), "PT" + "9".repeat(100_000) + "S"))
+                .as("a component of 100000 digits")
+                .containsExactly(refusal(DocumentsException.Reason.ARGUMENT_INVALID, "values.f"));
+            assertThat(refusals(field("f", "duration", false), "P" + zeros + "1D"))
+                .as("leading zeros count for nothing").isEmpty();
+        });
+        assertThat(check.stored(field("f", "duration", false), "P" + zeros + "1D")).containsExactly("86400000");
+        assertThat(refusals(field("f", "duration", false), "PT9223372036854775807S"))
+            .as("19 digits whose milliseconds exceed a long")
+            .containsExactly(refusal(DocumentsException.Reason.ARGUMENT_INVALID, "values.f"));
+        assertThat(refusals(field("f", "duration", false), "PT10000000000000000000S")).as("20 digits")
+            .containsExactly(refusal(DocumentsException.Reason.ARGUMENT_INVALID, "values.f"));
+        assertThat(refusals(field("f", "duration", false), "P106751991167DT7H12M55.807S"))
+            .as("components each in range whose sum is the largest long").isEmpty();
+        assertThat(refusals(field("f", "duration", false), "P106751991167DT7H12M55.808S"))
+            .as("components each in range whose sum exceeds a long")
+            .containsExactly(refusal(DocumentsException.Reason.ARGUMENT_INVALID, "values.f"));
     }
 
     @Test

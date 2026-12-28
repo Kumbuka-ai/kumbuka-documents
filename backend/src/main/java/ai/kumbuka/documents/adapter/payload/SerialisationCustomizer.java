@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.adapter.payload;
 
+import ai.kumbuka.documents.domain.DecimalForm;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -28,7 +29,8 @@ import java.time.temporal.ChronoUnit;
  * map alike, an instant is written
  * as ISO-8601 UTC at the microsecond, here and nowhere else, and an exact
  * decimal -- the value of a declared field of type number -- as a JSON number
- * in plain notation with its scale, never with an exponent (DEC-0060 C12:
+ * in plain notation with its scale, never with an exponent, and never one
+ * beyond the bound of {@link DecimalForm} (DEC-0060 C12:
  * {@code 1.50} is answered as {@code 1.50}, {@code 0.0000001} as
  * {@code 0.0000001}).
  */
@@ -52,7 +54,14 @@ public class SerialisationCustomizer implements ObjectMapperCustomizer {
             .addSerializer(BigDecimal.class, new PlainDecimalSerializer()));
     }
 
-    /** An exact decimal as a JSON number in plain notation, its scale kept. */
+    /**
+     * An exact decimal as a JSON number in plain notation, its scale kept; a
+     * decimal whose plain notation would exceed
+     * {@value DecimalForm#PLAIN_MAXIMUM} characters is refused as a failure of
+     * the service, decided from its precision and scale before anything is
+     * written ({@link DecimalForm}), never expanded: no stored value reaches
+     * that length, since the type check holds the same bound.
+     */
     static final class PlainDecimalSerializer extends StdSerializer<BigDecimal> {
 
         private static final long serialVersionUID = 1L;
@@ -63,6 +72,10 @@ public class SerialisationCustomizer implements ObjectMapperCustomizer {
 
         @Override
         public void serialize(BigDecimal number, JsonGenerator out, SerializerProvider provider) throws IOException {
+            if (!DecimalForm.fits(number)) {
+                throw new IllegalStateException("a decimal of " + DecimalForm.plainLength(number)
+                    + " characters in plain notation, beyond " + DecimalForm.PLAIN_MAXIMUM);
+            }
             out.writeNumber(number.toPlainString());
         }
     }

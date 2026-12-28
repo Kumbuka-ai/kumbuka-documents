@@ -62,7 +62,8 @@ database:
     # UPDATE on document is granted on every column by V2; V10 adds the column
     # grant UPDATE (schema_version_id), which the table privileges do not count.
     documents.field_value: SELECT, INSERT, DELETE
-    documents.field_value_item: SELECT, INSERT, DELETE
+    # field_value_item has no DELETE: an element goes only by the cascade of its value.
+    documents.field_value_item: SELECT, INSERT
     platform.scope_access: SELECT
     platform.tag_access: SELECT
 calls:

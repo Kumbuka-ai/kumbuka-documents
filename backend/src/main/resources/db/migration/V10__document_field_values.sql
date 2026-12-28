@@ -98,7 +98,8 @@ CREATE TABLE field_value (
 -- milliseconds, a text as it was sent, the others as their text), so that an
 -- element can be filtered later. It cascades with its value, so that a field
 -- written anew, whose value the service deletes, and an owner deleted with its
--- values take their elements with them.
+-- values take their elements with them; the cascade is the only way an
+-- element goes, since the runtime role holds no DELETE on it (below).
 CREATE TABLE field_value_item (
     id             uuid    NOT NULL,
     tenant_id      uuid    NOT NULL,
@@ -130,17 +131,34 @@ CREATE TABLE field_value_item (
 --
 -- field_value_applicable fires after a value is inserted: its owner must be
 -- found, of the same tenant and scope, carrying a schema version, and the
--- field definition of the value must be a member of that version. A
--- definition of another folder is a member of no version of the owner's
--- folder, so it is refused with the rest. The runtime role holds no UPDATE on
--- field_value, so a value never changes its definition or its owner.
+-- field definition of the value must be a member of that version and a
+-- definition of the folder of that version (field_definition.folder_id equal
+-- to schema_version.folder_id). The membership alone does not hold the second:
+-- the foreign keys of schema_version_field bind its version and its definition
+-- to the same scope, not to the same folder, so a membership planted past the
+-- service could pair a version of one folder with a definition of another. The
+-- runtime role holds no UPDATE on field_value, so a value never changes its
+-- definition or its owner.
+--
+-- THE LOCK OF THE OWNER. field_value_applicable reads the row of the owner
+-- with FOR SHARE -- the document, and for a section the section and its
+-- document --, so that an insert of a value and a concurrent change of the
+-- schema version, the folder or the scope of the owning document wait for
+-- each other: FOR SHARE conflicts with the row lock of every UPDATE of a
+-- document (FOR NO KEY UPDATE, and FOR UPDATE where a key column changes),
+-- which FOR KEY SHARE would not do for schema_version_id, a column of no key.
+-- Without it, the check of the insert could read the version before the
+-- update commits while the check of the update, in its own snapshot, does not
+-- yet see the value, and both would commit a value outside the version its
+-- owner then carries. The runtime role holds UPDATE on document (V2) and on
+-- section (V3), which a row lock asks for.
 --
 -- document_schema_version_held fires after a document is inserted, and after
 -- an update of its schema version, its folder or its scope: a schema version it
 -- carries must be one of the folder the document lies in, of the same tenant
 -- and scope; and on an update, every value of the document and of its
 -- sections must still be one of a field definition that is a member of the
--- version it then carries. No call of this step changes the schema version of
+-- version it then carries and a definition of the folder of that version. No call of this step changes the schema version of
 -- a document; the trigger holds the invariant against every UPDATE the grant
 -- of the runtime role admits (V2 grants UPDATE on every column of document).
 -- The folder of a schema version is found by its row: the selector of a folder
@@ -163,15 +181,19 @@ DECLARE
 BEGIN
     IF NEW.document_id IS NOT NULL THEN
         SELECT d.schema_version_id, d.tenant_id, d.scope_id INTO owner_version, owner_tenant, owner_scope
-            FROM documents.document d WHERE d.id = NEW.document_id;
+            FROM documents.document d WHERE d.id = NEW.document_id FOR SHARE;
     ELSE
         SELECT d.schema_version_id, d.tenant_id, d.scope_id INTO owner_version, owner_tenant, owner_scope
-            FROM documents.section s JOIN documents.document d ON d.id = s.document_id WHERE s.id = NEW.section_id;
+            FROM documents.section s JOIN documents.document d ON d.id = s.document_id WHERE s.id = NEW.section_id
+            FOR SHARE OF s, d;
     END IF;
     IF NOT FOUND OR owner_version IS NULL OR owner_tenant IS DISTINCT FROM NEW.tenant_id
             OR owner_scope IS DISTINCT FROM NEW.scope_id
             OR NOT EXISTS (SELECT 1 FROM documents.schema_version_field m
-                WHERE m.schema_version_id = owner_version AND m.field_definition_id = NEW.field_definition_id) THEN
+                JOIN documents.schema_version sv ON sv.id = m.schema_version_id
+                JOIN documents.field_definition fd ON fd.id = m.field_definition_id
+                WHERE m.schema_version_id = owner_version AND m.field_definition_id = NEW.field_definition_id
+                    AND fd.folder_id = sv.folder_id) THEN
         RAISE EXCEPTION 'a field value belongs to a member of the schema version its owner carries'
             USING ERRCODE = 'check_violation';
     END IF;
@@ -205,8 +227,11 @@ BEGIN
             LEFT JOIN documents.section s ON s.id = v.section_id
             WHERE (v.document_id = NEW.id OR s.document_id = NEW.id)
                 AND NOT EXISTS (SELECT 1 FROM documents.schema_version_field m
+                    JOIN documents.schema_version sv ON sv.id = m.schema_version_id
+                    JOIN documents.field_definition fd ON fd.id = m.field_definition_id
                     WHERE m.schema_version_id = NEW.schema_version_id
-                        AND m.field_definition_id = v.field_definition_id)) THEN
+                        AND m.field_definition_id = v.field_definition_id
+                        AND fd.folder_id = sv.folder_id)) THEN
         RAISE EXCEPTION 'a field value belongs to a member of the schema version its owner carries'
             USING ERRCODE = 'check_violation';
     END IF;
@@ -224,11 +249,13 @@ REVOKE EXECUTE ON FUNCTION document_schema_version_held() FROM PUBLIC;
 -- the tenancy template sets per transaction (C19.4), and a row is written only
 -- into a scope the bound tenant and subject see, as machine_field_scope_visible
 -- of V6 holds it: restrictive, so it holds beside the tenant policy and never
--- widens it. A field written anew and a field sent as null delete rows of
--- both, so a DELETE is narrowed to the visible scopes too, by a restrictive
--- policy of its own, as machine_field_scope_visible_delete of V6: its USING
--- reaches no row of a scope the subject does not see. Neither relation takes
--- an UPDATE. The cascades from the owner are referential actions of the owner
+-- widens it. A field written anew and a field sent as null delete its value,
+-- so a DELETE of field_value is narrowed to the visible scopes too, by a
+-- restrictive policy of its own, as machine_field_scope_visible_delete of V6:
+-- its USING reaches no row of a scope the subject does not see. The elements
+-- go with their value by the cascade alone; the runtime role deletes none of
+-- them directly, so field_value_item carries no policy for DELETE. Neither
+-- relation takes an UPDATE. The cascades from the owner are referential actions of the owner
 -- of the table, which no forced policy of the runtime role narrows: emptying
 -- the trash and removing a section still take the values with their owner.
 ALTER TABLE field_value ENABLE ROW LEVEL SECURITY;
@@ -248,8 +275,6 @@ CREATE POLICY field_value_item_tenant_isolation ON field_value_item
     WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 CREATE POLICY field_value_item_scope_visible ON field_value_item AS RESTRICTIVE FOR INSERT
     WITH CHECK (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible));
-CREATE POLICY field_value_item_scope_visible_delete ON field_value_item AS RESTRICTIVE FOR DELETE
-    USING (scope_id IN (SELECT visible.scope_id FROM platform.scope_access visible));
 
 -- The runtime role holds what create, edit and read need of the two relations,
 -- and nothing beyond. No grant of V1 to V9 is withdrawn.
@@ -257,12 +282,16 @@ CREATE POLICY field_value_item_scope_visible_delete ON field_value_item AS RESTR
 -- edit, which show the values of a document, for edit, which compares the
 -- values that stand with those it writes, and for the export, which writes
 -- them; INSERT for create and edit, which lay a value and its elements down;
--- DELETE for edit, which writes a field as a whole by deleting the value that
--- stands before it lays the new one down, and deletes the value of a field
--- sent as null. No UPDATE: a value is never changed in place, so neither its
--- owner nor its field definition nor an element changes after the insert.
+-- DELETE on field_value alone, for edit, which writes a field as a whole by
+-- deleting the value that stands before it lays the new one down, and deletes
+-- the value of a field sent as null; its elements go with it by the cascade,
+-- a referential action of the owner of the table, as they go with an owner
+-- the emptying of the trash deletes. No DELETE on field_value_item: no call
+-- deletes an element by itself. No UPDATE on either: a value is never changed
+-- in place, so neither its owner nor its field definition nor an element
+-- changes after the insert.
 GRANT SELECT, INSERT, DELETE ON field_value TO kumbuka_documents;
-GRANT SELECT, INSERT, DELETE ON field_value_item TO kumbuka_documents;
+GRANT SELECT, INSERT ON field_value_item TO kumbuka_documents;
 -- document: UPDATE on schema_version_id, for the act that raises a document to
 -- a later schema version, which a later step brings; no call of this step
 -- writes it. Today the grant of UPDATE on every column of V2 covers the column

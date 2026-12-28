@@ -314,12 +314,15 @@ public final class ArgumentForm {
 
     /**
      * The member {@code values} of a create or an edit, in its form, before
-     * any scope is looked at: absent, none; else a JSON object of at most
-     * {@value SentValues#FIELDS_MAXIMUM} members, else {@code ARGUMENT_INVALID}
-     * naming {@code values}, each member whose value is a list holding at
-     * most {@value SentValues#ELEMENTS_MAXIMUM} elements, else
-     * {@code ARGUMENT_INVALID} naming {@code values.<field>}; both bounds hold
-     * against overload. A member sent as {@code null} is kept as such, since
+     * any scope is looked at and before anything of it is copied: absent,
+     * none; else a JSON object of at most {@value SentValues#FIELDS_MAXIMUM}
+     * members, else {@code ARGUMENT_INVALID} naming {@code values}; each
+     * member's value a scalar or a list of at most
+     * {@value SentValues#ELEMENTS_MAXIMUM} scalars, else
+     * {@code ARGUMENT_INVALID} naming {@code values.<field>}
+     * ({@link SentValues#misshapen}): an object, or a list that holds an
+     * object or a list, is no value of any type. The bounds hold against
+     * overload. A member sent as {@code null} is kept as such, since
      * on an edit it removes the value of its field. Every JSON number of the
      * tree is handed on as an exact decimal ({@link BigDecimal}): the adapters
      * read a number with a fraction or an exponent as one from its literal,
@@ -333,26 +336,23 @@ public final class ArgumentForm {
         if (given == null) {
             return SentValues.NONE;
         }
-        if (!(given instanceof Map<?, ?> members) || members.size() > SentValues.FIELDS_MAXIMUM) {
+        if (!(given instanceof Map<?, ?> members)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(VALUES));
         }
-        Map<String, Optional<Object>> fields = new LinkedHashMap<>();
-        List<String> oversized = new ArrayList<>();
-        ((Map<String, Object>) members).forEach((name, value) -> {
-            if (value instanceof List<?> elements && elements.size() > SentValues.ELEMENTS_MAXIMUM) {
-                oversized.add(VALUES + "." + name);
-            }
-            fields.put(name, Optional.ofNullable(value).map(ArgumentForm::exact));
-        });
-        if (!oversized.isEmpty()) {
-            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, oversized);
+        List<String> misshapen = SentValues.misshapen(members);
+        if (!misshapen.isEmpty()) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, misshapen);
         }
+        Map<String, Optional<Object>> fields = new LinkedHashMap<>();
+        ((Map<String, Object>) members).forEach((name, value) ->
+            fields.put(name, Optional.ofNullable(value).map(ArgumentForm::exact)));
         return new SentValues(fields);
     }
 
     /**
      * {@code tree} with every whole number widened to an exact decimal, a
-     * decimal kept as it is, and every list and object walked; a number of
+     * decimal kept as it is, and the elements of a list walked, which
+     * {@link SentValues#misshapen} has held to scalars; a number of
      * any other kind -- a binary floating point value, which no adapter of the
      * service reads -- is kept as it is, for the type check to refuse.
      */
@@ -364,11 +364,6 @@ public final class ArgumentForm {
             case BigInteger number -> new BigDecimal(number);
             case List<?> elements -> elements.stream().map(element -> element == null ? null : exact(element))
                 .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
-            case Map<?, ?> members -> {
-                Map<Object, Object> walked = new LinkedHashMap<>();
-                members.forEach((name, member) -> walked.put(name, member == null ? null : exact(member)));
-                yield walked;
-            }
             default -> tree;
         };
     }

@@ -90,6 +90,7 @@ class RedirectServiceModuleTest {
     void anOpenScopeTheGuideAndAStoreOfAddresses() {
         when(tenants.current()).thenReturn(TENANT);
         when(scope.id()).thenReturn(SCOPE_ID);
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.WRITABLE);
         when(scopes.find(SCOPE)).thenReturn(Optional.of(scope));
         when(documents.find(SCOPE_ID, "default", "guide")).thenReturn(Optional.of(guide));
         when(documents.lock(SCOPE_ID, "default", "guide")).thenReturn(Optional.of(guide));

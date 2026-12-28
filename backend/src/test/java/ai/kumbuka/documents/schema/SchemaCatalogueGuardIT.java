@@ -47,7 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>The migration history {@code flyway_schema_history} lies in the schema
  * as well; it is Flyway's table, which the service neither writes nor reads,
- * and is left out of every reading. None of the five tests begins with a
+ * and is left out of every reading. None of the six tests begins with a
  * refusal: each first reads the catalogue as it stands.
  *
  * <p>The columns are read from {@code information_schema} as the migrator, the
@@ -118,13 +118,15 @@ class SchemaCatalogueGuardIT {
      * target folders folder_declare lays down and folder_read reads, never
      * deleted -- the one UPDATE, of field_definition.acyclic_from_version, is
      * a column grant (V9); the values of declared fields and their elements
-     * create and edit lay down, edit deletes where it writes a field anew or
-     * removes it, and read reads, never updated (V10).
+     * create and edit lay down and read reads, never updated, and edit
+     * deletes a value where it writes a field anew or removes it, its
+     * elements going with it by the cascade of their foreign key, so that the
+     * runtime role deletes no element itself (V10).
      */
     private static final String GRANTED = "attachment_reference=SELECT INSERT DELETE; "
         + "document=SELECT INSERT UPDATE DELETE; edge=SELECT INSERT DELETE; "
         + "export_job=SELECT INSERT UPDATE DELETE; field_definition=SELECT INSERT; "
-        + "field_value=SELECT INSERT DELETE; field_value_item=SELECT INSERT DELETE; folder=SELECT INSERT; "
+        + "field_value=SELECT INSERT DELETE; field_value_item=SELECT INSERT; folder=SELECT INSERT; "
         + "idempotency_key=SELECT INSERT DELETE; "
         + "machine_field=SELECT INSERT UPDATE DELETE; redirect=SELECT INSERT UPDATE DELETE; "
         + "schema_choice_value=SELECT INSERT; schema_target_folder=SELECT INSERT; schema_version=SELECT INSERT; "
@@ -175,7 +177,7 @@ class SchemaCatalogueGuardIT {
                 .isEqualTo("attachment_reference=SELECT INSERT DELETE; document=SELECT INSERT UPDATE DELETE TRUNCATE; "
                     + "edge=SELECT INSERT UPDATE DELETE; export_job=SELECT INSERT UPDATE DELETE; "
                     + "field_definition=SELECT INSERT; "
-                    + "field_value=SELECT INSERT DELETE; field_value_item=SELECT INSERT DELETE; "
+                    + "field_value=SELECT INSERT DELETE; field_value_item=SELECT INSERT; "
                     + "folder=SELECT INSERT DELETE; idempotency_key=SELECT INSERT DELETE; "
                     + "machine_field=SELECT INSERT UPDATE DELETE; redirect=SELECT INSERT UPDATE DELETE; "
                     + "schema_choice_value=SELECT INSERT; schema_target_folder=SELECT INSERT; "
@@ -201,7 +203,7 @@ class SchemaCatalogueGuardIT {
                 .isEqualTo("attachment_reference=SELECT INSERT DELETE; document=SELECT INSERT UPDATE; "
                     + "edge=SELECT INSERT DELETE; export_job=SELECT INSERT UPDATE DELETE; "
                     + "field_definition=SELECT INSERT; "
-                    + "field_value=SELECT INSERT DELETE; field_value_item=SELECT INSERT DELETE; folder=SELECT INSERT; "
+                    + "field_value=SELECT INSERT DELETE; field_value_item=SELECT INSERT; folder=SELECT INSERT; "
                     + "idempotency_key=SELECT INSERT DELETE; machine_field=SELECT INSERT DELETE; "
                     + "redirect=SELECT INSERT DELETE; "
                     + "schema_choice_value=SELECT INSERT; schema_target_folder=SELECT INSERT; "

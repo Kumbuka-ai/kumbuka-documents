@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.adapter.payload;
 
+import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.domain.SentValues;
 import ai.kumbuka.documents.surface.Caller;
 import ai.kumbuka.documents.surface.RefusalCode;
@@ -31,10 +32,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The form of {@code values} on create and edit (REA-0002 S3), decided before
- * any scope is looked at: an object of at most 200 fields, each list of at
- * most 1000 elements, else {@code ARGUMENT_INVALID} naming the path; a field
- * sent as {@code null} kept as a removal; every whole number widened to an
- * exact decimal. The bounds are the order's literals.
+ * any scope is looked at and before anything is copied: an object of at most
+ * 200 fields, each value a scalar or a list of at most 1000 scalars, else
+ * {@code ARGUMENT_INVALID} naming the path; a field sent as {@code null} kept
+ * as a removal; every whole number widened to an exact decimal. The bounds
+ * are the order's literals. The domain's {@link SentValues} holds the same
+ * shape on its own.
  */
 class ValuesFormTest {
 
@@ -119,6 +122,54 @@ class ValuesFormTest {
         List<Object> more = new ArrayList<>(Collections.nCopies(1001, "e"));
         refused(() -> ArgumentForm.close(Verb.EDIT, edit(null, Map.of("tags", more)), ASSISTANT),
             RefusalCode.ARGUMENT_INVALID, List.of("values.tags"));
+    }
+
+    @Test
+    void a_value_nested_deeper_than_a_list_of_scalars_is_invalid_naming_its_field() {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("plain", List.of("a", 1));
+        values.put("object", Map.of("y", "2026"));
+        values.put("listed", List.of(List.of("a")));
+        values.put("holding", List.of("a", Map.of("y", "2026")));
+        refused(() -> ArgumentForm.close(Verb.CREATE, create(values), ASSISTANT), RefusalCode.ARGUMENT_INVALID,
+            List.of("values.object", "values.listed", "values.holding"));
+        refused(() -> ArgumentForm.close(Verb.EDIT, edit(null, values), ASSISTANT), RefusalCode.ARGUMENT_INVALID,
+            List.of("values.object", "values.listed", "values.holding"));
+    }
+
+    @Test
+    void a_list_nested_1000_fold_and_a_list_of_1001_elements_are_refused_on_create_and_edit() {
+        Object nested = "e";
+        for (int level = 0; level < 1000; level++) {
+            nested = List.of(nested);
+        }
+        Map<String, Object> deep = Map.of("f", nested);
+        refused(() -> ArgumentForm.close(Verb.CREATE, create(deep), ASSISTANT), RefusalCode.ARGUMENT_INVALID,
+            List.of("values.f"));
+        refused(() -> ArgumentForm.close(Verb.EDIT, edit(null, deep), ASSISTANT), RefusalCode.ARGUMENT_INVALID,
+            List.of("values.f"));
+        Map<String, Object> long1001 = Map.of("f", new ArrayList<>(Collections.nCopies(1001, "e")));
+        refused(() -> ArgumentForm.close(Verb.CREATE, create(long1001), ASSISTANT), RefusalCode.ARGUMENT_INVALID,
+            List.of("values.f"));
+    }
+
+    @Test
+    void the_domain_values_refuse_the_same_shape_before_they_hold_or_fingerprint_anything() {
+        Map<String, Optional<Object>> fields = new LinkedHashMap<>();
+        fields.put("object", Optional.of(Map.of("y", "2026")));
+        fields.put("long", Optional.of(new ArrayList<>(Collections.nCopies(1001, "e"))));
+        assertThatThrownBy(() -> new SentValues(fields))
+            .isInstanceOfSatisfying(DocumentsException.class, refused -> {
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_INVALID);
+                assertThat(refused.offenders()).containsExactly("values.object", "values.long");
+            });
+        Map<String, Optional<Object>> many = new LinkedHashMap<>();
+        for (int n = 0; n < 201; n++) {
+            many.put("f" + n, Optional.of("x"));
+        }
+        assertThatThrownBy(() -> new SentValues(many))
+            .isInstanceOfSatisfying(DocumentsException.class, refused -> assertThat(refused.offenders())
+                .containsExactly("values"));
     }
 
     @Test

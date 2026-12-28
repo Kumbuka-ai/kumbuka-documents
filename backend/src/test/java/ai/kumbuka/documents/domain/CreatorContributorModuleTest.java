@@ -110,6 +110,7 @@ class CreatorContributorModuleTest {
     @BeforeEach
     void anOpenScopeADocumentAndASectionLaidDownByA() {
         when(scope.id()).thenReturn(SCOPE_ID);
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.WRITABLE);
         when(scopes.find(SCOPE)).thenReturn(Optional.of(scope));
         when(documents.insert(any())).thenAnswer(call -> call.getArgument(0));
         when(sections.insert(any())).thenAnswer(call -> call.getArgument(0));
