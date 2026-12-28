@@ -2738,7 +2738,9 @@ mvn org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
   re-runs the suite at the tag, builds and scans the image, pushes
   `ghcr.io/kumbuka-ai/kumbuka-documents:{vX.Y.Z, X.Y.Z, latest}`, deploys the
   library `ai.kumbuka:kumbuka-documents:X.Y.Z` to GitHub Packages, and creates
-  the GitHub release.
+  the GitHub release, whose text is the tag's section of
+  [`CHANGELOG.md`](CHANGELOG.md). A tag without that section is refused before
+  anything is built.
 - **`docs-fragment-check.yml`**: checks the documentation fragment the release
   publishes.
 
