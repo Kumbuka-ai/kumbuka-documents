@@ -14,10 +14,9 @@ import java.util.UUID;
 /**
  * The read filter of the values of the declared fields (DEC-0060 C11): a part
  * replaceable at build time, which every read of the values of a document
- * that carries a schema version passes them through -- {@code read}, the
- * answers of {@code create}, {@code edit} and {@code derive}, the document a
- * stale token is answered with, and the export; a document without a schema
- * version holds no value, and nothing is read or filtered for it. The community default,
+ * that carries a schema version passes them through -- every answer that
+ * shows them ({@link DocumentView}) and the export; a document without a
+ * schema version holds no value, and nothing is read or filtered for it. The community default,
  * {@link CommunityReadFilter}, passes every value; another edition may replace
  * it.
  */

@@ -506,7 +506,8 @@ class ExportIT {
             + "{\"input_version\":1,\"model\":\"model-a\",\"witnessed\":false,\"written_at\":\"2026-12-24T08:40:00Z\","
             + "\"written_by\":\"probe-agent\"},\"value\":\"Auto summary.\"}},\"existence\":\"live\",\"language\":"
             + "\"en\",\"purpose\":\"Cafe\u0301 and Caf\u00e9.\",\"tags\":[\"team\"],\"title\":\"Alpha  \","
-            + "\"updated_at\":\"2026-12-24T08:30:00.123456Z\",\"version\":2},\"sections\":[{\"address\":"
+            + "\"updated_at\":\"2026-12-24T08:30:00.123456Z\",\"values\":{},\"version\":2},\"sections\":[{"
+            + "\"address\":"
             + "\"documents://" + scope + "/default/alpha/intro\",\"conflict_token\":\"2026-12-24T08:10:00Z\","
             + "\"fields\":{\"availability\":\"active\",\"body\":\"Line one\\r\\nLine two  \\r\\n\",\"created_at\":"
             + "\"2026-12-24T08:10:00Z\",\"existence\":\"live\",\"language_effective\":\"en\",\"protected\":false,"
@@ -524,7 +525,7 @@ class ExportIT {
         return "{\"address\":\"documents://" + scope + "/default/beta\",\"conflict_token\":\"2026-12-24T09:00:00Z\","
             + "\"fields\":{\"created_at\":\"2026-12-24T09:00:00Z\",\"existence\":\"live\",\"language\":\"de\","
             + "\"purpose\":\"p\",\"summary\":\"Short.\",\"tags\":[],\"title\":\"Beta\",\"updated_at\":"
-            + "\"2026-12-24T09:00:00Z\",\"version\":1},\"sections\":[]}";
+            + "\"2026-12-24T09:00:00Z\",\"values\":{},\"version\":1},\"sections\":[]}";
     }
 
     /** The unit of gamma of {@code scope}, in the trash, written by hand in the canonical form of RFC 8785. */
@@ -532,7 +533,7 @@ class ExportIT {
         return "{\"address\":\"documents://" + scope + "/default/gamma\",\"conflict_token\":\"2026-12-24T09:30:00Z\","
             + "\"fields\":{\"created_at\":\"2026-12-24T09:10:00Z\",\"existence\":\"trashed\",\"language\":\"en\","
             + "\"purpose\":\"p\",\"tags\":[],\"title\":\"Gamma\",\"trashed_at\":\"2026-12-24T09:30:00Z\","
-            + "\"trashed_by\":\"probe-writer\",\"updated_at\":\"2026-12-24T09:30:00Z\",\"version\":1},"
+            + "\"trashed_by\":\"probe-writer\",\"updated_at\":\"2026-12-24T09:30:00Z\",\"values\":{},\"version\":1},"
             + "\"sections\":[]}";
     }
 

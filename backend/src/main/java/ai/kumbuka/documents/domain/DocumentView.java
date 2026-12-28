@@ -46,10 +46,12 @@ import java.util.UUID;
  * @param summaryState  the state of its machine-maintained summary ({@link SummaryState}), where the answer
  *                      shows it: a query alone; empty for every other answer
  * @param valued        its schema version and the values of its declared fields, where the answer shows them:
- *                      a read with {@code include=meta}, the answers of create and edit, the object a repeated
- *                      idempotency key of a create or an edit answers, and the document a refusal
- *                      {@code CONFLICT_TOKEN_STALE} carries, as the caller's own read shows it; empty for every
- *                      other answer
+ *                      every answer that shows the document as a read with {@code include=meta} does -- the
+ *                      read itself, its outline and its full document, the answers of create, edit, remove,
+ *                      trash, restore, and of tag_attach, tag_detach and derive on the document, the object a
+ *                      repeated idempotency key answers, and the document a refusal
+ *                      {@code CONFLICT_TOKEN_STALE} carries; empty for an object of a query, an entry of the
+ *                      catalogue and a document the emptying of the trash answers
  */
 public record DocumentView(String scope, String folder, String slug, UUID id, String title, String purpose,
                            String language, Optional<String> summary, String existence,

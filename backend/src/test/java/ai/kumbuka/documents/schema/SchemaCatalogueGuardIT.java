@@ -316,11 +316,10 @@ class SchemaCatalogueGuardIT {
      * the table grant {@code has_column_privilege} counts as well.
      */
     private static boolean columnGrant(String column) {
-        return "true".equals(DatabaseResource.textAsRuntime(TENANT, WRITER, "SELECT coalesce(bool_or(acl.grantee = "
-            + "(SELECT oid FROM pg_catalog.pg_roles WHERE rolname = '" + DatabaseResource.RUNTIME + "') AND "
-            + "acl.privilege_type = 'UPDATE'), false)::text FROM pg_catalog.pg_attribute a, "
-            + "aclexplode(coalesce(a.attacl, '{}'::aclitem[])) acl WHERE a.attrelid = 'documents.document'::regclass "
-            + "AND a.attname = '" + column + "'"));
+        return "true".equals(DatabaseResource.textAsRuntime(TENANT, WRITER, "SELECT EXISTS (SELECT 1 FROM "
+            + "pg_catalog.pg_attribute a, unnest(a.attacl) item WHERE a.attrelid = 'documents.document'::regclass "
+            + "AND a.attname = '" + column + "' AND split_part(item::text, '=', 1) = '" + DatabaseResource.RUNTIME
+            + "' AND split_part(split_part(item::text, '=', 2), '/', 1) LIKE '%w%')::text"));
     }
 
     private static String privileges() {

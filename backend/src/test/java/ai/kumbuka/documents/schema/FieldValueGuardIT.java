@@ -366,7 +366,8 @@ class FieldValueGuardIT {
         Seeded rows = seeded(TENANT, VISIBLE_ID);
         String note = note(rows);
         String section = id();
-        DatabaseResource.execute(section(section, TENANT, VISIBLE_ID, rows.document(), "owned", 1));
+        DatabaseResource.execute(section(section, TENANT, VISIBLE_ID, rows.document(), "owned", 1),
+            "DELETE FROM documents.field_value WHERE id = '" + rows.value() + "'");
         String both = fieldValue(id(), TENANT, VISIBLE_ID, rows.document(), section, note);
 
         assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, both)).as("a value of two owners")
@@ -385,10 +386,13 @@ class FieldValueGuardIT {
         assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, both)).as("the check is back in force")
             .hasMessageContaining("ck_field_value_one_owner");
 
+        String value = id();
+        DatabaseResource.execute(fieldValue(value, TENANT, VISIBLE_ID, rows.document(), null, note),
+            item(id(), TENANT, VISIBLE_ID, value, 0, "of the document"));
         DatabaseResource.execute("DELETE FROM documents.document WHERE id = '" + rows.document() + "'");
         assertThat(DatabaseResource.countPastPolicies("SELECT count(*) FROM documents.field_value WHERE id = '"
-            + rows.value() + "'")).as("the value went with its document").isZero();
+            + value + "'")).as("the value went with its document").isZero();
         assertThat(DatabaseResource.countPastPolicies("SELECT count(*) FROM documents.field_value_item WHERE "
-            + "field_value_id = '" + rows.value() + "'")).as("and its element with it").isZero();
+            + "field_value_id = '" + value + "'")).as("and its element with it").isZero();
     }
 }

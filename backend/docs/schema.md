@@ -866,7 +866,7 @@ for DELETE (`field_value_scope_visible_delete`,
 
 | Relation | Privilege | Call that needs it |
 |---|---|---|
-| both | `SELECT` | read with `include=meta`, the answers of create, edit and derive on a document, and the document a `CONFLICT_TOKEN_STALE` carries, which show the values; edit, which compares the values that stand with those it writes; the export, which writes them |
+| both | `SELECT` | every answer that shows a document as a read with `include=meta` does, the read itself, its outline and its full document, the answers of create, edit, remove, trash, restore, tag_attach, tag_detach and derive on a document, a repeated idempotency key and the document a `CONFLICT_TOKEN_STALE` carries; edit, which compares the values that stand with those it writes; the export, which writes them |
 | both | `INSERT` | create and edit, which lay a value and its elements down |
 | both | `DELETE` | edit, which deletes the value that stands of a field it writes anew or sends as `null`, in a scope the subject sees; the elements go with their value by the cascade |
 

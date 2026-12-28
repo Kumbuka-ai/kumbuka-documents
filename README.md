@@ -295,14 +295,16 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   `body` add `derived` under `fields` where the object carries
   machine-maintained fields (see derive), and leave it out where it carries
   none.
-- **`schema_version` and `values` under `fields`** are in the answer of a
-  read of a document with `meta`, of create, of edit and of derive on a
-  document, and in the document a `CONFLICT_TOKEN_STALE` of edit, trash,
-  restore or a page of `outline` or `fulldocument` carries: `schema_version`
-  the number of the schema version the document carries, absent where it
-  carries none, `values` the values of its declared fields, the empty object
-  where it holds none. No other answer carries them, an object of query
-  neither.
+- **`schema_version` and `values` under `fields`** are in every answer that
+  shows a document as a read with `meta` does: the read itself, the document
+  of `outline` and `fulldocument`, the answers of create, edit, remove, trash
+  and restore, and of tag_attach, tag_detach and derive on a document, the
+  answer of a repeated idempotency key, and the document a
+  `CONFLICT_TOKEN_STALE` carries: `schema_version` the number of the schema
+  version the document carries, absent where it carries none, `values` the
+  values of its declared fields, the empty object where it holds none. An
+  object of query, the documents of digest, the read of the edges, the
+  answer of a former address and the answer of `empty` carry neither.
 - **`tags` under `fields`** is in every answer that shows a document or a
   section, but for an object of query whose selection leaves it out: a read
   with `meta` or `body`, the answers of create, edit, write,

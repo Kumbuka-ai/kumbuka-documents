@@ -130,10 +130,10 @@ import java.util.stream.Collectors;
  * the values of its declared fields (REA-0002 S3, S4): checked as a whole
  * against the version the document carries before anything is written, each
  * field written as a whole, a value that changes counted as an effective
- * change of the document ({@link FieldValues}). A read with
- * {@code include=meta}, the answers of a create, an edit and a derive on a
- * document, and the document a stale token is answered with show the schema
- * version and the values; no call changes the schema version of a document.
+ * change of the document ({@link FieldValues}). Every answer that shows a
+ * document as a read with {@code include=meta} does shows its schema version
+ * and its values ({@link DocumentView}); no call changes the schema version of
+ * a document.
  */
 @ApplicationScoped
 public class DocumentService {
@@ -317,8 +317,7 @@ public class DocumentService {
         Instant now = now();
         String fingerprint = draft.fingerprint(scope);
         if (idempotencyKey.isPresent()) {
-            Optional<DocumentView> repeated = repeated(scope, caller, idempotencyKey.get(), fingerprint, now,
-                this::valued);
+            Optional<DocumentView> repeated = repeated(scope, caller, idempotencyKey.get(), fingerprint, now);
             if (repeated.isPresent()) {
                 return repeated.get();
             }
@@ -432,7 +431,7 @@ public class DocumentService {
     public Outline outline(String scope, UUID scopeId, String folder, String slug, OutlineRequest request) {
         Document document = documents.share(scopeId, folder, slug)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
-        DocumentView standing = view(scope, document);
+        DocumentView standing = valued(scope, document);
         long after = 0;
         if (request.after().isPresent()) {
             OutlineCursor cursor = request.after().get();
@@ -440,7 +439,7 @@ public class DocumentService {
                 throw DocumentsException.offenders(DocumentsException.Reason.CURSOR_FOREIGN, List.of(AFTER));
             }
             if (!cursor.token().equals(standing.conflictToken())) {
-                throw DocumentsException.stale(standing.withValues(values.shown(document)));
+                throw DocumentsException.stale(standing);
             }
             after = cursor.lastOrdinal();
         }
@@ -531,8 +530,7 @@ public class DocumentService {
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
         String fingerprint = edit.fingerprint(scope, folder, slug, token);
         if (idempotencyKey.isPresent()) {
-            Optional<DocumentView> repeated = repeated(scope, caller, idempotencyKey.get(), fingerprint, now,
-                this::valued);
+            Optional<DocumentView> repeated = repeated(scope, caller, idempotencyKey.get(), fingerprint, now);
             if (repeated.isPresent()) {
                 return repeated.get();
             }
@@ -769,7 +767,7 @@ public class DocumentService {
         documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return view(scope, document);
+        return valued(scope, document);
     }
 
     /**
@@ -932,7 +930,7 @@ public class DocumentService {
         documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return view(scope, document);
+        return valued(scope, document);
     }
 
     /**
@@ -999,7 +997,7 @@ public class DocumentService {
             if (tags.onDocument(document.id(), token).isEmpty()) {
                 tags.insert(TagAttachment.of(document, token, now));
             }
-            return view(scope, document);
+            return valued(scope, document);
         }
         Section standing = unfrozen(scope, target.id(), document, section.get());
         if (tags.onSection(standing.id(), token).isEmpty()) {
@@ -1034,7 +1032,7 @@ public class DocumentService {
         Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, section));
         if (section.isEmpty()) {
             tags.onDocument(document.id(), token).ifPresent(tags::delete);
-            return view(scope, document);
+            return valued(scope, document);
         }
         Section standing = unfrozen(scope, target.id(), document, section.get());
         tags.onSection(standing.id(), token).ifPresent(tags::delete);
@@ -1159,7 +1157,7 @@ public class DocumentService {
         documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return view(scope, document);
+        return valued(scope, document);
     }
 
     /**
@@ -1855,19 +1853,8 @@ public class DocumentService {
      */
     private Optional<DocumentView> repeated(String scope, String caller, String key, String fingerprint,
                                             Instant now) {
-        return repeated(scope, caller, key, fingerprint, now, this::view);
-    }
-
-    /**
-     * The answer of a repeated idempotency key, as {@link #repeated(String,
-     * String, String, String, Instant)} answers it, the document shown by
-     * {@code shown}: with its values for a create and an edit, whose answers
-     * show them.
-     */
-    private Optional<DocumentView> repeated(String scope, String caller, String key, String fingerprint,
-                                            Instant now, BiFunction<String, Document, DocumentView> shown) {
         return spent(caller, key, fingerprint, now).map(first -> documents.find(first.scopeId(), first.objectId())
-            .map(document -> shown.apply(scope, document))
+            .map(document -> valued(scope, document))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED)));
     }
 
