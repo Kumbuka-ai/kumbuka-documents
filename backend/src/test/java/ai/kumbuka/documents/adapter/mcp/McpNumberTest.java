@@ -22,8 +22,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * exact decimal (DEC-0060 C12), with the mapper of the service as its one
  * customizer configures it; and the answer writes the decimal back as the
  * JSON number it was, in plain notation with its scale. Beside it, as an
- * observation on every build, the same mapper reading without the reader's
- * setting: there the decimal of thirty significant digits comes out changed.
+ * observation on every build, the same mapper of the service reading the same
+ * request without the one setting {@link McpAdapter#parsed} adds: there the
+ * decimal of thirty significant digits comes out changed.
  */
 class McpNumberTest {
 

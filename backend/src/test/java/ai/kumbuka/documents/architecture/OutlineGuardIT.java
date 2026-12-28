@@ -89,7 +89,8 @@ class OutlineGuardIT {
             assertThat(meta.statusCode()).as("a read with meta takes no lock and still answers: " + meta.asString())
                 .isEqualTo(200);
         } finally {
-            DatabaseResource.execute("GRANT UPDATE ON documents.document TO " + DatabaseResource.RUNTIME);
+            DatabaseResource.execute("GRANT UPDATE ON documents.document TO " + DatabaseResource.RUNTIME,
+                "GRANT UPDATE (schema_version_id) ON documents.document TO " + DatabaseResource.RUNTIME);
         }
         Response read = outline("guard-outline-share", "fulldocument");
         assertThat(read.statusCode()).as("the grant back, the same read answers: " + read.asString()).isEqualTo(200);

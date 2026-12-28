@@ -43,16 +43,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * The guards of the values of declared fields (V10; REA-0002 S3, S4; the data
  * model of both editions, section 4), held by the database under the runtime
  * role and its grants (C19.4, C22.3): a session of one tenant reads no value
- * and no element of another; a value and an element are laid down only in a
- * scope the bound subject sees; the runtime role updates neither, so a field
+ * and no element of another; a value and an element are laid down and
+ * deleted only in a scope the bound subject sees; the runtime role updates neither, so a field
  * is written as a whole; a value belongs to a field definition that is a
  * member of the schema version its owner carries ("applicable schema"), held
  * by a trigger, not by the service alone; a document carries only a schema
- * version of its own folder, and none in {@code default}; a value has exactly
+ * version of its own folder and its own scope, and none in {@code default};
+ * a value of a section is held to the version of its document; a value has exactly
  * one owner; and a document deleted, as the emptying of the trash deletes it,
- * takes its values and their elements with it. Observed red on every build and
- * put back (C22.4): the row level security of both relations switched off,
- * the restrictive policy for INSERT of each dropped, UPDATE granted on both,
+ * takes its values and their elements with it, a section as well. Observed
+ * red on every build and put back (C22.4): the row level security of both
+ * relations switched off, the restrictive policies for INSERT and for DELETE
+ * of each dropped, UPDATE granted on both, the composite key of the schema
+ * version of a document dropped,
  * the trigger of the applicable schema dropped, the trigger of the schema
  * version of a document dropped, the check of {@code default} dropped, and the
  * check of the one owner dropped. Every statement of the runtime role runs in
@@ -162,6 +165,75 @@ class FieldValueGuardIT {
             assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, insert))
                 .as("the policy " + policy + " is back in force").hasMessageContaining(refusal);
         }
+    }
+
+    @Test
+    void a_delete_reaches_no_value_and_no_element_of_a_scope_the_subject_does_not_see() {
+        Seeded hidden = seeded(TENANT, PRIVATE_ID);
+        Seeded seen = seeded(TENANT, VISIBLE_ID);
+        for (String table : TABLES) {
+            String column = "field_value".equals(table) ? "id" : "field_value_id";
+            String hiddenDelete = "DELETE FROM " + table + " WHERE " + column + " = '" + hidden.value() + "'";
+            String seenDelete = "DELETE FROM " + table + " WHERE " + column + " = '" + seen.value() + "'";
+            String policy = table + "_scope_visible_delete";
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, hiddenDelete))
+                .as("a DELETE of " + table + " in the private scope of another member deletes nothing").isZero();
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, seenDelete))
+                .as("the same DELETE in the visible scope deletes the row").isEqualTo(1);
+
+            DatabaseResource.asMigrator("DROP POLICY " + policy + " ON documents." + table);
+            try {
+                assertThat(DatabaseResource.asRuntime(TENANT, WRITER, hiddenDelete))
+                    .as("RED STATE: without the policy " + policy + ", the runtime role deletes a row of " + table
+                        + " in a scope the subject does not see").isEqualTo(1);
+            } finally {
+                DatabaseResource.asMigrator("CREATE POLICY " + policy + " ON documents." + table + " AS RESTRICTIVE "
+                    + "FOR DELETE USING (" + SCOPE_VISIBLE + ")");
+            }
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, hiddenDelete))
+                .as("the policy " + policy + " is back in force").isZero();
+        }
+    }
+
+    @Test
+    void a_value_of_a_section_is_held_to_the_version_of_its_document_and_goes_with_the_section() {
+        Seeded rows = seeded(TENANT, VISIBLE_ID);
+        String section = id();
+        DatabaseResource.execute(section(section, TENANT, VISIBLE_ID, rows.document(), "valued", 1));
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, fieldValue(id(), TENANT, VISIBLE_ID, null, section,
+            note(rows)))).as("a member of the version of the document of the section").isEqualTo(1);
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, fieldValue(id(), TENANT, VISIBLE_ID, null,
+            section, rows.stranger()))).as("a definition outside that version").hasMessageContaining(APPLICABLE);
+
+        String value = id();
+        DatabaseResource.execute(fieldValue(value, TENANT, VISIBLE_ID, null, section, note(rows)),
+            item(id(), TENANT, VISIBLE_ID, value, 0, "of the section"));
+        DatabaseResource.execute("DELETE FROM documents.section WHERE id = '" + section + "'");
+        assertThat(DatabaseResource.countPastPolicies("SELECT count(*) FROM documents.field_value WHERE id = '"
+            + value + "'")).as("the value went with its section").isZero();
+        assertThat(DatabaseResource.countPastPolicies("SELECT count(*) FROM documents.field_value_item WHERE "
+            + "field_value_id = '" + value + "'")).as("and its element with it").isZero();
+    }
+
+    @Test
+    void a_schema_version_of_another_scope_is_refused_by_the_composite_key_first() {
+        Seeded hidden = seeded(TENANT, PRIVATE_ID);
+        String crossing = documentCarrying(id(), TENANT, VISIBLE_ID, hidden.version());
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, crossing))
+            .as("a document of the visible scope carrying the version of another scope")
+            .hasMessageContaining("fk_document_schema_version_scope");
+
+        DatabaseResource.asMigrator("ALTER TABLE documents.document DROP CONSTRAINT fk_document_schema_version_scope");
+        try {
+            assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, crossing))
+                .as("RED STATE: without the composite key the refusal falls to the trigger, the second wall")
+                .hasMessageContaining(OWN_FOLDER);
+        } finally {
+            DatabaseResource.asMigrator("ALTER TABLE documents.document ADD CONSTRAINT fk_document_schema_version_scope "
+                + "FOREIGN KEY (schema_version_id, scope_id) REFERENCES documents.schema_version (id, scope_id)");
+        }
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, crossing))
+            .as("the key is back in force").hasMessageContaining("fk_document_schema_version_scope");
     }
 
     @Test

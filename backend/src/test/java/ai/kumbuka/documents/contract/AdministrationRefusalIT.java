@@ -108,7 +108,8 @@ class AdministrationRefusalIT {
             refused(RefusalCode.UNEXPECTED_FAILURE, "restore", given().header("Kumbuka-Request-Id", MARK)
                 .header("If-Match", "\"" + TOKEN + "\"").post(admin() + "/default/refusal-open:restore"));
         } finally {
-            DatabaseResource.execute("GRANT UPDATE ON documents.document TO " + DatabaseResource.RUNTIME);
+            DatabaseResource.execute("GRANT UPDATE ON documents.document TO " + DatabaseResource.RUNTIME,
+                "GRANT UPDATE (schema_version_id) ON documents.document TO " + DatabaseResource.RUNTIME);
         }
 
         assertThat(rows("refusal-open")).as("no refusal wrote anything").isEqualTo(rows);

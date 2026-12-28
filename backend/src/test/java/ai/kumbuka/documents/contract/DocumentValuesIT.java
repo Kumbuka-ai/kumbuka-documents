@@ -80,6 +80,13 @@ class DocumentValuesIT {
             .isEqualTo(3);
         ValueCalls.refused(Surface.REST, ValueCalls.create(Surface.REST, scope, "reports", "q2",
             "{\"status\":\"parked\"}"), "VALUE_UNDECLARED", 422, List.of("values.status"));
+        Response listed = given().queryParam("target", "document").queryParam("select", "*")
+            .get("/api/" + scope + "/reports");
+        assertThat(listed.statusCode()).as(listed.asString()).isEqualTo(200);
+        List<Map<String, Object>> objects = listed.jsonPath().getList("objects.fields");
+        assertThat(objects).as("no object of a query carries the schema version or the values of a document that "
+            + "carries them: " + listed.asString()).hasSize(2)
+            .allSatisfy(fields -> assertThat(fields).doesNotContainKeys("schema_version", "values"));
         assertThat(DatabaseResource.asRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER, "SELECT count(*) FROM "
             + "document d JOIN schema_version v ON v.id = d.schema_version_id WHERE d.slug = 'q4' AND v.number = 2 "
             + "AND d.scope_id = v.scope_id")).as("the store holds version 2 on q4").isEqualTo(1);

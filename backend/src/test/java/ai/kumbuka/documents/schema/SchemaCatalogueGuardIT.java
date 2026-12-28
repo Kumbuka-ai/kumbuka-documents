@@ -273,6 +273,18 @@ class SchemaCatalogueGuardIT {
         }
         assertThat(updatableColumns("document")).as("the schema version of a document lies within the grants of "
             + "UPDATE on document, the table grant of V2 and the column grant of V10").contains("schema_version_id");
+        assertThat(columnGrant("schema_version_id")).as("the column grant of V10 itself, which keeps the column "
+            + "granted where the table grant of V2 is narrowed to columns").isTrue();
+        DatabaseResource.asMigrator("REVOKE UPDATE (schema_version_id) ON documents.document FROM "
+            + DatabaseResource.RUNTIME);
+        try {
+            assertThat(columnGrant("schema_version_id"))
+                .as("RED STATE: without the column grant of V10 the reading finds none").isFalse();
+        } finally {
+            DatabaseResource.asMigrator("GRANT UPDATE (schema_version_id) ON documents.document TO "
+                + DatabaseResource.RUNTIME);
+        }
+        assertThat(columnGrant("schema_version_id")).as("the column grant is back").isTrue();
 
         DatabaseResource.asMigrator("GRANT UPDATE (value) ON documents.field_value_item TO "
             + DatabaseResource.RUNTIME);
@@ -296,6 +308,19 @@ class SchemaCatalogueGuardIT {
             + "a.attname), '') FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'documents." + table + "'::regclass "
             + "AND a.attnum > 0 AND NOT a.attisdropped AND has_column_privilege('" + DatabaseResource.RUNTIME
             + "', a.attrelid, a.attnum, 'UPDATE')");
+    }
+
+    /**
+     * Whether the column {@code column} of {@code document} carries a grant of
+     * UPDATE to the runtime role of its own, in its access list, apart from
+     * the table grant {@code has_column_privilege} counts as well.
+     */
+    private static boolean columnGrant(String column) {
+        return "true".equals(DatabaseResource.textAsRuntime(TENANT, WRITER, "SELECT coalesce(bool_or(acl.grantee = "
+            + "(SELECT oid FROM pg_catalog.pg_roles WHERE rolname = '" + DatabaseResource.RUNTIME + "') AND "
+            + "acl.privilege_type = 'UPDATE'), false)::text FROM pg_catalog.pg_attribute a, "
+            + "aclexplode(coalesce(a.attacl, '{}'::aclitem[])) acl WHERE a.attrelid = 'documents.document'::regclass "
+            + "AND a.attname = '" + column + "'"));
     }
 
     private static String privileges() {

@@ -11,8 +11,8 @@ package ai.kumbuka.documents.domain;
  * The members of a document a query shows, in the fixed order of its complete
  * object: the members a read with {@code include=meta} shows, in its order,
  * but {@code derived}, whose text a read alone carries, and
- * {@code schema_version} and {@code values}, which a read, a create and an
- * edit alone carry; then
+ * {@code schema_version} and {@code values}, which no object of a query
+ * carries ({@link DocumentView}); then
  * {@value SummaryState#MEMBER}, the state of its machine-maintained summary;
  * then {@code totals}, the sums over its sections by the rule of the outline
  * ({@link OutlineTotals}). Where the call sends no {@code select}, a document

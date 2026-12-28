@@ -43,15 +43,19 @@ import static org.assertj.core.api.Assertions.assertThat;
  * field maintained by machine; every type takes a valid value through create
  * and through edit and answers it in its answer form, on REST and on MCP; and
  * every refusal of the order of the values is observed with its code and its
- * path, on create and on edit, each with its red state: the check of that one
- * case switched off by the test double of the type check
- * ({@link SwitchableTypeCheck}, a replaceable part, DEC-0060 C11), the same
- * call is no longer refused with its code, and switched on again, it is. The
+ * path, on create and on edit, on both surfaces, each with its red state on a
+ * create over REST: the check of that one case switched off by the test
+ * double of the type check ({@link SwitchableTypeCheck}, a replaceable part,
+ * DEC-0060 C11), the same create is laid down, or fails where the value cannot
+ * take its stored form, and switched on again, it is refused as before. The
  * round trips of C12 and C13 and the cases of C4 are read back on both
  * surfaces, and a record and a versioned_ref, which the community build does
  * not carry, are planted by SQL as a schema version past the declaration and
  * refused on every write. The log lines of the refused calls are caught and
- * hold no value sent, nor does any refusal. The expected forms are literals
+ * hold no value sent, nor does any refusal, checked for every case whose value
+ * is distinct enough to be found in a text -- a truth value, a duration such
+ * as {@code P} or {@code P1M} and the name of a choice are not, and the
+ * refusal of a missing field sends no value. The expected forms are literals
  * of DEC-0060 C6, C12 and C13 and of the order that builds the values.
  */
 @QuarkusTest
@@ -80,6 +84,7 @@ class ValueConformanceGuardIT {
         + "\"score\":{\"type\":\"number\",\"maintained\":\"machine\"}}";
     private static final String REQUIRED = "\"needed\":\"present\",\"needed_many\":[\"low\"]";
     private static final String LINK = "documents://values-conformance/catalogue/target";
+    private static final String OTHER_LINK = "documents://values-conformance/catalogue/other/part";
     private static final String INVALID = "ARGUMENT_INVALID";
     private static final String MISSING = "ARGUMENT_MISSING";
     private static final String UNKNOWN = "ARGUMENT_UNKNOWN";
@@ -112,8 +117,8 @@ class ValueConformanceGuardIT {
         new Case("\"level\":\"medium\"", UNDECLARED, "values.level", "medium"),
         new Case("\"levels\":[\"low\",\"medium-level\"]", UNDECLARED, "values.levels.1", "medium-level"),
         new Case("\"flag\":\"true\"", INVALID, "values.flag", ""),
-        new Case("\"amount\":\"12.5\"", INVALID, "values.amount", ""),
-        new Case("\"note\":17", INVALID, "values.note", ""),
+        new Case("\"amount\":\"98765.4321\"", INVALID, "values.amount", "98765.4321"),
+        new Case("\"note\":9876543210123", INVALID, "values.note", "9876543210123"),
         new Case("\"notes\":\"one-scalar-sent\"", INVALID, "values.notes", "one-scalar-sent"),
         new Case("\"note\":[\"listed-text-sent\"]", INVALID, "values.note", "listed-text-sent"),
         new Case("\"link\":\"not-an-address-sent\"", INVALID, "values.link", "not-an-address-sent"),
@@ -132,8 +137,8 @@ class ValueConformanceGuardIT {
         new Case("\"day\":\"2026-02-30\"", INVALID, "values.day", "2026-02-30"),
         new Case("\"note\":\"" + "x".repeat(4097) + "\"", INVALID, "values.note", "x".repeat(4097)),
         new Case("\"levels\":[\"low\",\"low\"]", INVALID, "values.levels.1", ""),
-        new Case("\"links\":[\"" + LINK + "\",\"" + LINK + "\"]", INVALID, "values.links.1", ""),
-        new Case("\"score\":3", INVALID, "values.score", ""));
+        new Case("\"links\":[\"" + LINK + "\",\"" + LINK + "\"]", INVALID, "values.links.1", LINK),
+        new Case("\"score\":314159265", INVALID, "values.score", "314159265"));
 
     private final List<String> lines = new CopyOnWriteArrayList<>();
     private final Handler catcher = new Handler() {
@@ -221,13 +226,18 @@ class ValueConformanceGuardIT {
 
             MoveCalls.Answer edited = ValueCalls.edit(surface, SCOPE, FOLDER, slug, ValueCalls.token(created), null,
                 "{\"flag\":false,\"amount\":-0,\"at\":\"2026-12-20t10:18:00z\",\"clock\":\"00:00:00\","
-                    + "\"span\":\"P1DT0.5S\",\"notes\":[],\"level\":\"low\",\"secret\":\"a\",\"days\":null}");
+                    + "\"span\":\"P1DT0.5S\",\"notes\":[],\"level\":\"low\",\"secret\":\"a\",\"days\":null,"
+                    + "\"day\":\"2027-01-01\",\"link\":\"" + OTHER_LINK + "\",\"flags\":[false]}");
             assertThat(edited.refused()).as(edited.raw()).isFalse();
             assertThat(edited.body().getBoolean("fields.values.flag")).isFalse();
             assertThat(edited.raw()).contains("\"amount\":0");
             assertThat(edited.body().getString("fields.values.at")).isEqualTo("2026-12-20T10:18:00.000Z");
             assertThat(edited.body().getString("fields.values.span")).isEqualTo("P1DT0.5S");
             assertThat(edited.body().getList("fields.values.notes")).isEmpty();
+            assertThat(edited.body().getString("fields.values.day")).isEqualTo("2027-01-01");
+            assertThat(edited.body().getString("fields.values.link")).isEqualTo(OTHER_LINK);
+            assertThat(edited.body().getList("fields.values.flags")).containsExactly(false);
+            assertThat(edited.body().getString("fields.values.secret")).isEqualTo("a");
             assertThat(edited.body().getMap("fields.values")).as("null removed days, the fields left out stay")
                 .doesNotContainKey("days").containsEntry("level", "low").containsEntry("note", "e\u0301 stays");
         }
@@ -284,9 +294,10 @@ class ValueConformanceGuardIT {
             Logger.getLogger("").removeHandler(catcher);
             SwitchableTypeCheck.bypass(refusal.path());
             MoveCalls.Answer bypassed = ValueCalls.create(Surface.REST, SCOPE, FOLDER, slug("bypassed"), values);
-            assertThat(stillRefused(bypassed, refusal))
+            assertThat(!bypassed.refused() || "UNEXPECTED_FAILURE".equals(bypassed.reason()))
                 .as("RED STATE, observed: the check of " + refusal.path() + " switched off, the same create is no "
-                    + "longer refused with " + refusal.reason() + ": " + bypassed.raw()).isFalse();
+                    + "longer refused with " + refusal.reason() + ": it is laid down, or it fails where the value "
+                    + "cannot take its stored form: " + bypassed.raw()).isTrue();
             SwitchableTypeCheck.restore();
             Logger.getLogger("").addHandler(catcher);
             refused(Surface.REST, ValueCalls.create(Surface.REST, SCOPE, FOLDER, slug("restored"), values), refusal);
@@ -384,15 +395,6 @@ class ValueConformanceGuardIT {
         } else {
             ValueCalls.refused(surface, answer, refusal.reason(), refusal.status(), List.of(refusal.path()));
         }
-    }
-
-    /** Whether {@code answer} is still the refusal of {@code refusal}, as {@link #refused} holds it. */
-    private static boolean stillRefused(MoveCalls.Answer answer, Case refusal) {
-        if (!answer.refused() || !refusal.reason().equals(answer.reason())) {
-            return false;
-        }
-        return UNKNOWN.equals(refusal.reason())
-            || List.of(refusal.path()).equals(answer.body().getList("data.offenders"));
     }
 
     /** The values of a create that meets {@code member} alone: the required fields beside it, unless it is one. */

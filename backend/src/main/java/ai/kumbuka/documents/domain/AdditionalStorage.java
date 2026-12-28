@@ -14,9 +14,10 @@ import java.util.UUID;
 
 /**
  * The additional storage of the values of the declared fields (DEC-0060
- * C11): a part replaceable at build time, which every write of values hands
- * what it wrote, in the transaction of the write, once the rows of V10 are
- * written. The community default, {@link CommunityAdditionalStorage}, stores
+ * C11): a part replaceable at build time, which every create or edit that
+ * changes a value hands what it changed, in the transaction of the write,
+ * once the rows of V10 are written; a call whose values change nothing hands
+ * it nothing. The community default, {@link CommunityAdditionalStorage}, stores
  * nothing; another edition may replace it.
  */
 public interface AdditionalStorage {

@@ -1431,9 +1431,9 @@ belongs to a field the schema version of its document declares. The service
 holds the canonical form of a value (DEC-0060 C6, RFC 8785) as a function for
 the checksum of a later audit line; no answer and no export carries it, and
 `backend/src/test/resources/contract/canonical-forms.md` proves it byte for
-byte. The type check, a read filter every read of values passes and an
-additional storage every write of values reaches are parts an edition
-replaces at build time; the community edition checks its catalogue, passes
+byte. The type check, a read filter every read of the values of a document
+with a schema version passes and an additional storage every create or edit
+that changes a value reaches are parts an edition replaces at build time; the community edition checks its catalogue, passes
 every value and stores nothing beside the two relations.
 
 **Not yet.** Values on sections, the call `raise` that moves a document to a

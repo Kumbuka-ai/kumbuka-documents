@@ -1226,7 +1226,7 @@ A privilege granted on columns alone is no table privilege and is not part of
 that check: the column grant of `UPDATE` on `folder` (V8) is checked by
 `schema/SchemaCatalogueGuardIT.the_runtime_role_updates_exactly_the_columns_of_a_folder_the_service_changes`,
 and the column grant of `UPDATE (schema_version_id)` on `document` (V10), which the table grant of V2
-covers as well, by
+covers as well and which the test reads in the access list of the column itself, by
 `schema/SchemaCatalogueGuardIT.the_runtime_role_updates_no_column_of_a_value_and_the_schema_version_of_a_document_by_its_grants`.
 The seed `probe/directory.sql` puts rows of both tenants into each of the
 seventeen relations of the service.

@@ -45,9 +45,11 @@ public class RestCall {
      * The reader of a body: a JSON number with a fraction or an exponent is
      * read from its literal as an exact decimal, never through a binary
      * floating point value, so that the value of a declared field of type
-     * number reaches the service as it was sent (DEC-0060 C12).
+     * number reaches the service as it was sent (DEC-0060 C12). Visible in
+     * the package, so that a test can read with it and with its setting
+     * switched off.
      */
-    private static final ObjectMapper JSON = new ObjectMapper()
+    static final ObjectMapper JSON = new ObjectMapper()
         .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
     private static final Pattern UUID_FORM =

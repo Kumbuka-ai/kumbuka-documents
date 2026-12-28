@@ -15,7 +15,7 @@ characters by their code points; `hex` names the bytes of the canonical form
 in UTF-8. The table is the same for every service of the platform; row 22 is
 a value of the table, no address of this service. Row 16 shows that the
 canonical form normalises a text to NFC, while the stored and the answered
-text stay as sent. `surface.CanonicalValueTest` reads every row of it.
+text stay as sent. `adapter.payload.CanonicalFormTableTest` reads every row of it.
 
 | No | Type | many | Input (JSON) | Canonical |
 |---|---|---|---|---|

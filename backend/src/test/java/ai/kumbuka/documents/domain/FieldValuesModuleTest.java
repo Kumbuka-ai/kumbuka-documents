@@ -155,7 +155,7 @@ class FieldValuesModuleTest {
     }
 
     @Test
-    void an_unknown_field_is_answered_with_what_the_version_declares_and_decides_before_every_other_refusal() {
+    void an_unknown_field_is_answered_with_what_the_version_declares_and_decides_before_an_invalid_value() {
         Document carried = document(Optional.of(version.id()));
         assertThatThrownBy(() -> values.prepared(carried, sent("status", "medium", "colour", "red", "amount", "1")))
             .isInstanceOfSatisfying(DocumentsException.class, refused -> {
@@ -167,6 +167,15 @@ class FieldValuesModuleTest {
             DocumentsException.Reason.ARGUMENT_INVALID, List.of("values.amount"));
         refused(() -> values.prepared(carried, sent("status", "medium")),
             DocumentsException.Reason.VALUE_UNDECLARED, List.of("values.status"));
+    }
+
+    @Test
+    void a_missing_field_decides_after_an_unknown_one_and_before_an_invalid_one() {
+        assertThatThrownBy(() -> values.prepared(SCOPE, Optional.of(version), sent("colour", "red", "amount", "1")))
+            .as("unknown and missing").isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_UNKNOWN));
+        refused(() -> values.prepared(SCOPE, Optional.of(version), sent("amount", "1")),
+            DocumentsException.Reason.ARGUMENT_MISSING, List.of("values.status"));
     }
 
     @Test
