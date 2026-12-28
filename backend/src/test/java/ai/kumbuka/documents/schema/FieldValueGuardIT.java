@@ -365,6 +365,7 @@ class FieldValueGuardIT {
         String foreign = id();
         String crossing = id();
         DatabaseResource.executeInOne(folder(elsewhere, TENANT, VISIBLE_ID, FOLDER + "-foreign"),
+            schemaVersion(id(), TENANT, VISIBLE_ID, elsewhere, 1),
             definition(foreign, TENANT, VISIBLE_ID, elsewhere, "foreign"),
             schemaVersion(crossing, TENANT, VISIBLE_ID, rows.folder(), 2),
             member(id(), TENANT, VISIBLE_ID, crossing, foreign, 0));

@@ -60,4 +60,13 @@ class CanonicalValueTest {
             throw new IllegalStateException(unreadable);
         }
     }
+
+    @Test
+    void a_text_escapes_the_controls_as_json_stringify_does_and_leaves_the_rest_as_it_stands() {
+        String text = "\b\t\n\f\r\u0001\u001f\u007f/\u00e9\"\\";
+        assertThat(new String(CanonicalValue.of("text", false, List.of(text)), StandardCharsets.UTF_8))
+            .as("the five short escapes, other C0 controls as \\u00xx in lower-case hex, U+007F, the solidus and "
+                + "non-ASCII unescaped (RFC 8785, section 3.2.2.2)")
+            .isEqualTo("\"\\b\\t\\n\\f\\r\\u0001\\u001f\u007f/\u00e9\\\"\\\\\"");
+    }
 }

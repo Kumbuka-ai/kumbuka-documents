@@ -2138,12 +2138,6 @@ public class DocumentService {
     }
 
     /**
-     * The scope a write goes to, read again from the platform's read contract:
-     * a locked or a retired scope takes no write, an object rule decided after
-     * the permission (C8.7, REA-0001 S2). A scope the subject no longer sees
-     * answers {@code NOT_FOUND}.
-     */
-    /**
      * Refuses the write where the scope {@code scopeId}, read again now at the
      * write boundary, once the call holds its locks, no longer takes it: no
      * longer visible to the bound subject ({@code NOT_FOUND}), or locked or
@@ -2163,6 +2157,12 @@ public class DocumentService {
         }
     }
 
+    /**
+     * The scope a write goes to, read again from the platform's read contract:
+     * a locked or a retired scope takes no write, an object rule decided after
+     * the permission (C8.7, REA-0001 S2). A scope the subject no longer sees
+     * answers {@code NOT_FOUND}.
+     */
     private Scope writable(String scope, String caller) {
         scopes.bindSubject(caller);
         Scope target = scopes.find(scope)
