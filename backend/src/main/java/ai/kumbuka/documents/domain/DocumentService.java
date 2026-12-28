@@ -759,8 +759,9 @@ public class DocumentService {
      * {@code folder}/{@code slug} of {@code scope} (REA-0001 S6, D7). The lock
      * and the retirement of the scope are read now, as for a create; the
      * document is locked, and a document in the trash takes no write
-     * ({@code TRANSITION_REFUSED}); the section is locked after it, laid down
-     * or not, and once both locks are held the state of the scope is read
+     * ({@code TRANSITION_REFUSED}); a section that stands is locked after it
+     * -- a free address has no row to lock, and the lock of the document holds
+     * it --, and once these locks are held the state of the scope is read
      * again ({@link #requireWritableNow}), before either branch below, so that
      * a scope locked or retired while the call waited for them takes no
      * write.

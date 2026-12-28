@@ -498,12 +498,12 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   (`conflict_token` on MCP) and an optional idempotency key. `values` holds
   the values of the declared fields of the section, in the form and with the
   rules of an edit, checked against the schema version the document carries
-  ([Values of declared fields](#values-of-declared-fields)). Once the
-  document and the section are locked, the lock of the scope is read again
-  (`SCOPE_LOCKED`), before the section is laid down or written in place, so
-  that a scope locked while the call waited takes no write; a field it names
+  ([Values of declared fields](#values-of-declared-fields)); a field it names
   is written as a whole, one it leaves out stays, and `null` removes the value
-  of a section that stands. Its address names a section; a document address is refused
+  of a section that stands. Once the document is locked, and a section that
+  stands after it, the lock of the scope is read again (`SCOPE_LOCKED`),
+  before the section is laid down or written in place, so that a scope locked
+  while the call waited takes no write. Its address names a section; a document address is refused
   with `ADDRESS_TRUNCATED` on MCP and `VERB_NOT_CARRIED` on REST. On a free
   address -- no section of that slug in the document -- it lays the section
   down (201 with `Location` on REST): `title` and `body` are both required, the

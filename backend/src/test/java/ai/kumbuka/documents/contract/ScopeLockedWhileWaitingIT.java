@@ -45,6 +45,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * section down and one in place, each with values, on REST and on MCP. The
  * red state was observed in the checks of this pull request on the head before
  * the read after the locks was built: each call there went through and wrote.
+ * The connection holds the row of the document for a write, which both of its
+ * branches lock first; that the scope is read after the lock of a section
+ * that stands as well is held by the module test of the write
+ * ({@code SectionWriteValuesModuleTest}).
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
