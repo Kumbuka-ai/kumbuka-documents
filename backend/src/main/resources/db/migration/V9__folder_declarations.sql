@@ -231,8 +231,8 @@ CREATE TRIGGER field_definition_acyclic_once BEFORE UPDATE ON field_definition
 -- THE CLOSURE. After a membership is inserted, its schema version, and after a
 -- value or a target folder, its membership, must be found, of the same tenant
 -- and scope, and laid down by the current transaction. A parent that does not
--- exist, or one of another scope, is refused first by the composite foreign key
--- of the relation (foreign_key_violation): its internal trigger (named
+-- exist is refused first by the composite foreign key of the relation
+-- (foreign_key_violation): its internal trigger (named
 -- RI_ConstraintTrigger_...) fires before the closure, as triggers of one kind
 -- fire in the order of their names. The branch NOT FOUND of the function is the
 -- second wall, which holds where that foreign key is missing. What reaches the

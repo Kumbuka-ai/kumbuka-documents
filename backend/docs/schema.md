@@ -421,10 +421,10 @@ restrictive policy for INSERT of the common shape.
   admits a membership only where its schema version is found, of the same tenant and scope, with
   `laid_in` equal to `pg_current_xact_id()`; the same function stands `AFTER INSERT` as
   `schema_choice_value_in_its_transaction` and `schema_target_folder_in_its_transaction`, against the
-  membership of a value and of a target folder. A parent that does not exist, or one of another scope,
-  is refused first by the composite foreign key of the relation (`foreign_key_violation`, `23503`),
-  whose internal trigger (`RI_ConstraintTrigger_…`) fires before the closure, as triggers of one kind
-  fire in the order of their names; the branch "not found" of the function is the second wall, which
+  membership of a value and of a target folder. A parent that does not exist is refused first by the
+  composite foreign key of the relation (`foreign_key_violation`, `23503`), whose internal trigger
+  (`RI_ConstraintTrigger_…`) fires before the closure, as triggers of one kind fire in the order of
+  their names; the branch "not found" of the function is the second wall, which
   holds where that foreign key is missing. What reaches the function and fails it -- a parent of
   another tenant, a parent laid down by another transaction, and, without the foreign key, a parent
   not found or of another scope -- it refuses with `check_violation` (`23514`).
