@@ -129,7 +129,7 @@ class QuerySelectIT {
     }
 
     @Test
-    void every_member_of_a_document_is_the_read_with_meta_but_for_derived_its_summary_state_and_its_totals() {
+    void every_member_of_a_document_is_the_read_with_meta_but_for_derived_values_its_summary_state_and_totals() {
         JsonPath read = MoveCalls.readIn(Surface.REST, SCOPE, "alpha", "meta", Optional.empty()).body();
         assertThat(read.getMap("fields")).as("the read shows the derived summary").containsKey("derived");
         for (Surface surface : Surface.values()) {
@@ -149,7 +149,9 @@ class QuerySelectIT {
             assertThat(fields.remove("totals")).isNotNull();
             Map<String, Object> meta = new LinkedHashMap<>(read.getMap("fields"));
             meta.remove("derived");
-            assertThat(fields).as(way + ": member by member the read with meta, without derived").isEqualTo(meta);
+            assertThat(meta.remove("values")).as("a document of default holds no value").isEqualTo(Map.of());
+            assertThat(fields).as(way + ": member by member the read with meta, without derived and values")
+                .isEqualTo(meta);
             assertThat(page.getString("objects[0].address")).isEqualTo(read.getString("address"));
             assertThat(page.getString("objects[0].conflict_token")).isEqualTo(read.getString("conflict_token"));
         }

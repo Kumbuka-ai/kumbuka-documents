@@ -72,7 +72,7 @@ class EdgeServiceModuleTest {
     private final DocumentService service = new DocumentService(documents, sections, edges,
         mock(IdempotencyRepository.class), scopes, mock(TagAttachmentRepository.class),
             mock(MachineFieldRepository.class), mock(FolderRepository.class), mock(SchemaRepository.class),
-        tenants, Clock.fixed(NOW, ZoneOffset.UTC));
+        CommunityFieldValues.of(), tenants, Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
         new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), new Stamp(WRITER, LAID));
 

@@ -67,7 +67,8 @@ class QueryServiceModuleTest {
     private final TenantContext tenants = mock(TenantContext.class);
     private final DocumentService service = new DocumentService(documents, sections, mock(EdgeRepository.class),
         mock(IdempotencyRepository.class), mock(ScopeAccessRepository.class), tags, machineFields,
-        mock(FolderRepository.class), mock(SchemaRepository.class), tenants, Clock.fixed(NOW, ZoneOffset.UTC));
+        mock(FolderRepository.class), mock(SchemaRepository.class), CommunityFieldValues.of(), tenants,
+        Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
     void aTenant() {
@@ -303,7 +304,7 @@ class QueryServiceModuleTest {
         EdgeRepository edges = mock(EdgeRepository.class);
         DocumentService reading = new DocumentService(documents, sections, edges, mock(IdempotencyRepository.class),
             mock(ScopeAccessRepository.class), tags, machineFields, mock(FolderRepository.class),
-            mock(SchemaRepository.class), tenants,
+            mock(SchemaRepository.class), CommunityFieldValues.of(), tenants,
             Clock.fixed(NOW, ZoneOffset.UTC));
         Document laid = new Document(UUID.randomUUID(), SCOPE_ID, new DocumentDraft("default", "laid", "t", "p", "en"),
             new Stamp("probe-writer", LAID));

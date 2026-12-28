@@ -19,6 +19,7 @@ import ai.kumbuka.documents.domain.PageRequest;
 import ai.kumbuka.documents.domain.Projection;
 import ai.kumbuka.documents.domain.QueryModel;
 import ai.kumbuka.documents.domain.SectionWrite;
+import ai.kumbuka.documents.domain.SentValues;
 import ai.kumbuka.documents.domain.SortKey;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -71,6 +72,8 @@ public class SurfaceDeclaration {
     private static final String DEFAULT = "default";
     private static final String VERSION = "version";
     private static final String ANSWER_OBJECT = "object";
+    /** The type of an argument that is a JSON object, the word the shape of an answer that is one uses too. */
+    private static final String TYPE_OBJECT = ANSWER_OBJECT;
     private static final String ANSWER_PAGE = "page";
     private static final String ANSWER_CATALOGUE = "catalogue";
 
@@ -148,12 +151,13 @@ public class SurfaceDeclaration {
                 argument("folder", true, arguments.folder()),
                 argument("slug", true, arguments.slug(Bound.of(AddressParser.SLUG_MAXIMUM))),
                 argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey()),
+                values(),
                 field(ArgumentNames.TITLE, true, arguments.title(Bound.of(DocumentDraft.TITLE_MAXIMUM))),
                 field("purpose", true, arguments.purpose(Bound.of(DocumentDraft.PURPOSE_MAXIMUM))),
                 field("language", true, arguments.language())),
                 codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.SELECTOR_WITHDRAWN,
                     RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED, RefusalCode.ADDRESS_OCCUPIED,
-                    RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED, RefusalCode.VALUE_UNDECLARED)),
             call(Verb.READ, tools.read(), ANSWER_OBJECT, List.of(
                 argument(ArgumentNames.ADDRESS, true, arguments.readAddress()),
                 include(),
@@ -164,6 +168,7 @@ public class SurfaceDeclaration {
                 argument(ArgumentNames.ADDRESS, true, arguments.address()),
                 argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.conflictToken()),
                 argument(ArgumentNames.IDEMPOTENCY_KEY, false, arguments.idempotencyKey()),
+                values(),
                 field(ArgumentNames.TITLE, false, arguments.titleChange(Bound.of(DocumentDraft.TITLE_MAXIMUM))),
                 field("purpose", false, arguments.purposeChange(Bound.of(DocumentDraft.PURPOSE_MAXIMUM))),
                 field("summary", false, arguments.summaryChange(Bound.of(DocumentEdit.SUMMARY_MAXIMUM))),
@@ -171,7 +176,7 @@ public class SurfaceDeclaration {
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.VERB_NOT_CARRIED, RefusalCode.SCOPE_READ_ONLY,
                     RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED,
                     RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
-                    RefusalCode.IDEMPOTENCY_KEY_REUSED)),
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED, RefusalCode.VALUE_UNDECLARED)),
             call(Verb.QUERY, tools.query(), ANSWER_PAGE, List.of(
                 argument(ArgumentNames.SCOPE, true, arguments.scope()),
                 argument("folder", true, arguments.listedFolder()),
@@ -396,6 +401,17 @@ public class SurfaceDeclaration {
             inputVersion,
             field(MachineField.SUMMARY, false, arguments.derivedSummary(Bound.of(MachineField.SUMMARY_MAXIMUM))),
             suggestions);
+    }
+
+    /**
+     * {@code values} of a create and an edit, an object at the top level
+     * (REA-0002 S3): the values of the declared fields by field name, which
+     * the schema version of the document decides, so the declaration names
+     * the object and not its members.
+     */
+    private Map<String, Object> values() {
+        return argument(ArgumentNames.VALUES, TYPE_OBJECT, false, arguments.values(Bound.of(SentValues.FIELDS_MAXIMUM),
+            Bound.of(SentValues.ELEMENTS_MAXIMUM)));
     }
 
     /** {@code order}, an array of slugs under {@code fields} (C5.4: {@code item_pattern}). */

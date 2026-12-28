@@ -25,7 +25,13 @@ versions of a folder (`schema_version`, `field_definition`,
 key `uq_folder_id_scope` on `folder`, the trigger
 `field_definition_acyclic_once`, the two triggers that set the column `laid_in`
 and the three that close a schema version once committed, and gives the runtime role `UPDATE` on three
-more columns of `folder`. The migrations are the source; this file describes them and names, for each
+more columns of `folder`, and `V10__document_field_values.sql`, which adds the column `schema_version_id`
+to `document` with its foreign key, the check `ck_document_schema_version_not_default` and the trigger
+`document_schema_version_held`, the two relations of the values of declared fields (`field_value`,
+`field_value_item`) with the trigger `field_value_applicable`, and gives the runtime role `SELECT`
+and `INSERT` on both, `DELETE` on `field_value` alone and the column grant `UPDATE (schema_version_id)`
+on `document`. The
+migrations are the source; this file describes them and names, for each
 invariant the database holds, the test that proves it against PostgreSQL:
 under the runtime role, except where the section "Invariants and the tests that
 prove them" names another role for the test.
@@ -55,11 +61,12 @@ it; the restrictive policies below name `platform.scope_access`.
 
 ## Common shape
 
-The relations of the service are the fifteen below: `document`,
+The relations of the service are the seventeen below: `document`,
 `idempotency_key`, `section`, `folder`, `tag_attachment`, `edge`,
 `attachment_reference`, `redirect`, `export_job`, `machine_field`,
 `schema_version`, `field_definition`, `schema_version_field`,
-`schema_choice_value` and `schema_target_folder`. The schema `documents`
+`schema_choice_value`, `schema_target_folder`, `field_value` and
+`field_value_item`. The schema `documents`
 holds one relation more, Flyway's migration history `flyway_schema_history`.
 It is Flyway's table, which the service neither writes nor reads, so the
 statements of this file about the relations of the service do not cover it,
@@ -80,7 +87,8 @@ A session without `app.tenant_id` sees no row and writes none.
 Every relation but `idempotency_key` (`document`, `section`, `folder`,
 `tag_attachment`, `edge`, `attachment_reference`, `redirect`, `export_job`,
 `machine_field`, `schema_version`, `field_definition`, `schema_version_field`,
-`schema_choice_value`, `schema_target_folder`) also carries a restrictive policy for INSERT, named `<table>_scope_visible`:
+`schema_choice_value`, `schema_target_folder`, `field_value`, `field_value_item`) also carries a
+restrictive policy for INSERT, named `<table>_scope_visible`:
 
 ```sql
 AS RESTRICTIVE FOR INSERT
@@ -91,8 +99,9 @@ It admits a new row only into a scope the bound tenant and subject see.
 Restrictive, it narrows the tenant policy and never widens it.
 
 `document` carries a second restrictive policy, for DELETE (V5); `machine_field`
-carries one of the same form (V6, below), and these two are the relations with
-a policy `FOR DELETE`. The tenant policies of every relation apply to every
+(V6, below) and `field_value` (V10, below) carry one of the same form, and these
+three are the relations with a policy `FOR DELETE`; `field_value_item` needs
+none, since the runtime role holds no `DELETE` on it. The tenant policies of every relation apply to every
 command:
 
 ```sql
@@ -137,7 +146,7 @@ sequence `idempotency_key_id_seq`.
 
 ## Relations
 
-### `document` (V1, V2, V5, V7)
+### `document` (V1, V2, V5, V7, V10)
 
 The head of a document.
 
@@ -161,15 +170,29 @@ The head of a document.
 | `updated_at` | `timestamptz` | not null |
 | `creator` | `text` | null |
 | `contributor` | `text` | null |
+| `schema_version_id` | `uuid` | null (V10), the schema version the document carries |
 
 - Keys: `document_pkey` (`id`); `uq_document_address` (`tenant_id, scope_id, folder, slug`), one document
   per address; `uq_document_id_scope` (`id, scope_id`), the target of every relation that hangs on a document.
 - Checks: `ck_document_existence`, `existence IN ('live', 'trashed', 'tombstone')`, the states of both
-  editions.
+  editions; `ck_document_schema_version_not_default` (V10), `schema_version_id IS NULL OR folder <>
+  'default'`, so a document of `default` carries no schema version, also where a row of the folder
+  `default` exists.
+- Schema version (V10): `fk_document_schema_version_scope` (`schema_version_id, scope_id`) to
+  `schema_version (id, scope_id)`, so the database refuses a version of another scope; no index of its
+  own, since a schema version is never deleted and its key never changed. The trigger
+  `document_schema_version_held` (`AFTER INSERT OR UPDATE OF schema_version_id, folder, scope_id`)
+  admits a schema version only where it is one of the folder row whose selector is the document's
+  `folder`, of the same tenant and scope, and, on an update, only where every value of the document and
+  of its sections stays one of a member of the version the document then carries ("Applicable schema",
+  under the values below). create sets the column to the version in force of the folder, read under the
+  lock of its row in the transaction of the create; no call of V10 changes it, and the entity maps it
+  `updatable = false`, so an edit names it in no `UPDATE`.
 - Index: `idx_document_folder_created_at` (`tenant_id, scope_id, folder, created_at, slug`), the listing
   of a folder by creation time (V2).
-- Deletion: nothing references out of it. A document is deleted with its sections, its tag attachments
-  and its edges (cascades below).
+- Deletion: nothing references out of it but its schema version. A document is deleted with its
+  sections, its tag attachments, its edges, its machine fields and the values of its declared fields
+  (cascades below).
 - Policies: `document_tenant_isolation`, `document_scope_visible`, `document_scope_visible_delete` (V5).
 - `folder` is text, not a reference to `folder`: the folder `default` is a constant of the service.
 - `creator` and `contributor` (V7), without a default: see "Who laid an object down and who changed it last" below.
@@ -178,8 +201,8 @@ The head of a document.
 |---|---|
 | `SELECT` | read, query, digest |
 | `INSERT` | create |
-| `UPDATE` | edit, trash and restore (the row lock and the change); write that lays a section down and remove, which set `updated_at` and `contributor` of the document; the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, that tag_attach, tag_detach and derive take on the document, on a section address before its section, without changing the row, and that empty takes on every document of its list before it deletes them |
-| `DELETE` | empty, on the administration surface, the one call that deletes a document (V5), in a scope the subject sees (`document_scope_visible_delete`, V5); the cascades of V3, V4 and V6 take its sections, tag attachments, edges, attachment references and machine fields with it |
+| `UPDATE` (V2, on every column; V10 adds the column grant `UPDATE (schema_version_id)`, which changes no privilege the table grant gives and keeps the column granted where a later step narrows that grant to columns) | edit, trash and restore (the row lock and the change); write that lays a section down and remove, which set `updated_at` and `contributor` of the document; the row lock (`FOR UPDATE`) that write, remove, curate, protect and unprotect take on the document before its section, that tag_attach, tag_detach and derive take on the document, on a section address before its section, without changing the row, and that empty takes on every document of its list before it deletes them |
+| `DELETE` | empty, on the administration surface, the one call that deletes a document (V5), in a scope the subject sees (`document_scope_visible_delete`, V5); the cascades of V3, V4, V6 and V10 take its sections, tag attachments, edges, attachment references, machine fields and the values of its declared fields with their elements with it |
 
 ### `idempotency_key` (V1)
 
@@ -767,6 +790,115 @@ take the rows with their owner on a remove and on the emptying of the trash.
 | `UPDATE` | derive, a name the owner carries, written anew |
 | `DELETE` | derive, a name sent as `null`, in a scope the subject sees (`machine_field_scope_visible_delete`) |
 
+### The values of declared fields (V10)
+
+The values of the fields a folder declares (REA-0002 S3, S4; DEC-0060 C2 to
+C4; the data model, class FieldValue), held in two relations. A value is one
+field of one owner, a document or a section, and references the field
+definition it is a value of; its elements are rows of their own, one per
+element at its position from 0: a field that is not many holds one, a field
+that is many holds its list in order, and the empty list of a field that is
+many is a value without an element, distinct from a field never written,
+which has no value. In this step only a document writes values, through
+create and edit; a section follows with a later step. A field is written as
+a whole: edit deletes the value that stands of a field it writes anew or
+sends as `null`, its elements going with it by the cascade, and lays the new
+one down; no row is updated. The form of a value -- its type, the bounds of
+DEC-0060 C7, the values of a choice, one element for a field that is not
+many, no repetition in the list of a choice or a reference -- and the
+required fields are the service's: the type check of the build decides them
+before anything is written (`domain.TypeCheck`, `domain.FieldValues`). The
+database holds the places of a value. Every statement binds `scope_id`
+(`repository.FieldValueRepository`), and a deletion of a value it read in its
+transaction that deletes another number of rows than one fails and rolls the
+transaction back, values the same call wrote before it included
+(`contract/ValueDeletionGuardIT`). Each relation carries the tenant policy and the restrictive
+policy for INSERT of the common shape; `field_value` carries a restrictive
+policy for DELETE (`field_value_scope_visible_delete`) of the form of
+`machine_field` besides. The runtime role holds no `DELETE` on
+`field_value_item`: an element goes only with its value, by the cascade of
+`fk_field_value_item_field_value_scope`, a referential action that runs as the
+owner of the table.
+
+#### `field_value`
+
+| Column | Type | Null |
+|---|---|---|
+| `id` | `uuid` | not null |
+| `tenant_id` | `uuid` | not null |
+| `scope_id` | `uuid` | not null |
+| `document_id` | `uuid` | null |
+| `section_id` | `uuid` | null |
+| `field_definition_id` | `uuid` | not null |
+
+- Keys: `field_value_pkey` (`id`); `uq_field_value_id_scope` (`id, scope_id`), the target of the elements;
+  `uq_field_value_document_field` (`document_id, field_definition_id`) and `uq_field_value_section_field`
+  (`section_id, field_definition_id`), one value per owner and field (a null owner column never
+  collides).
+- Foreign keys: `fk_field_value_document_scope` (`document_id, scope_id`) to `document (id, scope_id)` and
+  `fk_field_value_section_scope` (`section_id, scope_id`) to `section (id, scope_id)`, both
+  `ON DELETE CASCADE`, as every relation on a document and a section; `fk_field_value_field_definition_scope`
+  (`field_definition_id, scope_id`) to `field_definition (id, scope_id)`, without an index of its own,
+  since a definition is never deleted and its key never changed.
+- Check: `ck_field_value_one_owner`, `num_nonnulls(document_id, section_id) = 1`.
+- Trigger: `field_value_applicable` (`AFTER INSERT`, function `field_value_applicable`): the owner of the
+  value -- for a section, its document -- must be found, of the same tenant and scope, carrying a schema
+  version, and the field definition must be a member of that version and a definition of the folder of
+  that version (`field_definition.folder_id` equal to `schema_version.folder_id`; `check_violation`,
+  `23514`). The membership alone does not hold the second: the foreign keys of `schema_version_field`
+  bind its version and its definition to the same scope, not to the same folder, so a membership
+  planted past the service could pair them across two folders. The owner is read with `FOR SHARE` --
+  the document, for a section the section and its document --, so that the insert of a value and a
+  concurrent update of the schema version, the folder or the scope of its document wait for each
+  other; `FOR KEY SHARE` would not, since `schema_version_id` is no key column. An owner or a definition that does not exist in the scope is refused first by the composite
+  foreign key (`23503`), whose internal trigger fires before, as triggers of one kind fire in the order
+  of their names. The function reads the tables qualified and runs with `search_path = documents,
+  pg_temp`, as the functions of V9 do; `EXECUTE` on it and on `document_schema_version_held` is revoked
+  from `PUBLIC`.
+
+#### `field_value_item`
+
+| Column | Type | Null |
+|---|---|---|
+| `id` | `uuid` | not null |
+| `tenant_id` | `uuid` | not null |
+| `scope_id` | `uuid` | not null |
+| `field_value_id` | `uuid` | not null |
+| `position` | `integer` | not null |
+| `value` | `text` | not null, the element in the form the service stores |
+
+- Keys: `field_value_item_pkey` (`id`); `uq_field_value_item_position` (`field_value_id, position`), which
+  also serves the foreign key and the read of the elements in their order;
+  `fk_field_value_item_field_value_scope` (`field_value_id, scope_id`) to `field_value (id, scope_id)`,
+  `ON DELETE CASCADE`.
+- Check: `ck_field_value_item_position`, `position >= 0`.
+- The stored form: a number as a decimal in plain notation with the scale it was sent with; a datetime
+  in UTC with three digits of the fraction (`YYYY-MM-DDTHH:MM:SS.sssZ`); a time as `HH:MM:SS.sss`; a
+  duration as its whole number of milliseconds; a text as sent; a date, a choice, a reference and a
+  secret_ref as their text; a boolean as `true` or `false`.
+
+| Relation | Privilege | Call that needs it |
+|---|---|---|
+| both | `SELECT` | every answer that shows a document as a read with `include=meta` does, the read itself, its outline and its full document, the answers of create, edit, remove, trash, restore, tag_attach, tag_detach and derive on a document, a repeated idempotency key and the document a `CONFLICT_TOKEN_STALE` carries; edit, which compares the values that stand with those it writes; the export, which writes them |
+| both | `INSERT` | create and edit, which lay a value and its elements down |
+| `field_value` | `DELETE` | edit, which deletes the value that stands of a field it writes anew or sends as `null`, in a scope the subject sees; the elements go with their value by the cascade |
+
+No `DELETE` on `field_value_item`
+(`schema/FieldValueGuardIT.the_runtime_role_deletes_no_element_itself_and_the_elements_go_with_their_value_and_their_document`),
+and no `UPDATE` on either (`schema/SchemaCatalogueGuardIT.the_runtime_role_updates_no_column_of_a_value_and_the_schema_version_of_a_document_by_its_grants`,
+`schema/FieldValueGuardIT.the_runtime_role_updates_no_value_and_no_element_so_a_field_is_written_as_a_whole`).
+
+**Applicable schema.** A value belongs to a field definition that is a member
+of the schema version its owner carries, and a document carries only a schema
+version of its own folder: held by the triggers `field_value_applicable` on
+every value laid down and `document_schema_version_held` on every document laid
+down and on every update of its schema version, its folder or its scope, not by
+the service alone. Both compare the folder of the definition with the folder of
+the version, beside the membership. The selector of a folder changes only before its first
+document (V8, V9), so the folder of a document keeps naming the folder row of
+its schema version. The act that raises a document to a later version comes
+with a later step and meets the second trigger.
+
 ## Indexes
 
 Besides `idx_document_folder_created_at`, V3 adds no index beyond its keys. Each
@@ -797,7 +929,12 @@ waiting or running job of a scope by `uq_export_job_one_running`. `redirect` and
 `export_job` have no foreign key. V6 adds no index beyond its keys: its two
 foreign keys and the read of the fields of one owner are served by
 `uq_machine_field_document_name` and `uq_machine_field_section_name`, which
-lead with the owner. V7 adds no index: a filter on `creator` or `contributor`
+lead with the owner. V10 adds no index beyond its keys either: the foreign
+keys of a value to its owners and the read of the values of one document are
+served by `uq_field_value_document_field` and `uq_field_value_section_field`,
+the foreign key of an element and the read of the elements of a value by
+`uq_field_value_item_position`; the foreign keys to a field definition and to
+a schema version need none, since neither is ever deleted. V7 adds no index: a filter on `creator` or `contributor`
 reads within one scope, as the other fields of the filter do. A later read path
 brings its own index with the verb that reads it.
 
@@ -820,8 +957,9 @@ no policy and no grant; the privileges of the runtime role hold per table.
 
 | Deleted | Takes with it |
 |---|---|
-| `document` | its `section` rows, the `tag_attachment` and `machine_field` rows it owns and the `edge` rows whose source it is; through its sections, theirs |
-| `section` | the `tag_attachment` and `machine_field` rows it owns, the `edge` rows whose source it is and its `attachment_reference` rows |
+| `document` | its `section` rows, the `tag_attachment`, `machine_field` and `field_value` rows it owns and the `edge` rows whose source it is; through its sections, theirs |
+| `section` | the `tag_attachment`, `machine_field` and `field_value` rows it owns, the `edge` rows whose source it is and its `attachment_reference` rows |
+| `field_value` | its `field_value_item` rows |
 
 The cascades run as part of the referential actions of the foreign keys. A
 removed section and an emptied document leave none of these rows behind in this
@@ -996,6 +1134,65 @@ state refused keeps to that form. The tests below depart from it as stated:
   a column and a foreign key `ON DELETE CASCADE` from the redirect to the
   document, under which the redirect goes with the document deleted under the
   runtime role; the plant is dropped in a `finally`.
+- `FieldValueGuardIT.a_session_of_one_tenant_reads_no_value_and_no_element_of_another` and
+  `FieldValueGuardIT.a_value_and_an_element_in_a_scope_the_subject_does_not_see_are_refused` follow the
+  form of `RelationTenancyGuardIT`, one relation after the other: `field_value`, then `field_value_item`.
+- `FieldValueGuardIT.a_delete_reaches_no_value_of_a_scope_the_subject_does_not_see` follows the form of
+  `MachineFieldGuardIT` for `field_value`: its red state drops `field_value_scope_visible_delete`.
+- `FieldValueGuardIT.the_runtime_role_updates_no_value_and_no_element_so_a_field_is_written_as_a_whole`
+  begins with the refusal of an `UPDATE` by the missing privilege (`42501`); its red state grants
+  `UPDATE` on one relation at a time, observes the row changed in the transaction that is rolled back,
+  and revokes the grant in a `finally`.
+- `FieldValueGuardIT.the_runtime_role_deletes_no_element_itself_and_the_elements_go_with_their_value_and_their_document`
+  begins with the refusal of a `DELETE` on `field_value_item` by the missing privilege (`42501`); its
+  red state grants `DELETE` on the relation, observes the element deleted, and revokes the grant in a
+  `finally`. It then observes, under the runtime role, a deleted value and a deleted document each take
+  the element with them, in transactions that are rolled back.
+- `FieldValueGuardIT.a_membership_pairing_a_version_with_a_definition_of_another_folder_carries_no_value`
+  plants, as the superuser in one transaction, a second version of a folder whose membership names a
+  definition of another folder, and observes a value on it refused, by `field_value_applicable` on its
+  insert and by `document_schema_version_held` on an update of the version of a document that holds
+  one planted past every trigger. Its red states replace each function, as the migrator, by its own
+  definition read from `pg_get_functiondef` without the comparison of the folders, observe the value
+  admitted, and put the definition back in a `finally`.
+- `FieldValueGuardIT.a_value_waits_for_a_change_of_its_owner_since_its_check_reads_the_owner_under_a_share_lock`
+  reads the source of `field_value_applicable` from `pg_proc` and finds both share locks in it; it then
+  holds the row of a document as an `UPDATE` holds it (`FOR NO KEY UPDATE`) in a transaction of the
+  superuser and observes the insert of a value on it, under the runtime role with a lock timeout of
+  half a second, give up with `lock_not_available` (`55P03`), for a value of the document and for a
+  value of one of its sections alike. Its red state replaces the function by its definition without
+  either share lock, observes both values laid down without waiting, and puts the definition back in a
+  `finally`.
+- `FieldValueGuardIT.a_value_belongs_to_a_member_of_the_schema_version_its_owner_carries` observes four
+  refusals of `field_value_applicable` and of `document_schema_version_held` -- a definition of the
+  folder outside the version its document carries, a member of a version of another folder, a document
+  without a schema version, and a document moved to another folder and its version while its value
+  stays outside that version --, and takes the first trigger away for its red state.
+  `FieldValueGuardIT.a_document_carries_only_a_schema_version_of_its_own_folder_and_none_in_default`
+  takes two guards away, one after the other: the trigger `document_schema_version_held`, then the check
+  `ck_document_schema_version_not_default`, the latter against a folder row named `default` that carries
+  a schema version, so that the trigger admits the row and the check alone refuses it.
+- `FieldValueGuardIT.a_value_has_exactly_one_owner_and_goes_with_it` takes `ck_field_value_one_owner`
+  away for its red state; it then observes, without a red state, the deletion of the document as the
+  superuser take its value and the element with it.
+- `architecture/FieldValueSeparationGuardIT` runs the calls of two scopes with the same folder, field
+  and document names and reads a third copy of the names in the other tenant. It takes three guards
+  away, one after the other: the row level security of `field_value_item`; then
+  `fk_field_value_document_scope`, under which the trigger `field_value_applicable` refuses the value of
+  one scope on the document of the other, the second wall; then that trigger as well, under which the
+  database lays the value down, and the read of the first scope, whose statement binds its scope, still
+  shows its own value alone. Each is put back in a `finally`.
+- `contract/ValueConformanceGuardIT` is the conformance probe of the service against the type catalogue
+  (DEC-0060 C10). Its red states switch the check of one case off at a time through the test double of
+  the type check, a part replaceable at build time (`WithTestParts`), observe the same create no longer
+  refused with its code and its path, switch it on again and observe the refusal back.
+- `contract/ValueDeletionGuardIT` plants, as the migrator, a restrictive policy that hides the value of
+  one field from a `DELETE` of the runtime role, and observes an edit that writes the other field anew
+  and removes the hidden one refused with `UNEXPECTED_FAILURE`, every value, the version, the token and
+  the schema version of the document as before the call. Its red state switches the check of the count
+  in `FieldValueRepository.delete` off through a test double of the repository (`WithTestParts`),
+  observes the same edit succeed with the removed value still standing, switches it on again and
+  observes the next such edit refused and rolled back; the policy is dropped in a `finally`.
 
 | Invariant | Database rule | Test |
 |---|---|---|
@@ -1016,11 +1213,11 @@ state refused keeps to that form. The tests below depart from it as stated:
 | Expired is never stored | `ck_section_availability` | `schema/SectionGuardIT.expired_is_never_stored_as_an_availability` |
 | Existence holds the states of both editions | `ck_section_existence`, `ck_document_existence` | `schema/SectionGuardIT.an_unknown_existence_state_is_refused_on_section_and_document` |
 | One lifecycle state, on the object | `existence` only on `document` and `section` | `schema/SchemaCatalogueGuardIT.the_existence_state_is_held_on_the_document_and_the_section_alone` |
-| A tenant reads no row of another | the tenant policies, forced | `architecture/TenancyGuardIT.a_session_of_one_tenant_reads_no_row_of_another` (V1), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another` (V3), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_edge_reference_redirect_or_export_job_of_another` (V4), `schema/SchemaVersionGuardIT.a_session_of_one_tenant_reads_no_row_of_the_schema_versions_of_another` (V9) |
-| No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_refused_by_the_database` (V1), `schema/RelationTenancyGuardIT.a_section_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_attachment_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_edge_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_reference_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_redirect_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_export_job_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_machine_field_in_a_scope_the_subject_does_not_see_is_refused`, `schema/SchemaVersionGuardIT.a_row_of_the_schema_versions_in_a_scope_the_subject_does_not_see_is_refused` |
+| A tenant reads no row of another | the tenant policies, forced | `architecture/TenancyGuardIT.a_session_of_one_tenant_reads_no_row_of_another` (V1), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_section_folder_or_attachment_of_another` (V3), `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_edge_reference_redirect_or_export_job_of_another` (V4), `schema/SchemaVersionGuardIT.a_session_of_one_tenant_reads_no_row_of_the_schema_versions_of_another` (V9), `schema/FieldValueGuardIT.a_session_of_one_tenant_reads_no_value_and_no_element_of_another` (V10) |
+| No row in a scope the subject does not see | the `*_scope_visible` policies | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_refused_by_the_database` (V1), `schema/RelationTenancyGuardIT.a_section_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_attachment_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_folder_row_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_edge_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_reference_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_redirect_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.an_export_job_in_a_scope_the_subject_does_not_see_is_refused`, `schema/RelationTenancyGuardIT.a_machine_field_in_a_scope_the_subject_does_not_see_is_refused`, `schema/SchemaVersionGuardIT.a_row_of_the_schema_versions_in_a_scope_the_subject_does_not_see_is_refused`, `schema/FieldValueGuardIT.a_value_and_an_element_in_a_scope_the_subject_does_not_see_are_refused` |
 | No row of the schema versions is deleted, and none updated but `acyclic_from_version`, by the runtime role | no `DELETE` grant on the five relations, the column grant of `UPDATE (acyclic_from_version)` on `field_definition` (V9) | `schema/SchemaVersionGuardIT.the_runtime_role_deletes_no_row_of_the_schema_versions`, `schema/SchemaVersionGuardIT.the_runtime_role_updates_no_column_of_the_schema_versions_but_acyclic_from_version`, `schema/SchemaCatalogueGuardIT.the_runtime_role_updates_of_the_schema_versions_the_one_column_acyclic_from_version` |
 | `acyclic_from_version`, once set, is neither changed nor emptied | the trigger `field_definition_acyclic_once` (V9) | `schema/SchemaVersionGuardIT.acyclic_from_version_once_set_is_neither_changed_nor_emptied` |
-| A membership, a value and a target folder are laid down only in the transaction that lays down their schema version | the triggers `schema_version_field_in_its_transaction`, `schema_choice_value_in_its_transaction`, `schema_target_folder_in_its_transaction` and the column `laid_in` the triggers `schema_version_laid_in` and `schema_version_field_laid_in` set (V9) | `schema/SchemaVersionGuardIT.a_row_of_a_schema_version_is_laid_down_only_in_the_transaction_that_lays_down_the_version`, `…a_temporary_table_of_the_session_never_stands_in_for_the_parent_of_a_row_of_a_schema_version`, `…the_transaction_that_laid_a_parent_down_is_set_by_the_database_whatever_the_insert_sends`, `…a_parent_laid_down_under_a_savepoint_carries_the_transaction_that_holds_the_savepoint`, `…a_row_of_a_schema_version_outside_the_bound_tenant_or_the_visible_scopes_is_refused_by_the_policies`, `…a_row_of_a_schema_version_naming_an_absent_parent_is_refused_by_its_foreign_key` |
+| A membership, a value and a target folder are laid down only in the transaction that lays down their schema version | first the composite foreign keys `fk_schema_version_field_schema_version_scope`, `fk_schema_choice_value_schema_version_field_scope` and `fk_schema_target_folder_schema_version_field_scope`, which refuse a parent that does not exist in the scope (`23503`); then the triggers `schema_version_field_in_its_transaction`, `schema_choice_value_in_its_transaction`, `schema_target_folder_in_its_transaction` and the column `laid_in` the triggers `schema_version_laid_in` and `schema_version_field_laid_in` set (V9) | `schema/SchemaVersionGuardIT.a_row_of_a_schema_version_is_laid_down_only_in_the_transaction_that_lays_down_the_version`, `…a_temporary_table_of_the_session_never_stands_in_for_the_parent_of_a_row_of_a_schema_version`, `…the_transaction_that_laid_a_parent_down_is_set_by_the_database_whatever_the_insert_sends`, `…a_parent_laid_down_under_a_savepoint_carries_the_transaction_that_holds_the_savepoint`, `…a_row_of_a_schema_version_outside_the_bound_tenant_or_the_visible_scopes_is_refused_by_the_policies`, `…a_row_of_a_schema_version_naming_an_absent_parent_is_refused_by_its_foreign_key` |
 | The runtime role executes no function of V9 | `REVOKE EXECUTE … FROM PUBLIC` (V9) | `schema/SchemaVersionGuardIT.the_runtime_role_executes_none_of_the_functions_of_the_schema_versions` |
 | An `UPDATE` of a field definition reaches a row only in a scope the subject sees | `field_definition_scope_visible_update` (V9) | `schema/SchemaVersionGuardIT.an_update_of_a_field_definition_of_a_scope_the_subject_does_not_see_changes_nothing` |
 | No document deleted in a scope the subject does not see | `document_scope_visible_delete` | `architecture/TenancyGuardIT.a_document_in_a_scope_the_subject_does_not_see_is_not_deleted_by_the_database` (V5) |
@@ -1056,9 +1253,19 @@ state refused keeps to that form. The tests below depart from it as stated:
 | An UPDATE reaches no machine field of an unseen scope and moves none into an unseen scope or a scope of another tenant | `machine_field_scope_visible_update` | `schema/MachineFieldGuardIT.an_update_reaches_no_field_of_a_scope_the_subject_does_not_see`, `schema/MachineFieldGuardIT.an_update_moves_no_field_into_an_unseen_scope_or_a_scope_of_another_tenant` |
 | A DELETE reaches no machine field of an unseen scope | `machine_field_scope_visible_delete` | `schema/MachineFieldGuardIT.a_delete_reaches_no_field_of_a_scope_the_subject_does_not_see` |
 | A tenant reads no machine field of another, through derive and read too | `machine_field_tenant_isolation` (and the tenant filter of the ORM) | `schema/RelationTenancyGuardIT.a_session_of_one_tenant_reads_no_machine_field_of_another`, `architecture/DeriveIsolationGuardIT.derive_neither_writes_nor_shows_a_field_of_another_tenant` |
-| The runtime role holds what the calls need, no more and no less | the `GRANT`s of V1 to V6, V8 and V9; V7 grants nothing | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_calls_need` |
+| The runtime role holds what the calls need, no more and no less | the `GRANT`s of V1 to V6 and V8 to V10; V7 grants nothing | `schema/SchemaCatalogueGuardIT.the_runtime_role_holds_exactly_what_the_calls_need` |
 | `creator` and `contributor` of a document and a section are nullable text without a default, and a row inserted without them, as the image before V7 inserts it, is admitted | the columns of V7 | `schema/PlatformFieldGuardIT.the_columns_are_nullable_text_without_a_default`, `schema/PlatformFieldGuardIT.a_row_without_the_columns_is_admitted` |
 | A filter on `creator` finds no object of another tenant or of a scope the caller does not see, though the same subject laid it down there | `document_tenant_isolation`, `section_tenant_isolation` (and the tenant filter of the ORM); the query reads within the one scope it addresses, which the caller must see (documents and sections, on `GET`) | `architecture/CreatorFilterGuardIT` |
+| A value belongs to a field definition that is a member of the schema version its owner carries and a definition of the folder of that version ("Applicable schema") | the trigger `field_value_applicable` on every value laid down, the trigger `document_schema_version_held` on every update of the schema version of a document, each comparing the folders beside the membership (V10) | `schema/FieldValueGuardIT.a_value_belongs_to_a_member_of_the_schema_version_its_owner_carries`, `schema/FieldValueGuardIT.a_membership_pairing_a_version_with_a_definition_of_another_folder_carries_no_value` |
+| The check of a value and a change of the schema version of its owner do not pass each other | `field_value_applicable` reads its owner `FOR SHARE` (V10) | `schema/FieldValueGuardIT.a_value_waits_for_a_change_of_its_owner_since_its_check_reads_the_owner_under_a_share_lock` |
+| An element goes only with its value | no `DELETE` grant on `field_value_item`, `fk_field_value_item_field_value_scope ... ON DELETE CASCADE` (V10) | `schema/FieldValueGuardIT.the_runtime_role_deletes_no_element_itself_and_the_elements_go_with_their_value_and_their_document` |
+| An edit whose deletion of a value it replaces or removes takes no row fails as a whole, the values it wrote before rolled back | `repository.FieldValueRepository.delete`, which counts the rows its statement deleted, no rule of the database | `contract/ValueDeletionGuardIT.a_deletion_that_takes_no_row_fails_the_edit_and_rolls_back_every_value_written_before_it` |
+| A DELETE reaches no value of an unseen scope | `field_value_scope_visible_delete` (V10) | `schema/FieldValueGuardIT.a_delete_reaches_no_value_of_a_scope_the_subject_does_not_see` |
+| A document carries only a schema version of its own folder, and none in `default` | `fk_document_schema_version_scope`, the trigger `document_schema_version_held`, `ck_document_schema_version_not_default` (V10) | `schema/FieldValueGuardIT.a_document_carries_only_a_schema_version_of_its_own_folder_and_none_in_default` |
+| Exactly one owner of a value, and the value and its elements go with their owner | `ck_field_value_one_owner`, `fk_field_value_document_scope`, `fk_field_value_section_scope`, `fk_field_value_item_field_value_scope ... ON DELETE CASCADE` (V10) | `schema/FieldValueGuardIT.a_value_has_exactly_one_owner_and_goes_with_it`; through the emptying of the trash, `contract/DocumentValuesIT.an_emptied_document_leaves_no_row_of_its_values` |
+| No value or element is updated by the runtime role: a field is written as a whole | no `UPDATE` grant on `field_value` and `field_value_item` (V10) | `schema/FieldValueGuardIT.the_runtime_role_updates_no_value_and_no_element_so_a_field_is_written_as_a_whole`, `schema/SchemaCatalogueGuardIT.the_runtime_role_updates_no_column_of_a_value_and_the_schema_version_of_a_document_by_its_grants` |
+| The values of one scope and one tenant stay out of every other, and the check of a write sees the schema version of its own folder alone | `field_value_item_tenant_isolation`, `fk_field_value_document_scope`, `field_value_applicable`, and the statements of `repository.FieldValueRepository`, each bound to its scope | `architecture/FieldValueSeparationGuardIT` |
+| Every refusal of the type check carries no value and names its path -- for a field the version does not declare, the paths it declares instead of the name that arrived --, and a type the build does not carry is refused on every write | the type check of the build (`domain.CommunityTypeCheck`), no rule of the database | `contract/ValueConformanceGuardIT` |
 
 The conformance kit checks the relations of the service from outside on every
 build: forced row level security and policies on each of them, failing closed
@@ -1066,9 +1273,12 @@ without a binding, and the runtime role's table privileges in both directions
 against `database.grants` of `backend/src/test/resources/kumbuka-guards-probe.yaml`.
 A privilege granted on columns alone is no table privilege and is not part of
 that check: the column grant of `UPDATE` on `folder` (V8) is checked by
-`schema/SchemaCatalogueGuardIT.the_runtime_role_updates_exactly_the_columns_of_a_folder_the_service_changes`.
+`schema/SchemaCatalogueGuardIT.the_runtime_role_updates_exactly_the_columns_of_a_folder_the_service_changes`,
+and the column grant of `UPDATE (schema_version_id)` on `document` (V10), which the table grant of V2
+covers as well and which the test reads in the access list of the column itself, by
+`schema/SchemaCatalogueGuardIT.the_runtime_role_updates_no_column_of_a_value_and_the_schema_version_of_a_document_by_its_grants`.
 The seed `probe/directory.sql` puts rows of both tenants into each of the
-fifteen relations of the service.
+seventeen relations of the service.
 
 ## What the database deliberately does not hold
 
@@ -1080,11 +1290,15 @@ fifteen relations of the service.
 | The name of an inverse is free in its target folders, and a field name keeps its type, its pairing and `acyclic` once added | folder_declare (`domain.FolderSchemas`), under the lock of the folder row and the lock of the declarations of the scope; `uq_field_definition_folder_name` makes the type and the pairing a property of the one definition of a name |
 | The type of a field is one the build carries, and its modifiers are compatible | folder_declare, against the type catalogue of the build and `meta-schema.json`; no check names a type or a compatibility rule, and the one check on the value of a modifier, `ck_schema_version_field_maintained`, holds the two values of `maintained`. Stage (f) maps the invariant properties of the meta-schema (`type`, `inverse`, `acyclic`) to the columns of a field definition in code, so an invariant on another property needs a change of the service |
 | The target of an edge exists | nobody: a target may vanish, and the edge is then read as unresolved |
+| The form of a value of a declared field -- its type, its bounds, one element for a field that is not many, the values of a choice, no repetition in the list of a choice or a reference -- and the required fields | create and edit, through the type check of the build (`domain.TypeCheck`, the community default `domain.CommunityTypeCheck`) before anything is written; no check of V10 names a type |
+| A `ref` value names a target that exists | nobody in this step: a `ref` value is checked in its form alone and lays down no edge; the target restriction, the resolution obligation and the edges come with the step of the reference fields |
 | The row of an export job goes only after every object of its archive | export_delete, which deletes every object under `export/<job>/` first and the row last, and leaves the row where the store fails: the order of the steps is held by `surface.AdministrationSurface.delete`, which runs `domain.ExportService.forget` only once `purge` answered that every object is deleted |
 | A waiting or running export job is never deleted | export_delete, whose `DELETE` is conditional on a state of `done` or `failed` (`repository.ExportJobRepository.delete`) |
 
 No trigger and no function holds any of them; the redirect table and the edge
-table carry no rule for them. The triggers of V9 hold none of them either:
+table carry no rule for them. The triggers of V10 hold none of them either:
+`field_value_applicable` and `document_schema_version_held` hold the
+applicable schema. The triggers of V9 hold none of them either:
 `field_definition_acyclic_once` holds that `acyclic_from_version` is set
 once, and the three triggers of the function
 `schema_version_child_in_its_transaction` that a schema version is closed
@@ -1095,8 +1309,10 @@ folder](#the-schema-versions-of-a-folder-v9)).
 
 - **What the folder declarations still leave open.** The declaration, its schema versions, the
   rename of a selector before the first document and the change of the title and the purpose stand
-  since V9. Open, each in a later step: the check of the values of a document against a schema version
-  and the schema version a document names, with raise; the edges of the reference fields, with the
+  since V9, the schema version a document carries and the values of its declared fields since V10.
+  Open, each in a later step: raise, which moves a document to a later version and meets the trigger
+  `document_schema_version_held`; the values of sections, which `field_value` already admits as an
+  owner; the filter and the sort by values; the edges of the reference fields, with the
   composite foreign key of `edge.field_definition_id` (`ck_edge_one_origin` already admits an edge
   with origin `field`), the query of the inverses and the check of cycles; the number circle, added as
   a new nullable column or a new relation; the digest extended by the schema; the settings of a scope;

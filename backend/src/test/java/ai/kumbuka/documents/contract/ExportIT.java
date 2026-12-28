@@ -10,6 +10,7 @@ package ai.kumbuka.documents.contract;
 import ai.kumbuka.documents.DatabaseResource;
 import ai.kumbuka.documents.ObjectStoreResource;
 import ai.kumbuka.documents.WithoutRealm;
+import ai.kumbuka.documents.contract.OutlineCalls.Surface;
 import ai.kumbuka.documents.domain.ExportFailure;
 import ai.kumbuka.documents.domain.ExportJobView;
 import ai.kumbuka.documents.domain.ExportRun;
@@ -72,7 +73,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code EXPORT_RUNNING}, naming that job; of two starts at the same time one
  * lays a job down; an overdue job of either state frees its scope; a
  * conditional change of a job found in another state changes no row of the
- * database; and an archive is no object of the attachment store. A job is held running by a
+ * database; an archive is no object of the attachment store; and a document
+ * laid down through create with values of declared fields stands in the
+ * archive with the number of its schema version and every value, a number as
+ * the string of its exact decimal. A job is held running by a
  * row lock the test takes on a document of its scope, under which the run
  * waits to read its unit.
  */
@@ -159,6 +163,33 @@ class ExportIT {
 
         Response again = read(scope, job);
         assertThat(again.asString()).as("the read answers the job as it stands").isEqualTo(done.asString());
+    }
+
+    @Test
+    void a_document_with_declared_values_is_exported_with_its_schema_version_and_every_value_exactly() {
+        String scope = "export-values";
+        String scopeId = DatabaseResource.scope(scope);
+        long version = ValueCalls.declared(scope, "valued", "{\"amount\":{\"type\":\"number\"},"
+            + "\"amounts\":{\"type\":\"number\",\"many\":true},\"at\":{\"type\":\"datetime\"},"
+            + "\"span\":{\"type\":\"duration\"},\"labels\":{\"type\":\"text\",\"many\":true},"
+            + "\"empty\":{\"type\":\"text\",\"many\":true}}");
+        assertThat(version).isEqualTo(1);
+        ValueCalls.created(Surface.REST, scope, "valued", "carrier", "{\"amount\":1.50,"
+            + "\"amounts\":[0.123456789012345678901234567890,1e3],\"at\":\"2026-12-20T10:18:00+01:00\","
+            + "\"span\":\"PT90M\",\"labels\":[\"b\",\"a\"],\"empty\":[]}");
+
+        String job = started(scope, "{}");
+        Response done = ended(scope, job);
+        assertThat(done.jsonPath().getString("state")).as(done.asString()).isEqualTo("done");
+        Map<String, byte[]> units = entries(scopeId, job, "part-1.zip");
+        assertThat(units.keySet()).containsExactly("valued/carrier.json");
+        String unit = text(units.get("valued/carrier.json"));
+        assertThat(unit).as("the number of the schema version the document carries").contains("\"schema_version\":1,");
+        assertThat(unit).as("every value in its answer form, a number as the string of its exact decimal with its "
+            + "scale, the empty list as [], the members in the order of RFC 8785")
+            .contains("\"values\":{\"amount\":\"1.50\",\"amounts\":[\"0.123456789012345678901234567890\",\"1000\"],"
+                + "\"at\":\"2026-12-20T09:18:00.000Z\",\"empty\":[],\"labels\":[\"b\",\"a\"],"
+                + "\"span\":\"PT1H30M\"}");
     }
 
     @Test
@@ -506,7 +537,8 @@ class ExportIT {
             + "{\"input_version\":1,\"model\":\"model-a\",\"witnessed\":false,\"written_at\":\"2026-12-24T08:40:00Z\","
             + "\"written_by\":\"probe-agent\"},\"value\":\"Auto summary.\"}},\"existence\":\"live\",\"language\":"
             + "\"en\",\"purpose\":\"Cafe\u0301 and Caf\u00e9.\",\"tags\":[\"team\"],\"title\":\"Alpha  \","
-            + "\"updated_at\":\"2026-12-24T08:30:00.123456Z\",\"version\":2},\"sections\":[{\"address\":"
+            + "\"updated_at\":\"2026-12-24T08:30:00.123456Z\",\"values\":{},\"version\":2},\"sections\":[{"
+            + "\"address\":"
             + "\"documents://" + scope + "/default/alpha/intro\",\"conflict_token\":\"2026-12-24T08:10:00Z\","
             + "\"fields\":{\"availability\":\"active\",\"body\":\"Line one\\r\\nLine two  \\r\\n\",\"created_at\":"
             + "\"2026-12-24T08:10:00Z\",\"existence\":\"live\",\"language_effective\":\"en\",\"protected\":false,"
@@ -524,7 +556,7 @@ class ExportIT {
         return "{\"address\":\"documents://" + scope + "/default/beta\",\"conflict_token\":\"2026-12-24T09:00:00Z\","
             + "\"fields\":{\"created_at\":\"2026-12-24T09:00:00Z\",\"existence\":\"live\",\"language\":\"de\","
             + "\"purpose\":\"p\",\"summary\":\"Short.\",\"tags\":[],\"title\":\"Beta\",\"updated_at\":"
-            + "\"2026-12-24T09:00:00Z\",\"version\":1},\"sections\":[]}";
+            + "\"2026-12-24T09:00:00Z\",\"values\":{},\"version\":1},\"sections\":[]}";
     }
 
     /** The unit of gamma of {@code scope}, in the trash, written by hand in the canonical form of RFC 8785. */
@@ -532,7 +564,7 @@ class ExportIT {
         return "{\"address\":\"documents://" + scope + "/default/gamma\",\"conflict_token\":\"2026-12-24T09:30:00Z\","
             + "\"fields\":{\"created_at\":\"2026-12-24T09:10:00Z\",\"existence\":\"trashed\",\"language\":\"en\","
             + "\"purpose\":\"p\",\"tags\":[],\"title\":\"Gamma\",\"trashed_at\":\"2026-12-24T09:30:00Z\","
-            + "\"trashed_by\":\"probe-writer\",\"updated_at\":\"2026-12-24T09:30:00Z\",\"version\":1},"
+            + "\"trashed_by\":\"probe-writer\",\"updated_at\":\"2026-12-24T09:30:00Z\",\"values\":{},\"version\":1},"
             + "\"sections\":[]}";
     }
 

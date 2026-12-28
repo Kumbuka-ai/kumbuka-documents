@@ -21,6 +21,7 @@ import ai.kumbuka.documents.repository.TagAttachmentRepository;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -35,6 +36,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -67,11 +70,12 @@ class DocumentServiceModuleTest {
     private final DocumentService service = new DocumentService(documents, mock(SectionRepository.class),
         mock(EdgeRepository.class), keys, scopes, mock(TagAttachmentRepository.class),
         mock(MachineFieldRepository.class), folders, mock(SchemaRepository.class),
-        tenants, Clock.fixed(NOW, ZoneOffset.UTC));
+        CommunityFieldValues.of(), tenants, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
     void anOpenScope() {
         when(scope.id()).thenReturn(SCOPE_ID);
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.WRITABLE);
         when(scopes.find("probe-documents")).thenReturn(Optional.of(scope));
         when(documents.insert(any())).thenAnswer(call -> call.getArgument(0));
         when(tenants.current()).thenReturn(TENANT);
@@ -88,6 +92,45 @@ class DocumentServiceModuleTest {
         assertThat(created.fields()).containsKeys("title", "purpose", "language", "existence", "version")
             .doesNotContainKey("summary");
         verify(scopes).bindSubject("probe-writer");
+    }
+
+    @Test
+    void a_scope_locked_or_gone_while_a_create_waits_for_its_locks_takes_no_document() {
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.LOCKED);
+        refused(DocumentsException.Reason.SCOPE_LOCKED);
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.ABSENT);
+        refused(DocumentsException.Reason.NOT_FOUND);
+        verify(documents, never()).insert(any());
+
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.WRITABLE);
+        clearInvocations(documents, scopes);
+        service.create("probe-documents", "probe-writer", DRAFT, Optional.empty());
+        InOrder order = inOrder(documents, scopes);
+        order.verify(documents).lockAddress(SCOPE_ID, "default", "guide");
+        order.verify(scopes).stateNow(SCOPE_ID);
+        order.verify(documents).insert(any());
+    }
+
+    @Test
+    void a_scope_locked_or_gone_while_an_edit_waits_for_the_document_takes_no_change() {
+        Document standing = standing();
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.LOCKED);
+        assertThatThrownBy(() -> edit(standing, Optional.of(LAID.toString()), change("New title", null, null)))
+            .isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.SCOPE_LOCKED));
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.ABSENT);
+        assertThatThrownBy(() -> edit(standing, Optional.of(LAID.toString()), change("New title", null, null)))
+            .isInstanceOfSatisfying(DocumentsException.class, refused ->
+                assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.NOT_FOUND));
+        verify(documents, never()).save(any());
+
+        when(scopes.stateNow(SCOPE_ID)).thenReturn(ScopeState.WRITABLE);
+        clearInvocations(documents, scopes);
+        edit(standing, Optional.of(LAID.toString()), change("New title", null, null));
+        InOrder order = inOrder(documents, scopes);
+        order.verify(documents).lock(SCOPE_ID, "default", "guide");
+        order.verify(scopes).stateNow(SCOPE_ID);
+        order.verify(documents).save(standing);
     }
 
     @Test

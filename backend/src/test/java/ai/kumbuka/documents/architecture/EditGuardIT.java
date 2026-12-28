@@ -74,7 +74,8 @@ class EditGuardIT {
                 .satisfies(failure -> assertThat(((SQLException) failure.getCause()).getSQLState())
                     .as("insufficient_privilege").isEqualTo("42501"));
         } finally {
-            DatabaseResource.execute("GRANT UPDATE ON documents.document TO " + DatabaseResource.RUNTIME);
+            DatabaseResource.execute("GRANT UPDATE ON documents.document TO " + DatabaseResource.RUNTIME,
+                "GRANT UPDATE (schema_version_id) ON documents.document TO " + DatabaseResource.RUNTIME);
         }
         Response edited = edit("guard-grant", token, "With the grant");
         assertThat(edited.statusCode()).as("the grant back, the same edit goes through: " + edited.asString())

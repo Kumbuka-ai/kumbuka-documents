@@ -58,6 +58,33 @@ final class SchemaRows {
             + ", " + TIME + ")";
     }
 
+    /**
+     * A document of {@link #FOLDER} carrying the schema version
+     * {@code version}, as a create in a folder with a schema version lays it
+     * down (V10).
+     */
+    static String documentCarrying(String id, String tenant, String scope, String version) {
+        return "INSERT INTO documents.document (id, tenant_id, scope_id, folder, slug, title, purpose, language, "
+            + "existence, version, conflict_token, created_at, updated_at, schema_version_id) VALUES ('" + id + "', '"
+            + tenant + "', '" + scope + "', '" + FOLDER + "', '" + MARK + id + "', 't', 'p', 'en', 'live', 1, " + TIME
+            + ", " + TIME + ", " + TIME + ", '" + version + "')";
+    }
+
+    /** The value of the definition {@code definition} on a document or a section, the other owner given as null. */
+    static String fieldValue(String id, String tenant, String scope, String document, String section,
+                             String definition) {
+        return "INSERT INTO documents.field_value (id, tenant_id, scope_id, document_id, section_id, "
+            + "field_definition_id) VALUES ('" + id + "', '" + tenant + "', '" + scope + "', " + literal(document)
+            + ", " + literal(section) + ", '" + definition + "')";
+    }
+
+    /** The element {@code text} of the value {@code value} at {@code position}. */
+    static String item(String id, String tenant, String scope, String value, int position, String text) {
+        return "INSERT INTO documents.field_value_item (id, tenant_id, scope_id, field_value_id, position, value) "
+            + "VALUES ('" + id + "', '" + tenant + "', '" + scope + "', '" + value + "', " + position + ", '" + text
+            + "')";
+    }
+
     static String section(String id, String tenant, String scope, String document, String slug, long ordinal) {
         return section(id, tenant, scope, document, slug, ordinal, "'active'", "'live'", "NULL", "NULL");
     }

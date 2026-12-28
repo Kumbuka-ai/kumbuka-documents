@@ -16,6 +16,7 @@ import static ai.kumbuka.documents.surface.ArgumentNames.PAGE_SIZE;
 import static ai.kumbuka.documents.surface.ArgumentNames.SCOPE;
 import static ai.kumbuka.documents.surface.ArgumentNames.TAG;
 import static ai.kumbuka.documents.surface.ArgumentNames.TITLE;
+import static ai.kumbuka.documents.surface.ArgumentNames.VALUES;
 
 import java.util.Arrays;
 import java.util.List;
@@ -38,6 +39,10 @@ import java.util.Optional;
  * services: each lays down or deletes a relation of the object at the
  * address, a document or a section, and changes none of its fields
  * (ADR-0054 C16); they take the address and the token alone (ADR-0054 C17).
+ * {@code create} and {@code edit} take {@code values} at the top level beside
+ * {@code fields}: the values of the declared fields, by field name, which the
+ * schema version of the document decides and the declaration therefore
+ * describes as one object rather than member by member (REA-0002 S3).
  * {@code derive} is {@code ITEM_UPDATE}: it writes the machine-maintained
  * fields of the object at the address the caller names, a document or a
  * section, with the provenance the caller states, and takes no conflict token
@@ -46,10 +51,10 @@ import java.util.Optional;
  */
 public enum Verb {
 
-    CREATE("create", "ITEM_CREATE", List.of(SCOPE, "folder", "slug", FIELDS, IDEMPOTENCY_KEY),
+    CREATE("create", "ITEM_CREATE", List.of(SCOPE, "folder", "slug", FIELDS, VALUES, IDEMPOTENCY_KEY),
         List.of(TITLE, "purpose", "language")),
     READ("read", "ITEM_READ", List.of(ADDRESS, "include", AFTER), List.of()),
-    EDIT("edit", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, IDEMPOTENCY_KEY),
+    EDIT("edit", Effect.ITEM_UPDATE, List.of(ADDRESS, CONFLICT_TOKEN, FIELDS, VALUES, IDEMPOTENCY_KEY),
         List.of(TITLE, "purpose", "summary", "order")),
     QUERY("query", Effect.COLLECTION_READ, List.of(SCOPE, "folder", "target", "filter", "select", "expand", "count",
         PAGE_SIZE, AFTER, "sort", "direction"), List.of()),

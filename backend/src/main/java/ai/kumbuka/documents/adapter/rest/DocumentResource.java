@@ -14,6 +14,7 @@ import ai.kumbuka.documents.adapter.payload.PagePayload;
 import ai.kumbuka.documents.domain.DocumentsException;
 import ai.kumbuka.documents.surface.AddressParser;
 import ai.kumbuka.documents.surface.Answer;
+import ai.kumbuka.documents.surface.ArgumentNames;
 import ai.kumbuka.documents.surface.Arguments;
 import ai.kumbuka.documents.surface.Caller;
 import ai.kumbuka.documents.surface.RefusalCode;
@@ -53,7 +54,8 @@ import java.util.Optional;
  * edge (C8.2).
  *
  * <p>Routes (REA-0001 D9): {@code POST /api/{scope}/{folder}} lays down a
- * document, its slug and its fields in the body and its idempotency key in
+ * document, its slug, its fields and the values of its declared fields
+ * ({@code values}) in the body and its idempotency key in
  * {@code Idempotency-Key} (C10.4); {@code GET /api/{scope}/{folder}} lists the
  * documents of the folder, or with the target {@code section} their sections
  * -- of every folder of the scope where the folder segment is {@code *} --,
@@ -65,8 +67,9 @@ import java.util.Optional;
  * every other method answers {@code VERB_NOT_CARRIED} with
  * {@code Allow: POST}; {@code GET
  * /api/{scope}/{folder}/{document}} reads a document, {@code include} a query
- * parameter, and answers a former address 308 with {@code Location}; {@code PATCH /api/{scope}/{folder}/{document}} edits it, its
- * fields in the body, its conflict token in {@code If-Match} (C10.3) and its
+ * parameter, and answers a former address 308 with {@code Location};
+ * {@code PATCH /api/{scope}/{folder}/{document}} edits it, its fields and its
+ * {@code values} in the body, its conflict token in {@code If-Match} (C10.3) and its
  * idempotency key in {@code Idempotency-Key}. The folder path is the create
  * path because C3.1 makes the collection the place a create posts to, and
  * because a create never replaces what stands at an address, which a
@@ -397,14 +400,15 @@ public class DocumentResource {
         }
         switch (verb) {
             case CREATE -> {
-                bodyMembers(verb, body, List.of("slug", FIELDS), arguments);
+                bodyMembers(verb, body, List.of("slug", FIELDS, ArgumentNames.VALUES), arguments);
                 arguments.put(SCOPE, route.scope());
                 arguments.put(FOLDER, route.rest().get(0));
                 arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));
             }
             case READ -> arguments.put(ADDRESS, address(route));
             case EDIT, WRITE, CURATE -> {
-                bodyMembers(verb, body, List.of(FIELDS), arguments);
+                bodyMembers(verb, body, verb == Verb.EDIT ? List.of(FIELDS, ArgumentNames.VALUES) : List.of(FIELDS),
+                    arguments);
                 arguments.put(ADDRESS, address(route));
                 token(headers.getHeaderString("If-Match")).ifPresent(token -> arguments.put(CONFLICT_TOKEN, token));
                 arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));

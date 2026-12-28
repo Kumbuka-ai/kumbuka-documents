@@ -62,7 +62,7 @@ class OutlineServiceModuleTest {
         mock(EdgeRepository.class), mock(IdempotencyRepository.class), mock(ScopeAccessRepository.class),
         mock(TagAttachmentRepository.class),
             mock(MachineFieldRepository.class), mock(FolderRepository.class), mock(SchemaRepository.class),
-        tenants,
+        CommunityFieldValues.of(), tenants,
         Clock.fixed(LAID, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
         new DocumentDraft("default", "guide", "The guide", "How to begin", "en"), new Stamp("probe-writer", LAID));

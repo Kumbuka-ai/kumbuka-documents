@@ -45,13 +45,21 @@ import java.util.UUID;
  *                      {@code include=meta} and a derive; empty otherwise, and for every other answer
  * @param summaryState  the state of its machine-maintained summary ({@link SummaryState}), where the answer
  *                      shows it: a query alone; empty for every other answer
+ * @param valued        its schema version and the values of its declared fields, where the answer shows them:
+ *                      every answer that shows the document as a read with {@code include=meta} does -- the
+ *                      read itself, its outline and its full document, the answers of create, edit, remove,
+ *                      trash, restore, and of tag_attach, tag_detach and derive on the document, the object a
+ *                      repeated idempotency key answers, and the document a refusal
+ *                      {@code CONFLICT_TOKEN_STALE} carries; empty for an object of a query, an entry of the
+ *                      catalogue and a document the emptying of the trash answers
  */
 public record DocumentView(String scope, String folder, String slug, UUID id, String title, String purpose,
                            String language, Optional<String> summary, String existence,
                            Optional<String> trashedBy, Optional<Instant> trashedAt, long version,
                            Instant createdAt, Instant updatedAt, Optional<String> creator,
                            Optional<String> contributor, Instant conflictToken, List<String> tags,
-                           List<DerivedField> derived, Optional<String> summaryState)
+                           List<DerivedField> derived, Optional<String> summaryState,
+                           Optional<FieldValuesView> valued)
     implements Tagged, Derived {
 
     public DocumentView {
@@ -65,20 +73,28 @@ public record DocumentView(String scope, String folder, String slug, UUID id, St
             document.purpose(), document.language(), document.summary(), document.existence(), document.trashedBy(),
             document.trashedAt().map(DocumentView::micros), document.version(), micros(document.createdAt()),
             micros(document.updatedAt()), document.creator(), document.contributor(), conflictTokenOf(document),
-            TagAttachment.inByteOrder(tags), List.of(), Optional.empty());
+            TagAttachment.inByteOrder(tags), List.of(), Optional.empty(), Optional.empty());
     }
 
     /** The document as this view shows it, with {@code fields} as its machine-maintained fields. */
     DocumentView withDerived(List<DerivedField> fields) {
         return new DocumentView(scope, folder, slug, id, title, purpose, language, summary, existence, trashedBy,
-            trashedAt, version, createdAt, updatedAt, creator, contributor, conflictToken, tags, fields, summaryState);
+            trashedAt, version, createdAt, updatedAt, creator, contributor, conflictToken, tags, fields, summaryState,
+            valued);
     }
 
     /** The document as this view shows it, with {@code state} as the state of its machine-maintained summary. */
     DocumentView withSummaryState(String state) {
         return new DocumentView(scope, folder, slug, id, title, purpose, language, summary, existence, trashedBy,
             trashedAt, version, createdAt, updatedAt, creator, contributor, conflictToken, tags, derived,
-            Optional.of(state));
+            Optional.of(state), valued);
+    }
+
+    /** The document as this view shows it, with {@code values} as its schema version and its values. */
+    DocumentView withValues(FieldValuesView values) {
+        return new DocumentView(scope, folder, slug, id, title, purpose, language, summary, existence, trashedBy,
+            trashedAt, version, createdAt, updatedAt, creator, contributor, conflictToken, tags, derived, summaryState,
+            Optional.of(values));
     }
 
     /** The moment the conflict token of {@code document} names, as a view of it carries it. */
@@ -96,9 +112,12 @@ public record DocumentView(String scope, String folder, String slug, UUID id, St
      * absent (C7.2): {@code creator} and {@code contributor} where the
      * document carries none, {@code derived} where the view carries machine-maintained
      * fields, {@value SummaryState#MEMBER} where it carries the state of its
-     * machine-maintained summary, as a query shows it. The authored
-     * {@code summary} and a derived summary are two members, and neither
-     * stands in for the other.
+     * machine-maintained summary, as a query shows it. Where the view carries
+     * the values of the declared fields, {@code schema_version} names the
+     * number of the schema version the document carries, absent where it
+     * carries none, and {@code values} holds the values, the empty object
+     * where it holds none. The authored {@code summary} and a derived summary
+     * are two members, and neither stands in for the other.
      */
     public Map<String, Object> fields() {
         Map<String, Object> fields = new LinkedHashMap<>();
@@ -115,6 +134,10 @@ public record DocumentView(String scope, String folder, String slug, UUID id, St
         creator.ifPresent(subject -> fields.put("creator", subject));
         contributor.ifPresent(subject -> fields.put("contributor", subject));
         fields.put("tags", tags);
+        valued.ifPresent(shown -> {
+            shown.schemaVersion().ifPresent(number -> fields.put("schema_version", number));
+            fields.put(SentValues.ARGUMENT, shown.values());
+        });
         summaryState.ifPresent(state -> fields.put(SummaryState.MEMBER, state));
         if (!derived.isEmpty()) {
             fields.put("derived", DerivedField.shown(derived));

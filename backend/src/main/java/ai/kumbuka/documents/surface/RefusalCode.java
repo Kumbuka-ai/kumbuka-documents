@@ -28,8 +28,11 @@ import ai.kumbuka.documents.domain.DocumentsException;
  * fixed, names an inverse whose name is occupied, or renames a folder after
  * its first document, 409, to which the caller answers with a field of
  * another name (REA-0002 S1, S2, S7). {@code VALUE_UNDECLARED} is the row of
- * the shared table a token the scope does not declare, and a target folder a
- * declaration names that the scope has not declared, answer. {@code SELECTOR_UNDECLARED} and
+ * the shared table a token the scope does not declare, a target folder a
+ * declaration names that the scope has not declared, and a name outside the
+ * values of a choice a value of a declared field names (REA-0002 S3), answer.
+ * {@code ARGUMENT_UNKNOWN}, {@code ARGUMENT_MISSING} and
+ * {@code ARGUMENT_INVALID} answer the other refusals of such a value. {@code SELECTOR_UNDECLARED} and
  * {@code SELECTOR_WITHDRAWN} are the rows of the shared table a folder the
  * scope has not declared answers on a create and a query, and a folder it has
  * withdrawn on a create (REA-0002 S1). {@code ACTOR_DELEGATED} is the row of the shared table
@@ -99,6 +102,7 @@ public enum RefusalCode {
     public static RefusalCode of(DocumentsException.Reason reason) {
         return switch (reason) {
             case NOT_FOUND -> NOT_FOUND;
+            case ARGUMENT_UNKNOWN -> ARGUMENT_UNKNOWN;
             case SELECTOR_UNDECLARED -> SELECTOR_UNDECLARED;
             case SELECTOR_WITHDRAWN -> SELECTOR_WITHDRAWN;
             case SCOPE_READ_ONLY -> SCOPE_READ_ONLY;

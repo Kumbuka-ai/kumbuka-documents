@@ -7,6 +7,7 @@
  */
 package ai.kumbuka.documents.domain;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
@@ -25,7 +26,10 @@ import java.util.UUID;
  * <p>The tree is {@code {address, conflict_token, fields, sections}}, under
  * the names a read uses: {@code fields} holds every stored field of the
  * document, its tags under {@code tags} and its machine fields under
- * {@code derived}, each with its {@code value} and its {@code provenance};
+ * {@code derived}, each with its {@code value} and its {@code provenance},
+ * the number of its schema version under {@code schema_version} where it
+ * carries one, and the values of its declared fields under {@code values},
+ * the empty object where it holds none;
  * {@code sections} holds every section of the document in the order of its
  * outline, each {@code {address, conflict_token, fields}}, its {@code fields}
  * with its slug, its title, its body and every other stored field, its tags
@@ -33,7 +37,13 @@ import java.util.UUID;
  * a document or a section without a machine field carries no {@code derived}.
  * Texts stand as they are stored: nothing is normalised, trimmed or changed in
  * its line ends. Instants are ISO-8601 in UTC at the microsecond, as an answer
- * writes them.
+ * writes them. A value of a declared field stands in the form an answer
+ * carries it ({@link TypeCheck#answered}) but for a number, which stands as a
+ * JSON string of the same decimal in plain notation with its stored scale:
+ * the canonical form of RFC 8785 writes a JSON number as the binary floating
+ * point value nearest to it, which would change a decimal such as
+ * {@code 0.123456789012345678901234567890} or {@code 1.50}, so only the string
+ * carries every stored value unchanged.
  *
  * <p>Not in the unit: the technical identities of the rows (their own, the
  * tenant's, the scope's, the document's), the number of the order of a
@@ -70,7 +80,7 @@ public final class ExportUnit {
      * its machine fields.
      */
     static Map<String, Object> head(String prefix, Document document, List<String> tags,
-                                    List<MachineField> machineFields) {
+                                    List<MachineField> machineFields, FieldValuesView valued) {
         String address = address(prefix, document);
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("title", document.title());
@@ -88,6 +98,10 @@ public final class ExportUnit {
         fields.put("tags", TagAttachment.inByteOrder(tags));
         derived(machineFields.stream().filter(field -> field.documentId().filter(document.id()::equals).isPresent())
             .toList()).ifPresent(derived -> fields.put("derived", derived));
+        valued.schemaVersion().ifPresent(number -> fields.put("schema_version", number));
+        Map<String, Object> values = new LinkedHashMap<>();
+        valued.values().forEach((name, value) -> values.put(name, exact(value)));
+        fields.put(SentValues.ARGUMENT, values);
         Map<String, Object> head = new LinkedHashMap<>();
         head.put("address", address);
         head.put("conflict_token", instant(document.conflictToken()));
@@ -154,6 +168,19 @@ public final class ExportUnit {
             derived.put(field.name(), member);
         });
         return Optional.of(derived);
+    }
+
+    /**
+     * A value of a declared field as the unit writes it: as an answer carries
+     * it, a number and every number of a list as the JSON string of its plain
+     * notation (see the class).
+     */
+    private static Object exact(Object value) {
+        return switch (value) {
+            case BigDecimal number -> number.toPlainString();
+            case List<?> elements -> elements.stream().map(ExportUnit::exact).toList();
+            default -> value;
+        };
     }
 
     /** An instant as an answer writes it: ISO-8601 in UTC at the microsecond. */

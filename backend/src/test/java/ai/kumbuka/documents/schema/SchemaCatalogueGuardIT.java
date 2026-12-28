@@ -41,12 +41,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  *       {@code selector}, {@code title} and {@code purpose} (V9), and no
  *       other; and of the five relations of the schema versions (V9) the
  *       column {@code acyclic_from_version} of {@code field_definition}
- *       alone.</li>
+ *       alone; of the values of declared fields and their elements (V10) no
+ *       column.</li>
  * </ul>
  *
  * <p>The migration history {@code flyway_schema_history} lies in the schema
  * as well; it is Flyway's table, which the service neither writes nor reads,
- * and is left out of every reading. None of the five tests begins with a
+ * and is left out of every reading. None of the six tests begins with a
  * refusal: each first reads the catalogue as it stands.
  *
  * <p>The columns are read from {@code information_schema} as the migrator, the
@@ -116,11 +117,16 @@ class SchemaCatalogueGuardIT {
      * schema versions, field definitions, memberships, choice values and
      * target folders folder_declare lays down and folder_read reads, never
      * deleted -- the one UPDATE, of field_definition.acyclic_from_version, is
-     * a column grant (V9).
+     * a column grant (V9); the values of declared fields and their elements
+     * create and edit lay down and read reads, never updated, and edit
+     * deletes a value where it writes a field anew or removes it, its
+     * elements going with it by the cascade of their foreign key, so that the
+     * runtime role deletes no element itself (V10).
      */
     private static final String GRANTED = "attachment_reference=SELECT INSERT DELETE; "
         + "document=SELECT INSERT UPDATE DELETE; edge=SELECT INSERT DELETE; "
-        + "export_job=SELECT INSERT UPDATE DELETE; field_definition=SELECT INSERT; folder=SELECT INSERT; "
+        + "export_job=SELECT INSERT UPDATE DELETE; field_definition=SELECT INSERT; "
+        + "field_value=SELECT INSERT DELETE; field_value_item=SELECT INSERT; folder=SELECT INSERT; "
         + "idempotency_key=SELECT INSERT DELETE; "
         + "machine_field=SELECT INSERT UPDATE DELETE; redirect=SELECT INSERT UPDATE DELETE; "
         + "schema_choice_value=SELECT INSERT; schema_target_folder=SELECT INSERT; schema_version=SELECT INSERT; "
@@ -171,6 +177,7 @@ class SchemaCatalogueGuardIT {
                 .isEqualTo("attachment_reference=SELECT INSERT DELETE; document=SELECT INSERT UPDATE DELETE TRUNCATE; "
                     + "edge=SELECT INSERT UPDATE DELETE; export_job=SELECT INSERT UPDATE DELETE; "
                     + "field_definition=SELECT INSERT; "
+                    + "field_value=SELECT INSERT DELETE; field_value_item=SELECT INSERT; "
                     + "folder=SELECT INSERT DELETE; idempotency_key=SELECT INSERT DELETE; "
                     + "machine_field=SELECT INSERT UPDATE DELETE; redirect=SELECT INSERT UPDATE DELETE; "
                     + "schema_choice_value=SELECT INSERT; schema_target_folder=SELECT INSERT; "
@@ -195,7 +202,8 @@ class SchemaCatalogueGuardIT {
                     + "move, and UPDATE on a machine field for derive, is found by the reading")
                 .isEqualTo("attachment_reference=SELECT INSERT DELETE; document=SELECT INSERT UPDATE; "
                     + "edge=SELECT INSERT DELETE; export_job=SELECT INSERT UPDATE DELETE; "
-                    + "field_definition=SELECT INSERT; folder=SELECT INSERT; "
+                    + "field_definition=SELECT INSERT; "
+                    + "field_value=SELECT INSERT DELETE; field_value_item=SELECT INSERT; folder=SELECT INSERT; "
                     + "idempotency_key=SELECT INSERT DELETE; machine_field=SELECT INSERT DELETE; "
                     + "redirect=SELECT INSERT DELETE; "
                     + "schema_choice_value=SELECT INSERT; schema_target_folder=SELECT INSERT; "
@@ -259,6 +267,39 @@ class SchemaCatalogueGuardIT {
         assertThat(updatableColumns("schema_version")).as("the version is back without UPDATE").isEmpty();
     }
 
+    @Test
+    void the_runtime_role_updates_no_column_of_a_value_and_the_schema_version_of_a_document_by_its_grants() {
+        for (String table : new String[] {"field_value", "field_value_item"}) {
+            assertThat(updatableColumns(table)).as("no column of " + table + " is updated: a field is written as a "
+                + "whole, deleted and laid down anew (V10)").isEmpty();
+        }
+        assertThat(updatableColumns("document")).as("the schema version of a document lies within the grants of "
+            + "UPDATE on document, the table grant of V2 and the column grant of V10").contains("schema_version_id");
+        assertThat(columnGrant("schema_version_id")).as("the column grant of V10 itself, which keeps the column "
+            + "granted where the table grant of V2 is narrowed to columns").isTrue();
+        DatabaseResource.asMigrator("REVOKE UPDATE (schema_version_id) ON documents.document FROM "
+            + DatabaseResource.RUNTIME);
+        try {
+            assertThat(columnGrant("schema_version_id"))
+                .as("RED STATE: without the column grant of V10 the reading finds none").isFalse();
+        } finally {
+            DatabaseResource.asMigrator("GRANT UPDATE (schema_version_id) ON documents.document TO "
+                + DatabaseResource.RUNTIME);
+        }
+        assertThat(columnGrant("schema_version_id")).as("the column grant is back").isTrue();
+
+        DatabaseResource.asMigrator("GRANT UPDATE (value) ON documents.field_value_item TO "
+            + DatabaseResource.RUNTIME);
+        try {
+            assertThat(updatableColumns("field_value_item"))
+                .as("RED STATE: an UPDATE on an element, which no call changes in place, is found").isEqualTo("value");
+        } finally {
+            DatabaseResource.asMigrator("REVOKE UPDATE (value) ON documents.field_value_item FROM "
+                + DatabaseResource.RUNTIME);
+        }
+        assertThat(updatableColumns("field_value_item")).as("the element is back without UPDATE").isEmpty();
+    }
+
     /**
      * The columns of {@code documents.<table>} on which the runtime role holds
      * UPDATE, read with {@code has_column_privilege} in a session of the
@@ -269,6 +310,18 @@ class SchemaCatalogueGuardIT {
             + "a.attname), '') FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'documents." + table + "'::regclass "
             + "AND a.attnum > 0 AND NOT a.attisdropped AND has_column_privilege('" + DatabaseResource.RUNTIME
             + "', a.attrelid, a.attnum, 'UPDATE')");
+    }
+
+    /**
+     * Whether the column {@code column} of {@code document} carries a grant of
+     * UPDATE to the runtime role of its own, in its access list, apart from
+     * the table grant {@code has_column_privilege} counts as well.
+     */
+    private static boolean columnGrant(String column) {
+        return "true".equals(DatabaseResource.textAsRuntime(TENANT, WRITER, "SELECT EXISTS (SELECT 1 FROM "
+            + "pg_catalog.pg_attribute a, unnest(a.attacl) item WHERE a.attrelid = 'documents.document'::regclass "
+            + "AND a.attname = '" + column + "' AND split_part(item::text, '=', 1) = '" + DatabaseResource.RUNTIME
+            + "' AND split_part(split_part(item::text, '=', 2), '/', 1) LIKE '%w%')::text"));
     }
 
     private static String privileges() {

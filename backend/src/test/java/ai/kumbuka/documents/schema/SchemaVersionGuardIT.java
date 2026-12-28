@@ -59,8 +59,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * other row references, the trigger of acyclic dropped, the trigger that
  * closes a schema version dropped on each of its three relations, the
  * function of the closure replaced by one that reads its parents unqualified,
- * EXECUTE on that function granted to PUBLIC, and the restrictive policy for
- * UPDATE of {@code field_definition} dropped. The refusal of a DELETE on the
+ * EXECUTE on that function granted to PUBLIC, the restrictive policy for
+ * UPDATE of {@code field_definition} dropped, and the composite foreign key
+ * of a membership, a value and a target folder to its parent dropped, under
+ * which the closure refuses the row whose parent it does not find, the second
+ * wall. The refusal of a DELETE on the
  * other four and of an UPDATE of the other columns is observed here without
  * a red state; {@link SchemaCatalogueGuardIT} reads the table privileges and
  * the column grants of all five back, with a red state for an UPDATE granted

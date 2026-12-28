@@ -47,8 +47,11 @@ repository root for the full licence text.
 > them the calls of the export and the creation, the withdrawal, the restore
 > and the declaration of a folder; the upload of attachments and the read of a
 > folder admit a delegated call), and the delivery of attachments. A folder
-> declares its fields as schema versions; no value of a document is checked
-> against them yet.
+> declares its fields as schema versions; a document laid down in such a folder
+> carries the version in force then and takes values of its fields through
+> create and edit, each checked against its type. Values on sections, raising a
+> document to a later schema version, and a filter or a sort by values do not
+> exist yet.
 
 ## What it is
 
@@ -61,6 +64,13 @@ last changed it through the service (`creator` and `contributor`, where known). 
 `default`; every further folder is a selector the scope declares, with a title
 and a purpose, on the administration surface, and it is withdrawn and
 restored there, never deleted ([Folders](#folders)).
+
+A document laid down in a folder that declares fields carries the schema
+version of the folder in force at that moment and the values of the fields
+it declares, under `values`: truth values, exact decimal numbers, dates,
+instants, times of day, durations, texts, names of a choice, platform
+addresses and names of secrets, each a single value or a list
+([Values of declared fields](#values-of-declared-fields)).
 
 The content of a document lies in its sections. A section has an address of
 its own, `documents://<scope>/<folder>/<document>/<section>`, a `title`, a
@@ -107,6 +117,7 @@ by it on every build.
 | **Thirteen calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, `tag_attach`, `tag_detach`, `digest`, `derive`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
 | **A catalogue of each scope** | `digest` answers what there is in a scope -- its folders, and its live documents with their title, purpose and tags, a page at a time, with the number that follows -- so that an assistant can look before it loads a text. |
 | **An administration surface for people** | `restore`, `unprotect` and `empty`, the calls of the attachments, of the export and of the folders under `/api/{scope}/admin`, on REST alone, no tool and no verb; restore, unprotect, empty, the query and the erasure of unreferenced attachments, the calls of the export, and the creation, the withdrawal, the restore and the declaration of a folder admit a call from the console without a delegated identity, and refuse every other. |
+| **Typed values of declared fields** | `create` and `edit` take `values`, the values of the fields the schema version of the document declares, each checked against the type catalogue of the build before anything is written -- type, list or single value, required fields, the values of a choice, the bounds of times, durations and texts, the form of an address and of the name of a secret --; a number is read and answered as an exact decimal, never through a binary floating point value; `read` shows them with the number of the `schema_version`, and the export writes them. |
 | **Declared folders** | `POST /api/{scope}/admin/folders` creates a folder of a scope with its title and its purpose, `GET /api/{scope}/admin/folders/{folder}` reads it, `POST /api/{scope}/admin/{folder}:withdraw` and `:restore` withdraw and restore it, and `POST /api/{scope}/admin/{folder}:declare` declares its fields, its title, its purpose and, before its first document, its selector, each under its conflict token; the fields of a folder are schema versions numbered 1, 2, 3 per folder, checked against the type catalogue of the build and a versioned meta-schema, and never removed; a folder is never deleted, and a withdrawn one takes no new document while its documents stay readable and writable. |
 | **Attachments, delivered without bytes through the service** | An upload under `/api/{scope}/admin/attachments` puts an image or a file into the bucket of its scope, one object per kind and content; a delivery on `/attachments/...` answers without a body and hands the proxy an internal redirect to the store, with the cache and security headers. |
 | **Export of a scope** | `POST /api/{scope}/admin/exports`, from the console alone, writes every stored field of the documents of a scope, or of what a `query` filter selects, as canonical JSON into ZIP parts with a manifest in the bucket of the scope, in the background; `GET /api/{scope}/admin/exports/{job}` reads the state of the job, `GET /api/{scope}/admin/exports` lists the jobs of the scope, `GET /api/{scope}/admin/exports/{job}/{file}` streams an object of the archive through the service, and `DELETE /api/{scope}/admin/exports/{job}` deletes the job with its archive. |
@@ -215,14 +226,16 @@ deletion of a job that waits or runs, naming the read of that job, and
 `DECLARATION_CONFLICT` (409) on a folder_declare that changes what an earlier
 schema version fixed, names an inverse whose name is taken, or renames a
 folder that has held a document ([Folders](#folders)).
-`VALUE_UNDECLARED` (422), a token the scope does not declare,
+`VALUE_UNDECLARED` (422), a token the scope does not declare or a value
+outside the choices of a declared field,
 `PREDICATE_UNKNOWN` (422), a filter of query on a field it does not take,
 and `SELECTOR_UNDECLARED` and `SELECTOR_WITHDRAWN` (422), a folder the scope
 has not declared or has withdrawn, are shared codes.
 
 | Call | Refusals besides the shared form and lookup codes |
 |---|---|
-| create | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `SELECTOR_WITHDRAWN` (a folder the scope has withdrawn), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `ADDRESS_OCCUPIED`, `IDEMPOTENCY_KEY_REUSED` |
+| create | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `SELECTOR_WITHDRAWN` (a folder the scope has withdrawn), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `ADDRESS_OCCUPIED`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field) |
+| edit | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field) |
 | curate | `ADDRESS_TRUNCATED` (a document address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a protected section, a section of a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | protect | `ADDRESS_TRUNCATED` (a document address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a section of a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
@@ -240,7 +253,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 <summary><b>Arguments and behaviour</b></summary>
 
 - **create** takes `slug` and `fields` (`title`, `purpose`, `language`) in the
-  body, and an optional `Idempotency-Key` header (`idempotency_key` on MCP).
+  body, optionally `values`, the values of the declared fields
+  ([Values of declared fields](#values-of-declared-fields)), and an optional
+  `Idempotency-Key` header (`idempotency_key` on MCP); a repeated key with
+  other `values` is `IDEMPOTENCY_KEY_REUSED` as with other fields.
   A slug is unique per scope and folder and fixed once the document stands; a
   create on an occupied address is refused with `ADDRESS_OCCUPIED`, naming
   the read of the address under `next`. An address is occupied by a document
@@ -256,7 +272,12 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   permission, so a reader learns them too; a folder is never laid down by a
   create. The create of the first document of a declared folder records its
   time in the row of the folder (`first_document_at`), which nothing changes
-  afterwards.
+  afterwards. In a folder with a schema version the document carries the
+  version in force, read under the lock of the folder row in the transaction
+  of the create, and every required field of it is sent; in `default` and in
+  a folder without a schema version it carries none and takes no value. The
+  answer shows `schema_version`, where the document carries one, and `values`
+  under `fields`.
 - **read** takes `include`, which is required. On a document address it is
   `meta`, `outline`, `fulldocument` or `refs`; on a section address it is
   `meta`, `body` or `refs`. `meta` of a
@@ -274,6 +295,16 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   `body` add `derived` under `fields` where the object carries
   machine-maintained fields (see derive), and leave it out where it carries
   none.
+- **`schema_version` and `values` under `fields`** are in every answer that
+  shows a document as a read with `meta` does: the read itself, the document
+  of `outline` and `fulldocument`, the answers of create, edit, remove, trash
+  and restore, and of tag_attach, tag_detach and derive on a document, the
+  answer of a repeated idempotency key, and the document a
+  `CONFLICT_TOKEN_STALE` carries: `schema_version` the number of the schema
+  version the document carries, absent where it carries none, `values` the
+  values of its declared fields, the empty object where it holds none. An
+  object of query, the documents of digest, the read of the edges, the
+  answer of a former address and the answer of `empty` carry neither.
 - **`tags` under `fields`** is in every answer that shows a document or a
   section, but for an object of query whose selection leaves it out: a read
   with `meta` or `body`, the answers of create, edit, write,
@@ -417,9 +448,16 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   U+0000, is refused with `CURSOR_MALFORMED` naming `after`; a cursor of
   another object, of the outline, the full document, a query or a
   digest, with `CURSOR_FOREIGN`.
-- **edit** takes `fields` (`title`, `purpose`, `summary`, `order`, at least
-  one) in the body and the conflict token in `If-Match` (`conflict_token` on
-  MCP), with an optional idempotency key. Without a token it is refused with
+- **edit** takes `fields` (`title`, `purpose`, `summary`, `order`) and
+  `values` in the body, at least one field or `values`, and the conflict
+  token in `If-Match` (`conflict_token` on MCP), with an optional idempotency
+  key. `values` writes each field it names as a whole and leaves the others
+  as they are; a field sent as `null` there loses its value; they are checked
+  against the schema version the document carries, before anything is
+  written, the order of the sections included
+  ([Values of declared fields](#values-of-declared-fields)). A value that
+  changes is a change of the document under the rule below; values that
+  stand change nothing. Without a token it is refused with
   `CONFLICT_TOKEN_MISSING`; with one that is no longer current with
   `CONFLICT_TOKEN_STALE`, which carries the document as it stands. A
   document in the trash takes no edit (`TRANSITION_REFUSED`). An edit
@@ -604,8 +642,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     `trashed_by` and `trashed_at` (where the document lies in the trash),
     `version`, `created_at`, `updated_at`, `creator` and `contributor`
     (where set), `tags`, `derived_summary_state` and `totals`. These are the members `read` with `include=meta` shows,
-    with the same values, with three differences: no `derived`, which a read
-    alone shows; `derived_summary_state`; and `totals`, an object with
+    with the same values, with three differences: no `derived`,
+    `schema_version` and `values`, which a read alone shows; `derived_summary_state`; and `totals`, an object with
     `section_count`, `size` and `tokens_estimated`, the sums over every
     section of the document by the rule of `read` with `include=outline` --
     the same sections, archived, expired and removed ones among them, the
@@ -1278,9 +1316,145 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
 - The MCP surface is JSON-RPC 2.0 at `POST /mcp`, protocol version
   `2025-06-18`, with the methods `initialize`, `ping`, `tools/list` and
   `tools/call`. A refused call is a tool result with `isError` carrying
-  `{ reason, message, data }`.
+  `{ reason, message, data }`. The `id` of a request is a string of at most
+  255 characters or an integer within the range of a 64-bit signed integer;
+  a request with any other `id` is answered with the JSON-RPC error
+  `-32600` (invalid request) and the `id` `null`.
 
 </details>
+
+## Values of declared fields
+
+A folder declares its fields as schema versions ([Folders](#folders)). A
+document laid down in a folder with a schema version carries the version in
+force at its creation (`schema_version` under `fields`), and `create` and
+`edit` write the values of the fields that version declares through the
+argument `values`, beside `fields`: a JSON object from the name of a field to
+its value, the value of a field marked `many` a JSON array. A document of
+`default` or of a folder without a schema version carries no version and
+takes no value: `values` there is the empty object or left out, and every
+field it names is `ARGUMENT_UNKNOWN`.
+
+```json
+POST /api/handbook/reports
+{
+  "slug": "q4",
+  "fields": {"title": "Q4", "purpose": "The report of the fourth quarter.", "language": "en"},
+  "values": {
+    "approved": true,
+    "amount": 1250.50,
+    "shares": [0.1, 0.2],
+    "due": "2026-12-31",
+    "reviewed_at": "2026-12-20T10:18:00+01:00",
+    "standup": "09:30:00",
+    "effort": "PT90M",
+    "summary": "Revenue grew.",
+    "labels": ["finance", "quarterly"],
+    "status": "open",
+    "predecessor": "documents://handbook/reports/q3",
+    "token": "vault:prod/reporting.key"
+  }
+}
+```
+
+The answer, the read with `include=meta` and every later answer that shows
+values carry them in their answer form under `fields.values`:
+`"amount": 1250.50`, `"reviewed_at": "2026-12-20T09:18:00.000Z"`,
+`"standup": "09:30:00.000"`, `"effort": "PT1H30M"`, the others as sent.
+
+```json
+PATCH /api/handbook/reports/q4   (If-Match: the conflict token)
+{"values": {"labels": ["finance"], "token": null}}
+```
+
+writes `labels` as a whole, removes the value of `token` and leaves every
+other field as it stands.
+
+**The types**, from the wire, and as an answer carries them (DEC-0060 C1,
+C7, C12, C13):
+
+| Type | On the wire | In an answer |
+|---|---|---|
+| `boolean` | a JSON boolean | the same |
+| `number` | a JSON number, read from its literal as an exact decimal, never through a binary floating point value, on REST and MCP alike; a number sent as a text is refused; its plain notation holds at most 4096 characters | a JSON number in plain notation with the scale it was sent with, never an exponent: `1.50` as `1.50`, `1e3` as `1000`, `2.5E-3` as `0.0025` |
+| `date` | `YYYY-MM-DD`, a day of the calendar | the same |
+| `datetime` | the date-time of RFC 3339, `T` and `Z` also in lower case, at most three digits of the fraction of a second, any offset; a second of 60 is refused; from `0001-01-01T00:00:00.000Z` to `9999-12-31T23:59:59.999Z` once converted to UTC | in UTC with three digits of the fraction: `2026-12-20T10:18:00+01:00` as `2026-12-20T09:18:00.000Z` |
+| `time` | `HH:MM:SS` with at most three digits of the fraction, no offset, `00:00:00` to `23:59:59.999` | `HH:MM:SS.sss`: `12:00:00.5` as `12:00:00.500` |
+| `duration` | `P[nD][T[nH][nM][n[.f]S]]`, at least one component, whole days, hours and minutes, at most three digits of a fraction on the seconds alone, no sign, no year, month or week; a day is 24 hours; each component at most 19 digits once its leading zeros are left out; at most 9223372036854775807 milliseconds | its normal form: days, then hours below 24, minutes below 60 and seconds below 60, a fraction only where it is not zero and without trailing zeros, every component of zero left out, `PT0S` for zero: `PT90M` as `PT1H30M`, `PT0.500S` as `PT0.5S` |
+| `text` | a JSON string of at most 4096 characters, without U+0000 | as sent, never normalised |
+| `choice` | a JSON string, a name of the values of the choice the schema version declares | the same |
+| `ref` | a JSON string in the form of a platform address, the form a reference in a section body is held to: its form alone, nothing resolved and no edge laid down | the same |
+| `secret_ref` | the name of a secret, 1 to 255 ASCII letters, digits and `. _ / : -`, never resolved | the same |
+
+A field marked `many` takes a JSON array of values of its type and answers
+it in its order; the empty array is a value of its own, answered as `[]`,
+and a field never written is absent from `values`. The list of a `choice` or
+a `ref` holds no value twice. The type catalogue of the build is the
+community one; a field of another type, `record` and `versioned_ref` among
+them, is refused on every write.
+
+**Create and edit.** `create` sends every field the schema version declares
+as `required`; a `required` field marked `many` holds at least one element.
+`edit` writes each field it names as a whole and leaves the others as they
+stand; a field it names with `null` loses its value; `required` is judged by
+the state after the call. A field maintained by machine (`maintained:
+machine`) is written by neither call. An edit is checked against the schema
+version the document carries, never against the version in force of its
+folder: a value the later version no longer allows is still taken, a field
+only the later version declares is `ARGUMENT_UNKNOWN`. A value that changes
+moves the version, `updated_at` and the conflict token of the document as a
+change of its title does; values that stand move nothing. The value of a
+field is a scalar or an array of scalars; at most 200 fields a call and 1000
+elements a list. More fields are refused with `ARGUMENT_INVALID` naming
+`values`; a longer list, an object, or an array holding an array or an object
+with `ARGUMENT_INVALID` naming `values.<field>`, before the scope is looked
+at, and before the tree under `values` is copied element by element or
+written into the fingerprint of an idempotency key; the MCP adapter has by
+then copied the outer object of the arguments flat, which takes the member
+`values` over by reference and walks nothing below it. A body nested deeper than the
+JSON reader of the service admits (1000 levels) is refused by the reader
+itself as malformed: `PAYLOAD_MALFORMED` on REST, the JSON-RPC parse error
+on MCP.
+
+**The refusals.** The values of a call are checked as a whole before
+anything is written, and a refusal refuses the whole call. It names the path
+under `offenders` -- `values.<field>`, or `values.<field>.<position>` for one
+element of a list, from 0 -- and carries no value, in the answer as in a log
+line; a field the schema version does not declare is answered with the paths
+it declares under `accepts` instead, the empty list for a document without a
+schema version, and this refusal repeats the name that arrived nowhere. A
+value refused for its shape, before the schema version is looked at (above),
+is named by `values.<field>` with the name as it was sent, declared or not.
+No new code: the shared table holds them.
+
+| Case | Code |
+|---|---|
+| a field the schema version of the document does not declare, and every field on a document without a schema version; `accepts` names the fields it declares | `ARGUMENT_UNKNOWN` (400) |
+| a `required` field without a value after the call, and a `required` field marked `many` sent as `[]` | `ARGUMENT_MISSING` (400) |
+| a name outside the values of a `choice` | `VALUE_UNDECLARED` (422) |
+| everything else: a value of another JSON type, a single value at a field marked `many` or an array at one that is not, a value outside its form or its bounds, a repeated value in the list of a `choice` or a `ref`, a field of a type the build does not carry, a field maintained by machine | `ARGUMENT_INVALID` (400) |
+
+Where a call meets several, the first of `ARGUMENT_UNKNOWN`,
+`ARGUMENT_MISSING`, `ARGUMENT_INVALID` and `VALUE_UNDECLARED` decides it, and
+names every path refused with it, but for `ARGUMENT_UNKNOWN`, which names
+what the version declares.
+
+**Stored, and the canonical form.** Each element is stored as text in the
+form the service stores it (`backend/docs/schema.md`), the values of a
+document in two relations, and the database itself holds that a value
+belongs to a field the schema version of its document declares. The service
+holds the canonical form of a value (DEC-0060 C6, RFC 8785) as a function for
+the checksum of a later audit line; no answer and no export carries it, and
+`backend/src/test/resources/contract/canonical-forms.md` proves it byte for
+byte. The type check, a read filter every read of the values of a document
+with a schema version passes and an additional storage every create or edit
+that changes a value reaches are parts an edition replaces at build time; the community edition checks its catalogue, passes
+every value and stores nothing beside the two relations.
+
+**Not yet.** Values on sections, the call `raise` that moves a document to a
+later schema version, the read of a field a later version withdrew, a filter
+or a sort of `query` by values, and the edges, the target restriction and the
+resolution of `ref` fields come with later steps.
 
 ## The administration surface
 
@@ -1464,9 +1638,12 @@ version; its definition and earlier memberships stay, and declaring its name
 again with its type takes the same definition again. To change what a name
 keeps, leave the field out and declare a successor under another name, in
 one call. The title, the purpose and the selector are properties of the
-folder, not of a schema version: changing them lays down no version. No value
-of a document is checked against a schema version yet, and a document names
-no schema version; both come with a later step.
+folder, not of a schema version: changing them lays down no version. A
+document laid down in a folder with a schema version carries the version in
+force then, and its values are checked against that version for as long as
+it stands; a later declaration changes the version of no document, and the
+act that raises a document to a later version comes with a later step
+([Values of declared fields](#values-of-declared-fields)).
 
 What a withdrawn folder still takes: everything but a new document. A create
 in it is refused with `SELECTOR_WITHDRAWN` (422), before the permission; read,
@@ -2316,7 +2493,14 @@ references in the texts of the sections.
   canonical form of RFC 8785 (members ordered by the scheme, no white space).
   It holds every stored field of the document and of its sections under the
   names `read` uses, the complete address, the tags and the
-  machine-maintained fields with their provenance; the sections in the order
+  machine-maintained fields with their provenance, the number of the schema
+  version of the document under `schema_version` where it carries one and
+  the values of its declared fields under `values`, the empty object where
+  it holds none, in the form an answer carries them but for a number, which
+  stands as the JSON string of the same decimal in plain notation with its
+  scale (`"1.50"`): the canonical form of RFC 8785 writes a JSON number as
+  the binary floating point value nearest to it and would change a decimal
+  such as `0.123456789012345678901234567890`; the sections in the order
   of the outline, their texts exactly as stored -- nothing normalised,
   trimmed or changed in its line ends. A field without a value is absent. Not
   in a unit: the technical identities of the rows, the number of the order of
@@ -2353,6 +2537,7 @@ references in the texts of the sections.
     "tags": ["team"],
     "title": "Notes",
     "updated_at": "2026-12-24T08:30:00.123456Z",
+    "values": {},
     "version": 2
   },
   "sections": [
@@ -2571,7 +2756,7 @@ backend/
     │   ├── java/ai/kumbuka/documents/
     │   │   ├── adapter/             REST (rest/), MCP (mcp/) and their payloads
     │   │   ├── surface/             verbs, administration surface, the run of exports, declaration, refusal catalogue, start guards
-    │   │   ├── domain/              the document, the section, their tags, the folders and their schema versions, their service, paging
+    │   │   ├── domain/              the document, the section, their tags, the folders and their schema versions, the values of declared fields and their type check, their service, paging
     │   │   ├── repository/          persistence
     │   │   ├── platform/            scope directory, role mapping, facts of a call
     │   │   └── tenancy/             tenant resolution and binding
@@ -2580,7 +2765,7 @@ backend/
     │       ├── db/migration/        Flyway migrations
     │       ├── meta-schema.json     the meta-schema of the folder declarations, versioned
     │       └── messages/            every caller-facing text
-    └── test/resources/              kit profile, probe fixture, probe SQL, the two surface declarations
+    └── test/resources/              kit profile, probe fixture, probe SQL, the two surface declarations, the table of canonical forms
 ci/start-probe.sh                    starts the built image and drives it
 .github/workflows/                   ci, release, security, docs-fragment-check
 ```

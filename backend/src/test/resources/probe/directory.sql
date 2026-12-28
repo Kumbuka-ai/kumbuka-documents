@@ -206,3 +206,30 @@ INSERT INTO documents.schema_target_folder (id, tenant_id, scope_id, schema_vers
      'b1d3f5a7-9c2e-4a4b-8d6f-0e2a4c6d8f1b', '1d3f5b7c-9e2a-4c4d-8f6b-0a2c4e6f8b1d', false, 0);
 
 COMMIT;
+
+-- A document per tenant in the declared folder, carrying its schema version 1,
+-- with the value of its field status and the one element of that value (V10),
+-- so that both relations of the values hold rows of both tenants. After the
+-- commit above: the database admits a document with a schema version only
+-- where it finds the version and its folder, and a value only where its
+-- definition is a member of the version its document carries.
+INSERT INTO documents.document (id, tenant_id, scope_id, folder, slug, title, purpose, language, existence, version,
+                                conflict_token, created_at, updated_at, schema_version_id) VALUES
+    ('0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f', 'seed-declared',
+     'seed-valued', 'A valued document of the other tenant', 'Seeded by the probe fixture.', 'en', 'live', 1,
+     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2e4a6c8d-0f3b-4d5e-9a7c-1b3d5f7a9c2e'),
+    ('1b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b', 'seed-declared',
+     'seed-valued', 'A valued document of the bound tenant', 'Seeded by the probe fixture.', 'en', 'live', 1,
+     '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '3f5b7d9e-1a4c-4e6f-8b8d-2c4e6a8b0d3f');
+
+INSERT INTO documents.field_value (id, tenant_id, scope_id, document_id, section_id, field_definition_id) VALUES
+    ('2c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d', NULL, '4a6c8e0f-2b5d-4f7a-9c9e-3d5f7b9c1e4a'),
+    ('3d4e5f6a-7b8c-4d9e-9f0a-2b3c4d5e6f7a', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     '1b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e', NULL, '5b7d9f1a-3c6e-4a8b-8d0f-4e6a8c0d2f5b');
+
+INSERT INTO documents.field_value_item (id, tenant_id, scope_id, field_value_id, position, value) VALUES
+    ('4e5f6a7b-8c9d-4e0f-8a1b-3c4d5e6f7a8b', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     '2c3d4e5f-6a7b-4c8d-8e9f-1a2b3c4d5e6f', 0, 'open'),
+    ('5f6a7b8c-9d0e-4f1a-9b2c-4d5e6f7a8b9c', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     '3d4e5f6a-7b8c-4d9e-9f0a-2b3c4d5e6f7a', 0, 'open');

@@ -23,6 +23,7 @@ import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.Verb;
 import ai.kumbuka.documents.surface.VerbSurface;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.security.identity.SecurityIdentity;
 import jakarta.ws.rs.Consumes;
@@ -56,6 +57,8 @@ public class McpAdapter {
 
     /** The member of {@code tools/call} that carries the arguments of the call. */
     private static final String ARGUMENTS = "arguments";
+    /** The most characters of an identifier of a request this adapter echoes. */
+    static final int ID_MAXIMUM = 255;
 
     private final VerbSurface surface;
     private final SurfaceDeclaration declaration;
@@ -85,18 +88,21 @@ public class McpAdapter {
         }
         Object parsed;
         try {
-            parsed = json.readValue(body == null ? "" : body, Object.class);
+            parsed = parsed(json, body == null ? "" : body);
         } catch (JsonProcessingException unreadable) {
             return answer(failure(null, -32700, messages.parseError(), null));
         }
+        Optional<Object> echoed = parsed instanceof Map<?, ?> other ? identifier(other.get("id")) : Optional.empty();
         if (!(parsed instanceof Map<?, ?> request) || !(request.get("method") instanceof String method)) {
-            Object id = parsed instanceof Map<?, ?> other ? other.get("id") : null;
-            return answer(failure(id, -32600, messages.invalidRequest(), null));
+            return answer(failure(echoed.orElse(null), -32600, messages.invalidRequest(), null));
         }
         if (!request.containsKey("id")) {
             return Response.status(Response.Status.ACCEPTED).build();
         }
-        Object id = request.get("id");
+        if (echoed.isEmpty()) {
+            return answer(failure(null, -32600, messages.invalidRequest(), null));
+        }
+        Object id = echoed.get();
         Map<?, ?> params = request.get("params") instanceof Map<?, ?> given ? given : Map.of();
         return switch (method) {
             case "initialize" -> answer(result(id, new McpPayloads.Initialized(PROTOCOL,
@@ -106,6 +112,37 @@ public class McpAdapter {
             case "tools/list" -> answer(result(id, new McpPayloads.Tools(McpTools.list(declaration))));
             case "tools/call" -> answer(call(id, params));
             default -> answer(failure(id, -32601, messages.methodUnknown(), null));
+        };
+    }
+
+    /**
+     * The JSON-RPC request {@code body}, read by {@code json}, the mapper of
+     * the service, with every number that carries a fraction or an exponent
+     * read from its literal as an exact decimal, never through a binary
+     * floating point value, so that the value of a declared field of type
+     * number reaches the service as it was sent (DEC-0060 C12).
+     */
+    static Object parsed(ObjectMapper json, String body) throws JsonProcessingException {
+        return json.readerFor(Object.class).with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue(body);
+    }
+
+    /**
+     * {@code id} where it is an identifier this adapter echoes: a string of
+     * at most {@value #ID_MAXIMUM} characters, or an integer the JSON reader
+     * read as an {@code int} or a {@code long}; empty for anything else -- a
+     * longer string, a number with a fraction or an exponent, an integer
+     * beyond the range of a {@code long}, {@code null}, an object, a list.
+     * A request whose identifier is empty is answered with the JSON-RPC
+     * refusal of an invalid request and the identifier {@code null}, so no
+     * number of unbounded plain notation and no string of unbounded length is
+     * ever written back.
+     */
+    static Optional<Object> identifier(@Nullable Object id) {
+        return switch (id) {
+            case String text when text.length() <= ID_MAXIMUM -> Optional.of(text);
+            case Integer number -> Optional.of(number);
+            case Long number -> Optional.of(number);
+            case null, default -> Optional.empty();
         };
     }
 

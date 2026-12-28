@@ -124,6 +124,16 @@ import java.util.stream.Collectors;
  * machine-maintained summary of each object of its page
  * ({@link SummaryState}) where its selection chooses it, read with one
  * statement for the page.
+ *
+ * <p>A create in a folder with a schema version lays the document down
+ * carrying the version in force of the folder, and a create and an edit write
+ * the values of its declared fields (REA-0002 S3, S4): checked as a whole
+ * against the version the document carries before anything is written, each
+ * field written as a whole, a value that changes counted as an effective
+ * change of the document ({@link FieldValues}). Every answer that shows a
+ * document as a read with {@code include=meta} does shows its schema version
+ * and its values ({@link DocumentView}); no call changes the schema version of
+ * a document.
  */
 @ApplicationScoped
 public class DocumentService {
@@ -235,13 +245,14 @@ public class DocumentService {
     private final FolderRepository folderRows;
     private final Folders folders;
     private final FolderSchemas schemas;
+    private final FieldValues values;
     private final TenantContext tenants;
     private final Clock clock;
 
     public DocumentService(DocumentRepository documents, SectionRepository sections, EdgeRepository edges,
                            IdempotencyRepository keys, ScopeAccessRepository scopes, TagAttachmentRepository tags,
                            MachineFieldRepository machineFields, FolderRepository folders, SchemaRepository schemas,
-                           TenantContext tenants, Clock clock) {
+                           FieldValues values, TenantContext tenants, Clock clock) {
         this.documents = documents;
         this.sections = sections;
         this.index = new EdgeIndex(edges, documents);
@@ -253,14 +264,16 @@ public class DocumentService {
         this.folderRows = folders;
         this.folders = new Folders(folders);
         this.schemas = new FolderSchemas(folders, schemas, scopes);
+        this.values = values;
         this.tenants = tenants;
         this.clock = clock;
     }
 
     /**
      * Lays down a document in {@code scope}. The lock and the retirement of the
-     * scope are read now, from the platform's read contract; either refuses the
-     * write. A repeated idempotency key answers the document its first call laid
+     * scope are read now, from the platform's read contract, and again once the
+     * folder and the address are locked ({@link #requireWritableNow}); either
+     * refuses the write. A repeated idempotency key answers the document its first call laid
      * down while that document stands (C10.4); an occupied address is refused
      * and never numbered, and keeps answering its first document (DEC-0013).
      *
@@ -285,6 +298,15 @@ public class DocumentService {
      * {@code first_document_at} of the row in the same transaction where it is
      * empty, and never again. {@code default} has no row to lock or to set.
      *
+     * <p>A document laid down in a folder with a schema version carries the
+     * version in force of the folder, read under the lock of its row in the
+     * transaction of the create; one in {@code default} or in a folder without
+     * a schema version carries none (REA-0002 S4). The values of the call are
+     * checked against that version as a whole once the address is found free
+     * and before anything is written, every required field among them
+     * ({@link FieldValues}); a refusal names the paths and lays nothing down.
+     * The answer shows the schema version and the values.
+     *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
      * @param draft          what the call lays down
@@ -304,6 +326,7 @@ public class DocumentService {
         Optional<Folder> folder = Folders.DEFAULT.equals(draft.folder()) ? Optional.empty()
             : Optional.of(openFolder(target.id(), draft.folder()));
         documents.lockAddress(target.id(), draft.folder(), draft.slug());
+        requireWritableNow(target.id());
         Optional<Document> occupant = documents.find(target.id(), draft.folder(), draft.slug());
         if (occupant.isPresent()) {
             throw DocumentsException.occupied(view(scope, occupant.get()));
@@ -313,14 +336,18 @@ public class DocumentService {
         if (redirect.isPresent()) {
             throw DocumentsException.occupied(redirect.get());
         }
-        Document document = documents.insert(new Document(UUID.randomUUID(), target.id(), draft, new Stamp(caller, now)));
+        Optional<SchemaVersion> version = folder.flatMap(row -> values.inForce(target.id(), row));
+        FieldValues.Write written = values.prepared(target.id(), version, draft.values());
+        Document document = documents.insert(new Document(UUID.randomUUID(), target.id(), draft, new Stamp(caller, now),
+            version.map(SchemaVersion::id)));
+        values.write(document, written);
         folder.ifPresent(row -> {
             row.firstDocument(now);
             folderRows.save(row);
         });
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return view(scope, document);
+        return valued(scope, document);
     }
 
     /**
@@ -343,7 +370,8 @@ public class DocumentService {
 
     /**
      * The document at {@code folder}/{@code slug} of {@code scope}, with its
-     * machine-maintained fields.
+     * machine-maintained fields, its schema version and the values of its
+     * declared fields.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
@@ -405,7 +433,7 @@ public class DocumentService {
     public Outline outline(String scope, UUID scopeId, String folder, String slug, OutlineRequest request) {
         Document document = documents.share(scopeId, folder, slug)
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
-        DocumentView standing = view(scope, document);
+        DocumentView standing = valued(scope, document);
         long after = 0;
         if (request.after().isPresent()) {
             OutlineCursor cursor = request.after().get();
@@ -446,7 +474,8 @@ public class DocumentService {
     /**
      * Changes the head of the document at {@code folder}/{@code slug} of
      * {@code scope} under its conflict token (REA-0001 S6, ADR-0017). The lock
-     * and the retirement of the scope are read now, as for a create. The
+     * and the retirement of the scope are read now, as for a create, and again
+     * once the document is locked ({@link #requireWritableNow}). The
      * document is locked and read again under the lock before its token is
      * compared (C10.2, C11.1), so that of two writers with one token exactly one
      * changes it and the other is answered {@code CONFLICT_TOKEN_STALE} with the
@@ -475,6 +504,18 @@ public class DocumentService {
      * A1); nothing is changed. A document in the trash takes no edit
      * ({@code TRANSITION_REFUSED}, REA-0001 A3), decided before its token.
      *
+     * <p>The values of the call are checked once the token is compared and
+     * before anything is written -- the order of the sections included --,
+     * against the schema version the document carries, not the version in
+     * force of its folder, and against the values that stand: each field it
+     * names is written as a whole, one sent as {@code null} loses its value,
+     * the others stay, and a required field is judged at the state after the
+     * call (REA-0002 S4, DEC-0060 C3; {@link FieldValues}). A value that
+     * changes is an effective change of the document under the rule above;
+     * values equal to those that stand change nothing. No call changes the
+     * schema version a document carries. The answer shows the schema version
+     * and the values.
+     *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
      * @param folder         the folder of the document
@@ -498,17 +539,21 @@ public class DocumentService {
             }
         }
         Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.empty()));
+        requireWritableNow(target.id());
         DocumentView standing = view(scope, document);
         if (!standing.token().equals(token)) {
-            throw DocumentsException.stale(standing);
+            throw DocumentsException.stale(standing.withValues(values.shown(document)));
         }
+        Optional<FieldValues.Write> written = edit.values().isEmpty() ? Optional.empty()
+            : Optional.of(values.prepared(document, edit.values()));
         boolean reordered = edit.order().map(order -> placed(document, order)).orElse(false);
-        if (document.change(edit, reordered, new Stamp(caller, after(standing.conflictToken(), now)))) {
+        boolean revalued = written.map(write -> values.write(document, write)).orElse(false);
+        if (document.change(edit, reordered || revalued, new Stamp(caller, after(standing.conflictToken(), now)))) {
             documents.save(document);
         }
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return view(scope, document);
+        return valued(scope, document);
     }
 
     /**
@@ -726,7 +771,7 @@ public class DocumentService {
         documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return view(scope, document);
+        return valued(scope, document);
     }
 
     /**
@@ -883,13 +928,13 @@ public class DocumentService {
         Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.empty()));
         DocumentView standing = view(scope, document);
         if (!standing.token().equals(token)) {
-            throw DocumentsException.stale(standing);
+            throw DocumentsException.stale(standing.withValues(values.shown(document)));
         }
         document.trash(new Stamp(caller, after(standing.conflictToken(), now)));
         documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return view(scope, document);
+        return valued(scope, document);
     }
 
     /**
@@ -956,7 +1001,7 @@ public class DocumentService {
             if (tags.onDocument(document.id(), token).isEmpty()) {
                 tags.insert(TagAttachment.of(document, token, now));
             }
-            return view(scope, document);
+            return valued(scope, document);
         }
         Section standing = unfrozen(scope, target.id(), document, section.get());
         if (tags.onSection(standing.id(), token).isEmpty()) {
@@ -991,7 +1036,7 @@ public class DocumentService {
         Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, section));
         if (section.isEmpty()) {
             tags.onDocument(document.id(), token).ifPresent(tags::delete);
-            return view(scope, document);
+            return valued(scope, document);
         }
         Section standing = unfrozen(scope, target.id(), document, section.get());
         tags.onSection(standing.id(), token).ifPresent(tags::delete);
@@ -1110,13 +1155,13 @@ public class DocumentService {
         }
         DocumentView standing = view(scope, document);
         if (!standing.token().equals(token)) {
-            throw DocumentsException.stale(standing);
+            throw DocumentsException.stale(standing.withValues(values.shown(document)));
         }
         document.restore(new Stamp(caller, after(standing.conflictToken(), now)));
         documents.save(document);
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return view(scope, document);
+        return valued(scope, document);
     }
 
     /**
@@ -1813,7 +1858,7 @@ public class DocumentService {
     private Optional<DocumentView> repeated(String scope, String caller, String key, String fingerprint,
                                             Instant now) {
         return spent(caller, key, fingerprint, now).map(first -> documents.find(first.scopeId(), first.objectId())
-            .map(document -> view(scope, document))
+            .map(document -> valued(scope, document))
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.IDEMPOTENCY_KEY_REUSED)));
     }
 
@@ -2014,10 +2059,22 @@ public class DocumentService {
         });
     }
 
-    /** The document as a read with {@code include=meta} shows it: with its tags and its machine fields. */
+    /**
+     * The document as a read with {@code include=meta} shows it: with its
+     * tags, its machine fields, its schema version and its values.
+     */
     private DocumentView described(String scope, Document document) {
-        return view(scope, document).withDerived(machineFields.ofDocument(document.id()).stream()
+        return valued(scope, document).withDerived(machineFields.ofDocument(document.id()).stream()
             .map(field -> DerivedField.of(field, document.version())).toList());
+    }
+
+    /**
+     * The document as the answers of a create and an edit show it: with its
+     * tags, its schema version and the values of its declared fields; for a
+     * document without a schema version no statement more than for its tags.
+     */
+    private DocumentView valued(String scope, Document document) {
+        return view(scope, document).withValues(values.shown(document));
     }
 
     /** The section as a read with {@code include=meta} shows it at {@code now}: with its tags and its machine fields. */
@@ -2078,6 +2135,26 @@ public class DocumentService {
 
     private Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MICROS);
+    }
+
+    /**
+     * Refuses the write where the scope {@code scopeId}, read again now at the
+     * write boundary, once the call holds its locks, no longer takes it: no
+     * longer visible to the bound subject ({@code NOT_FOUND}), or locked or
+     * archived ({@code SCOPE_LOCKED}). The read of {@link #writable} before
+     * the locks may come from a copy this transaction holds, and the scope may
+     * have been locked while the call waited for them; the read here is a
+     * statement of its own ({@link ScopeAccessRepository#stateNow}), as the
+     * declaration of a folder reads it.
+     */
+    private void requireWritableNow(UUID scopeId) {
+        switch (scopes.stateNow(scopeId)) {
+            case ABSENT -> throw new DocumentsException(DocumentsException.Reason.NOT_FOUND);
+            case LOCKED -> throw new DocumentsException(DocumentsException.Reason.SCOPE_LOCKED);
+            case WRITABLE -> {
+                // the scope takes the write at its write boundary
+            }
+        }
     }
 
     /**

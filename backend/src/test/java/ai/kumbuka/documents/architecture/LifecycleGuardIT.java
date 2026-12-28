@@ -62,7 +62,8 @@ class LifecycleGuardIT {
                 + refused.asString()).isEqualTo(500);
             assertThat(refused.jsonPath().getString("reason")).isEqualTo("UNEXPECTED_FAILURE");
         } finally {
-            DatabaseResource.execute("GRANT UPDATE ON documents.document TO " + DatabaseResource.RUNTIME);
+            DatabaseResource.execute("GRANT UPDATE ON documents.document TO " + DatabaseResource.RUNTIME,
+                "GRANT UPDATE (schema_version_id) ON documents.document TO " + DatabaseResource.RUNTIME);
         }
         assertThat(existence("guard-trash-grant")).as("the refused trash moved nothing").isEqualTo("live");
         Response trashed = trash("guard-trash-grant", token);

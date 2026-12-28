@@ -67,7 +67,7 @@ class ExportRunModuleTest {
     private final MachineFieldRepository machineFields = mock(MachineFieldRepository.class);
     private final TenantContext tenants = mock(TenantContext.class);
     private final ExportRun run = new ExportRun(jobs, documents, sections, tags, machineFields,
-        mock(AttachmentRepository.class), tenants);
+        mock(AttachmentRepository.class), CommunityFieldValues.of(), tenants);
 
     @Test
     void no_step_reads_without_the_tenant_of_the_job_bound_and_each_fails_loudly() {

@@ -37,7 +37,7 @@ database:
     - probe/roles.sql
   after:
     - probe/directory.sql
-  # The privileges of the runtime role per relation, as V1 to V6, V8 and V9 grant them,
+  # The privileges of the runtime role per relation, as V1 to V6 and V8 to V10 grant them,
   # and the two read contracts of the platform, the scopes and the vocabulary of
   # tags, as the platform grants them.
   grants:
@@ -59,6 +59,11 @@ database:
     documents.schema_version_field: SELECT, INSERT
     documents.schema_choice_value: SELECT, INSERT
     documents.schema_target_folder: SELECT, INSERT
+    # UPDATE on document is granted on every column by V2; V10 adds the column
+    # grant UPDATE (schema_version_id), which the table privileges do not count.
+    documents.field_value: SELECT, INSERT, DELETE
+    # field_value_item has no DELETE: an element goes only by the cascade of its value.
+    documents.field_value_item: SELECT, INSERT
     platform.scope_access: SELECT
     platform.tag_access: SELECT
 calls:

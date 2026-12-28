@@ -11,6 +11,8 @@ import ai.kumbuka.documents.repository.AttachmentRepository;
 import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.ExportJobRepository;
 import ai.kumbuka.documents.repository.MachineFieldRepository;
+import ai.kumbuka.documents.repository.FieldValueRepository;
+import ai.kumbuka.documents.repository.SchemaRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.repository.TagAttachmentRepository;
 import ai.kumbuka.documents.surface.CanonicalUnit;
@@ -67,8 +69,47 @@ class ExportUnitModuleTest {
     private final TagAttachmentRepository tags = mock(TagAttachmentRepository.class);
     private final MachineFieldRepository machineFields = mock(MachineFieldRepository.class);
     private final TenantContext tenants = mock(TenantContext.class);
+    private final SchemaRepository schemas = mock(SchemaRepository.class);
+    private final FieldValueRepository valueRows = mock(FieldValueRepository.class);
     private final ExportRun run = new ExportRun(mock(ExportJobRepository.class), documents, sections, tags,
-        machineFields, mock(AttachmentRepository.class), tenants);
+        machineFields, mock(AttachmentRepository.class), CommunityFieldValues.of(schemas, valueRows), tenants);
+
+    @Test
+    void a_unit_carries_the_schema_version_and_the_values_of_the_document_a_number_as_its_exact_decimal() {
+        UUID folder = UUID.fromString("00000000-0000-4000-8000-0000000000f1");
+        SchemaVersion version = new SchemaVersion(UUID.fromString("00000000-0000-4000-8000-0000000000f2"), SCOPE_ID,
+            folder, 2, 1, LAID);
+        FieldDeclaration amountField = new FieldDeclaration("amount", "number", false, false, Optional.empty(),
+            FieldDeclaration.CALLER, List.of(), List.of(), Optional.empty(), false, false);
+        FieldDeclaration labelsField = new FieldDeclaration("labels", "text", true, false, Optional.empty(),
+            FieldDeclaration.CALLER, List.of(), List.of(), Optional.empty(), false, false);
+        FieldDeclaration spanField = new FieldDeclaration("span", "duration", false, false, Optional.empty(),
+            FieldDeclaration.CALLER, List.of(), List.of(), Optional.empty(), false, false);
+        FieldDefinition amount = new FieldDefinition(UUID.randomUUID(), SCOPE_ID, folder, amountField, 1);
+        FieldDefinition labels = new FieldDefinition(UUID.randomUUID(), SCOPE_ID, folder, labelsField, 1);
+        FieldDefinition span = new FieldDefinition(UUID.randomUUID(), SCOPE_ID, folder, spanField, 1);
+        when(schemas.version(SCOPE_ID, version.id())).thenReturn(Optional.of(version));
+        when(schemas.members(SCOPE_ID, version.id())).thenReturn(List.of(
+            new SchemaVersionField(UUID.randomUUID(), version, amount, 0, amountField),
+            new SchemaVersionField(UUID.randomUUID(), version, labels, 1, labelsField),
+            new SchemaVersionField(UUID.randomUUID(), version, span, 2, spanField)));
+        when(schemas.definitionsOf(SCOPE_ID, version.id())).thenReturn(List.of(amount, labels, span));
+        Document document = new Document(HEAD.id(), SCOPE_ID, new DocumentDraft("reports", "q4", "Q4", "p", "en"),
+            new Stamp("probe-writer", LAID), Optional.of(version.id()));
+        when(valueRows.ofDocument(SCOPE_ID, document.id())).thenReturn(List.of(
+            new StoredValue(UUID.randomUUID(), amount.id(), List.of("0.123456789012345678901234567890")),
+            new StoredValue(UUID.randomUUID(), labels.id(), List.of("b", "a")),
+            new StoredValue(UUID.randomUUID(), span.id(), List.of("5400000"))));
+        when(sections.pageOfDocument(SCOPE_ID, document.id(), 0, ExportRun.SECTION_PAGE)).thenReturn(List.of());
+
+        assertThat(written(document).text()).isEqualTo("{\"address\":\"documents://probe/reports/q4\","
+            + "\"conflict_token\":\"2026-12-24T08:00:00.123456Z\",\"fields\":{\"contributor\":\"probe-writer\","
+            + "\"created_at\":\"2026-12-24T08:00:00.123456Z\",\"creator\":\"probe-writer\",\"existence\":\"live\","
+            + "\"language\":\"en\",\"purpose\":\"p\",\"schema_version\":2,\"tags\":[],\"title\":\"Q4\","
+            + "\"updated_at\":\"2026-12-24T08:00:00.123456Z\",\"values\":{\"amount\":"
+            + "\"0.123456789012345678901234567890\",\"labels\":[\"b\",\"a\"],\"span\":\"PT1H30M\"},"
+            + "\"version\":1},\"sections\":[]}");
+    }
 
     @Test
     void a_unit_is_the_document_and_its_sections_as_stored_in_canonical_form() {
@@ -104,7 +145,8 @@ class ExportUnitModuleTest {
             + "{\"provenance\":{\"input_version\":1,\"model\":\"model-a\",\"witnessed\":false,\"written_at\":"
             + "\"2026-12-24T08:10:00Z\",\"written_by\":\"probe-agent\"},\"value\":\"A summary.\"}},\"existence\":"
             + "\"live\",\"language\":\"en\",\"purpose\":\"Cafe\u0301 and Caf\u00e9.\",\"tags\":[\"alpha\",\"zeta\"],"
-            + "\"title\":\"Notes  \",\"updated_at\":\"2026-12-24T08:00:00.123456Z\",\"version\":1},\"sections\":["
+            + "\"title\":\"Notes  \",\"updated_at\":\"2026-12-24T08:00:00.123456Z\",\"values\":{},"
+            + "\"version\":1},\"sections\":["
             + "{\"address\":\"documents://probe/default/notes/intro\",\"conflict_token\":\"2026-12-24T08:05:00Z\","
             + "\"fields\":{\"availability\":\"active\",\"body\":\"Line one\\r\\nLine two  \\r\\n\",\"contributor\":"
             + "\"probe-second\",\"created_at\":\"2026-12-24T08:05:00Z\",\"creator\":\"probe-second\",\"derived\":"
@@ -135,7 +177,7 @@ class ExportUnitModuleTest {
             + "\"created_at\":\"2026-12-24T08:00:00.123456Z\",\"creator\":\"probe-writer\",\"existence\":\"trashed\","
             + "\"language\":\"de\",\"purpose\":\"p\",\"tags\":[],\"title\":\"Gone\",\"trashed_at\":"
             + "\"2026-12-24T09:00:00Z\",\"trashed_by\":\"probe-second\",\"updated_at\":\"2026-12-24T09:00:00Z\","
-            + "\"version\":1},\"sections\":[]}");
+            + "\"values\":{},\"version\":1},\"sections\":[]}");
     }
 
     @Test
@@ -217,7 +259,7 @@ class ExportUnitModuleTest {
             + "\"conflict_token\":\"2026-12-24T08:00:00.123456Z\",\"fields\":{\"contributor\":\"probe-writer\","
             + "\"created_at\":\"2026-12-24T08:00:00.123456Z\",\"creator\":\"probe-writer\",\"existence\":\"live\","
             + "\"language\":\"en\",\"purpose\":\"p\",\"tags\":[],\"title\":\"T\",\"updated_at\":"
-            + "\"2026-12-24T08:00:00.123456Z\",\"version\":1},\"sections\":[");
+            + "\"2026-12-24T08:00:00.123456Z\",\"values\":{},\"version\":1},\"sections\":[");
         for (int n = 1; n <= 3; n++) {
             expected.append(n == 1 ? "" : ",").append("{\"address\":\"documents://probe/default/many/s").append(n)
                 .append("\",\"conflict_token\":\"2026-12-24T08:00:00.123456Z\",\"fields\":{\"availability\":"
@@ -260,7 +302,7 @@ class ExportUnitModuleTest {
             + "\"conflict_token\":\"2026-12-24T08:00:00.123456Z\",\"fields\":{\"contributor\":\"probe-writer\","
             + "\"created_at\":\"2026-12-24T08:00:00.123456Z\",\"creator\":\"probe-writer\",\"existence\":\"live\","
             + "\"language\":\"en\",\"purpose\":\"p\",\"tags\":[],\"title\":\"Long\",\"updated_at\":"
-            + "\"2026-12-24T08:00:00.123456Z\",\"version\":1},\"sections\":[");
+            + "\"2026-12-24T08:00:00.123456Z\",\"values\":{},\"version\":1},\"sections\":[");
         for (int n = 1; n <= count; n++) {
             expected.append(n == 1 ? "" : ",").append("{\"address\":\"documents://probe/default/long/s").append(n)
                 .append("\",\"conflict_token\":\"2026-12-24T08:00:00.123456Z\",\"fields\":{\"availability\":"

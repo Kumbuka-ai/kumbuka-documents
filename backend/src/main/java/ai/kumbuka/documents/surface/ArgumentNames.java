@@ -7,6 +7,8 @@
  */
 package ai.kumbuka.documents.surface;
 
+import ai.kumbuka.documents.domain.SentValues;
+
 /**
  * The names of the arguments that more than one verb takes, as the
  * declaration names them: once here for {@link Verb}, which closes the
@@ -40,6 +42,9 @@ public final class ArgumentNames {
 
     /** The size of a page of a query and of a digest. */
     public static final String PAGE_SIZE = "page_size";
+
+    /** The values of the declared fields a create and an edit write (REA-0002 S3). */
+    public static final String VALUES = SentValues.ARGUMENT;
 
     private ArgumentNames() {
     }
