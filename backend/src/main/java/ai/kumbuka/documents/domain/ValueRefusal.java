@@ -12,9 +12,11 @@ import java.util.Optional;
 
 /**
  * One refusal of the type check (DEC-0060 C5): the code it maps to on the
- * shared table and the path it names, {@code values.<field>}, or
+ * shared table and the path it concerns, {@code values.<field>}, or
  * {@code values.<field>.<position>} for one element of a list. It carries no
  * value, so neither the answer nor a log line that names it can carry one.
+ * The path of a field the schema version does not declare holds a name the
+ * caller sent, so the refusal of the call names it nowhere ({@link #of}).
  *
  * @param reason the code: {@code ARGUMENT_UNKNOWN}, {@code ARGUMENT_MISSING}, {@code ARGUMENT_INVALID} or
  *               {@code VALUE_UNDECLARED}
@@ -35,10 +37,12 @@ public record ValueRefusal(DocumentsException.Reason reason, String path) {
 
     /**
      * The refusal of a whole call that {@code found} meet: the first code of
-     * {@link #ORDER} among them, naming every path refused with it, in the
-     * order found, and, for {@code ARGUMENT_UNKNOWN}, {@code accepts}, the
-     * paths the schema version declares, as the shared table carries an
-     * unknown argument (C8.7); empty where none was found.
+     * {@link #ORDER} among them, naming under {@code offenders} every path
+     * refused with it, in the order found; for {@code ARGUMENT_UNKNOWN}
+     * instead {@code accepts}, the paths the schema version declares, as the
+     * shared table carries an unknown argument (C8.7), and no offender, since
+     * the path of an undeclared field holds the name that arrived (DEC-0043
+     * R19); empty where none was found.
      */
     public static Optional<DocumentsException> of(List<ValueRefusal> found, List<String> accepts) {
         for (DocumentsException.Reason reason : ORDER) {
@@ -46,7 +50,7 @@ public record ValueRefusal(DocumentsException.Reason reason, String path) {
                 .map(ValueRefusal::path).distinct().toList();
             if (!paths.isEmpty()) {
                 return Optional.of(reason == DocumentsException.Reason.ARGUMENT_UNKNOWN
-                    ? DocumentsException.unknown(paths, accepts) : DocumentsException.offenders(reason, paths));
+                    ? DocumentsException.unknown(accepts) : DocumentsException.offenders(reason, paths));
             }
         }
         return Optional.empty();

@@ -84,6 +84,14 @@ class ValueConformanceGuardIT {
     private static final String MISSING = "ARGUMENT_MISSING";
     private static final String UNKNOWN = "ARGUMENT_UNKNOWN";
     private static final String UNDECLARED = "VALUE_UNDECLARED";
+    /** The name of the field no schema version declares, which no refusal may repeat. */
+    private static final String UNDECLARED_NAME = "undeclared_mark";
+    /** The paths the schema version of the folder declares, as a refusal of an undeclared field names them. */
+    private static final List<String> DECLARED = List.of("values.flag", "values.flags", "values.amount",
+        "values.amounts", "values.day", "values.days", "values.at", "values.ats", "values.clock", "values.clocks",
+        "values.span", "values.spans", "values.note", "values.notes", "values.level", "values.levels",
+        "values.link", "values.links", "values.secret", "values.secrets", "values.needed", "values.needed_many",
+        "values.score");
 
     private static int counter;
 
@@ -97,7 +105,8 @@ class ValueConformanceGuardIT {
 
     /** Every refusal of the values but those of a document without schema version and of a planted type. */
     private static final List<Case> CASES = List.of(
-        new Case("\"colour\":\"red\"", UNKNOWN, "values.colour", "red-colour-sent"),
+        new Case("\"undeclared_mark\":\"undeclared-value-sent\"", UNKNOWN, "values.undeclared_mark",
+            "undeclared-value-sent"),
         new Case("\"needed\":null", MISSING, "values.needed", ""),
         new Case("\"needed_many\":[]", MISSING, "values.needed_many", ""),
         new Case("\"level\":\"medium\"", UNDECLARED, "values.level", "medium"),
@@ -197,7 +206,7 @@ class ValueConformanceGuardIT {
             assertThat(created.body().getString("fields.values.span")).isEqualTo("PT1H30M");
             assertThat(created.body().getList("fields.values.spans")).containsExactly("PT0.5S", "PT0S");
             assertThat(created.body().getString("fields.values.note")).as("the text stays as sent, not normalised")
-                .isEqualTo("é stays");
+                .isEqualTo("e\u0301 stays");
             assertThat(created.body().getList("fields.values.notes")).containsExactly("b", "a", "b");
             assertThat(created.body().getString("fields.values.level")).isEqualTo("high");
             assertThat(created.body().getList("fields.values.levels")).containsExactly("high", "low");
@@ -220,7 +229,7 @@ class ValueConformanceGuardIT {
             assertThat(edited.body().getString("fields.values.span")).isEqualTo("P1DT0.5S");
             assertThat(edited.body().getList("fields.values.notes")).isEmpty();
             assertThat(edited.body().getMap("fields.values")).as("null removed days, the fields left out stay")
-                .doesNotContainKey("days").containsEntry("level", "low").containsEntry("note", "é stays");
+                .doesNotContainKey("days").containsEntry("level", "low").containsEntry("note", "e\u0301 stays");
         }
     }
 
@@ -265,24 +274,22 @@ class ValueConformanceGuardIT {
             String values = createValues(refusal.member());
             for (Surface surface : Surface.values()) {
                 MoveCalls.Answer created = ValueCalls.create(surface, SCOPE, FOLDER, slug("refused"), values);
-                ValueCalls.refused(surface, created, refusal.reason(), refusal.status(), List.of(refusal.path()));
+                refused(surface, created, refusal);
                 refusals.add(created.raw());
                 MoveCalls.Answer edit = ValueCalls.edit(surface, SCOPE, FOLDER, edited, token, null,
                     "{" + refusal.member() + "}");
-                ValueCalls.refused(surface, edit, refusal.reason(), refusal.status(), List.of(refusal.path()));
+                refused(surface, edit, refusal);
                 refusals.add(edit.raw());
             }
             Logger.getLogger("").removeHandler(catcher);
             SwitchableTypeCheck.bypass(refusal.path());
             MoveCalls.Answer bypassed = ValueCalls.create(Surface.REST, SCOPE, FOLDER, slug("bypassed"), values);
-            assertThat(bypassed.refused() && refusal.reason().equals(bypassed.reason())
-                    && List.of(refusal.path()).equals(bypassed.body().getList("data.offenders")))
+            assertThat(stillRefused(bypassed, refusal))
                 .as("RED STATE, observed: the check of " + refusal.path() + " switched off, the same create is no "
                     + "longer refused with " + refusal.reason() + ": " + bypassed.raw()).isFalse();
             SwitchableTypeCheck.restore();
             Logger.getLogger("").addHandler(catcher);
-            ValueCalls.refused(Surface.REST, ValueCalls.create(Surface.REST, SCOPE, FOLDER, slug("restored"),
-                values), refusal.reason(), refusal.status(), List.of(refusal.path()));
+            refused(Surface.REST, ValueCalls.create(Surface.REST, SCOPE, FOLDER, slug("restored"), values), refusal);
         }
         Logger.getLogger("").removeHandler(catcher);
         service.setLevel(before);
@@ -310,20 +317,18 @@ class ValueConformanceGuardIT {
             assertThat(plain.body().getMap("fields")).as(plain.raw()).doesNotContainKey("schema_version");
             assertThat(plain.body().getMap("fields.values")).isEmpty();
             MoveCalls.Answer refused = ValueCalls.create(surface, SCOPE, "default", slug("plain"),
-                "{\"note\":\"x\"}");
-            ValueCalls.refused(surface, refused, UNKNOWN, 400, List.of("values.note"));
-            assertThat(refused.body().getList("data.accepts")).as("a document of default declares no field")
-                .isNull();
+                "{\"" + UNDECLARED_NAME + "\":\"x\"}");
+            ValueCalls.unknown(surface, refused, List.of(), UNDECLARED_NAME);
             MoveCalls.Answer edit = ValueCalls.edit(surface, SCOPE, "default", plain.body().getString("address")
                 .substring(plain.body().getString("address").lastIndexOf('/') + 1), ValueCalls.token(plain), null,
-                "{\"note\":\"x\"}");
-            ValueCalls.refused(surface, edit, UNKNOWN, 400, List.of("values.note"));
+                "{\"" + UNDECLARED_NAME + "\":\"x\"}");
+            ValueCalls.unknown(surface, edit, List.of(), UNDECLARED_NAME);
         }
-        SwitchableTypeCheck.bypass("values.note");
+        SwitchableTypeCheck.bypass("values." + UNDECLARED_NAME);
         MoveCalls.Answer bypassed = ValueCalls.create(Surface.REST, SCOPE, "default", slug("plain"),
-            "{\"note\":\"x\"}");
-        assertThat(bypassed.refused()).as("RED STATE, observed: the check of values.note switched off, the create "
-            + "of a document of default is no longer refused, and the value goes nowhere: " + bypassed.raw())
+            "{\"" + UNDECLARED_NAME + "\":\"x\"}");
+        assertThat(bypassed.refused()).as("RED STATE, observed: the check of the undeclared field switched off, the "
+            + "create of a document of default is no longer refused, and the value goes nowhere: " + bypassed.raw())
             .isFalse();
         assertThat(bypassed.body().getMap("fields.values")).isEmpty();
         SwitchableTypeCheck.restore();
@@ -365,6 +370,29 @@ class ValueConformanceGuardIT {
             .as("RED STATE, observed: the refusal of a type the build does not carry switched off, the create is "
                 + "no longer refused with ARGUMENT_INVALID: " + bypassed.raw()).isFalse();
         SwitchableTypeCheck.restore();
+    }
+
+    /**
+     * That {@code answer} is the refusal of {@code refusal}: its code, and
+     * its path under {@code offenders}, or, for a field the version does not
+     * declare, the declared paths under {@code accepts} and the undeclared
+     * name nowhere.
+     */
+    private static void refused(Surface surface, MoveCalls.Answer answer, Case refusal) {
+        if (UNKNOWN.equals(refusal.reason())) {
+            ValueCalls.unknown(surface, answer, DECLARED, UNDECLARED_NAME);
+        } else {
+            ValueCalls.refused(surface, answer, refusal.reason(), refusal.status(), List.of(refusal.path()));
+        }
+    }
+
+    /** Whether {@code answer} is still the refusal of {@code refusal}, as {@link #refused} holds it. */
+    private static boolean stillRefused(MoveCalls.Answer answer, Case refusal) {
+        if (!answer.refused() || !refusal.reason().equals(answer.reason())) {
+            return false;
+        }
+        return UNKNOWN.equals(refusal.reason())
+            || List.of(refusal.path()).equals(answer.body().getList("data.offenders"));
     }
 
     /** The values of a create that meets {@code member} alone: the required fields beside it, unless it is one. */

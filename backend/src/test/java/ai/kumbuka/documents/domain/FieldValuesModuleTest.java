@@ -146,21 +146,22 @@ class FieldValuesModuleTest {
         assertThatThrownBy(() -> values.prepared(plain, sent("status", "open")))
             .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_UNKNOWN);
-                assertThat(refused.offenders()).containsExactly("values.status");
-                assertThat(refused.accepts()).isEmpty();
+                assertThat(refused.offenders()).as("the name that arrived is named nowhere").isEmpty();
+                assertThat(refused.accepts()).as("a document without a schema version declares no field")
+                    .contains(List.of());
             });
         assertThat(values.shown(plain)).isEqualTo(FieldValuesView.NONE);
         verifyNoInteractions(rows, schemas, storage);
     }
 
     @Test
-    void an_unknown_field_names_what_the_version_declares_and_decides_before_every_other_refusal() {
+    void an_unknown_field_is_answered_with_what_the_version_declares_and_decides_before_every_other_refusal() {
         Document carried = document(Optional.of(version.id()));
         assertThatThrownBy(() -> values.prepared(carried, sent("status", "medium", "colour", "red", "amount", "1")))
             .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_UNKNOWN);
-                assertThat(refused.offenders()).containsExactly("values.colour");
-                assertThat(refused.accepts()).containsExactly("values.status", "values.labels", "values.amount");
+                assertThat(refused.offenders()).as("the name that arrived is named nowhere").isEmpty();
+                assertThat(refused.accepts()).contains(List.of("values.status", "values.labels", "values.amount"));
             });
         refused(() -> values.prepared(carried, sent("status", "medium", "amount", "1")),
             DocumentsException.Reason.ARGUMENT_INVALID, List.of("values.amount"));

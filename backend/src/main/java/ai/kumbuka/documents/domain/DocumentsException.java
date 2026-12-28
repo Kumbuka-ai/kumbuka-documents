@@ -93,8 +93,8 @@ public class DocumentsException extends RuntimeException {
     /** The folder and the schema version that fixed what a declaration conflicts with; absent otherwise. */
     private final transient @Nullable FixedBy fixedBy;
 
-    /** The arguments the call accepts where the refusal is of one it does not, {@code ARGUMENT_UNKNOWN}; else empty. */
-    private final transient List<String> accepts;
+    /** The arguments the call accepts where the refusal is of one it does not ({@link #unknown}); absent otherwise. */
+    private final transient @Nullable List<String> accepts;
 
     /**
      * What fixed the property or occupied the name a folder declaration
@@ -145,7 +145,7 @@ public class DocumentsException extends RuntimeException {
         this.job = job;
         this.folder = null;
         this.fixedBy = null;
-        this.accepts = List.of();
+        this.accepts = null;
     }
 
     /** The refusal of a stale conflict token presented for a folder, carrying the folder as it stands. */
@@ -160,7 +160,7 @@ public class DocumentsException extends RuntimeException {
         this.job = null;
         this.folder = folder;
         this.fixedBy = null;
-        this.accepts = List.of();
+        this.accepts = null;
     }
 
     /** The refusal of a folder declaration that conflicts with what stands, naming what fixed it where known. */
@@ -175,16 +175,16 @@ public class DocumentsException extends RuntimeException {
         this.job = null;
         this.folder = null;
         this.fixedBy = fixedBy;
-        this.accepts = List.of();
+        this.accepts = null;
     }
 
-    /** The refusal of undeclared members of {@code values}, naming them and the members that are declared. */
-    private DocumentsException(List<String> offenders, List<String> accepts) {
+    /** The refusal of undeclared members of {@code values}, naming the members that are declared. */
+    private DocumentsException(List<String> accepts, boolean unknown) {
         super(Reason.ARGUMENT_UNKNOWN.name(), null, false, false);
         this.reason = Reason.ARGUMENT_UNKNOWN;
         this.standing = null;
         this.section = null;
-        this.offenders = List.copyOf(offenders);
+        this.offenders = List.of();
         this.moved = null;
         this.addresses = List.of();
         this.job = null;
@@ -224,14 +224,15 @@ public class DocumentsException extends RuntimeException {
     }
 
     /**
-     * The refusal of the members of {@code values} the schema version of the
-     * document does not declare ({@code ARGUMENT_UNKNOWN}, DEC-0060 C5):
-     * {@code offenders} the paths refused, {@code accepts} the paths the
-     * version declares, as the shared table carries an unknown argument
-     * (C8.7).
+     * The refusal of a member of {@code values} the schema version of the
+     * document does not declare ({@code ARGUMENT_UNKNOWN}, DEC-0060 C5), as
+     * the shared table carries an unknown argument (C8.7): {@code accepts}
+     * the paths the version declares, the empty list for a document without a
+     * schema version, and never the name that arrived (DEC-0043 R19), which
+     * no offender names either.
      */
-    public static DocumentsException unknown(List<String> offenders, List<String> accepts) {
-        return new DocumentsException(offenders, accepts);
+    public static DocumentsException unknown(List<String> accepts) {
+        return new DocumentsException(accepts, true);
     }
 
     /** The refusal of an argument decided against what stands, naming the arguments it concerns. */
@@ -313,8 +314,8 @@ public class DocumentsException extends RuntimeException {
     }
 
     /** The arguments the call accepts, where it refused one it does not ({@link #unknown}); empty otherwise. */
-    public List<String> accepts() {
-        return accepts;
+    public Optional<List<String>> accepts() {
+        return Optional.ofNullable(accepts);
     }
 
     /** The export job that waits or runs in the scope, where a start was refused for it. */

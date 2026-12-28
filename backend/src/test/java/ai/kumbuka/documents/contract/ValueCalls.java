@@ -117,6 +117,21 @@ final class ValueCalls {
     }
 
     /**
+     * That {@code answer} is the refusal {@code ARGUMENT_UNKNOWN} of a member
+     * of {@code values}, on REST with 400: it names under {@code accepts} the
+     * paths the schema version declares, {@code accepts} in any order, and
+     * names no offender and nowhere the name {@code sent} that arrived
+     * (DEC-0043 R19).
+     */
+    static void unknown(Surface surface, MoveCalls.Answer answer, List<String> accepts, String sent) {
+        MoveCalls.refused(surface, answer, "ARGUMENT_UNKNOWN", 400);
+        assertThat(answer.body().<String>getList("data.accepts")).as(answer.raw())
+            .containsExactlyInAnyOrderElementsOf(accepts);
+        assertThat(answer.body().getList("data.offenders")).as(answer.raw()).isNull();
+        assertThat(answer.raw()).as("the undeclared name is repeated nowhere").doesNotContain(sent);
+    }
+
+    /**
      * Declares the folder {@code folder} in {@code scope} where it is not yet
      * and gives it a schema version of {@code fields}, a JSON object as the
      * declaration takes it; answers the number of its version in force.

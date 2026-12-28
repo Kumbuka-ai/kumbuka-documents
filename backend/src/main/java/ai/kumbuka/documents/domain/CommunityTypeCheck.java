@@ -38,10 +38,11 @@ import java.util.stream.Collectors;
  * check holds no form of, is refused as such, naming the field; the community
  * code holds no other knowledge of a type of another edition.
  *
- * <p><strong>The refusals</strong>, each naming {@code values.<field>}, or
- * {@code values.<field>.<position>} for one element of a list, and never a
+ * <p><strong>The refusals</strong>, each with its path {@code values.<field>},
+ * or {@code values.<field>.<position>} for one element of a list, and never a
  * value: a field the schema version does not declare,
- * {@code ARGUMENT_UNKNOWN}; a required field without a value after the call
+ * {@code ARGUMENT_UNKNOWN}, whose path the refusal of the call does not
+ * repeat ({@link ValueRefusal#of}); a required field without a value after the call
  * ({@link #missing}), and a field that is many and required sent as the
  * empty list, {@code ARGUMENT_MISSING}; a name outside the values of a
  * choice, {@code VALUE_UNDECLARED}; every other case, {@code ARGUMENT_INVALID}:

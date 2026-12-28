@@ -43,11 +43,12 @@ import java.util.stream.Collectors;
  * state after the call ({@link TypeCheck#missing}) -- on a create the fields
  * it sends, on an edit the fields that stand with those it writes, less those
  * it removes -- refused with {@code ARGUMENT_MISSING} naming
- * {@code values.<field>}. Several
- * refusals decide the call by {@link ValueRefusal#ORDER}; the refusal names
- * paths and never a value. A document without a schema version declares no
- * field, so every field a call names is {@code ARGUMENT_UNKNOWN}, and the
- * empty object is no refusal.
+ * {@code values.<field>}. Several refusals decide the call by
+ * {@link ValueRefusal#ORDER}; the refusal names paths and never a value, and
+ * for a field the version does not declare the paths it declares under
+ * {@code accepts}, never the name that arrived. A document without a schema
+ * version declares no field, so every field a call names is
+ * {@code ARGUMENT_UNKNOWN}, and the empty object is no refusal.
  *
  * <p><strong>The write</strong> ({@link #write}) takes each field a call
  * names as a whole (DEC-0060 C3): a field whose stored elements equal those

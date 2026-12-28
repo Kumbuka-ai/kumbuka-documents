@@ -105,7 +105,7 @@ public class Envelopes {
             .or(() -> refused.redirect().map(redirect -> steps(shape.of(redirect, caller))))
             .or(() -> refused.runningJob().map(running -> List.of(StepPayload.of(shape.exportRead(running)))));
         return envelope(code, texts.message(code), new RefusalDataPayload(named, emptyAsAbsent(refused.offenders()),
-            emptyAsAbsent(refused.accepts()), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+            refused.accepts(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
             next, emptyAsAbsent(refused.addresses()), Optional.empty()));
     }
 

@@ -73,9 +73,7 @@ class DocumentValuesIT {
         assertThat(parked.body().getLong("fields.schema_version")).as("no call changes the version").isEqualTo(2);
         MoveCalls.Answer only3 = ValueCalls.edit(Surface.MCP, scope, "reports", "q4", ValueCalls.token(parked), null,
             "{\"only3\":\"x\"}");
-        ValueCalls.refused(Surface.MCP, only3, "ARGUMENT_UNKNOWN", 400, List.of("values.only3"));
-        assertThat(only3.body().getList("data.accepts")).as("the fields of version 2")
-            .containsExactly("values.status", "values.labels", "values.note");
+        ValueCalls.unknown(Surface.MCP, only3, List.of("values.status", "values.labels", "values.note"), "only3");
 
         MoveCalls.Answer later = ValueCalls.created(Surface.MCP, scope, "reports", "q1", "{\"status\":\"open\"}");
         assertThat(later.body().getLong("fields.schema_version")).as("a document laid down now carries 3")

@@ -1407,7 +1407,10 @@ looked at.
 anything is written, and a refusal refuses the whole call. It names the path
 under `offenders` -- `values.<field>`, or `values.<field>.<position>` for one
 element of a list, from 0 -- and carries no value, in the answer as in a log
-line. No new code: the shared table holds them.
+line; a field the schema version does not declare is answered with the paths
+it declares under `accepts` instead, the empty list for a document without a
+schema version, and the name that arrived is repeated nowhere. No new code:
+the shared table holds them.
 
 | Case | Code |
 |---|---|
@@ -1417,8 +1420,9 @@ line. No new code: the shared table holds them.
 | everything else: a value of another JSON type, a single value at a field marked `many` or an array at one that is not, a value outside its form or its bounds, a repeated value in the list of a `choice` or a `ref`, a field of a type the build does not carry, a field maintained by machine | `ARGUMENT_INVALID` (400) |
 
 Where a call meets several, the first of `ARGUMENT_UNKNOWN`,
-`ARGUMENT_MISSING`, `ARGUMENT_INVALID` and `VALUE_UNDECLARED` decides it and
-names every path refused with it.
+`ARGUMENT_MISSING`, `ARGUMENT_INVALID` and `VALUE_UNDECLARED` decides it, and
+names every path refused with it, but for `ARGUMENT_UNKNOWN`, which names
+what the version declares.
 
 **Stored, and the canonical form.** Each element is stored as text in the
 form the service stores it (`backend/docs/schema.md`), the values of a
