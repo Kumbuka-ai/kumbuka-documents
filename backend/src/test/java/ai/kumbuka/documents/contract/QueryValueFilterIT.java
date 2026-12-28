@@ -257,7 +257,7 @@ class QueryValueFilterIT {
                 JsonPath own = QueryCalls.page(way, SCOPE, FOLDER, Map.of("target", "section", "filter", filter));
                 assertThat(QueryCalls.sectionPaths(own)).as(way + ": " + filter)
                     .containsExactlyElementsOf(sections(slugs));
-                String navigated = filter.replace("values/", "document/values/");
+                String navigated = filter.replaceAll("(?<![\\w-])values/", "document/values/");
                 JsonPath ofDocument = QueryCalls.page(way, SCOPE, FOLDER, Map.of("target", "section", "filter",
                     navigated));
                 assertThat(QueryCalls.sectionPaths(ofDocument)).as(way + ": " + navigated)
