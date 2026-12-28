@@ -185,6 +185,17 @@ class FolderDeclarationRefusalIT {
     }
 
     @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.READER, augmentors = CallerPermissions.class)
+    @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.OTHER_CLIENT))
+    void a_reader_with_a_token_of_another_client_is_refused_with_scope_read_only_before_the_reserved_path() {
+        String scopeId = DatabaseResource.scope(SCOPE);
+        FolderCalls.seeded(DatabaseResource.TENANT, scopeId, "read-open", false, TOKEN);
+
+        refused(RefusalCode.SCOPE_READ_ONLY, marked(TOKEN).body(body(MARKED_FIELDS))
+            .post(admin(SCOPE) + "/read-open:declare"));
+    }
+
+    @Test
     void an_anonymous_call_is_answered_with_the_challenge() {
         Response anonymous = given().contentType("application/json").header("If-Match", "\"" + TOKEN + "\"")
             .body(body("{}")).post(admin(SCOPE) + "/default:declare");
@@ -195,15 +206,19 @@ class FolderDeclarationRefusalIT {
     /**
      * That a declaration in the scope {@code scope} is refused with
      * {@code ACTOR_DELEGATED}, after the scope's visibility, the folder and the
-     * permission, and changes nothing.
+     * permission and before the lock of the scope -- a locked scope answers
+     * it too --, and changes nothing.
      */
     private static void delegated(String scope) {
         String scopeId = DatabaseResource.scope(scope);
         FolderCalls.seeded(DatabaseResource.TENANT, scopeId, "open", false, TOKEN);
+        FolderCalls.seeded(DatabaseResource.TENANT, DatabaseResource.LOCKED_ID, "frozen", false, TOKEN);
         String rows = rows(scopeId);
 
         refused(RefusalCode.ACTOR_DELEGATED, marked(TOKEN).body(body(MARKED_FIELDS))
             .post(admin(scope) + "/open:declare"));
+        refused(RefusalCode.ACTOR_DELEGATED, marked(TOKEN).body(body(MARKED_FIELDS))
+            .post(admin(DatabaseResource.LOCKED) + "/frozen:declare"));
         refused(RefusalCode.NOT_FOUND, marked(TOKEN).body(body(MARKED_FIELDS))
             .post(admin(scope) + "/" + MARK + ":declare"));
         assertThat(rows(scopeId)).as("no refusal changed a folder").isEqualTo(rows);

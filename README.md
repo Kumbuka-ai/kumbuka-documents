@@ -1626,9 +1626,10 @@ a version is closed once it has committed
   scope wait for each other; once both locks are held, the declaration reads
   the state of the scope again (`SCOPE_LOCKED` where it was locked or
   archived while the call waited) and resolves its target folders by their
-  selectors as they stand then. Every check reads only what the names and
-  the target folders of the declaration concern, never the whole history of
-  the scope. Then a new selector: the same as the folder's
+  selectors as they stand then. The checks of the target folders, the
+  inverses and the invariants read only what the names and the target
+  folders of the declaration concern, never the whole history of the scope;
+  the comparison with the version in force reads that one version. Then a new selector: the same as the folder's
   changes nothing; another one only while no document was ever laid down
   under the folder, else `DECLARATION_CONFLICT` naming `selector`, even where
   the folder is empty again; `default` and a selector the scope carries,

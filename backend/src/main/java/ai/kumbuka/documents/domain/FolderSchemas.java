@@ -62,11 +62,13 @@ import java.util.stream.Collectors;
  *       title, the purpose and the selector on the folder row.</li>
  * </ol>
  *
- * <p>Every read of these stages is driven by the declaration: the target
+ * <p>The reads of stages (d) to (f) are driven by the declaration: the target
  * folders by the selectors it names, the definitions by its names, the
  * conflicts of an inverse by its name and its target folders
  * ({@link SchemaRepository}); nothing loads the folders, the definitions or
- * the history of the scope as a whole.
+ * the history of the scope as a whole. Stage (g) reads the one version in
+ * force of the folder, its memberships, values and target folders (at most
+ * 200 fields), to tell whether the fields differ from it.
  *
  * <p>The values of a field that a version declares -- {@code required},
  * {@code many}, the description, {@code maintained}, the values of a
