@@ -46,8 +46,8 @@ public interface ReadFilter {
      * Whether the caller may filter the query of the scope {@code scopeId} by
      * the declared field {@code field}, which the filter names under
      * {@code path} -- {@code filter.values.<field>} or
-     * {@code filter.document.values.<field>} --: asked once for each field the
-     * filter names, after its fields are resolved and before any statement
+     * {@code filter.document.values.<field>} --: asked once for each field and
+     * path the filter names, after its fields are resolved and before any statement
      * of the page or the count is read. A filter that may not refuses here,
      * with a refusal of the service ({@link DocumentsException}) that names
      * {@code path} and no value; the filter holds no value to name. The

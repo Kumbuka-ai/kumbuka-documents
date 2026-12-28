@@ -73,14 +73,15 @@ import static org.assertj.core.api.Assertions.assertThat;
  * separation: in a scope, {@code values/note} and, for the target
  * {@code section}, {@code document/values/note} take no document and no
  * section by a value of another scope or of another tenant with the same
- * folder, field and value names. Its wall in the statement is the binding of
- * each subquery to the scope read, to the owner and to the field definition
- * the service resolved: a value planted past the composite keys and the
- * trigger -- of another scope, on a document of the scope read, under its
- * field definition -- is taken by no page while that binding stands, and,
- * observed red, is taken by the page of the same filter whose statement has
- * the binding to the scope taken out, read by the repository under the
- * runtime role; then the plant is removed and the walls restored.
+ * folder, field and value names. Each subquery of the filter binds the scope
+ * read, the owner and the field definition the service resolved
+ * (FilterClauseValuesTest holds the form); the binding to the scope is
+ * observed red here, on the page of documents: a value planted past the
+ * composite keys and the trigger -- of another scope, on a document of the
+ * scope read, under its field definition -- is taken by no page while that
+ * binding stands, and is taken by the page of the same filter whose
+ * statement has the binding to the scope taken out, read by the repository
+ * under the runtime role; then the plant is removed and the walls restored.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -293,6 +294,7 @@ class FieldValueSeparationGuardIT {
         seedOtherTenantSection();
         assertThat(create(E, "{\"note\":\"of the other tenant\"}").statusCode()).isEqualTo(201);
         assertThat(create(E, "s4", "{\"note\":\"of the other tenant\"}").statusCode()).isEqualTo(201);
+        assertThat(create(E, "bare", "{}").statusCode()).as("a document of e without a value").isEqualTo(201);
         assertThat(create(F, "{\"note\":\"of scope f\"}").statusCode()).isEqualTo(201);
         assertThat(write(E, null, "{\"note\":\"of scope e\"}").statusCode()).isEqualTo(201);
 
@@ -308,7 +310,7 @@ class FieldValueSeparationGuardIT {
         assertThat(slugs(E, "section", "document/values/note eq 'of the other tenant'")).as("the section of e by "
             + "the value of its own document").containsExactly("intro");
 
-        String documentE = "(SELECT id FROM documents.document WHERE scope_id = '" + scopeE + "' AND slug = 'q4')";
+        String documentE = "(SELECT id FROM documents.document WHERE scope_id = '" + scopeE + "' AND slug = 'bare')";
         String noteE = "(SELECT d.id FROM documents.field_definition d JOIN documents.folder f ON f.id = d.folder_id "
             + "WHERE f.scope_id = '" + scopeE + "' AND d.name = 'note')";
         String planted = "(SELECT id FROM documents.field_value WHERE scope_id = '" + scopeF + "' AND document_id = "
@@ -330,7 +332,7 @@ class FieldValueSeparationGuardIT {
             assertThat(page(scopeE, bound)).as("read by the repository with the clause as built").isEmpty();
             assertThat(page(scopeE, unbound(bound)))
                 .as("RED STATE: without the binding of the subquery to the scope the page takes the planted value")
-                .containsExactly("q4");
+                .containsExactly("bare");
             assertThat(page(scopeE, bound)).as("the binding back, none").isEmpty();
         } finally {
             DatabaseResource.execute("DELETE FROM documents.field_value WHERE scope_id = '" + scopeF

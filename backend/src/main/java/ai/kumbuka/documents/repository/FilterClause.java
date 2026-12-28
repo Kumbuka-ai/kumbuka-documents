@@ -291,8 +291,10 @@ public final class FilterClause {
     }
 
     /**
-     * The declared fields the filter names, each once, in the order it names
-     * them: those the read filter is asked about before the statement
+     * The declared fields the filter names, each with the path it names it
+     * under, each pair once, in the order it names them -- a field named both
+     * under {@code values/} and under {@code document/values/} twice, once per
+     * path --: those the read filter is asked about before the statement
      * ({@code domain.ReadFilter#filterable}); empty for a refused clause.
      */
     public List<ValuePath> values() {
@@ -403,10 +405,17 @@ public final class FilterClause {
                 .map(parameter -> "cast(? as " + cast.get() + ")").toList()) + ")", parameters);
         }
 
+        /**
+         * The fragment, which yields 1 where the comparison holds and 0
+         * otherwise, cast to a whole number so that the query language can
+         * compare it; each literal is passed as a text parameter and cast in
+         * the fragment.
+         */
         private String typed(String comparison, List<String> parameters) {
-            return "sql('(CASE WHEN ? = ? THEN (CASE WHEN " + comparison + " THEN 1 ELSE 0 END) ELSE 0 END)', "
+            return "cast(sql('(CASE WHEN ? = ? THEN (CASE WHEN " + comparison + " THEN 1 ELSE 0 END) ELSE 0 END)', "
                 + value + ".fieldDefinitionId, " + definition + ", " + item + ".value, "
-                + String.join(", ", parameters) + ") = 1";
+                + String.join(", ", parameters.stream().map(parameter -> "cast(" + parameter + " as String)")
+                .toList()) + ") as Integer) = 1";
         }
 
         /** The SQL type the stored form of the type is cast to; empty where it compares as text. */
@@ -818,7 +827,7 @@ public final class FilterClause {
                     Expression body = any.getExpression();
                     yield held(reach, false, element -> element(body, any.getLambdaVariable(), element, reach));
                 }
-                case UriResourceLambdaAll all -> {
+                case UriResourceLambdaAll all when all.getExpression() != null -> {
                     Expression body = all.getExpression();
                     yield "NOT " + held(reach, false, element -> NOT + element(body, all.getLambdaVariable(),
                         element, reach) + ")");

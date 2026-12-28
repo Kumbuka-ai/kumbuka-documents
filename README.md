@@ -1220,7 +1220,7 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     `document/values/`; an operator the type does not take (`gt` at a
     choice or a truth value, `in` at a truth value, `contains` at anything
     but a text), a function, a comparison of a field that is `many` with a
-    single value, `$count`, a lambda without a predicate, an operator in a
+    single value, `$count`, `any()` without a predicate, an operator in a
     lambda other than `eq` and `in`, a literal of the wrong type, and a
     datetime or a date outside the years 1 to 9999 (in UTC) are
     `ARGUMENT_INVALID` naming `filter.values.<field>` or

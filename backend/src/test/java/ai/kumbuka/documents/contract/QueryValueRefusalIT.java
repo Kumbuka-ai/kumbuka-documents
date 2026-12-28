@@ -115,7 +115,8 @@ class QueryValueRefusalIT {
     @AfterEach
     void release() {
         Logger.getLogger("").removeHandler(catcher);
-        assertThat(lines).as("no log line repeats a value the calls sent").noneMatch(line -> line.contains(SENT));
+        assertThat(lines).as("no log line repeats a value the calls sent")
+            .noneMatch(line -> line.contains(SENT) || line.contains(SENT.toUpperCase()));
     }
 
     @Test
@@ -193,8 +194,10 @@ class QueryValueRefusalIT {
             }
             refusedNaming(way, QueryCalls.query(way, DatabaseResource.PRIVATE, FOLDER, Map.of("sort", "values/a")),
                 "SORT_UNDECLARED", 400, "sort.values.a");
-            refusedNaming(way, QueryCalls.query(way, SCOPE, FOLDER, Map.of("sort", "values/" + SENT.toUpperCase())),
-                "SORT_UNDECLARED", 400, "sort");
+            MoveCalls.Answer upper = QueryCalls.query(way, SCOPE, FOLDER, Map.of("sort", "values/"
+                + SENT.toUpperCase()));
+            refusedNaming(way, upper, "SORT_UNDECLARED", 400, "sort");
+            assertThat(upper.raw()).as(way + ": the name sent is not repeated").doesNotContain(SENT.toUpperCase());
         }
     }
 

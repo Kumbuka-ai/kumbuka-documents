@@ -74,16 +74,16 @@ class FilterClauseValuesTest {
             + definition + " AND i0.position = 0";
     }
 
-    /** The comparison of the element cast to {@code type}, under the definition {@code definition}. */
+    /** The comparison of the element by its cast, under the definition {@code definition}, cast to a whole number. */
     private static String typed(String definition, String comparison, String parameters) {
-        return "sql('(CASE WHEN ? = ? THEN (CASE WHEN " + comparison + " THEN 1 ELSE 0 END) ELSE 0 END)', "
-            + "v0.fieldDefinitionId, " + definition + ", i0.value, " + parameters + ") = 1";
+        return "cast(sql('(CASE WHEN ? = ? THEN (CASE WHEN " + comparison + " THEN 1 ELSE 0 END) ELSE 0 END)', "
+            + "v0.fieldDefinitionId, " + definition + ", i0.value, " + parameters + ") as Integer) = 1";
     }
 
     @Test
     void a_number_is_compared_as_an_exact_decimal_by_a_cast_under_its_definition() {
         assertThat(clause("values/amount gt 10")).isEqualTo(first(":f1") + " AND "
-            + typed(":f1", "cast(? as numeric) > cast(? as numeric)", ":f0") + ")");
+            + typed(":f1", "cast(? as numeric) > cast(? as numeric)", "cast(:f0 as String)") + ")");
         assertThat(parameters("values/amount gt 10")).isEqualTo(Map.of("f0", "10", "f1", AMOUNT));
         assertThat(parameters("values/amount eq 1.50")).as("the literal as sent, read exactly")
             .containsEntry("f0", "1.50");
@@ -94,24 +94,25 @@ class FilterClauseValuesTest {
         assertThat(parameters("values/amount eq 1e3")).as("an exponent in plain notation")
             .containsEntry("f0", "1000");
         assertThat(clause("values/amount in (1, 2.5)")).isEqualTo(first(":f2") + " AND "
-            + typed(":f2", "cast(? as numeric) IN (cast(? as numeric), cast(? as numeric))", ":f0, :f1") + ")");
+            + typed(":f2", "cast(? as numeric) IN (cast(? as numeric), cast(? as numeric))",
+            "cast(:f0 as String), cast(:f1 as String)") + ")");
         assertThat(parameters("values/amount in (1, 2.5)")).isEqualTo(Map.of("f0", "1", "f1", "2.5", "f2", AMOUNT));
     }
 
     @Test
     void each_type_is_compared_by_its_own_kind_and_the_literal_takes_the_form_it_compares_by() {
         assertThat(clause("values/day ge 2026-12-01")).isEqualTo(first(":f1") + " AND "
-            + typed(":f1", "cast(? as date) >= cast(? as date)", ":f0") + ")");
+            + typed(":f1", "cast(? as date) >= cast(? as date)", "cast(:f0 as String)") + ")");
         assertThat(parameters("values/day ge 2026-12-01")).containsEntry("f0", "2026-12-01");
         assertThat(clause("values/at lt 2026-12-20T10:18:00+01:00")).isEqualTo(first(":f1") + " AND "
-            + typed(":f1", "cast(? as timestamptz) < cast(? as timestamptz)", ":f0") + ")");
+            + typed(":f1", "cast(? as timestamptz) < cast(? as timestamptz)", "cast(:f0 as String)") + ")");
         assertThat(parameters("values/at lt 2026-12-20T10:18:00+01:00")).as("the offset converted to UTC")
             .containsEntry("f0", "2026-12-20T09:18:00Z");
         assertThat(clause("values/clock le 12:00:00")).isEqualTo(first(":f1") + " AND "
-            + typed(":f1", "cast(? as time) <= cast(? as time)", ":f0") + ")");
+            + typed(":f1", "cast(? as time) <= cast(? as time)", "cast(:f0 as String)") + ")");
         assertThat(parameters("values/clock le 12:00:00")).containsEntry("f0", "12:00");
         assertThat(clause("values/span gt duration'PT90M'")).isEqualTo(first(":f1") + " AND "
-            + typed(":f1", "cast(? as numeric) > cast(? as numeric)", ":f0") + ")");
+            + typed(":f1", "cast(? as numeric) > cast(? as numeric)", "cast(:f0 as String)") + ")");
         assertThat(parameters("values/span gt duration'PT90M'")).as("a duration as its milliseconds")
             .containsEntry("f0", "5400000");
         assertThat(parameters("values/span eq duration'P1DT0.5S'")).containsEntry("f0", "86400500");
@@ -151,7 +152,7 @@ class FilterClauseValuesTest {
         assertThat(clause("values/labels/any(v: v eq 'a' or not (v eq 'b'))"))
             .isEqualTo(elements + " AND (i0.value = :f1 OR (NOT i0.value = :f2)))");
         assertThat(clause("values/scores/any(v: v eq 1.5)")).isEqualTo(elements + " AND "
-            + typed(":f0", "cast(? as numeric) = cast(? as numeric)", ":f1") + ")");
+            + typed(":f0", "cast(? as numeric) = cast(? as numeric)", "cast(:f1 as String)") + ")");
         assertThat(parameters("values/flags/any(v: v eq true)")).isEqualTo(Map.of("f0", FLAGS, "f1", "true"));
     }
 
@@ -168,7 +169,7 @@ class FilterClauseValuesTest {
             .contains("v1.documentId = d.id");
         FilterClause both = FilterClause.ofSections(read("values/note eq 'a' and document/values/note eq 'b' and "
             + "values/note ne 'c'", QueryModel.Target.SECTION), NOW);
-        assertThat(both.values()).as("each field once, in the order named, with its path")
+        assertThat(both.values()).as("each field and path once, in the order named: note under values/ and under document/values/")
             .extracting(FilterClause.ValuePath::path)
             .containsExactly("filter.values.note", "filter.document.values.note");
     }

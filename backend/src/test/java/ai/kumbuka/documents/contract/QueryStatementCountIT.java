@@ -59,9 +59,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * declared fields is part of the page statement too: a page of a folder with
  * one predicate on a value and with five -- {@code eq}, {@code ne null}, a
  * lambda over a list, {@code not}, under {@code document/} for sections --
- * takes as many statements, for page_size 1 and 50, with and without
- * {@code count}, as with the same number of predicates on the system fields
- * of that folder, plus the one statement that reads the fields of the folder
+ * takes the same number of statements, for page_size 1 and 50, with and
+ * without {@code count}: that of a page of the folder with one predicate on a
+ * system field, plus the one statement that reads the fields of the folder
  * the filter is read against; a statement per row or per predicate would add
  * more.
  * Against the running service and PostgreSQL under the real roles (C22.3).

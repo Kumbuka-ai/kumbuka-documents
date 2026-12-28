@@ -1107,8 +1107,9 @@ public final class QueryModel {
      * boolean {@code Edm.Boolean}, number {@code Edm.Decimal}, date
      * {@code Edm.Date}, datetime {@code Edm.DateTimeOffset}, time
      * {@code Edm.TimeOfDay}, duration {@code Edm.Duration}, and text, choice,
-     * ref, secret_ref -- and a type this build does not carry, which no
-     * operator takes ({@code repository.FilterClause}) -- {@code Edm.String}.
+     * ref, secret_ref -- and a type this build does not carry, which takes
+     * {@code eq null} and {@code ne null} alone ({@code repository.FilterClause})
+     * -- {@code Edm.String}.
      */
     static EdmPrimitiveTypeKind edmType(QueryField field) {
         return switch (field.type()) {

@@ -132,9 +132,14 @@ class QueryValuesModuleTest {
     }
 
     @Test
-    void the_community_default_admits_the_field_and_the_page_is_read_with_the_value_in_its_statement() {
+    void the_community_default_admits_every_field() {
         ReadFilter community = new CommunityReadFilter();
-        community.filterable(SCOPE_ID, NOTE, "filter.values.note");
+        org.assertj.core.api.Assertions.assertThatCode(() -> community.filterable(SCOPE_ID, NOTE,
+            "filter.values.note")).doesNotThrowAnyException();
+    }
+
+    @Test
+    void a_field_the_read_filter_admits_is_read_with_its_value_in_the_statement_of_the_page() {
         Filter sent = (Filter) QueryModel.parseQuery("values/note eq 'a'", QueryModel.Target.DOCUMENT);
         when(documents.page(any(), any(), any(), any())).thenReturn(List.of());
 
