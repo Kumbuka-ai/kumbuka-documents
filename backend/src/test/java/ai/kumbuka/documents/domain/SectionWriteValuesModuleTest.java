@@ -20,6 +20,7 @@ import ai.kumbuka.documents.repository.TagAttachmentRepository;
 import ai.kumbuka.documents.tenancy.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -35,9 +36,11 @@ import static ai.kumbuka.documents.domain.TwoVersions.stored;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -166,5 +169,46 @@ class SectionWriteValuesModuleTest {
         assertThat(other).as("other values are another call").isNotEqualTo(sent);
         assertThat(plain).as("a write without values keeps the fingerprint of a write before values")
             .isEqualTo("5:write1:s7:reports2:q45:intro1:-2:=T1:-");
+    }
+
+    @Test
+    void the_resolution_before_the_permission_reads_no_value_and_no_schema_version() {
+        when(documents.find(SCOPE, "reports", "q4")).thenReturn(Optional.of(document));
+        when(sections.find(document.id(), "intro")).thenReturn(Optional.of(intro));
+
+        service.resolve("probe-documents", SCOPE, "reports", "q4", Optional.empty());
+        service.resolve("probe-documents", SCOPE, "reports", "q4", Optional.of("intro"));
+
+        verifyNoInteractions(rows);
+        verify(schemas, never()).members(any(), any());
+        verify(schemas, never()).definitionsOf(any(), any());
+        verify(schemas, never()).choicesOf(any(), any());
+        verify(schemas, never()).version(any(), any());
+        assertThatThrownBy(() -> service.resolve("probe-documents", SCOPE, "reports", "absent", Optional.empty()))
+            .isInstanceOfSatisfying(DocumentsException.class,
+                refused -> assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.NOT_FOUND));
+        assertThatThrownBy(() -> service.resolve("probe-documents", SCOPE, "reports", "q4", Optional.of("absent")))
+            .isInstanceOfSatisfying(DocumentsException.class,
+                refused -> assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.NOT_FOUND));
+    }
+
+    @Test
+    void the_state_of_the_scope_is_read_again_once_the_document_and_the_section_are_locked_in_both_branches() {
+        when(sections.lock(document.id(), "intro")).thenReturn(Optional.of(intro));
+        when(scopes.stateNow(SCOPE)).thenReturn(ScopeState.LOCKED);
+
+        for (String section : List.of("intro", "fresh")) {
+            assertThatThrownBy(() -> write(section, section.equals("intro") ? Optional.of(LAID.toString())
+                : Optional.empty(), valued(Optional.of("T"), Optional.of("B"), "note", "n")))
+                .as(section).isInstanceOfSatisfying(DocumentsException.class,
+                    refused -> assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.SCOPE_LOCKED));
+            InOrder order = inOrder(documents, sections, scopes);
+            order.verify(documents).lock(SCOPE, "reports", "q4");
+            order.verify(sections).lock(document.id(), section);
+            order.verify(scopes).stateNow(SCOPE);
+        }
+        verify(sections, never()).insert(any());
+        verify(sections, never()).save(any());
+        verify(rows, never()).insert(any());
     }
 }

@@ -105,6 +105,10 @@ class RaiseModuleTest {
     }
 
     private DocumentView raise(SentValues sent) {
+        return raised(sent).document();
+    }
+
+    private DocumentRaised raised(SentValues sent) {
         return service.raise("probe-documents", "probe-writer", "reports", "q4", Optional.of(LAID.toString()), sent,
             Optional.empty());
     }
@@ -233,6 +237,27 @@ class RaiseModuleTest {
     }
 
     @Test
+    void a_raise_answers_the_numbers_of_the_versions_before_and_after_and_a_repeated_key_answers_none() {
+        standing(stored(versions.status, "open"));
+        assertThat(raised(sent("extra", "x")).transition()).as("from version 1 to version 2")
+            .contains(new DocumentRaised.Transition(Optional.of(1L), 2L));
+
+        IdempotencyRepository keys = mock(IdempotencyRepository.class);
+        DocumentService keyed = new DocumentService(documents, sections, mock(EdgeRepository.class), keys, scopes,
+            mock(TagAttachmentRepository.class), mock(MachineFieldRepository.class), folders, schemas, values,
+            mock(TenantContext.class), Clock.fixed(NOW, ZoneOffset.UTC));
+        Document document = standing(stored(versions.status, "open"));
+        when(keys.spent("probe-writer", "raise-key")).thenReturn(Optional.of(new IdempotencyKey(SCOPE,
+            "probe-writer", "raise-key", "5:raise15:probe-documents7:reports2:q427:2026-12-28T05:00:00.000001Z",
+            document.id(), NOW)));
+        when(documents.find(SCOPE, document.id())).thenReturn(Optional.of(document));
+        DocumentRaised repeated = keyed.raise("probe-documents", "probe-writer", "reports", "q4",
+            Optional.of(LAID.toString()), SentValues.NONE, Optional.of("raise-key"));
+        assertThat(repeated.transition()).as("the repetition of the key raises nothing").isEmpty();
+        assertThat(repeated.document().id()).isEqualTo(document.id());
+    }
+
+    @Test
     void a_document_without_a_schema_version_is_raised_to_the_version_in_force() {
         Document document = new Document(UUID.randomUUID(), SCOPE, new DocumentDraft("reports", "q4", "Q4", "p",
             "en"), new Stamp("probe-writer", LAID));
@@ -246,7 +271,7 @@ class RaiseModuleTest {
     }
 
     @Test
-    void the_token_is_required_and_compared_before_the_state_and_the_values() {
+    void the_token_is_required_and_compared_after_the_locks_and_before_the_state_and_the_values() {
         standing(stored(versions.status, "parked"));
 
         assertThatThrownBy(() -> service.raise("probe-documents", "probe-writer", "reports", "q4", Optional.empty(),
@@ -258,8 +283,10 @@ class RaiseModuleTest {
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.CONFLICT_TOKEN_STALE);
                 assertThat(refused.current()).isPresent();
             });
-        verify(folders, never()).share(any(), any());
+        verify(folders).share(SCOPE, "reports");
+        verify(scopes).stateNow(SCOPE);
         verify(documents, never()).raise(any());
+        verify(rows, never()).delete(any(), any());
     }
 
     @Test
@@ -300,5 +327,17 @@ class RaiseModuleTest {
             .isInstanceOfSatisfying(DocumentsException.class,
                 refused -> assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.TRANSITION_REFUSED));
         verify(documents, never()).raise(any());
+    }
+
+    @Test
+    void the_state_of_the_scope_is_read_again_once_the_document_and_the_folder_row_are_locked() {
+        standing(stored(versions.status, "open"));
+        when(scopes.stateNow(SCOPE)).thenReturn(ScopeState.LOCKED);
+
+        refused(() -> raise(sent("extra", "x")), DocumentsException.Reason.SCOPE_LOCKED, List.of());
+        InOrder order = inOrder(documents, folders, scopes);
+        order.verify(documents).lock(SCOPE, "reports", "q4");
+        order.verify(folders).share(SCOPE, "reports");
+        order.verify(scopes).stateNow(SCOPE);
     }
 }

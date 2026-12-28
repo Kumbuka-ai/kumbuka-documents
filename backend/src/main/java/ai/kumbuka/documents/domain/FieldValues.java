@@ -421,6 +421,12 @@ public class FieldValues {
         }
     }
 
+    /** The number of the schema version {@code document} carries; empty where it carries none. */
+    Optional<Long> number(Document document) {
+        return document.schemaVersionId().flatMap(id -> schemas.version(document.scopeId(), id))
+            .map(SchemaVersion::number);
+    }
+
     /**
      * The schema version of {@code document} and its values as a reader is
      * shown them, in the order of the declaration of its version, each in its

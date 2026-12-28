@@ -40,7 +40,9 @@ import java.util.Optional;
  * (C4.2).
  *
  * <p>The calls are those of this step: {@code create}, {@code read},
- * {@code edit}, {@code query} and {@code trash} on documents, {@code write},
+ * {@code edit}, {@code query}, {@code trash} and {@code raise} on documents,
+ * {@code raise} moving a document to the schema version in force of its
+ * folder (REA-0002 S4), {@code write},
  * {@code remove}, {@code curate} and {@code protect} on sections,
  * {@code read} on a section address, and {@code tag_attach} and
  * {@code tag_detach} on a document and on a section address,

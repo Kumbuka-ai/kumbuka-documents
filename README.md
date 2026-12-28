@@ -172,8 +172,8 @@ in [backend/docs/schema.md](backend/docs/schema.md).
 A caller without either role sees no scope of this service. A write to a
 locked or archived scope by a caller who may write is refused with
 `SCOPE_LOCKED`. The target of a call is resolved before the permission: an
-absent document (on a read, an edit, a write, a trash, a tag_attach, a
-tag_detach or a derive) and an absent section (on a read, a remove, a curate,
+absent document (on a read, an edit, a raise, a write, a trash, a tag_attach,
+a tag_detach or a derive) and an absent section (on a read, a remove, a curate,
 a protect, a tag_attach, a tag_detach or a derive) answer `NOT_FOUND` to every
 caller who sees the
 scope, a reader included. The vocabulary of the scope is decided before
@@ -498,7 +498,10 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   (`conflict_token` on MCP) and an optional idempotency key. `values` holds
   the values of the declared fields of the section, in the form and with the
   rules of an edit, checked against the schema version the document carries
-  ([Values of declared fields](#values-of-declared-fields)); a field it names
+  ([Values of declared fields](#values-of-declared-fields)). Once the
+  document and the section are locked, the lock of the scope is read again
+  (`SCOPE_LOCKED`), before the section is laid down or written in place, so
+  that a scope locked while the call waited takes no write; a field it names
   is written as a whole, one it leaves out stays, and `null` removes the value
   of a section that stands. Its address names a section; a document address is refused
   with `ADDRESS_TRUNCATED` on MCP and `VERB_NOT_CARRIED` on REST. On a free
@@ -612,14 +615,23 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   passes); the permission (`SCOPE_READ_ONLY`); the lock of the scope
   (`SCOPE_LOCKED`); the token (`CONFLICT_TOKEN_MISSING`); the idempotency
   key; the document under its lock (`NOT_FOUND`, `ADDRESS_MOVED`, and
-  `TRANSITION_REFUSED` for a document in the trash); the token compared
-  (`CONFLICT_TOKEN_STALE`, carrying the document as it stands); the state
+  `TRANSITION_REFUSED` for a document in the trash); the row of its folder
+  under a shared lock; once both locks are held, the lock of the scope read
+  again (`SCOPE_LOCKED`), so that a scope locked while the call waited takes
+  no raise; the token compared (`CONFLICT_TOKEN_STALE`, carrying the
+  document as it stands); the state
   (`TRANSITION_REFUSED` where the document lies in `default`, in a folder
   without a schema version, or carries the version in force already); then
   the values as a whole. A withdrawn folder refuses no raise, as it refuses
   no edit. The answer is the document as it then stands, its version raised
   by one, `updated_at` and the token moved, with `schema_version` and
-  `values`. A section address carries no raise: `VERB_NOT_CARRIED`.
+  `values`. A section address carries no raise: `VERB_NOT_CARRIED`. Once
+  the raise has committed, and only where it raised the document, one
+  attributable log line names it: `write committed: raise document/<id>
+  schema_version/<before> schema_version/<after> by subject/<sub> scope
+  <id>`, `schema_version/none` for a document that carried none; a refused
+  raise and the repetition of an idempotency key write none, and the line
+  carries no request id a caller sent, no field name and no value.
 
   ```json
   POST /api/handbook/reports/q4:raise   (If-Match: the conflict token)
@@ -1754,15 +1766,20 @@ one call. The title, the purpose and the selector are properties of the
 folder, not of a schema version: changing them lays down no version. A
 document laid down in a folder with a schema version carries the version in
 force then, and its values are checked against that version for as long as
-it stands; a later declaration changes the version of no document, and the
-act that raises a document to a later version comes with a later step
+it stands; a later declaration changes the version of no document. `raise`
+moves a document to the version in force of its folder, as an explicit act
+under its conflict token, once every value of the document and of its
+sections holds under that version
 ([Values of declared fields](#values-of-declared-fields)).
 
 What a withdrawn folder still takes: everything but a new document. A create
 in it is refused with `SELECTOR_WITHDRAWN` (422), before the permission; read,
-query, edit, write, remove, curate, protect, trash, tag_attach, tag_detach,
-derive, restore, unprotect and export work on its documents and their sections
-as they do in `default`, and digest names it with `withdrawn: true`. Once it is
+query, edit, raise, write, remove, curate, protect, trash, tag_attach,
+tag_detach, derive, restore, unprotect and export work on its documents and
+their sections as they do in `default` -- raise moves a document of it to the
+version in force of the folder, deliberately, since a withdrawn folder keeps
+its documents readable and writable --, and digest names it with
+`withdrawn: true`. Once it is
 restored it takes new documents again. A create and a withdrawal of one folder
 wait for each other on the row of the folder: once a withdrawal has
 committed, no document arises in that folder any more.

@@ -389,6 +389,33 @@ public class DocumentService {
     }
 
     /**
+     * Whether the document at {@code folder}/{@code slug} of {@code scope}
+     * stands, and with {@code section} its section: the resolution a call
+     * that changes an object makes before its own permission, so that an
+     * absent object answers {@code NOT_FOUND} to every caller who sees the
+     * scope (C8.7). It reads the row of the document, and of the section, and
+     * nothing else -- no tag, no machine field, no schema version and no
+     * value --, without a lock: the call reads the object again under its
+     * lock, and only that read is shown. So no read here can meet a schema
+     * version and values that a raise committed between two of its
+     * statements.
+     *
+     * @param scope   the slug of the scope, as the call addresses it
+     * @param scopeId the technical identity of that scope, as the directory resolved it
+     * @param folder  the folder of the document
+     * @param slug    the slug of the document
+     * @param section the slug of the section, where the call addresses one
+     */
+    @PermissionsAllowed(value = PERMISSION_READ, permission = ScopePermission.class, params = "scope")
+    public void resolve(String scope, UUID scopeId, String folder, String slug, Optional<String> section) {
+        Document document = documents.find(scopeId, folder, slug)
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.NOT_FOUND));
+        if (section.isPresent() && sections.find(document.id(), section.get()).isEmpty()) {
+            throw new DocumentsException(DocumentsException.Reason.NOT_FOUND);
+        }
+    }
+
+    /**
      * The redirect at {@code path} of {@code scope}, where the address is a
      * former address by the rule of resolution ({@link Moved}): no object
      * stands there and a redirect of the scope holds it. Empty where an object
@@ -575,20 +602,22 @@ public class DocumentService {
      * version: the target is the version in force, read in this transaction.
      *
      * <p>The checks, in this order: the lock and the retirement of the scope,
-     * read now and again once the document is locked, as for an edit; the
-     * conflict token required ({@code CONFLICT_TOKEN_MISSING}); a repeated
-     * idempotency key with the same arguments answers the document its first
-     * call raised, as it now stands, with other arguments
-     * {@code IDEMPOTENCY_KEY_REUSED} (C10.4); the document locked and read
-     * again under the lock, a former address refused with
-     * {@code ADDRESS_MOVED} and a document in the trash with
-     * {@code TRANSITION_REFUSED}, as for an edit; the token compared under the
-     * lock, a stale one refused with the document as it stands; then the row
-     * of its folder read under a shared lock ({@link FolderRepository#share})
-     * and its version in force with it, and {@code TRANSITION_REFUSED} where
-     * there is none -- the folder {@code default}, which takes no
-     * declaration, and a folder without a schema version -- or where the
-     * document carries it already. A withdrawn folder refuses nothing, as it
+     * read now ({@code SCOPE_LOCKED}); the conflict token required
+     * ({@code CONFLICT_TOKEN_MISSING}); a repeated idempotency key with the
+     * same arguments answers the document its first call raised, as it now
+     * stands, with other arguments {@code IDEMPOTENCY_KEY_REUSED} (C10.4); the
+     * document locked and read again under the lock, a former address refused
+     * with {@code ADDRESS_MOVED} and a document in the trash with
+     * {@code TRANSITION_REFUSED}, as for an edit; the row of its folder read
+     * under a shared lock ({@link FolderRepository#share}), but for
+     * {@code default}, which has no row; once both locks are held, the state
+     * of the scope read again ({@link #requireWritableNow}), so that a scope
+     * locked or retired while the call waited for them takes no raise; the
+     * token compared under the lock, a stale one refused with the document as
+     * it stands; then the version in force of the folder, and
+     * {@code TRANSITION_REFUSED} where there is none -- the folder
+     * {@code default}, which takes no declaration, and a folder without a
+     * schema version -- or where the document carries it already. A withdrawn folder refuses nothing, as it
      * refuses no edit. A document laid down without a schema version in a
      * folder that has one since is raised as any other.
      *
@@ -603,7 +632,10 @@ public class DocumentService {
      * {@code max(now, token + 1 µs)} (C10.1), and lays down the values the
      * call sends, in this order, which the triggers of V10 admit. The answer
      * shows the document as it then stands, with its schema version and its
-     * values.
+     * values, and the numbers of the schema version the document carried
+     * before and carries now, which the surface writes into the attributable
+     * line of the raise once it has committed; a repetition of the
+     * idempotency key, which raises nothing, answers none.
      *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
@@ -614,8 +646,8 @@ public class DocumentService {
      * @param idempotencyKey the idempotency key, where the call sends one
      */
     @PermissionsAllowed(value = PERMISSION_EDIT, permission = ScopePermission.class, params = "scope")
-    public DocumentView raise(String scope, String caller, String folder, String slug, Optional<String> conflictToken,
-                              SentValues sent, Optional<String> idempotencyKey) {
+    public DocumentRaised raise(String scope, String caller, String folder, String slug,
+                                Optional<String> conflictToken, SentValues sent, Optional<String> idempotencyKey) {
         Scope target = writable(scope, caller);
         Instant now = now();
         String token = conflictToken
@@ -624,20 +656,22 @@ public class DocumentService {
         if (idempotencyKey.isPresent()) {
             Optional<DocumentView> repeated = repeated(scope, caller, idempotencyKey.get(), fingerprint, now);
             if (repeated.isPresent()) {
-                return repeated.get();
+                return new DocumentRaised(repeated.get(), Optional.empty());
             }
         }
         Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.empty()));
+        Optional<Folder> row = Folders.DEFAULT.equals(folder) ? Optional.empty()
+            : folderRows.share(target.id(), folder);
         requireWritableNow(target.id());
         DocumentView standing = view(scope, document);
         if (!standing.token().equals(token)) {
             throw DocumentsException.stale(standing.withValues(values.shown(document)));
         }
-        Optional<SchemaVersion> inForce = Folders.DEFAULT.equals(folder) ? Optional.empty()
-            : folderRows.share(target.id(), folder).flatMap(row -> values.inForce(target.id(), row));
+        Optional<SchemaVersion> inForce = row.flatMap(held -> values.inForce(target.id(), held));
         if (inForce.isEmpty() || document.schemaVersionId().equals(Optional.of(inForce.get().id()))) {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
+        Optional<Long> carried = values.number(document);
         FieldValues.Write raised = values.raised(document, inForce.get(), sent);
         values.raise(document, raised, () -> {
             document.raise(inForce.get().id(), new Stamp(caller, after(standing.conflictToken(), now)));
@@ -645,7 +679,8 @@ public class DocumentService {
         });
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
-        return valued(scope, document);
+        return new DocumentRaised(valued(scope, document), Optional.of(new DocumentRaised.Transition(carried,
+            inForce.get().number())));
     }
 
     /**
@@ -724,7 +759,11 @@ public class DocumentService {
      * {@code folder}/{@code slug} of {@code scope} (REA-0001 S6, D7). The lock
      * and the retirement of the scope are read now, as for a create; the
      * document is locked, and a document in the trash takes no write
-     * ({@code TRANSITION_REFUSED}).
+     * ({@code TRANSITION_REFUSED}); the section is locked after it, laid down
+     * or not, and once both locks are held the state of the scope is read
+     * again ({@link #requireWritableNow}), before either branch below, so that
+     * a scope locked or retired while the call waited for them takes no
+     * write.
      *
      * <p><strong>A free address</strong> -- no section of this slug in the
      * document -- lays the section down: title and body both sent, else
@@ -808,6 +847,7 @@ public class DocumentService {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
         Optional<Section> standing = sections.lock(document.id(), section);
+        requireWritableNow(target.id());
         if (standing.isEmpty()) {
             Optional<Moved> redirect = redirect(scope, target.id(), path, Optional.of(Occupancy.DOCUMENT_ONLY));
             if (redirect.isPresent()) {
