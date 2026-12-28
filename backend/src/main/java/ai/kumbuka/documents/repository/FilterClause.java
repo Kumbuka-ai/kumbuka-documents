@@ -272,7 +272,7 @@ public final class FilterClause {
             String condition = translation.predicate(filter.expression()
                 .orElseThrow(() -> new IllegalStateException("a filter without a refusal holds its expression")));
             return new FilterClause(condition, translation.parameters, translation.actor, translation.existence,
-                Optional.empty(), List.copyOf(translation.named.values()));
+                Optional.empty(), List.copyOf(translation.fieldPaths.values()));
         } catch (IllegalArgumentException uncarried) {
             return refused(Filter.Refusal.invalid(String.valueOf(uncarried.getMessage())));
         }
@@ -449,7 +449,7 @@ public final class FilterClause {
         private final String names;
         private final List<QueryField> fields;
         private final Map<String, Object> parameters = new LinkedHashMap<>();
-        private final Map<String, ValuePath> named = new LinkedHashMap<>();
+        private final Map<String, ValuePath> fieldPaths = new LinkedHashMap<>();
         private boolean actor;
         private boolean existence;
         private int lambdas;
@@ -757,7 +757,7 @@ public final class FilterClause {
             QueryField field = fields.stream().filter(defined -> defined.name().equals(name)).findFirst()
                 .orElseThrow(Translation::unresolved);
             ValueReach reach = new ValueReach(field, first > 0, parts.subList(first + 2, parts.size()));
-            named.putIfAbsent(reach.offender(), new ValuePath(field, reach.offender()));
+            fieldPaths.putIfAbsent(reach.offender(), new ValuePath(field, reach.offender()));
             return reach;
         }
 
