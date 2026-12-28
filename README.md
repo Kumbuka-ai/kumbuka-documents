@@ -1408,7 +1408,10 @@ field is a scalar or an array of scalars; at most 200 fields a call and 1000
 elements a list. More fields are refused with `ARGUMENT_INVALID` naming
 `values`; a longer list, an object, or an array holding an array or an object
 with `ARGUMENT_INVALID` naming `values.<field>`, before the scope is looked
-at and before anything of the call is copied. A body nested deeper than the
+at, and before the tree under `values` is copied element by element or
+written into the fingerprint of an idempotency key; the MCP adapter has by
+then copied the outer object of the arguments flat, which takes the member
+`values` over by reference and walks nothing below it. A body nested deeper than the
 JSON reader of the service admits (1000 levels) is refused by the reader
 itself as malformed: `PAYLOAD_MALFORMED` on REST, the JSON-RPC parse error
 on MCP.

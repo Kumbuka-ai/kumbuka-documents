@@ -811,7 +811,8 @@ before anything is written (`domain.TypeCheck`, `domain.FieldValues`). The
 database holds the places of a value. Every statement binds `scope_id`
 (`repository.FieldValueRepository`), and a deletion of a value it read in its
 transaction that deletes another number of rows than one fails and rolls the
-transaction back. Each relation carries the tenant policy and the restrictive
+transaction back, values the same call wrote before it included
+(`contract/ValueDeletionGuardIT`). Each relation carries the tenant policy and the restrictive
 policy for INSERT of the common shape; `field_value` carries a restrictive
 policy for DELETE (`field_value_scope_visible_delete`) of the form of
 `machine_field` besides. The runtime role holds no `DELETE` on
@@ -1184,6 +1185,13 @@ state refused keeps to that form. The tests below depart from it as stated:
   (DEC-0060 C10). Its red states switch the check of one case off at a time through the test double of
   the type check, a part replaceable at build time (`WithTestParts`), observe the same create no longer
   refused with its code and its path, switch it on again and observe the refusal back.
+- `contract/ValueDeletionGuardIT` plants, as the migrator, a restrictive policy that hides the value of
+  one field from a `DELETE` of the runtime role, and observes an edit that writes the other field anew
+  and removes the hidden one refused with `UNEXPECTED_FAILURE`, every value, the version, the token and
+  the schema version of the document as before the call. Its red state switches the check of the count
+  in `FieldValueRepository.delete` off through a test double of the repository (`WithTestParts`),
+  observes the same edit succeed with the removed value still standing, switches it on again and
+  observes the next such edit refused and rolled back; the policy is dropped in a `finally`.
 
 | Invariant | Database rule | Test |
 |---|---|---|
@@ -1250,6 +1258,7 @@ state refused keeps to that form. The tests below depart from it as stated:
 | A value belongs to a field definition that is a member of the schema version its owner carries and a definition of the folder of that version ("Applicable schema") | the trigger `field_value_applicable` on every value laid down, the trigger `document_schema_version_held` on every update of the schema version of a document, each comparing the folders beside the membership (V10) | `schema/FieldValueGuardIT.a_value_belongs_to_a_member_of_the_schema_version_its_owner_carries`, `schema/FieldValueGuardIT.a_membership_pairing_a_version_with_a_definition_of_another_folder_carries_no_value` |
 | The check of a value and a change of the schema version of its owner do not pass each other | `field_value_applicable` reads its owner `FOR SHARE` (V10) | `schema/FieldValueGuardIT.a_value_waits_for_a_change_of_its_owner_since_its_check_reads_the_owner_under_a_share_lock` |
 | An element goes only with its value | no `DELETE` grant on `field_value_item`, `fk_field_value_item_field_value_scope ... ON DELETE CASCADE` (V10) | `schema/FieldValueGuardIT.the_runtime_role_deletes_no_element_itself_and_the_elements_go_with_their_value_and_their_document` |
+| An edit whose deletion of a value it replaces or removes takes no row fails as a whole, the values it wrote before rolled back | `repository.FieldValueRepository.delete`, which counts the rows its statement deleted, no rule of the database | `contract/ValueDeletionGuardIT.a_deletion_that_takes_no_row_fails_the_edit_and_rolls_back_every_value_written_before_it` |
 | A DELETE reaches no value of an unseen scope | `field_value_scope_visible_delete` (V10) | `schema/FieldValueGuardIT.a_delete_reaches_no_value_of_a_scope_the_subject_does_not_see` |
 | A document carries only a schema version of its own folder, and none in `default` | `fk_document_schema_version_scope`, the trigger `document_schema_version_held`, `ck_document_schema_version_not_default` (V10) | `schema/FieldValueGuardIT.a_document_carries_only_a_schema_version_of_its_own_folder_and_none_in_default` |
 | Exactly one owner of a value, and the value and its elements go with their owner | `ck_field_value_one_owner`, `fk_field_value_document_scope`, `fk_field_value_section_scope`, `fk_field_value_item_field_value_scope ... ON DELETE CASCADE` (V10) | `schema/FieldValueGuardIT.a_value_has_exactly_one_owner_and_goes_with_it`; through the emptying of the trash, `contract/DocumentValuesIT.an_emptied_document_leaves_no_row_of_its_values` |

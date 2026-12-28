@@ -14,12 +14,16 @@ import java.util.Set;
  * build time (DEC-0060 C11) replaced by test doubles, as an edition replaces
  * them: {@link SwitchableTypeCheck}, {@link RecordingReadFilter} and
  * {@link RecordingAdditionalStorage}, each an alternative this profile alone
- * enables, so that every other test runs against the community defaults.
+ * enables, so that every other test runs against the community defaults;
+ * beside them the repository of the values whose check of a deletion's count
+ * a test can switch off ({@link SwitchableFieldValueRepository}), the
+ * repository as it stands while the check is on.
  */
 public class WithTestParts extends WithoutRealm {
 
     @Override
     public Set<Class<?>> getEnabledAlternatives() {
-        return Set.of(SwitchableTypeCheck.class, RecordingReadFilter.class, RecordingAdditionalStorage.class);
+        return Set.of(SwitchableTypeCheck.class, RecordingReadFilter.class, RecordingAdditionalStorage.class,
+            SwitchableFieldValueRepository.class);
     }
 }

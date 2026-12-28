@@ -314,7 +314,10 @@ public final class ArgumentForm {
 
     /**
      * The member {@code values} of a create or an edit, in its form, before
-     * any scope is looked at and before anything of it is copied: absent,
+     * any scope is looked at and before its tree is copied element by
+     * element ({@link #exact}) or fingerprinted -- the MCP adapter has copied
+     * the outer map of the arguments flat before, which takes this member
+     * over by reference and walks nothing below it: absent,
      * none; else a JSON object of at most {@value SentValues#FIELDS_MAXIMUM}
      * members, else {@code ARGUMENT_INVALID} naming {@code values}; each
      * member's value a scalar or a list of at most

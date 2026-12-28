@@ -27,7 +27,7 @@ import java.util.TreeMap;
  * value, a number read as an exact decimal ({@link BigDecimal}, DEC-0060
  * C12) -- or a list of scalars, as the adapter hands it over; its form against
  * a type is the type check's ({@link TypeCheck}). Its shape is held before
- * anything is copied or fingerprinted ({@link #misshapen}): at most
+ * the tree is copied or fingerprinted ({@link #misshapen}): at most
  * {@value #FIELDS_MAXIMUM} fields, at most {@value #ELEMENTS_MAXIMUM} elements
  * a list, nothing nested deeper than a list of scalars; a call beyond is
  * refused with {@code ARGUMENT_INVALID} naming its path.

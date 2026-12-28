@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The form of {@code values} on create and edit (REA-0002 S3), decided before
- * any scope is looked at and before anything is copied: an object of at most
+ * any scope is looked at and before the tree of {@code values} is copied: an object of at most
  * 200 fields, each value a scalar or a list of at most 1000 scalars, else
  * {@code ARGUMENT_INVALID} naming the path; a field sent as {@code null} kept
  * as a removal; every whole number widened to an exact decimal. The bounds
