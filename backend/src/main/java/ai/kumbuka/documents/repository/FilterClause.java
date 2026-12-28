@@ -8,15 +8,19 @@
 package ai.kumbuka.documents.repository;
 
 import ai.kumbuka.documents.domain.Availability;
+import ai.kumbuka.documents.domain.DecimalForm;
 import ai.kumbuka.documents.domain.Document;
 import ai.kumbuka.documents.domain.Filter;
 import ai.kumbuka.documents.domain.MachineField;
+import ai.kumbuka.documents.domain.QueryField;
 import ai.kumbuka.documents.domain.QueryModel;
 import ai.kumbuka.documents.domain.SummaryState;
 import ai.kumbuka.documents.domain.TimeRange;
+import ai.kumbuka.documents.domain.ValueType;
 import jakarta.persistence.Query;
 import org.apache.olingo.commons.api.edm.EdmType;
 import org.apache.olingo.server.api.uri.UriResource;
+import org.apache.olingo.server.api.uri.UriResourceComplexProperty;
 import org.apache.olingo.server.api.uri.UriResourceLambdaAll;
 import org.apache.olingo.server.api.uri.UriResourceLambdaAny;
 import org.apache.olingo.server.api.uri.UriResourceLambdaVariable;
@@ -32,7 +36,12 @@ import org.apache.olingo.server.api.uri.queryoption.expression.MethodKind;
 import org.apache.olingo.server.api.uri.queryoption.expression.Unary;
 import org.apache.olingo.server.api.uri.queryoption.expression.UnaryOperatorKind;
 
+import java.math.BigDecimal;
+import java.time.DateTimeException;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -41,6 +50,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * The condition of a filter of {@code query}, in JPQL, translated from the tree
@@ -62,7 +72,8 @@ import java.util.Set;
  * <p>The translation writes no text of the caller into the statement: every
  * value is a parameter bound by name ({@code :f0}, {@code :f1}, ...), every
  * attribute comes from the fixed table of the model
- * ({@link QueryModel.Property#attribute}), and every operator and every
+ * ({@link QueryModel.Property#attribute}), a declared field is named by the
+ * identity of its field definition, itself a parameter, and every operator and every
  * value the service computes -- the stored availabilities that can expire,
  * {@code expired}, {@code trashed} -- from a constant of the service. A value
  * of {@code contains}, {@code startswith} and {@code endswith} has {@code %},
@@ -100,6 +111,33 @@ import java.util.Set;
  * {@code stale} where it is another ({@link SummaryState}); a value that is
  * none of the three matches no object with {@code eq}, and every object with
  * {@code ne}.
+ *
+ * <p>The values of declared fields (DEC-0060 C9, C12), which only the filter
+ * of {@code query} reads ({@code QueryModel#parseQuery}): {@code values/<field>}
+ * on the object listed and, for the target {@code section},
+ * {@code document/values/<field>} on its document, each the field definition
+ * of the folder the filter was read against ({@link Filter#fields}). Each
+ * predicate is an {@code EXISTS} or a {@code NOT EXISTS} over
+ * {@code FieldValue} and {@code FieldValueItem} in the same statement, bound
+ * to the scope read, to the owner of the value and to the identity of the
+ * field definition, a parameter; a value that is not {@code many} is read at
+ * position 0, so {@code eq}, {@code gt}, {@code ge}, {@code lt}, {@code le},
+ * {@code in} and the text functions take an object whose element meets them,
+ * {@code ne} one without an element equal to the literal, {@code eq null} one
+ * without the value and {@code ne null} one with it; on a field that is
+ * {@code many}, {@code any(v: ...)} takes an object with an element that
+ * meets its predicate and {@code all(v: ...)} one without an element that
+ * fails it, so the empty and the absent list are false for {@code any} and
+ * true for {@code all}. A number and a duration are compared as
+ * {@code numeric}, a date, a datetime and a time as such: both sides cast
+ * through the SQL fragment of {@code sql()}, the cast of the element under a
+ * {@code CASE} on the field definition of its value, so that no element of
+ * another field is cast; text, choice, ref, secret_ref and boolean compare
+ * as stored. The operators each type takes, the literal forms and the
+ * refusals naming {@code filter.values.<field>} or
+ * {@code filter.document.values.<field>} are those of {@code stored} and the
+ * methods beside it; the clause names the declared fields it reads
+ * ({@link #values}) for the read filter.
  */
 public final class FilterClause {
 
@@ -111,27 +149,48 @@ public final class FilterClause {
 
     private static final String ESCAPE = "!";
     private static final Set<String> WHOLE_TYPES = Set.of("SByte", "Byte", "Int16", "Int32", "Int64");
+    /** The types of a literal a number is compared with: every whole and every decimal type of OData. */
+    private static final Set<String> NUMBER_TYPES = Set.of("SByte", "Byte", "Int16", "Int32", "Int64", "Decimal",
+        "Single", "Double");
+    /** The types of a declared field that have an order: {@code gt}, {@code ge}, {@code lt}, {@code le}. */
+    private static final Set<String> ORDERED = Set.of(ValueType.NUMBER, ValueType.DATE, ValueType.DATETIME,
+        ValueType.TIME, ValueType.DURATION, ValueType.TEXT);
+    private static final int LAST_YEAR = 9999;
+    private static final long MILLIS = 1_000L;
+    private static final int NANOS_PER_MILLI = 6;
     private static final String NULL = "null";
     private static final String NOTHING = "1 = 0";
     private static final String AND = " AND ";
     private static final String EXISTS = "EXISTS (";
     private static final String NOT = "(NOT ";
 
-    private static final FilterClause NONE = new FilterClause("", Map.of(), false, false, Optional.empty());
+    private static final FilterClause NONE = new FilterClause("", Map.of(), false, false, Optional.empty(), List.of());
 
     private final String condition;
     private final Map<String, Object> parameters;
     private final boolean actor;
     private final boolean existence;
     private final Optional<Filter.Refusal> refusal;
+    private final List<ValuePath> values;
 
     private FilterClause(String condition, Map<String, Object> parameters, boolean actor, boolean existence,
-                         Optional<Filter.Refusal> refusal) {
+                         Optional<Filter.Refusal> refusal, List<ValuePath> values) {
         this.condition = condition;
         this.parameters = Map.copyOf(parameters);
         this.actor = actor;
         this.existence = existence;
         this.refusal = refusal;
+        this.values = List.copyOf(values);
+    }
+
+    /**
+     * A declared field the filter names, under {@code values/} or
+     * {@code document/values/}, with the path a refusal names it by.
+     *
+     * @param field the field
+     * @param path  {@code filter.values.<field>} or {@code filter.document.values.<field>}
+     */
+    public record ValuePath(QueryField field, String path) {
     }
 
     /** The clause of a query without a filter: no condition. */
@@ -148,7 +207,7 @@ public final class FilterClause {
      */
     public static FilterClause of(Filter filter) {
         return translated(filter, new Translation(QueryModel.Target.DOCUMENT, Optional.empty(), DOCUMENT, SECTION,
-            ""));
+            "", filter.fields()));
     }
 
     /**
@@ -163,7 +222,7 @@ public final class FilterClause {
      */
     public static FilterClause ofSections(Filter filter, Instant now) {
         return translated(filter, new Translation(QueryModel.Target.SECTION, Optional.of(now), DOCUMENT, SECTION,
-            ""));
+            "", filter.fields()));
     }
 
     /**
@@ -177,7 +236,8 @@ public final class FilterClause {
      * availability is compared at, so none is taken here.
      */
     public static FilterClause verdict(Filter filter, QueryModel.Target target) {
-        return translated(filter, new Translation(target, Optional.of(Instant.EPOCH), DOCUMENT, SECTION, ""));
+        return translated(filter, new Translation(target, Optional.of(Instant.EPOCH), DOCUMENT, SECTION, "",
+            filter.fields()));
     }
 
     /**
@@ -190,10 +250,15 @@ public final class FilterClause {
      */
     static FilterClause aliased(Filter filter, QueryModel.Target target, Instant now, String document,
                                 String section, String names) {
-        return translated(filter, new Translation(target, Optional.of(now), document, section, names));
+        return translated(filter, new Translation(target, Optional.of(now), document, section, names,
+            filter.fields()));
     }
 
     private static FilterClause translated(Filter filter, Translation translation) {
+        if (filter.deferred().isPresent()) {
+            throw new IllegalStateException("a filter is read against the fields of its folder before it is "
+                + "translated");
+        }
         if (filter.refusal().isPresent()) {
             return refused(filter.refusal().get());
         }
@@ -201,14 +266,14 @@ public final class FilterClause {
             String condition = translation.predicate(filter.expression()
                 .orElseThrow(() -> new IllegalStateException("a filter without a refusal holds its expression")));
             return new FilterClause(condition, translation.parameters, translation.actor, translation.existence,
-                Optional.empty());
+                Optional.empty(), List.copyOf(translation.values.values()));
         } catch (IllegalArgumentException uncarried) {
             return refused(Filter.Refusal.invalid(String.valueOf(uncarried.getMessage())));
         }
     }
 
     private static FilterClause refused(Filter.Refusal refusal) {
-        return new FilterClause("", Map.of(), false, false, Optional.of(refusal));
+        return new FilterClause("", Map.of(), false, false, Optional.of(refusal), List.of());
     }
 
     /**
@@ -223,6 +288,15 @@ public final class FilterClause {
     /** The condition, to follow the conditions of the statement; empty where the query has no filter. */
     public String where() {
         return condition.isEmpty() ? "" : AND + condition;
+    }
+
+    /**
+     * The declared fields the filter names, each once, in the order it names
+     * them: those the read filter is asked about before the statement
+     * ({@code domain.ReadFilter#filterable}); empty for a refused clause.
+     */
+    public List<ValuePath> values() {
+        return values;
     }
 
     /** Binds the values of the filter to {@code query}. */
@@ -269,6 +343,84 @@ public final class FilterClause {
         }
     }
 
+    /**
+     * A declared field the filter reaches: of the object listed under
+     * {@code values/}, or, for the target {@code section}, of its document
+     * under {@code document/values/}.
+     *
+     * @param field     the field
+     * @param navigated whether it is reached under {@code document/}
+     * @param after     the parts of the path after the field: a lambda, {@code $count}, or none
+     */
+    private record ValueReach(QueryField field, boolean navigated, List<UriResource> after) {
+
+        /** The path a refusal names the field by: {@code filter.values.<f>} or {@code filter.document.values.<f>}. */
+        String offender() {
+            return Translation.valuePath(navigated, field.name());
+        }
+    }
+
+    /**
+     * An element of a value in a subquery: the aliases of the value and of
+     * the element, the parameter of the field definition, and the type the
+     * stored form is compared by.
+     *
+     * @param type       the type of the field
+     * @param value      the alias of the value
+     * @param item       the alias of the element
+     * @param definition the parameter that holds the identity of the field definition
+     */
+    private record Element(String type, String value, String item, String definition) {
+
+        /**
+         * {@code element op parameter}: the stored form as it is where the
+         * type compares as text -- text, choice, ref, secret_ref, boolean --,
+         * else, through the SQL fragment of {@code sql()}, both sides cast to
+         * the type the field compares by -- {@code numeric} for a number and
+         * a duration, {@code date}, {@code timestamptz}, {@code time} -- so
+         * that order and equality follow the type. The cast of the element
+         * stands under a {@code CASE} on the field definition of its value,
+         * which the planner cannot evaluate on an element alone, so that no
+         * element of another field is ever cast. The fragment is built from
+         * constants of the service; every value in it is a parameter.
+         */
+        String compared(String operator, String parameter) {
+            Optional<String> cast = cast();
+            if (cast.isEmpty()) {
+                return item + ".value " + operator + " " + parameter;
+            }
+            return typed("cast(? as " + cast.get() + ") " + operator + " cast(? as " + cast.get() + ")",
+                List.of(parameter));
+        }
+
+        /** {@code element in (parameter, ...)}, compared as {@link #compared} compares. */
+        String in(List<String> parameters) {
+            Optional<String> cast = cast();
+            if (cast.isEmpty()) {
+                return item + ".value IN (" + String.join(", ", parameters) + ")";
+            }
+            return typed("cast(? as " + cast.get() + ") IN (" + String.join(", ", parameters.stream()
+                .map(parameter -> "cast(? as " + cast.get() + ")").toList()) + ")", parameters);
+        }
+
+        private String typed(String comparison, List<String> parameters) {
+            return "sql('(CASE WHEN ? = ? THEN (CASE WHEN " + comparison + " THEN 1 ELSE 0 END) ELSE 0 END)', "
+                + value + ".fieldDefinitionId, " + definition + ", " + item + ".value, "
+                + String.join(", ", parameters) + ") = 1";
+        }
+
+        /** The SQL type the stored form of the type is cast to; empty where it compares as text. */
+        private Optional<String> cast() {
+            return switch (type) {
+                case ValueType.NUMBER, ValueType.DURATION -> Optional.of("numeric");
+                case ValueType.DATE -> Optional.of("date");
+                case ValueType.DATETIME -> Optional.of("timestamptz");
+                case ValueType.TIME -> Optional.of("time");
+                default -> Optional.empty();
+            };
+        }
+    }
+
     /** One walk over the tree, collecting the parameters and what the filter touches. */
     private static final class Translation {
 
@@ -277,19 +429,23 @@ public final class FilterClause {
         private final String document;
         private final String section;
         private final String names;
+        private final List<QueryField> fields;
         private final Map<String, Object> parameters = new LinkedHashMap<>();
+        private final Map<String, ValuePath> values = new LinkedHashMap<>();
         private boolean actor;
         private boolean existence;
         private int lambdas;
         private int machines;
+        private int subqueries;
 
         Translation(QueryModel.Target target, Optional<Instant> now, String document, String section,
-                    String names) {
+                    String names, List<QueryField> fields) {
             this.target = target;
             this.now = now;
             this.document = document;
             this.section = section;
             this.names = names;
+            this.fields = fields;
         }
 
         /** The alias of the object whose field {@code reach} is. */
@@ -320,6 +476,12 @@ public final class FilterClause {
             Expression right = binary.getRightOperand();
             if (operator.isEmpty()) {
                 throw invalid(binary);
+            }
+            if (left instanceof Literal literal && valued(right)) {
+                return valueCompared(valueReach(right, binary), operator.get().mirrored(), literal);
+            }
+            if (valued(left) && right instanceof Literal literal) {
+                return valueCompared(valueReach(left, binary), operator.get(), literal);
             }
             if (left instanceof Literal && right instanceof Member) {
                 return compared(field(right, binary), operator.get().mirrored(), (Literal) left);
@@ -369,6 +531,9 @@ public final class FilterClause {
          * on a truth value.
          */
         private String in(Binary binary) {
+            if (valued(binary.getLeftOperand())) {
+                return valueIn(valueReach(binary.getLeftOperand(), binary), binary);
+            }
             Reach reach = field(binary.getLeftOperand(), binary);
             QueryModel.Kind kind = reach.property().kind();
             if (kind == QueryModel.Kind.TOKENS || kind == QueryModel.Kind.TRUTH || binary.getExpressions() == null) {
@@ -420,6 +585,9 @@ public final class FilterClause {
                     || !(operands.get(1) instanceof Literal literal)) {
                 throw invalid(method);
             }
+            if (valued(operands.get(0))) {
+                return valueFunction(valueReach(operands.get(0), method), method.getMethod(), literal);
+            }
             Reach reach = field(operands.get(0), method);
             if (reach.property().kind() != QueryModel.Kind.TEXT || absent(literal)) {
                 throw invalid(reach);
@@ -444,6 +612,9 @@ public final class FilterClause {
          * ({@code protected}) among them -- is refused naming its field.
          */
         private String lambda(Member member) {
+            if (valued(member)) {
+                return valueLambda(valueReach(member, member));
+            }
             List<UriResource> parts = member.getResourcePath().getUriResourceParts();
             int first = first(parts, member);
             Reach reach = named(parts.get(first), member, first > 0);
@@ -525,6 +696,280 @@ public final class FilterClause {
                 case SummaryState.PRESENT -> EXISTS + bound + AND + alias + ".inputVersion = " + version + ")";
                 default -> EXISTS + bound + AND + alias + ".inputVersion <> " + version + ")";
             };
+        }
+
+        /**
+         * Whether {@code expression} names a declared field: a member whose
+         * path begins with {@code values/}, or, for the target
+         * {@code section}, with {@code document/values/}, and names a field
+         * after it.
+         */
+        private static boolean valued(Expression expression) {
+            if (!(expression instanceof Member member)) {
+                return false;
+            }
+            List<UriResource> parts = member.getResourcePath().getUriResourceParts();
+            return values(parts, parts.get(0) instanceof UriResourceNavigation ? 1 : 0);
+        }
+
+        /** Whether {@code parts} name the member {@code values} at {@code at} and a part after it. */
+        private static boolean values(List<UriResource> parts, int at) {
+            return parts.size() > at + 1 && parts.get(at) instanceof UriResourceComplexProperty complex
+                && QueryModel.VALUES.equals(complex.getProperty().getName());
+        }
+
+        /** The path a refusal names a declared field by. */
+        private static String valuePath(boolean navigated, String name) {
+            return QueryModel.ARGUMENT + (navigated ? "." + QueryModel.DOCUMENT_NAVIGATION : "") + "."
+                + QueryModel.VALUES + "." + name;
+        }
+
+        /**
+         * The declared field {@code expression} names ({@link #valued}),
+         * which the parser resolved against the fields of the folder, with
+         * the parts after it, and recorded as named.
+         */
+        private ValueReach valueReach(Expression expression, Expression whole) {
+            List<UriResource> parts = ((Member) expression).getResourcePath().getUriResourceParts();
+            int first = first(parts, whole);
+            if (!(parts.get(first + 1) instanceof UriResourcePrimitiveProperty property)) {
+                throw invalid(whole);
+            }
+            String name = property.getProperty().getName();
+            QueryField field = fields.stream().filter(defined -> defined.name().equals(name)).findFirst()
+                .orElseThrow(Translation::unresolved);
+            ValueReach reach = new ValueReach(field, first > 0, parts.subList(first + 2, parts.size()));
+            values.putIfAbsent(reach.offender(), new ValuePath(field, reach.offender()));
+            return reach;
+        }
+
+        /**
+         * {@code values/<field> op literal} on a field that is not
+         * {@code many}: {@code eq null} where it holds no value,
+         * {@code ne null} where it holds one, {@code ne} where it holds none
+         * or another, every other operator where it holds one that meets it;
+         * the order comparisons at the types that have an order.
+         */
+        private String valueCompared(ValueReach reach, Operator operator, Literal literal) {
+            QueryField field = reach.field();
+            boolean equality = operator == Operator.EQ || operator == Operator.NE;
+            if (field.many() || !reach.after().isEmpty()) {
+                throw invalid(reach);
+            }
+            if (absent(literal)) {
+                if (!equality) {
+                    throw invalid(reach);
+                }
+                String held = held(reach, true, element -> "");
+                return operator == Operator.EQ ? "NOT " + held : held;
+            }
+            if (!equality && !ORDERED.contains(field.type())) {
+                throw invalid(reach);
+            }
+            String value = bound(stored(reach, literal));
+            if (operator == Operator.NE) {
+                return "NOT " + held(reach, true, element -> element.compared(Operator.EQ.jpql, value));
+            }
+            return held(reach, true, element -> element.compared(operator.jpql, value));
+        }
+
+        /** {@code values/<field> in (literal, ...)} on a field that is not {@code many} and not a truth value. */
+        private String valueIn(ValueReach reach, Binary binary) {
+            QueryField field = reach.field();
+            if (field.many() || !reach.after().isEmpty() || ValueType.BOOLEAN.equals(field.type())
+                    || binary.getExpressions() == null) {
+                throw invalid(reach);
+            }
+            List<String> listed = listed(reach, binary.getExpressions());
+            return held(reach, true, element -> element.in(listed));
+        }
+
+        /** {@code contains}, {@code startswith} or {@code endswith} on a text field that is not {@code many}. */
+        private String valueFunction(ValueReach reach, MethodKind method, Literal literal) {
+            if (reach.field().many() || !reach.after().isEmpty() || !ValueType.TEXT.equals(reach.field().type())
+                    || absent(literal)) {
+                throw invalid(reach);
+            }
+            String escaped = escaped(stored(reach, literal));
+            String pattern = switch (method) {
+                case STARTSWITH -> escaped + "%";
+                case ENDSWITH -> "%" + escaped;
+                default -> "%" + escaped + "%";
+            };
+            String value = bound(pattern);
+            return held(reach, true, element -> element.item() + ".value LIKE " + value + " ESCAPE '" + ESCAPE
+                + "'");
+        }
+
+        /**
+         * {@code values/<field>/any(v: ...)} or {@code values/<field>/all(v: ...)}
+         * on a field that is {@code many}, each with its predicate, over the
+         * elements of the value: {@code any} where an element meets it,
+         * {@code all} where none fails it, so false and true on the empty and
+         * on the absent value; {@code any()} without one, {@code $count} and
+         * a member that is no lambda are refused naming the field.
+         */
+        private String valueLambda(ValueReach reach) {
+            if (!reach.field().many() || reach.after().size() != 1) {
+                throw invalid(reach);
+            }
+            return switch (reach.after().get(0)) {
+                case UriResourceLambdaAny any when any.getExpression() != null -> {
+                    Expression body = any.getExpression();
+                    yield held(reach, false, element -> element(body, any.getLambdaVariable(), element, reach));
+                }
+                case UriResourceLambdaAll all -> {
+                    Expression body = all.getExpression();
+                    yield "NOT " + held(reach, false, element -> NOT + element(body, all.getLambdaVariable(),
+                        element, reach) + ")");
+                }
+                default -> throw invalid(reach);
+            };
+        }
+
+        /**
+         * The body of a lambda over the elements of a value: {@code eq} and
+         * {@code in} on the variable, joined by the logical operators, each
+         * literal of the type of the field.
+         */
+        private String element(Expression expression, String variable, Element element, ValueReach reach) {
+            return switch (expression) {
+                case Binary binary when binary.getOperator() == BinaryOperatorKind.AND
+                    || binary.getOperator() == BinaryOperatorKind.OR -> "(" + element(binary.getLeftOperand(),
+                    variable, element, reach) + " " + binary.getOperator().name() + " "
+                    + element(binary.getRightOperand(), variable, element, reach) + ")";
+                case Unary unary when unary.getOperator() == UnaryOperatorKind.NOT -> NOT + element(
+                    unary.getOperand(), variable, element, reach) + ")";
+                case Binary binary when binary.getOperator() == BinaryOperatorKind.EQ -> {
+                    Expression left = binary.getLeftOperand();
+                    Expression right = binary.getRightOperand();
+                    Literal literal = null;
+                    if (variable(left, variable) && right instanceof Literal named) {
+                        literal = named;
+                    } else if (variable(right, variable) && left instanceof Literal named) {
+                        literal = named;
+                    }
+                    if (literal == null || absent(literal)) {
+                        throw invalid(reach);
+                    }
+                    yield element.compared(Operator.EQ.jpql, bound(stored(reach, literal)));
+                }
+                case Binary binary when binary.getOperator() == BinaryOperatorKind.IN -> {
+                    if (!variable(binary.getLeftOperand(), variable) || binary.getExpressions() == null) {
+                        throw invalid(reach);
+                    }
+                    yield element.in(listed(reach, binary.getExpressions()));
+                }
+                default -> throw invalid(reach);
+            };
+        }
+
+        /** The parameters of the literals of a list after {@code in}, each of the type of the field. */
+        private List<String> listed(ValueReach reach, List<Expression> items) {
+            List<String> listed = new ArrayList<>();
+            for (Expression item : items) {
+                if (!(item instanceof Literal literal) || absent(literal)) {
+                    throw invalid(reach);
+                }
+                listed.add(bound(stored(reach, literal)));
+            }
+            return listed;
+        }
+
+        /**
+         * {@code EXISTS} over the value of the declared field of
+         * {@code reach} and its elements -- only the element at position 0
+         * where {@code first}, the place of a value that is not {@code many}
+         * --, in the same statement, bound to the scope read, to the owner of
+         * the value -- the section listed, or the document, under
+         * {@code document/} the document of the section -- and to the
+         * identity of the field definition, the tenant by the ORM and the
+         * policy; with {@code condition} on the element where it names one.
+         */
+        private String held(ValueReach reach, boolean first, Function<Element, String> condition) {
+            String value = names + "v" + subqueries;
+            String item = names + "i" + subqueries++;
+            String definition = bound(reach.field().definition());
+            String owner = target == QueryModel.Target.DOCUMENT || reach.navigated()
+                ? value + ".documentId = " + document + ".id" : value + ".sectionId = " + section + ".id";
+            String met = condition.apply(new Element(reach.field().type(), value, item, definition));
+            return EXISTS + "SELECT 1 FROM FieldValue " + value + ", FieldValueItem " + item + " WHERE " + item
+                + ".fieldValueId = " + value + ".id AND " + owner + AND + value + ".scopeId = :scope" + AND + item
+                + ".scopeId = :scope" + AND + value + ".fieldDefinitionId = " + definition
+                + (first ? AND + item + ".position = 0" : "") + (met.isEmpty() ? "" : AND + met) + ")";
+        }
+
+        /**
+         * The value of {@code literal} as a parameter compares with the
+         * stored form of an element of the field of {@code reach}
+         * ({@code field_value_item.value}): a truth value {@code true} or
+         * {@code false}; a number exact, never through a binary floating
+         * point value, within the bound of a stored number; a date and a
+         * datetime within the years 1 to 9999, the datetime in UTC; a time of
+         * day; a duration as its milliseconds, exact; a text, a choice, a
+         * reference and a secret_ref as sent. {@code ARGUMENT_INVALID} naming
+         * the field where the literal is of another type or outside these.
+         */
+        private static String stored(ValueReach reach, Literal literal) {
+            String text = literal.getText();
+            try {
+                return switch (reach.field().type()) {
+                    case ValueType.BOOLEAN -> {
+                        require(typed(literal, "Boolean"), reach);
+                        yield Boolean.toString(Boolean.parseBoolean(text));
+                    }
+                    case ValueType.NUMBER -> {
+                        EdmType type = literal.getType();
+                        require(type != null && NUMBER_TYPES.contains(type.getName()), reach);
+                        BigDecimal number = new BigDecimal(text);
+                        require(DecimalForm.fits(number), reach);
+                        yield number.toPlainString();
+                    }
+                    case ValueType.DATE -> {
+                        require(typed(literal, "Date"), reach);
+                        LocalDate day = LocalDate.parse(text);
+                        require(day.getYear() >= 1 && day.getYear() <= LAST_YEAR, reach);
+                        yield day.toString();
+                    }
+                    case ValueType.DATETIME -> {
+                        require(typed(literal, "DateTimeOffset"), reach);
+                        Instant time = OffsetDateTime.parse(text).toInstant();
+                        require(TimeRange.holds(time), reach);
+                        yield time.toString();
+                    }
+                    case ValueType.TIME -> {
+                        require(typed(literal, "TimeOfDay"), reach);
+                        yield LocalTime.parse(text).toString();
+                    }
+                    case ValueType.DURATION -> {
+                        require(typed(literal, "Duration"), reach);
+                        Duration duration = Duration.parse(text.substring(text.indexOf('\'') + 1,
+                            text.lastIndexOf('\'')));
+                        yield BigDecimal.valueOf(duration.getSeconds()).multiply(BigDecimal.valueOf(MILLIS))
+                            .add(BigDecimal.valueOf(duration.getNano(), NANOS_PER_MILLI)).stripTrailingZeros()
+                            .toPlainString();
+                    }
+                    case ValueType.TEXT, ValueType.CHOICE, ValueType.REF, ValueType.SECRET_REF -> {
+                        require(text(literal), reach);
+                        yield unquoted(literal);
+                    }
+                    default -> throw invalid(reach);
+                };
+            } catch (DateTimeException | ArithmeticException | NumberFormatException
+                     | StringIndexOutOfBoundsException unreadable) {
+                throw invalid(reach);
+            }
+        }
+
+        private static void require(boolean holds, ValueReach reach) {
+            if (!holds) {
+                throw invalid(reach);
+            }
+        }
+
+        /** What the service does not carry on the declared field: the refusal names it. */
+        private static IllegalArgumentException invalid(ValueReach reach) {
+            return new IllegalArgumentException(reach.offender());
         }
 
         private static boolean variable(Expression expression, String variable) {
@@ -731,7 +1176,11 @@ public final class FilterClause {
 
         private static Optional<String> offender(List<UriResource> parts) {
             boolean navigated = parts.get(0) instanceof UriResourceNavigation && parts.size() > 1;
-            UriResource named = parts.get(navigated ? 1 : 0);
+            int at = navigated ? 1 : 0;
+            if (values(parts, at) && parts.get(at + 1) instanceof UriResourcePrimitiveProperty property) {
+                return Optional.of(valuePath(navigated, property.getProperty().getName()));
+            }
+            UriResource named = parts.get(at);
             if (!(named instanceof UriResourcePrimitiveProperty property)) {
                 return Optional.empty();
             }

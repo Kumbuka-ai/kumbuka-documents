@@ -533,15 +533,20 @@ public class VerbSurface {
      * is listed, since its documents stay readable; then the domain
      * service resolves the fields of the filter against the model of the
      * target ({@code PREDICATE_UNKNOWN}, the operators, the literal types),
-     * holds {@code count} against the fields that name a person, resolves the
+     * holds {@code count} against the fields that name a person, asks the
+     * read filter whether the caller may filter by each declared field the
+     * filter names, resolves the
      * names of {@code select} against the members of the target and then the
      * names of {@code expand} against the relations, the names of the
      * selection of each relation against the members of both targets and the
      * expression of the filter of each relation against both types, and
      * reads. The fields, the members and the relations are resolved after
-     * the scope's visibility
-     * because, once a folder declares its own (REA-0002), they will depend on
-     * the folder.
+     * the scope's visibility because the declared fields of a filter under
+     * {@code values/} depend on the folder (REA-0002): the domain service
+     * reads them from the folder of the scope and reads such a filter again
+     * against them. The cursor is checked before the scope with the
+     * fingerprint the form of the arguments computed, which for such a filter
+     * is that of its text as sent.
      */
     public Listing query(Arguments arguments, Caller caller) {
         Arguments.Query listed = arguments.listed();

@@ -13,17 +13,34 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * The filter of a query, as {@link QueryModel#parse} read it: the expression
- * the parser delivered, or the refusal it holds until the fields are resolved
- * (C1.3), and the fingerprint of its form a cursor binds (ADR-0049, C9.1). It
- * keeps no text the caller sent.
+ * The filter of a query, as {@link QueryModel} read it: the expression the
+ * parser delivered with the declared fields it was read against, or the
+ * refusal it holds until the fields are resolved (C1.3), or -- a filter of
+ * {@code query} that names a field under {@code values/} before the folder is
+ * known ({@link QueryModel#parseQuery}) -- the text it waits to be read again
+ * with, against the fields of the folder ({@link #against}); and the
+ * fingerprint of its form a cursor binds (ADR-0049, C9.1). The text is kept
+ * for that one reading and never shown: {@link #toString} and the
+ * {@link Deferred} leave it out, so that no log line of the filter can carry a
+ * value the caller sent (C13.1).
  *
- * @param expression  the expression the parser delivered; empty where it could not resolve it
- * @param refusal     why the filter is refused where its fields are resolved; empty where the parser resolved it
- * @param fingerprint the SHA-256 of the form the parser delivered, in hex, whatever whitespace the text held
+ * @param expression  the expression the parser delivered; empty where it could not resolve it or waits for the
+ *                    fields of the folder
+ * @param refusal     why the filter is refused where its fields are resolved; empty where the parser resolved it or
+ *                    the filter waits for the fields of the folder
+ * @param fingerprint the SHA-256 of the form the parser delivered, in hex, whatever whitespace the text held; for a
+ *                    filter that waited for the fields of the folder, the SHA-256 of the text as sent, which it
+ *                    keeps once read again
+ * @param fields      the declared fields of the folder the expression was read against; empty where it was read
+ *                    against the system fields alone
+ * @param deferred    the text a filter waits to be read again with; empty for every other filter
  */
-public record Filter(Optional<Expression> expression, Optional<Refusal> refusal, String fingerprint)
-    implements QueryModel.Reading {
+public record Filter(Optional<Expression> expression, Optional<Refusal> refusal, String fingerprint,
+                     List<QueryField> fields, Optional<Deferred> deferred) implements QueryModel.Reading {
+
+    public Filter {
+        fields = List.copyOf(fields);
+    }
 
     /**
      * A refusal of the filter, decided by the parser and raised where the
@@ -49,11 +66,77 @@ public record Filter(Optional<Expression> expression, Optional<Refusal> refusal,
         }
     }
 
-    static Filter of(Expression expression, String fingerprint) {
-        return new Filter(Optional.of(expression), Optional.empty(), fingerprint);
+    /**
+     * The text of a filter of {@code query} that names a field under
+     * {@code values/}, kept to be read again against the fields of the folder,
+     * and the target it is read for. Its {@link #toString} names the target
+     * alone.
+     */
+    public static final class Deferred {
+
+        private final String text;
+        private final QueryModel.Target target;
+
+        Deferred(String text, QueryModel.Target target) {
+            this.text = text;
+            this.target = target;
+        }
+
+        /** The target the filter is read for. */
+        public QueryModel.Target target() {
+            return target;
+        }
+
+        @Override
+        public String toString() {
+            return "Deferred[target=" + target + "]";
+        }
+    }
+
+    /**
+     * The filter as it reads against {@code fields}, the declared fields of
+     * the folder listed ({@link QueryModel#parse(String, QueryModel.Target, List)}),
+     * where it waits for them, with the fingerprint it had; else itself. A
+     * text the parser does not take against them -- a literal of the wrong
+     * type before the end of the text, a grammar the parser did not reach
+     * before the first name under {@code values/} -- is refused with
+     * {@code ARGUMENT_INVALID} naming {@code filter}, without the position:
+     * the refusal is raised where the fields are resolved, after the scope's
+     * visibility, as every refusal of a field.
+     */
+    public Filter against(List<QueryField> fields) {
+        if (deferred.isEmpty()) {
+            return this;
+        }
+        return switch (QueryModel.parse(deferred.get().text, deferred.get().target, fields)) {
+            case Filter read -> new Filter(read.expression, read.refusal, fingerprint, read.fields, Optional.empty());
+            case QueryModel.Unreadable unreadable -> new Filter(Optional.empty(),
+                Optional.of(Refusal.invalid(QueryModel.ARGUMENT)), fingerprint, List.of(), Optional.empty());
+        };
+    }
+
+    /** The declared field named {@code name} this filter was read against, where there is one. */
+    public Optional<QueryField> field(String name) {
+        return fields.stream().filter(field -> field.name().equals(name)).findFirst();
+    }
+
+    @Override
+    public String toString() {
+        return "Filter[expression=" + expression.isPresent() + ", refusal=" + refusal + ", fingerprint="
+            + fingerprint + ", fields=" + fields.stream().map(QueryField::name).toList() + ", deferred=" + deferred
+            + "]";
+    }
+
+    static Filter of(Expression expression, String fingerprint, List<QueryField> fields) {
+        return new Filter(Optional.of(expression), Optional.empty(), fingerprint, fields, Optional.empty());
     }
 
     static Filter unresolved(Refusal refusal, String fingerprint) {
-        return new Filter(Optional.empty(), Optional.of(refusal), fingerprint);
+        return new Filter(Optional.empty(), Optional.of(refusal), fingerprint, List.of(), Optional.empty());
+    }
+
+    static Filter deferred(String text, QueryModel.Target target, String fingerprint) {
+        return new Filter(Optional.empty(), Optional.empty(), fingerprint, List.of(),
+            Optional.of(new Deferred(text, target)));
     }
 }

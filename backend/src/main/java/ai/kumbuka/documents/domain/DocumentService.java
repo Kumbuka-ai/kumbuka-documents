@@ -1747,12 +1747,18 @@ public class DocumentService {
      * chooses ({@link DocumentHit}).
      *
      * <p>The fields of the filter are resolved here, before anything is read
-     * ({@link FilterClause#of}, C1.3): a field the model does not know is
-     * {@code PREDICATE_UNKNOWN}, an operator, a function or a literal the
+     * ({@link FilterClause#of}, C1.3): a filter that names a field under
+     * {@code values/} is read again against the declared fields of the folder,
+     * read from the scope ({@link #resolved}); a field the model does not know
+     * is {@code PREDICATE_UNKNOWN}, under {@code values/} naming
+     * {@code filter.values.<name>}, an operator, a function or a literal the
      * service does not carry is {@code ARGUMENT_INVALID}. Where the call asks
      * for {@code count}, a filter that touches a field naming a person is
      * refused with {@code ARGUMENT_INVALID} naming {@code count} -- no figure
-     * per person (the concept of the documents, section 6) --; then a name of
+     * per person (the concept of the documents, section 6) --; then the read
+     * filter is asked, for each declared field the filter names, whether the
+     * caller may filter by it ({@link ReadFilter#filterable}), and a refusal
+     * it raises stands, before any statement of the page; then a name of
      * {@code select} that is no member of a document is refused with
      * {@code ARGUMENT_INVALID} naming {@code select.<name>} ({@link Choice#of});
      * then a name of {@code expand} that is no relation is refused with
@@ -1777,14 +1783,15 @@ public class DocumentService {
      * <p>Without {@code expand}, the statements of a page are fixed in number
      * for a selection, whatever its size and the number of predicates the
      * filter names: the
-     * page; the tags of its heads where the selection chose {@code tags}; the
+     * page; the declared fields of the folder where the filter names one
+     * under {@code values/}, one statement; the tags of its heads where the selection chose {@code tags}; the
      * input versions of their machine-maintained summaries where it chose
      * {@value SummaryState#MEMBER}; the sums over their sections, one
      * aggregate for the page grouped by document, where it chose
      * {@code totals}; and the count where asked. A page without a head reads
      * neither tags, summaries nor sums. A filter on {@code tags} or on
      * {@value SummaryState#MEMBER} is part of the page statement, whatever
-     * the selection.
+     * the selection, and so is a filter on the value of a declared field.
      *
      * @param scope   the slug of the scope, as the call addresses it
      * @param scopeId the technical identity of that scope, as the directory resolved it
@@ -1802,8 +1809,10 @@ public class DocumentService {
     public Selection<DocumentHit> query(String scope, UUID scopeId, Optional<String> folder, PageRequest request,
                                         Optional<Filter> filter, boolean count, Choice choice, Expand expand,
                                         String prefix) {
-        FilterClause clause = filter.map(FilterClause::of).orElse(FilterClause.none());
+        FilterClause clause = filter.map(sent -> FilterClause.of(resolved(scopeId, folder, sent)))
+            .orElse(FilterClause.none());
         refuseUnresolved(clause, count);
+        values.filterable(scopeId, clause.values());
         Choice.Chosen chosen = choice.of(QueryModel.Target.DOCUMENT);
         List<Expand.Reach> reaches = expand.reaches();
         List<Document> found = documents.page(scopeId, folder, request, clause);
@@ -1884,7 +1893,9 @@ public class DocumentService {
      * filter of a relation as on a page of documents. Without {@code expand}, the
      * statements of a page are fixed in number for a selection, whatever its size, the
      * number of documents its sections belong to and the number of predicates
-     * the filter names: the page; the tags of its sections where the
+     * the filter names: the page; the declared fields of the folder where the
+     * filter names one under {@code values/} or {@code document/values/}, one
+     * statement; the tags of its sections where the
      * selection chose {@code tags}; the input versions of their
      * machine-maintained summaries where it chose
      * {@value SummaryState#MEMBER}; and the count where asked. With
@@ -1908,8 +1919,10 @@ public class DocumentService {
                                                PageRequest request, Optional<Filter> filter, boolean count,
                                                Choice choice, Expand expand, String prefix) {
         Instant now = now();
-        FilterClause clause = filter.map(read -> FilterClause.ofSections(read, now)).orElse(FilterClause.none());
+        FilterClause clause = filter.map(sent -> FilterClause.ofSections(resolved(scopeId, folder, sent), now))
+            .orElse(FilterClause.none());
         refuseUnresolved(clause, count);
+        values.filterable(scopeId, clause.values());
         Choice.Chosen chosen = choice.of(QueryModel.Target.SECTION);
         List<Expand.Reach> reaches = expand.reaches();
         List<ListedSection> found = sections.page(scopeId, folder, request, clause);
@@ -1935,6 +1948,24 @@ public class DocumentService {
         }
         Optional<Long> counted = count ? Optional.of(sections.count(scopeId, folder, clause)) : Optional.empty();
         return new Selection<>(new Page<>(page, next), counted);
+    }
+
+    /**
+     * The filter {@code sent} as it reads against the declared fields of the
+     * folder listed, where it names a field under {@code values/} and so
+     * waited for them ({@link Filter#against}): the fields read from the
+     * folder of the scope ({@link FieldValues#queryFields}), never from the
+     * text of the call, after the scope's visibility and the cursor; none for
+     * the folder {@code *}, which lists every folder, and none for
+     * {@code default}, so that every name under {@code values/} is
+     * {@code PREDICATE_UNKNOWN} there. A filter that names no such field is
+     * {@code sent} itself, and no field is read.
+     */
+    private Filter resolved(UUID scopeId, Optional<String> folder, Filter sent) {
+        if (sent.deferred().isEmpty()) {
+            return sent;
+        }
+        return sent.against(folder.map(selector -> values.queryFields(scopeId, selector)).orElse(List.of()));
     }
 
     /**

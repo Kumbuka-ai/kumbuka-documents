@@ -10,6 +10,7 @@ package ai.kumbuka.documents.repository;
 import ai.kumbuka.documents.domain.DefinedField;
 import ai.kumbuka.documents.domain.FieldDefinition;
 import ai.kumbuka.documents.domain.FolderKey;
+import ai.kumbuka.documents.domain.QueryField;
 import ai.kumbuka.documents.domain.SchemaChoiceValue;
 import ai.kumbuka.documents.domain.SchemaTargetFolder;
 import ai.kumbuka.documents.domain.SchemaVersion;
@@ -37,7 +38,9 @@ import java.util.UUID;
  * values of a document read the schema version it carries
  * ({@link #version}) and the members of that version, with their
  * definitions and the values of a choice ({@link #members},
- * {@link #definitionsOf}, {@link #choicesOf}).
+ * {@link #definitionsOf}, {@link #choicesOf}). The filter of query reads
+ * every field definition of the folder it lists, with {@code many} of the
+ * latest version that declares it ({@link #queryFields}).
  *
  * <p>The checks of a declaration are driven by the declaration: every
  * statement reads only what the names and the target folders of the
@@ -180,6 +183,28 @@ public class SchemaRepository {
                 DefinedField.class)
             .setParameter(SCOPE, scopeId).setParameter("inverses", inverses).setParameter(FOLDER, folderId)
             .getResultList();
+    }
+
+    /**
+     * The declared fields of the folder {@code selector} of the scope
+     * {@code scopeId} as the filter of {@code query} reads them
+     * ({@link QueryField}): every field definition the folder ever declared,
+     * withdrawn by the version in force or not, each with {@code many} as the
+     * latest schema version of the folder that declares it has it, by name;
+     * none for a folder the scope has no row of, {@code default} among them.
+     * One statement, whatever the number of fields and versions; the scope is
+     * bound in it and in its subquery.
+     */
+    @Transactional
+    public List<QueryField> queryFields(UUID scopeId, String selector) {
+        return entities.createQuery("SELECT new ai.kumbuka.documents.domain.QueryField(d.id, d.name, d.type, m.many) "
+                + "FROM Folder f, FieldDefinition d, SchemaVersionField m, SchemaVersion v "
+                + "WHERE f.scopeId = :scope AND f.selector = :selector AND d.scopeId = :scope AND d.folderId = f.id "
+                + "AND m.scopeId = :scope AND m.fieldDefinitionId = d.id AND v.scopeId = :scope "
+                + "AND v.id = m.schemaVersionId AND v.number = (SELECT MAX(w.number) FROM SchemaVersion w, "
+                + "SchemaVersionField n WHERE w.scopeId = :scope AND n.scopeId = :scope AND n.schemaVersionId = w.id "
+                + "AND n.fieldDefinitionId = d.id) ORDER BY d.name", QueryField.class)
+            .setParameter(SCOPE, scopeId).setParameter("selector", selector).getResultList();
     }
 
     /** The memberships of the schema version {@code versionId}, by their place in the declaration. */

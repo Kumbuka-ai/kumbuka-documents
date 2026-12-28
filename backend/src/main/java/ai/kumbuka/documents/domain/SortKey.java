@@ -10,6 +10,7 @@ package ai.kumbuka.documents.domain;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * The keys a listing of documents or of sections sorts by (ADR-0049 C18 to
@@ -27,6 +28,9 @@ public enum SortKey {
     /** By the time a document or a section was laid down, and among equal times by the slugs. */
     CREATED_AT("created_at");
 
+    private static final String VALUES = QueryModel.VALUES + "/";
+    private static final Pattern FIELD_NAME = Pattern.compile("[a-z][a-z0-9_]{0,62}");
+
     private final String value;
 
     SortKey(String value) {
@@ -41,6 +45,17 @@ public enum SortKey {
     /** Every key, as spelled, in the order of the declaration. */
     public static List<String> spellings() {
         return Arrays.stream(values()).map(SortKey::value).toList();
+    }
+
+    /**
+     * The name of the field {@code value} names as {@code values/<name>}, a
+     * sort by the value of a declared field, which no listing offers
+     * (DEC-0060 C9), where {@code <name>} is in the grammar of the name of a
+     * field; empty for every other value.
+     */
+    public static Optional<String> byValue(String value) {
+        return value.startsWith(VALUES) && FIELD_NAME.matcher(value.substring(VALUES.length())).matches()
+            ? Optional.of(value.substring(VALUES.length())) : Optional.empty();
     }
 
     /** The key spelled {@code value}, where there is one. */

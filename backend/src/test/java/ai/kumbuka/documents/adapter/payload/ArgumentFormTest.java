@@ -327,6 +327,22 @@ class ArgumentFormTest {
     }
 
     @Test
+    void a_sort_by_a_value_is_refused_naming_the_field_and_every_other_unknown_key_naming_sort() {
+        Map<String, Object> sent = query();
+        for (String name : List.of("amount", "tags_many", "a", "a" + "b".repeat(62))) {
+            sent.put("sort", "values/" + name);
+            refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.SORT_UNDECLARED,
+                List.of("sort.values." + name));
+        }
+        for (String other : List.of("values/", "values/Amount", "values/1a", "values/a-b", "values/a/b",
+            "values/" + "a".repeat(64), "values", "document/values/a", "title")) {
+            sent.put("sort", other);
+            refused(() -> ArgumentForm.close(Verb.QUERY, sent, ASSISTANT), RefusalCode.SORT_UNDECLARED,
+                List.of("sort"));
+        }
+    }
+
+    @Test
     void an_undeclared_sort_key_and_an_unknown_direction_are_refused() {
         Map<String, Object> sent = query();
         sent.put("sort", "title");

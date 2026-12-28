@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.domain;
 
 import ai.kumbuka.documents.repository.FieldValueRepository;
+import ai.kumbuka.documents.repository.FilterClause;
 import ai.kumbuka.documents.repository.SchemaRepository;
 import jakarta.enterprise.context.ApplicationScoped;
 
@@ -28,7 +29,7 @@ import java.util.stream.Collectors;
  * version the document carries, their write, each field as a whole, their
  * read, and the raise of a document to the schema version in force of its
  * folder. The domain service calls it from {@code create}, {@code edit},
- * {@code write}, {@code raise} and the reads within its transaction, after the
+ * {@code write}, {@code raise}, the reads and {@code query} within its transaction, after the
  * permission and the object rules it decides itself; the export calls it for
  * the unit of a document and its sections. It checks no permission and is no
  * gate: it is reached only through those.
@@ -38,7 +39,9 @@ import java.util.stream.Collectors;
  * raise and for the stored and the answer form of every value
  * ({@link TypeCheck}), the additional storage on every write that changes a
  * value ({@link AdditionalStorage}), and the read filter on every read of the
- * values of a document or a section ({@link ReadFilter}).
+ * values of a document or a section ({@link ReadFilter}) and, for the filter
+ * of {@code query}, on every declared field it names ({@link #filterable}),
+ * whose definitions it reads from the folder listed ({@link #queryFields}).
  *
  * <p><strong>The check</strong> runs as a whole before anything is written
  * ({@link #prepared}): the refusals of the type check of the fields the call
@@ -103,6 +106,25 @@ public class FieldValues {
         this.check = check;
         this.filter = filter;
         this.storage = storage;
+    }
+
+    /**
+     * The declared fields the filter of {@code query} on the folder
+     * {@code selector} of the scope {@code scopeId} is read against
+     * ({@link SchemaRepository#queryFields}): none for {@code default}, which
+     * declares no field, without a statement.
+     */
+    List<QueryField> queryFields(UUID scopeId, String selector) {
+        return Folders.DEFAULT.equals(selector) ? List.of() : schemas.queryFields(scopeId, selector);
+    }
+
+    /**
+     * Asks the read filter, for each declared field in {@code named}, whether
+     * the caller may filter the query of the scope {@code scopeId} by it
+     * ({@link ReadFilter#filterable}); a refusal of the read filter stands.
+     */
+    void filterable(UUID scopeId, List<FilterClause.ValuePath> named) {
+        named.forEach(value -> filter.filterable(scopeId, value.field(), value.path()));
     }
 
     /**

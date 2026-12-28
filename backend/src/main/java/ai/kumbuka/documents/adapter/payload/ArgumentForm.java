@@ -697,11 +697,16 @@ public final class ArgumentForm {
      * from 1 to 200, 50 where the call leaves it out, refused with
      * {@code PAGE_SIZE_REJECTED} and never capped (ADR-0049 C4); the sort one
      * of the declared keys, {@code slug} where the call leaves it out, else
-     * {@code SORT_UNDECLARED}; the direction {@code asc} or {@code desc},
+     * {@code SORT_UNDECLARED}, naming {@code sort.values.<name>} for
+     * {@code values/<name>}, a sort by a value no listing offers, and
+     * {@code sort} otherwise ({@link #sort}); the direction {@code asc} or {@code desc},
      * {@code asc} where left out; {@code count} a truth value, {@code false}
      * where left out, else {@code ARGUMENT_INVALID} naming {@code count}; the
      * filter a text read by the parser against the model of the system fields
-     * of the target ({@link QueryModel#parse(String, QueryModel.Target)}), refused with {@code ARGUMENT_INVALID} naming
+     * of the target and the member {@code values} without a field
+     * ({@link QueryModel#parseQuery}) -- a filter that names a field under
+     * {@code values/} waits for the fields of the folder, which the domain
+     * service reads after the scope's visibility --, refused with {@code ARGUMENT_INVALID} naming
      * {@code filter} where it exceeds a bound or the parser does not take its
      * grammar, the message naming the character at which the parser stopped;
      * a filter that holds U+0000 anywhere is refused with
@@ -733,8 +738,7 @@ public final class ArgumentForm {
         QueryModel.Target target = QueryModel.Target.spelled(given(arguments, TARGET))
             .orElseThrow(() -> SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(TARGET)));
         int size = pageSize(arguments);
-        SortKey sort = SortKey.spelled((String) arguments.getOrDefault(SORT, SortKey.SLUG.value()))
-            .orElseThrow(() -> SurfaceException.offenders(RefusalCode.SORT_UNDECLARED, List.of(SORT)));
+        SortKey sort = sort((String) arguments.getOrDefault(SORT, SortKey.SLUG.value()));
         String direction = (String) arguments.getOrDefault(DIRECTION, PageRequest.DIRECTION_ASCENDING);
         if (!direction.equals(PageRequest.DIRECTION_ASCENDING) && !direction.equals(PageRequest.DIRECTION_DESCENDING)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(DIRECTION));
@@ -743,7 +747,7 @@ public final class ArgumentForm {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(COUNT));
         }
         Optional<Filter> filter = Optional.ofNullable((String) arguments.get(FILTER))
-            .map(text -> filter(text, target));
+            .map(text -> read(QueryModel.parseQuery(text, target)));
         Choice select = Optional.ofNullable((String) arguments.get(SELECT)).map(ArgumentForm::select)
             .orElseGet(Choice.Standard::new);
         Expand expand = Optional.ofNullable((String) arguments.get(EXPAND)).map(ArgumentForm::expand)
@@ -777,11 +781,39 @@ public final class ArgumentForm {
      * The filter {@code text} spells for {@code target}, or
      * {@code ARGUMENT_INVALID} naming {@code filter}, never the filter: where
      * the parser stopped, the message names the character. The form of the
-     * filter of a query, and of the start of an export, which takes the
-     * filter of query for the target {@code document}.
+     * filter of the start of an export, which takes the filter of query for
+     * the target {@code document} against the system fields alone
+     * ({@link QueryModel#parse(String, QueryModel.Target)}): a name under
+     * {@code values/} is a field it does not know, since an export reads
+     * every folder of a scope.
      */
     static Filter filter(String text, QueryModel.Target target) {
-        return switch (QueryModel.parse(text, target)) {
+        return read(QueryModel.parse(text, target));
+    }
+
+    /**
+     * The key {@code value} spells ({@link SortKey#spelled}), or
+     * {@code SORT_UNDECLARED}: naming {@code sort.values.<name>} where
+     * {@code value} is {@code values/<name>} and {@code <name>} is in the
+     * grammar of the name of a field ({@code [a-z][a-z0-9_]{0,62}}) -- a
+     * listing offers no sort by the value of a declared field, of a field
+     * that is {@code many} least of all (DEC-0060 C9) --, and naming
+     * {@code sort} for every other value. Decided without the scope, as every
+     * refusal of a paging argument (C1.3), so whether the folder declares the
+     * name is not looked at.
+     */
+    private static SortKey sort(String value) {
+        return SortKey.spelled(value).orElseThrow(() -> SurfaceException.offenders(RefusalCode.SORT_UNDECLARED,
+            List.of(SortKey.byValue(value).map(name -> SORT + "." + QueryModel.VALUES + "." + name).orElse(SORT))));
+    }
+
+    /**
+     * The filter {@code reading} holds, or {@code ARGUMENT_INVALID} naming
+     * {@code filter}, never the filter: where the parser stopped, the message
+     * names the character.
+     */
+    private static Filter read(QueryModel.Reading reading) {
+        return switch (reading) {
             case Filter read -> read;
             case QueryModel.Unreadable(int position) when position > 0 ->
                 throw SurfaceException.unreadableFilter(FILTER, FilterPosition.at(position));

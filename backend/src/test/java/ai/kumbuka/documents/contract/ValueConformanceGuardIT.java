@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -78,7 +79,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * enough to be found in a text -- a truth value, a duration such as {@code P}
  * or {@code P1M} and the name of a choice are not, and the refusal of a
  * missing field sends no value. The expected forms are literals of DEC-0060
- * C6, C12 and C13 and of the order that builds the values.
+ * C6, C12 and C13 and of the order that builds the values. And C9: a listing
+ * filters a field that is {@code many} by whether its list contains a value,
+ * for a choice, a number and a text, on every way in of query, and refuses a
+ * sort by such a field with {@code SORT_UNDECLARED} naming it.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -200,6 +204,35 @@ class ValueConformanceGuardIT {
         DatabaseResource.scope(SCOPE);
         if (FolderCalls.read(SCOPE, FOLDER).statusCode() == 404) {
             ValueCalls.declared(SCOPE, FOLDER, DECLARATION);
+        }
+    }
+
+    @Test
+    void a_listing_filters_a_many_field_by_containment_and_refuses_a_sort_by_it_naming_the_field() {
+        ready();
+        String slug = slug("containment");
+        ValueCalls.created(Surface.REST, SCOPE, FOLDER, slug, "{" + REQUIRED + ",\"levels\":[\"high\",\"low\"],"
+            + "\"amounts\":[1000,0.0025],\"notes\":[\"b\",\"a\"]}");
+        String own = " and slug eq '" + slug + "'";
+        for (QueryCalls.Way way : QueryCalls.Way.values()) {
+            for (String filter : List.of("values/levels/any(v: v eq 'high')", "values/amounts/any(v: v eq 2.5E-3)",
+                "values/amounts/any(v: v in (1e3, 7))", "values/notes/any(v: v eq 'a')",
+                "values/levels/all(v: v in ('high', 'low'))")) {
+                assertThat(QueryCalls.paths(QueryCalls.page(way, SCOPE, FOLDER, Map.of("filter", filter + own))))
+                    .as(way + ": the list contains it: " + filter).containsExactly(FOLDER + "/" + slug);
+            }
+            for (String filter : List.of("values/levels/any(v: v eq 'medium')", "values/amounts/any(v: v eq 1001)",
+                "values/levels/all(v: v eq 'high')")) {
+                assertThat(QueryCalls.paths(QueryCalls.page(way, SCOPE, FOLDER, Map.of("filter", filter + own))))
+                    .as(way + ": the list does not: " + filter).isEmpty();
+            }
+            for (String field : List.of("levels", "amounts")) {
+                MoveCalls.Answer refused = QueryCalls.query(way, SCOPE, FOLDER, Map.of("sort", "values/" + field));
+                MoveCalls.refused(way == QueryCalls.Way.MCP ? Surface.MCP : Surface.REST, refused, "SORT_UNDECLARED",
+                    400);
+                assertThat(refused.body().getList("data.offenders")).as(way + ": the refusal names the field")
+                    .containsExactly("sort.values." + field);
+            }
         }
     }
 

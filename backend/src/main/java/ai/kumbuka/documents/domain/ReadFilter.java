@@ -19,9 +19,11 @@ import java.util.UUID;
  * passes them through -- every answer that shows them ({@link DocumentView},
  * {@link SectionView}, the rows of an outline and of a full document) and the
  * export; a document without a schema version holds no value, nor do its
- * sections, and nothing is read or filtered for them. The community default,
- * {@link CommunityReadFilter}, passes every value; another edition may replace
- * it.
+ * sections, and nothing is read or filtered for them. It is asked too, before
+ * the statement of a page of {@code query} is read, whether the caller may
+ * filter by each declared field the filter names ({@link #filterable}). The
+ * community default, {@link CommunityReadFilter}, passes every value and
+ * admits every field; another edition may replace it.
  */
 public interface ReadFilter {
 
@@ -39,4 +41,24 @@ public interface ReadFilter {
      */
     Map<String, Object> filter(UUID scopeId, UUID document, Optional<UUID> section, List<Membership> members,
                                Map<String, Object> values);
+
+    /**
+     * Whether the caller may filter the query of the scope {@code scopeId} by
+     * the declared field {@code field}, which the filter names under
+     * {@code path} -- {@code filter.values.<field>} or
+     * {@code filter.document.values.<field>} --: asked once for each field the
+     * filter names, after its fields are resolved and before any statement
+     * of the page or the count is read. A filter that may not refuses here,
+     * with a refusal of the service ({@link DocumentsException}) that names
+     * {@code path} and no value; the filter holds no value to name. The
+     * default admits every field, as the community edition does; a default
+     * method, so that every implementation written before it stays one.
+     *
+     * @param scopeId the scope the query reads
+     * @param field   the declared field, as the filter resolved it against the folder
+     * @param path    the path a refusal names the field by
+     */
+    default void filterable(UUID scopeId, QueryField field, String path) {
+        // The community edition admits every declared field to the filter.
+    }
 }
