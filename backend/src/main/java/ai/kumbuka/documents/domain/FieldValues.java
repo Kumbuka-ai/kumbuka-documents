@@ -238,16 +238,14 @@ public class FieldValues {
     Write raised(Document document, SchemaVersion target, SentValues sent) {
         UUID scopeId = document.scopeId();
         List<Membership> members = members(scopeId, target.id());
-        Map<UUID, Membership> declared = members.stream()
-            .collect(Collectors.toMap(Membership::definition, Function.identity()));
-        Set<String> names = members.stream().map(Membership::name).collect(Collectors.toSet());
         List<Membership> carried = document.schemaVersionId().map(id -> members(scopeId, id)).orElse(List.of());
-        Map<String, Membership> carriedByName = carried.stream()
-            .collect(Collectors.toMap(Membership::name, Function.identity()));
         Map<UUID, StoredValue> standing = carried.isEmpty() ? Map.of()
             : byDefinition(values.ofDocument(scopeId, document.id()));
         Map<Membership, Optional<List<String>>> fields = new LinkedHashMap<>();
         Map<String, Optional<Object>> checked = new LinkedHashMap<>();
+        Set<String> names = members.stream().map(Membership::name).collect(Collectors.toSet());
+        Map<String, Membership> carriedByName = carried.stream()
+            .collect(Collectors.toMap(Membership::name, Function.identity()));
         sent.fields().forEach((name, tree) -> {
             if (!names.contains(name) && tree.isEmpty() && carriedByName.containsKey(name)) {
                 fields.put(carriedByName.get(name), Optional.empty());
@@ -257,19 +255,7 @@ public class FieldValues {
         });
         List<ValueRefusal> refusals = new ArrayList<>(check.check(members, new SentValues(checked)));
         List<String> undeclared = new ArrayList<>();
-        Map<String, Optional<Object>> kept = new LinkedHashMap<>();
-        for (Membership was : carried) {
-            StoredValue value = standing.get(was.definition());
-            if (value != null && !sent.fields().containsKey(was.name())) {
-                Membership now = declared.get(was.definition());
-                if (now == null) {
-                    undeclared.add(was.path());
-                } else {
-                    kept.put(now.name(), Optional.of(reshaped(was, now, value.elements())));
-                }
-            }
-        }
-        refusals.addAll(check.check(members, new SentValues(kept)));
+        refusals.addAll(check.check(members, kept(carried, members, standing, sent, undeclared)));
         refusals.addAll(check.missing(members, members.stream().filter(member -> heldAfter(member, standing, sent))
             .map(Membership::name).collect(Collectors.toSet())));
         if (!carried.isEmpty()) {
@@ -280,12 +266,38 @@ public class FieldValues {
         if (refused.isPresent()) {
             throw refused.get();
         }
-        for (Membership member : members) {
-            if (sent.fields().containsKey(member.name())) {
-                fields.put(member, sent.fields().get(member.name()).map(value -> check.stored(member, value)));
+        members.stream().filter(member -> sent.fields().containsKey(member.name())).forEach(member -> fields
+            .put(member, sent.fields().getOrDefault(member.name(), Optional.empty())
+                .map(value -> check.stored(member, value))));
+        return new Write(members, standing, fields);
+    }
+
+    /**
+     * The values that stand on a document and that a raise with {@code sent}
+     * does not name, each by the name {@code members} declare it under and in
+     * the form a call that writes it there sends it ({@link #reshaped});
+     * {@code carried} are the fields of the version the document carries now,
+     * {@code standing} its values. The path of each value of a field
+     * {@code members} do not declare is added to {@code undeclared} instead.
+     */
+    private SentValues kept(List<Membership> carried, List<Membership> members, Map<UUID, StoredValue> standing,
+                            SentValues sent, List<String> undeclared) {
+        Map<UUID, Membership> declared = members.stream()
+            .collect(Collectors.toMap(Membership::definition, Function.identity()));
+        Map<String, Optional<Object>> kept = new LinkedHashMap<>();
+        for (Membership was : carried) {
+            StoredValue value = standing.get(was.definition());
+            if (value == null || sent.fields().containsKey(was.name())) {
+                continue;
+            }
+            Membership now = declared.get(was.definition());
+            if (now == null) {
+                undeclared.add(was.path());
+            } else {
+                kept.put(now.name(), Optional.of(reshaped(was, now, value.elements())));
             }
         }
-        return new Write(members, standing, fields);
+        return new SentValues(kept);
     }
 
     /**
