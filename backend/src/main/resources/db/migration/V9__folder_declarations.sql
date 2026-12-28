@@ -230,11 +230,19 @@ CREATE TRIGGER field_definition_acyclic_once BEFORE UPDATE ON field_definition
 --
 -- THE CLOSURE. After a membership is inserted, its schema version, and after a
 -- value or a target folder, its membership, must be found, of the same tenant
--- and scope, and laid down by the current transaction; anything else is
--- refused (check_violation). Every row of the three is a child of a row so
--- held, so the rule closes the whole version. The triggers fire after the row
--- is inserted, so the policies of the relation have decided first: a row
--- outside the bound tenant or the visible scopes is refused by them.
+-- and scope, and laid down by the current transaction. A parent that does not
+-- exist, or one of another scope, is refused first by the composite foreign key
+-- of the relation (foreign_key_violation): its internal trigger (named
+-- RI_ConstraintTrigger_...) fires before the closure, as triggers of one kind
+-- fire in the order of their names. The branch NOT FOUND of the function is the
+-- second wall, which holds where that foreign key is missing. What reaches the
+-- function and fails it -- a parent of another tenant, a parent laid down by
+-- another transaction, and, without the foreign key, a parent not found or of
+-- another scope -- the function refuses (check_violation). Every row of the
+-- three is a child of a row so held, so the rule closes the whole version. The
+-- triggers fire after the row is inserted, so the policies of the relation have
+-- decided first: a row outside the bound tenant or the visible scopes is
+-- refused by them.
 --
 -- THE SEARCH PATH. Both functions read and name the tables of this schema
 -- qualified, and run with search_path = documents, pg_temp, pg_temp last, so

@@ -238,6 +238,49 @@ class SchemaVersionGuardIT {
     }
 
     @Test
+    void a_row_of_a_schema_version_naming_an_absent_parent_is_refused_by_its_foreign_key() {
+        Seeded fixed = seeded(TENANT, VISIBLE_ID, "schema-orphan");
+        List<Orphan> cases = List.of(
+            new Orphan("schema_version_field", "fk_schema_version_field_schema_version_scope",
+                "schema_version_id, scope_id", "schema_version",
+                member(id(), TENANT, VISIBLE_ID, id(), fixed.definition(), 1)),
+            new Orphan("schema_choice_value", "fk_schema_choice_value_schema_version_field_scope",
+                "schema_version_field_id, scope_id", "schema_version_field",
+                choice(id(), TENANT, VISIBLE_ID, id(), "orphan", 0)),
+            new Orphan("schema_target_folder", "fk_schema_target_folder_schema_version_field_scope",
+                "schema_version_field_id, scope_id", "schema_version_field",
+                target(id(), TENANT, VISIBLE_ID, id(), fixed.folder(), 0)));
+
+        for (Orphan orphan : cases) {
+            assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, orphan.insert()))
+                .as("a row of " + orphan.child() + " naming a parent that does not exist")
+                .rootCause().isInstanceOfSatisfying(SQLException.class, cause -> assertThat(cause.getSQLState())
+                    .as("foreign_key_violation, the refusal of " + orphan.constraint()).isEqualTo("23503"));
+
+            DatabaseResource.asMigrator("ALTER TABLE documents." + orphan.child() + " DROP CONSTRAINT "
+                + orphan.constraint());
+            try {
+                assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, orphan.insert()))
+                    .as("RED STATE: without " + orphan.constraint() + ", the closure refuses the row of "
+                        + orphan.child() + " whose parent it does not find")
+                    .rootCause().isInstanceOfSatisfying(SQLException.class, cause -> {
+                        assertThat(cause.getSQLState()).as("check_violation, the refusal of the closure")
+                            .isEqualTo("23514");
+                        assertThat(cause.getMessage()).contains(CLOSED);
+                    });
+            } finally {
+                DatabaseResource.asMigrator("ALTER TABLE documents." + orphan.child() + " ADD CONSTRAINT "
+                    + orphan.constraint() + " FOREIGN KEY (" + orphan.columns() + ") REFERENCES documents."
+                    + orphan.parent() + " (id, scope_id)");
+            }
+            assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, orphan.insert()))
+                .as(orphan.constraint() + " is back in force")
+                .rootCause().isInstanceOfSatisfying(SQLException.class, cause -> assertThat(cause.getSQLState())
+                    .as("foreign_key_violation again").isEqualTo("23503"));
+        }
+    }
+
+    @Test
     void a_temporary_table_of_the_session_never_stands_in_for_the_parent_of_a_row_of_a_schema_version()
             throws SQLException {
         Seeded fixed = seeded(TENANT, VISIBLE_ID, "schema-shadow");
@@ -423,6 +466,13 @@ class SchemaVersionGuardIT {
 
     /** The rows of the three child relations a runtime session of {@code subject} lays down with {@code condition}. */
     private record Refused(String condition, String subject, List<String> inserts) {
+    }
+
+    /**
+     * A row of {@code child} whose parent in {@code parent}, which the foreign
+     * key {@code constraint} over {@code columns} names, does not exist.
+     */
+    private record Orphan(String child, String constraint, String columns, String parent, String insert) {
     }
 
     /**
