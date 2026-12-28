@@ -84,8 +84,10 @@ public record SentValues(Map<String, Optional<Object>> fields) {
             }
             case Map<?, ?> members -> {
                 text.append('m');
-                new TreeMap<>(members).forEach((name, member) -> {
-                    part(text, String.valueOf(name));
+                Map<String, Object> byName = new TreeMap<>();
+                members.forEach((name, member) -> byName.put(String.valueOf(name), member));
+                byName.forEach((name, member) -> {
+                    part(text, name);
                     part(text, member == null ? "-" : written(member));
                 });
             }

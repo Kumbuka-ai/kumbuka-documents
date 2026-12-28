@@ -132,8 +132,11 @@ public class FieldValues {
         }
         Map<Membership, Optional<List<String>>> fields = new LinkedHashMap<>();
         for (Membership member : members) {
-            Optional<Object> tree = sent.fields().get(member.name());
-            if (tree == null || (creating && tree.isEmpty())) {
+            if (!sent.fields().containsKey(member.name())) {
+                continue;
+            }
+            Optional<Object> tree = sent.fields().getOrDefault(member.name(), Optional.empty());
+            if (creating && tree.isEmpty()) {
                 continue;
             }
             fields.put(member, tree.map(value -> check.stored(member, value)));
@@ -143,9 +146,8 @@ public class FieldValues {
 
     /** Whether {@code member} holds a value after a call that sends {@code sent} on {@code standing}. */
     private static boolean heldAfter(Membership member, Map<UUID, StoredValue> standing, SentValues sent) {
-        Optional<Object> tree = sent.fields().get(member.name());
-        if (tree != null) {
-            return tree.isPresent();
+        if (sent.fields().containsKey(member.name())) {
+            return sent.fields().getOrDefault(member.name(), Optional.empty()).isPresent();
         }
         return standing.containsKey(member.definition());
     }

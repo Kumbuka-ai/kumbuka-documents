@@ -72,6 +72,8 @@ public class SurfaceDeclaration {
     private static final String DEFAULT = "default";
     private static final String VERSION = "version";
     private static final String ANSWER_OBJECT = "object";
+    /** The type of an argument that is a JSON object, the word the shape of an answer that is one uses too. */
+    private static final String TYPE_OBJECT = ANSWER_OBJECT;
     private static final String ANSWER_PAGE = "page";
     private static final String ANSWER_CATALOGUE = "catalogue";
 
@@ -408,7 +410,7 @@ public class SurfaceDeclaration {
      * the object and not its members.
      */
     private Map<String, Object> values() {
-        return argument(ArgumentNames.VALUES, "object", false, arguments.values(Bound.of(SentValues.FIELDS_MAXIMUM),
+        return argument(ArgumentNames.VALUES, TYPE_OBJECT, false, arguments.values(Bound.of(SentValues.FIELDS_MAXIMUM),
             Bound.of(SentValues.ELEMENTS_MAXIMUM)));
     }
 

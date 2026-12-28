@@ -179,9 +179,9 @@ public class DocumentsException extends RuntimeException {
     }
 
     /** The refusal of undeclared members of {@code values}, naming the members that are declared. */
-    private DocumentsException(List<String> accepts, boolean unknown) {
-        super(Reason.ARGUMENT_UNKNOWN.name(), null, false, false);
-        this.reason = Reason.ARGUMENT_UNKNOWN;
+    private DocumentsException(Reason reason, List<String> accepts) {
+        super(reason.name(), null, false, false);
+        this.reason = reason;
         this.standing = null;
         this.section = null;
         this.offenders = List.of();
@@ -232,7 +232,7 @@ public class DocumentsException extends RuntimeException {
      * no offender names either.
      */
     public static DocumentsException unknown(List<String> accepts) {
-        return new DocumentsException(accepts, true);
+        return new DocumentsException(Reason.ARGUMENT_UNKNOWN, accepts);
     }
 
     /** The refusal of an argument decided against what stands, naming the arguments it concerns. */

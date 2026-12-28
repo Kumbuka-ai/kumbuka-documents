@@ -104,8 +104,10 @@ public class CommunityTypeCheck implements TypeCheck {
     public static final int NUMBER_MAXIMUM = 4096;
 
     private static final Pattern DATE = Pattern.compile("(\\d{4})-(\\d{2})-(\\d{2})");
-    private static final Pattern DATETIME = Pattern.compile("(\\d{4})-(\\d{2})-(\\d{2})[Tt](\\d{2}):(\\d{2}):(\\d{2})"
-        + "(?:\\.(\\d{1,3}))?([Zz]|([+-])(\\d{2}):(\\d{2}))");
+    /** The time of day of a date-time, after its {@code T}: the time with its fraction, then the offset. */
+    private static final Pattern CLOCK_AND_OFFSET = Pattern.compile("(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{1,3}))?"
+        + "([Zz]|[+-]\\d{2}:\\d{2})");
+    private static final int DATE_LENGTH = 10;
     private static final Pattern TIME = Pattern.compile("(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{1,3}))?");
     private static final Pattern DURATION = Pattern.compile("P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?"
         + "(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?");
@@ -315,28 +317,45 @@ public class CommunityTypeCheck implements TypeCheck {
      * up to 23:59 and the zone offsets of Java stop at 18:00.
      */
     static Optional<Instant> instant(String text) {
-        Matcher form = DATETIME.matcher(text);
-        if (!form.matches()) {
+        if (text.length() <= DATE_LENGTH || "Tt".indexOf(text.charAt(DATE_LENGTH)) < 0) {
+            return Optional.empty();
+        }
+        Optional<LocalDate> day = date(text.substring(0, DATE_LENGTH));
+        Matcher clock = CLOCK_AND_OFFSET.matcher(text.substring(DATE_LENGTH + 1));
+        if (day.isEmpty() || !clock.matches()) {
             return Optional.empty();
         }
         try {
-            LocalDateTime local = LocalDateTime.of(Integer.parseInt(form.group(1)), Integer.parseInt(form.group(2)),
-                Integer.parseInt(form.group(3)), Integer.parseInt(form.group(4)), Integer.parseInt(form.group(5)),
-                Integer.parseInt(form.group(6)), millisOf(form.group(7)) * 1_000_000);
-            int offset = 0;
-            if (form.group(9) != null) {
-                int hours = Integer.parseInt(form.group(10));
-                int minutes = Integer.parseInt(form.group(11));
-                if (hours >= HOURS || minutes >= SIXTY) {
-                    return Optional.empty();
-                }
-                offset = (hours * SIXTY + minutes) * SIXTY * ("-".equals(form.group(9)) ? -1 : 1);
+            LocalDateTime local = LocalDateTime.of(day.get(), LocalTime.of(Integer.parseInt(clock.group(1)),
+                Integer.parseInt(clock.group(2)), Integer.parseInt(clock.group(3)),
+                millisOf(clock.group(4)) * 1_000_000));
+            Optional<Integer> offset = offset(clock.group(5));
+            if (offset.isEmpty()) {
+                return Optional.empty();
             }
-            Instant at = local.toInstant(ZoneOffset.UTC).minusSeconds(offset);
+            Instant at = local.toInstant(ZoneOffset.UTC).minusSeconds(offset.get());
             return at.isBefore(EARLIEST) || at.isAfter(LATEST) ? Optional.empty() : Optional.of(at);
         } catch (DateTimeException none) {
             return Optional.empty();
         }
+    }
+
+    /**
+     * The offset {@code text} names in seconds east of UTC: {@code Z} or
+     * {@code z} zero, {@code +HH:MM} and {@code -HH:MM} with hours below 24
+     * and minutes below 60; empty for any other.
+     */
+    private static Optional<Integer> offset(String text) {
+        if ("Z".equalsIgnoreCase(text)) {
+            return Optional.of(0);
+        }
+        int hours = Integer.parseInt(text.substring(1, 3));
+        int minutes = Integer.parseInt(text.substring(4, 6));
+        if (hours >= HOURS || minutes >= SIXTY) {
+            return Optional.empty();
+        }
+        int seconds = (hours * SIXTY + minutes) * SIXTY;
+        return Optional.of(text.charAt(0) == '-' ? -seconds : seconds);
     }
 
     /** The time of day {@code text} names as {@code HH:MM:SS} with at most three digits of the fraction. */
@@ -418,7 +437,11 @@ public class CommunityTypeCheck implements TypeCheck {
                 text.append(seconds);
                 if (fraction > 0) {
                     String digits = String.format("%03d", fraction);
-                    text.append('.').append(digits.replaceAll("0+$", ""));
+                    int end = digits.length();
+                    while (digits.charAt(end - 1) == '0') {
+                        end--;
+                    }
+                    text.append('.').append(digits, 0, end);
                 }
                 text.append('S');
             }

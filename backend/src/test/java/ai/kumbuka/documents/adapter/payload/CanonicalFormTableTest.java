@@ -51,7 +51,6 @@ class CanonicalFormTableTest {
 
     private static final ObjectMapper WIRE = new ObjectMapper()
         .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
-    private static final Pattern ROW = Pattern.compile("\\| (\\d+) \\| (\\w+) \\| (yes|no) \\| (.+) \\| (.+) \\|");
     private static final Pattern LITERAL = Pattern.compile("`([^`]*)`");
     private static final Pattern POINT = Pattern.compile("U\\+([0-9A-F]{4,6})");
     private static final int ROWS = 37;
@@ -65,13 +64,13 @@ class CanonicalFormTableTest {
         assertThat(rows).as("the rows of the table").hasSize(ROWS);
         List<String> numbers = new ArrayList<>();
         for (String row : rows) {
-            Matcher cells = ROW.matcher(row);
-            assertThat(cells.matches()).as("a row of five cells: " + row).isTrue();
-            String number = cells.group(1);
+            String[] cells = row.substring(2, row.length() - 2).split(" \\| ", -1);
+            assertThat(cells).as("a row of five cells: " + row).hasSize(5);
+            String number = cells[0];
             numbers.add(number);
-            String type = cells.group(2);
-            boolean many = "yes".equals(cells.group(3));
-            Object value = wire(input(cells.group(4)));
+            String type = cells[1];
+            boolean many = "yes".equals(cells[2]);
+            Object value = wire(input(cells[3]));
             List<String> choices = "choice".equals(type) ? names(value) : List.of();
             Membership member = new Membership(UUID.randomUUID(), "f", type, many, false, FieldDeclaration.CALLER,
                 choices);
@@ -81,7 +80,7 @@ class CanonicalFormTableTest {
             }
             byte[] canonical = CanonicalValue.of(type, many, check.stored(member, value));
             assertThat(HexFormat.of().formatHex(canonical)).as("row " + number + ": " + row)
-                .isEqualTo(HexFormat.of().formatHex(expected(cells.group(5))));
+                .isEqualTo(HexFormat.of().formatHex(expected(cells[4])));
         }
         assertThat(numbers).as("rows 1 to 37 in order").isEqualTo(IntStream.rangeClosed(1, ROWS)
             .mapToObj(Integer::toString).toList());
