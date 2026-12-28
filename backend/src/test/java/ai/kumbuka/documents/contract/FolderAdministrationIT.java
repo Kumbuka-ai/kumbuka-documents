@@ -37,18 +37,20 @@ import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The four calls of the administration surface on the folders of a scope
- * (REA-0002 S1, S14), against the running service and PostgreSQL under the
- * real roles (C22.3), by the owner from the console without a delegated
- * identity: a folder is declared with its title and its purpose, read,
- * withdrawn and restored under its conflict token ({@code ETag} out,
- * {@code If-Match} in, C10.3), and never deleted; {@code default} is read as
- * the constant it is; an idempotency key repeats a declaration (C10.4); two
- * declarations of one selector at the same moment lay down one folder; every
- * path of the folders carries its one method, and {@code Allow} names it
- * (C3.3); and folders named after words of the surface -- {@code folders},
- * {@code exports}, {@code attachments} -- are declared, withdrawn and restored
- * while every other route of the surface stays what it is.
+ * The creation, the read, the withdrawal and the restore of the folders of a
+ * scope on the administration surface (REA-0002 S1, S14), against the running
+ * service and PostgreSQL under the real roles (C22.3), by the owner from the
+ * console without a delegated identity: a folder is created with its title
+ * and its purpose, read, withdrawn and restored under its conflict token
+ * ({@code ETag} out, {@code If-Match} in, C10.3), and never deleted;
+ * {@code default} is read as the constant it is; an idempotency key repeats a
+ * creation (C10.4); two creations of one selector at the same moment lay down
+ * one folder; every path of the folders carries its one method, and
+ * {@code Allow} names it (C3.3), the declaration among them; and folders named
+ * after words of the surface -- {@code folders}, {@code exports},
+ * {@code attachments} -- are created, withdrawn and restored while every other
+ * route of the surface stays what it is. The declaration of a folder is held
+ * in {@code FolderDeclarationIT} and {@code FolderDeclarationRefusalIT}.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -231,21 +233,25 @@ class FolderAdministrationIT {
         notCarried(given().body("{}").patch(admin + "/folders/default"), "GET", "folder_read");
         notCarried(given().head(admin + "/folders/default"), "GET");
         for (String path : List.of("/default:withdraw", "/default:restore", "/attachments:withdraw",
-                "/exports:restore")) {
-            notCarried(given().get(admin + path), "POST", "folder_withdraw", "folder_restore");
-            notCarried(given().body("{}").put(admin + path), "POST", "folder_withdraw", "folder_restore");
-            notCarried(given().delete(admin + path), "POST", "folder_withdraw", "folder_restore");
+                "/exports:restore", "/default:declare", "/folders:declare")) {
+            notCarried(given().get(admin + path), "POST", "folder_withdraw", "folder_restore",
+                "folder_declare");
+            notCarried(given().body("{}").put(admin + path), "POST", "folder_withdraw", "folder_restore",
+                "folder_declare");
+            notCarried(given().delete(admin + path), "POST", "folder_withdraw", "folder_restore",
+                "folder_declare");
         }
-        notCarried(given().body("{}").post(admin + "/default:remove"), "POST", "folder_withdraw", "folder_restore");
+        notCarried(given().body("{}").post(admin + "/default:remove"), "POST", "folder_withdraw", "folder_restore",
+                "folder_declare");
         notCarried(given().body("{}").post(admin + "/reports:archive"), "POST", "folder_withdraw",
-            "folder_restore");
+            "folder_restore", "folder_declare");
         Response nested = given().body("{}").post(admin + "/folders/default/more");
         assertThat(nested.statusCode()).as("a path of three segments without a colon: " + nested.asString())
             .isEqualTo(404);
     }
 
     @Test
-    void folders_named_after_words_of_the_surface_are_declared_withdrawn_and_restored() {
+    void folders_named_after_words_of_the_surface_are_created_withdrawn_restored_and_declared() {
         String scope = "folder-words";
         String scopeId = DatabaseResource.scope(scope);
         for (String selector : List.of("folders", "exports", "attachments")) {
@@ -260,6 +266,10 @@ class FolderAdministrationIT {
             Response restored = FolderCalls.restore(scope, selector, FolderCalls.token(withdrawn));
             assertThat(restored.statusCode()).as(selector + ": " + restored.asString()).isEqualTo(200);
             assertThat(restored.jsonPath().getBoolean("withdrawn")).isFalse();
+            Response declared = FolderCalls.declare(scope, selector, FolderCalls.token(restored),
+                FolderCalls.declaration(selector, null, "{\"note\":{\"type\":\"text\"}}"));
+            assertThat(declared.statusCode()).as(selector + ": " + declared.asString()).isEqualTo(200);
+            assertThat(declared.jsonPath().getLong("schema_version")).isEqualTo(1);
             assertThat(FolderCalls.rows(scopeId, selector)).isEqualTo(1);
         }
     }

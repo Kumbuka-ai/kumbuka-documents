@@ -140,3 +140,69 @@ INSERT INTO documents.machine_field (id, tenant_id, scope_id, document_id, secti
     ('aadc5275-21dc-47b4-9a33-71b6d2dcb70f', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b', NULL,
      'd3f5b7c9-4e6a-4b8d-8f2c-1a3e5d7f9b2c', 'summary', '"Seeded by the probe fixture."', 'seed',
      'seed-model', NULL, false, 1, '2026-01-01T00:00:00Z');
+
+-- A declared folder per tenant with its schema version 1 (V9): a field of type
+-- choice with one value, and a field of type ref whose target folder is the
+-- folder itself, each in the scope of its folder, so that every relation of
+-- the schema versions holds rows of both tenants. One transaction: the
+-- database admits the rows of a schema version only in the transaction that
+-- lays the version down (V9).
+BEGIN;
+INSERT INTO documents.folder (id, tenant_id, scope_id, selector, title, purpose, withdrawn, conflict_token,
+                              created_at, updated_at) VALUES
+    ('0c2e4a6b-8d1f-4b3c-9e5a-7f9b1d3e5c7a', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f', 'seed-declared',
+     'Declared', 'Seeded by the probe fixture.', false, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',
+     '2026-01-01T00:00:00Z'),
+    ('1d3f5b7c-9e2a-4c4d-8f6b-0a2c4e6f8b1d', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b', 'seed-declared',
+     'Declared', 'Seeded by the probe fixture.', false, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',
+     '2026-01-01T00:00:00Z');
+
+INSERT INTO documents.schema_version (id, tenant_id, scope_id, folder_id, number, meta_schema_version,
+                                      created_at) VALUES
+    ('2e4a6c8d-0f3b-4d5e-9a7c-1b3d5f7a9c2e', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     '0c2e4a6b-8d1f-4b3c-9e5a-7f9b1d3e5c7a', 1, 1, '2026-01-01T00:00:00Z'),
+    ('3f5b7d9e-1a4c-4e6f-8b8d-2c4e6a8b0d3f', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     '1d3f5b7c-9e2a-4c4d-8f6b-0a2c4e6f8b1d', 1, 1, '2026-01-01T00:00:00Z');
+
+INSERT INTO documents.field_definition (id, tenant_id, scope_id, folder_id, name, type, inverse, created_in,
+                                        acyclic_from_version) VALUES
+    ('4a6c8e0f-2b5d-4f7a-9c9e-3d5f7b9c1e4a', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     '0c2e4a6b-8d1f-4b3c-9e5a-7f9b1d3e5c7a', 'status', 'choice', NULL, 1, NULL),
+    ('5b7d9f1a-3c6e-4a8b-8d0f-4e6a8c0d2f5b', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     '1d3f5b7c-9e2a-4c4d-8f6b-0a2c4e6f8b1d', 'status', 'choice', NULL, 1, NULL),
+    ('6c8e0a2b-4d7f-4b9c-9e1a-5f7b9d1e3a6c', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     '0c2e4a6b-8d1f-4b3c-9e5a-7f9b1d3e5c7a', 'parent', 'ref', NULL, 1, 1),
+    ('7d9f1b3c-5e8a-4c0d-8f2b-6a8c0e2f4b7d', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     '1d3f5b7c-9e2a-4c4d-8f6b-0a2c4e6f8b1d', 'parent', 'ref', NULL, 1, 1);
+
+INSERT INTO documents.schema_version_field (id, tenant_id, scope_id, schema_version_id, field_definition_id,
+                                            ordinal, required, many, description, maintained,
+                                            resolution_obligation) VALUES
+    ('8e0a2c4d-6f9b-4d1e-9a3c-7b9d1f3a5c8e', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     '2e4a6c8d-0f3b-4d5e-9a7c-1b3d5f7a9c2e', '4a6c8e0f-2b5d-4f7a-9c9e-3d5f7b9c1e4a', 0, false, false, NULL,
+     'caller', false),
+    ('9f1b3d5e-7a0c-4e2f-8b4d-8c0e2a4b6d9f', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     '3f5b7d9e-1a4c-4e6f-8b8d-2c4e6a8b0d3f', '5b7d9f1a-3c6e-4a8b-8d0f-4e6a8c0d2f5b', 0, false, false, NULL,
+     'caller', false),
+    ('a0c2e4f6-8b1d-4f3a-9c5e-9d1f3b5c7e0a', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     '2e4a6c8d-0f3b-4d5e-9a7c-1b3d5f7a9c2e', '6c8e0a2b-4d7f-4b9c-9e1a-5f7b9d1e3a6c', 1, false, false, NULL,
+     'caller', false),
+    ('b1d3f5a7-9c2e-4a4b-8d6f-0e2a4c6d8f1b', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     '3f5b7d9e-1a4c-4e6f-8b8d-2c4e6a8b0d3f', '7d9f1b3c-5e8a-4c0d-8f2b-6a8c0e2f4b7d', 1, false, false, NULL,
+     'caller', false);
+
+INSERT INTO documents.schema_choice_value (id, tenant_id, scope_id, schema_version_field_id, name, description,
+                                           ordinal) VALUES
+    ('c2e4a6b8-0d3f-4b5c-9e7a-1f3b5d7e9a2c', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     '8e0a2c4d-6f9b-4d1e-9a3c-7b9d1f3a5c8e', 'open', NULL, 0),
+    ('d3f5b7c9-1e4a-4c6d-8f8b-2a4c6e8f0b3d', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     '9f1b3d5e-7a0c-4e2f-8b4d-8c0e2a4b6d9f', 'open', NULL, 0);
+
+INSERT INTO documents.schema_target_folder (id, tenant_id, scope_id, schema_version_field_id, folder_id,
+                                            target_default, ordinal) VALUES
+    ('e4a6c8d0-2f5b-4d7e-9a9c-3b5d7f9a1c4e', '{tenant.b}', '6b8d0f2a-4c6e-4b8a-9d1f-3a5c7e9b1d2f',
+     'a0c2e4f6-8b1d-4f3a-9c5e-9d1f3b5c7e0a', '0c2e4a6b-8d1f-4b3c-9e5a-7f9b1d3e5c7a', false, 0),
+    ('f5b7d9e1-3a6c-4e8f-8b0d-4c6e8a0b2d5f', '{tenant.a}', '1b3d5f7a-2c4e-4a6c-8e0b-9d1f3a5c7e2b',
+     'b1d3f5a7-9c2e-4a4b-8d6f-0e2a4c6d8f1b', '1d3f5b7c-9e2a-4c4d-8f6b-0a2c4e6f8b1d', false, 0);
+
+COMMIT;

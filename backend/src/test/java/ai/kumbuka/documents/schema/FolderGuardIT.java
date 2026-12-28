@@ -37,9 +37,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * session of one tenant reads or changes a row of another.
  *
  * <p>The runtime role holds SELECT and INSERT on the table and UPDATE on the
- * columns withdrawn, conflict_token, updated_at and first_document_at (V8), so
- * each check is judged as folder_create, folder_withdraw and folder_restore
- * meet it, under the runtime role and its grants; the red states change the
+ * columns withdrawn, conflict_token, updated_at and first_document_at (V8) and
+ * selector, title and purpose (V9), so each check is judged as folder_create,
+ * folder_withdraw, folder_restore and folder_declare meet it, under the
+ * runtime role and its grants; the red states change the
  * schema or the grants as the migrator for one assertion and put them back.
  * {@link SchemaCatalogueGuardIT} reads the grants back. Each guard is observed
  * red on every build and put back (C22.4).

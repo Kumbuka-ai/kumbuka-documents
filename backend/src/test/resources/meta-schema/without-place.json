@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "modifiers": {
+    "type": {"types": "*"},
+    "colour": {"types": "*"}
+  },
+  "invariants": {},
+  "reserved_names": [],
+  "rules": [
+    {"id": 1, "if": {"set": "colour"}, "then": {"anyOf": []}}
+  ]
+}

@@ -19,8 +19,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The calls of the administration surface on the folders of a scope the
- * contract tests make -- folder_create, folder_read, folder_withdraw and
- * folder_restore, on REST, the one surface that carries them -- and the rows of
+ * contract tests make -- folder_create, folder_read, folder_withdraw,
+ * folder_restore and folder_declare, on REST, the one surface that carries
+ * them -- and the rows of
  * the store they compare. Every helper that needs a call to succeed fails
  * loudly where it is refused; it holds no test.
  */
@@ -86,6 +87,50 @@ final class FolderCalls {
         return ifMatch(token).post(admin(scope) + "/" + folder + ":restore");
     }
 
+    /** A folder_declare of the folder {@code folder} of {@code scope} with {@code body}, under {@code token}. */
+    static Response declare(String scope, String folder, String token, String body) {
+        return ifMatch(token).body(body).post(admin(scope) + "/" + folder + ":declare");
+    }
+
+    /**
+     * The body of a folder_declare: the title and the purpose of
+     * {@code folder}, as {@link #declared} gives them, the new selector where
+     * {@code selector} is given, and {@code fields}, a JSON object as text.
+     */
+    static String declaration(String folder, String selector, String fields) {
+        return "{\"title\":\"Title of " + folder + "\",\"purpose\":\"What " + folder + " holds.\","
+            + (selector == null ? "" : "\"selector\":\"" + selector + "\",") + "\"fields\":" + fields + "}";
+    }
+
+    /**
+     * Declares {@code fields} for the folder {@code folder} of {@code scope}
+     * under its token as it stands and answers the folder; fails loudly where
+     * the declaration is refused.
+     */
+    static Response declaredWith(String scope, String folder, String fields) {
+        Response declared = declare(scope, folder, token(read(scope, folder)), declaration(folder, null, fields));
+        assertThat(declared.statusCode()).as("the folder is declared: " + declared.asString()).isEqualTo(200);
+        return declared;
+    }
+
+    /**
+     * How many rows of {@code table} -- a relation of the schema versions --
+     * the folder {@code selector} of the scope {@code scopeId} holds, as the
+     * runtime role reads them, bound to the bound tenant and the writer.
+     */
+    static long schemaRows(String scopeId, String selector, String table) {
+        String folder = "(SELECT id FROM folder WHERE scope_id = '" + scopeId + "' AND selector = '" + selector + "')";
+        String version = "(SELECT id FROM schema_version WHERE folder_id = " + folder + ")";
+        String member = "(SELECT id FROM schema_version_field WHERE schema_version_id IN " + version + ")";
+        String where = switch (table) {
+            case "schema_version", "field_definition" -> "folder_id = " + folder;
+            case "schema_version_field" -> "schema_version_id IN " + version;
+            default -> "schema_version_field_id IN " + member;
+        };
+        return DatabaseResource.asRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER, "SELECT count(*) FROM "
+            + table + " WHERE " + where);
+    }
+
     /** The conflict token of an answer about a folder, from its {@code ETag}; fails loudly where it has none. */
     static String token(Response answer) {
         String etag = answer.header("ETag");
@@ -133,6 +178,22 @@ final class FolderCalls {
             + scopeId + "', '" + selector + "', 'Seeded', 'Laid down past the calls.', " + withdrawn + ", '" + token
             + "', '" + token + "', '" + token + "' WHERE NOT EXISTS (SELECT 1 FROM documents.folder WHERE scope_id = '"
             + scopeId + "' AND selector = '" + selector + "')");
+    }
+
+    /**
+     * Lays down, past every policy, schema version 1 of the folder
+     * {@code selector} in the scope {@code scopeId} of {@code tenant}, with
+     * the field {@code name} of type text: for a tenant no call of the writer
+     * reaches.
+     */
+    static void seededField(String tenant, String scopeId, String selector, String name) {
+        String folder = "(SELECT id FROM documents.folder WHERE scope_id = '" + scopeId + "' AND selector = '"
+            + selector + "')";
+        DatabaseResource.execute("INSERT INTO documents.schema_version (id, tenant_id, scope_id, folder_id, number, "
+            + "meta_schema_version, created_at) SELECT gen_random_uuid(), '" + tenant + "', '" + scopeId + "', "
+            + folder + ", 1, 1, now()", "INSERT INTO documents.field_definition (id, tenant_id, scope_id, folder_id, "
+            + "name, type, inverse, created_in, acyclic_from_version) SELECT gen_random_uuid(), '" + tenant + "', '"
+            + scopeId + "', " + folder + ", '" + name + "', 'text', NULL, 1, NULL");
     }
 
     /** Lays down a document {@code slug} in the folder {@code folder} of {@code scope}; fails loudly where refused. */

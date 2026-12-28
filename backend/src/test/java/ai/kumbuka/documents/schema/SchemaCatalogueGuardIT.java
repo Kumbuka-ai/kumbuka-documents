@@ -37,12 +37,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  *       and for nothing else;</li>
  *   <li>the runtime role may update exactly the columns {@code withdrawn},
  *       {@code conflict_token}, {@code updated_at} and
- *       {@code first_document_at} of {@code folder} (V8), and no other.</li>
+ *       {@code first_document_at} of {@code folder} (V8) and its
+ *       {@code selector}, {@code title} and {@code purpose} (V9), and no
+ *       other; and of the five relations of the schema versions (V9) the
+ *       column {@code acyclic_from_version} of {@code field_definition}
+ *       alone.</li>
  * </ul>
  *
  * <p>The migration history {@code flyway_schema_history} lies in the schema
  * as well; it is Flyway's table, which the service neither writes nor reads,
- * and is left out of every reading. None of the four tests begins with a
+ * and is left out of every reading. None of the five tests begins with a
  * refusal: each first reads the catalogue as it stands.
  *
  * <p>The columns are read from {@code information_schema} as the migrator, the
@@ -54,11 +58,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>The privileges are read from {@code pg_catalog} with
  * {@code has_table_privilege} in a session of the runtime role, the table
  * privileges of every relation; {@code has_table_privilege} does not count a
- * privilege granted on columns alone, so the column grant of UPDATE on
- * {@code folder} is read with {@code has_column_privilege}, column by column,
+ * privilege granted on columns alone, so the column grants of UPDATE on
+ * {@code folder} and the relations of the schema versions are read with
+ * {@code has_column_privilege}, column by column,
  * in a session of the runtime role as well. Their red state is a change of the
  * grants by the migrator, privileges granted beyond the verbs and privileges
- * withdrawn that a verb needs, and UPDATE granted on the column {@code title},
+ * withdrawn that a verb needs, UPDATE granted on the column {@code created_at}
+ * of a folder, on the type of a field definition and on the number of a
+ * schema version,
  * each put back in a finally and the reading observed as before again. Each guard is observed red on every build
  * (C22.4).
  */
@@ -105,13 +112,19 @@ class SchemaCatalogueGuardIT {
      * references write derives anew, read and replaced, never updated; the
      * redirects move leaves, collapses and replaces; the export job started,
      * read, advanced and deleted (V4); the machine fields derive lays down,
-     * writes anew and deletes, and a read with include=meta reads (V6).
+     * writes anew and deletes, and a read with include=meta reads (V6); the
+     * schema versions, field definitions, memberships, choice values and
+     * target folders folder_declare lays down and folder_read reads, never
+     * deleted -- the one UPDATE, of field_definition.acyclic_from_version, is
+     * a column grant (V9).
      */
     private static final String GRANTED = "attachment_reference=SELECT INSERT DELETE; "
         + "document=SELECT INSERT UPDATE DELETE; edge=SELECT INSERT DELETE; "
-        + "export_job=SELECT INSERT UPDATE DELETE; folder=SELECT INSERT; "
+        + "export_job=SELECT INSERT UPDATE DELETE; field_definition=SELECT INSERT; folder=SELECT INSERT; "
         + "idempotency_key=SELECT INSERT DELETE; "
         + "machine_field=SELECT INSERT UPDATE DELETE; redirect=SELECT INSERT UPDATE DELETE; "
+        + "schema_choice_value=SELECT INSERT; schema_target_folder=SELECT INSERT; schema_version=SELECT INSERT; "
+        + "schema_version_field=SELECT INSERT; "
         + "section=SELECT INSERT UPDATE DELETE; tag_attachment=SELECT INSERT DELETE";
 
     @Test
@@ -157,8 +170,11 @@ class SchemaCatalogueGuardIT {
                     + "TRUNCATE on a document and UPDATE on an edge, is found by the reading")
                 .isEqualTo("attachment_reference=SELECT INSERT DELETE; document=SELECT INSERT UPDATE DELETE TRUNCATE; "
                     + "edge=SELECT INSERT UPDATE DELETE; export_job=SELECT INSERT UPDATE DELETE; "
+                    + "field_definition=SELECT INSERT; "
                     + "folder=SELECT INSERT DELETE; idempotency_key=SELECT INSERT DELETE; "
                     + "machine_field=SELECT INSERT UPDATE DELETE; redirect=SELECT INSERT UPDATE DELETE; "
+                    + "schema_choice_value=SELECT INSERT; schema_target_folder=SELECT INSERT; "
+                    + "schema_version=SELECT INSERT; schema_version_field=SELECT INSERT; "
                     + "section=SELECT INSERT UPDATE DELETE; tag_attachment=SELECT INSERT DELETE");
         } finally {
             DatabaseResource.asMigrator("REVOKE DELETE ON documents.folder FROM " + DatabaseResource.RUNTIME,
@@ -178,9 +194,12 @@ class SchemaCatalogueGuardIT {
                     + "on a document for empty, INSERT on an attachment for tag_attach and UPDATE on a redirect for "
                     + "move, and UPDATE on a machine field for derive, is found by the reading")
                 .isEqualTo("attachment_reference=SELECT INSERT DELETE; document=SELECT INSERT UPDATE; "
-                    + "edge=SELECT INSERT DELETE; export_job=SELECT INSERT UPDATE DELETE; folder=SELECT INSERT; "
+                    + "edge=SELECT INSERT DELETE; export_job=SELECT INSERT UPDATE DELETE; "
+                    + "field_definition=SELECT INSERT; folder=SELECT INSERT; "
                     + "idempotency_key=SELECT INSERT DELETE; machine_field=SELECT INSERT DELETE; "
                     + "redirect=SELECT INSERT DELETE; "
+                    + "schema_choice_value=SELECT INSERT; schema_target_folder=SELECT INSERT; "
+                    + "schema_version=SELECT INSERT; schema_version_field=SELECT INSERT; "
                     + "section=SELECT INSERT UPDATE; tag_attachment=SELECT DELETE");
         } finally {
             DatabaseResource.asMigrator("GRANT DELETE ON documents.section TO " + DatabaseResource.RUNTIME,
@@ -194,30 +213,60 @@ class SchemaCatalogueGuardIT {
 
     @Test
     void the_runtime_role_updates_exactly_the_columns_of_a_folder_the_service_changes() {
-        assertThat(updatableFolderColumns()).as("the columns of folder the runtime role may update (V8): withdrawn, "
-            + "conflict_token and updated_at for folder_withdraw and folder_restore, first_document_at for the "
-            + "create of the first document").isEqualTo("conflict_token first_document_at updated_at withdrawn");
+        String granted = "conflict_token first_document_at purpose selector title updated_at withdrawn";
+        assertThat(updatableColumns("folder")).as("the columns of folder the runtime role may update: withdrawn, "
+            + "conflict_token and updated_at for folder_withdraw, folder_restore and folder_declare, "
+            + "first_document_at for the create of the first document (V8), selector, title and purpose for "
+            + "folder_declare (V9)").isEqualTo(granted);
 
-        DatabaseResource.asMigrator("GRANT UPDATE (title) ON documents.folder TO " + DatabaseResource.RUNTIME);
+        DatabaseResource.asMigrator("GRANT UPDATE (created_at) ON documents.folder TO " + DatabaseResource.RUNTIME);
         try {
-            assertThat(updatableFolderColumns())
-                .as("RED STATE: an UPDATE on title, a column written once by the insert, is found by the reading")
-                .isEqualTo("conflict_token first_document_at title updated_at withdrawn");
+            assertThat(updatableColumns("folder"))
+                .as("RED STATE: an UPDATE on created_at, a column written once by the insert, is found by the reading")
+                .isEqualTo("conflict_token created_at first_document_at purpose selector title updated_at withdrawn");
         } finally {
-            DatabaseResource.asMigrator("REVOKE UPDATE (title) ON documents.folder FROM " + DatabaseResource.RUNTIME);
+            DatabaseResource.asMigrator("REVOKE UPDATE (created_at) ON documents.folder FROM "
+                + DatabaseResource.RUNTIME);
         }
-        assertThat(updatableFolderColumns()).as("the column grant is back as the calls need it")
-            .isEqualTo("conflict_token first_document_at updated_at withdrawn");
+        assertThat(updatableColumns("folder")).as("the column grant is back as the calls need it").isEqualTo(granted);
+    }
+
+    @Test
+    void the_runtime_role_updates_of_the_schema_versions_the_one_column_acyclic_from_version() {
+        for (String table : new String[] {"schema_version", "schema_version_field", "schema_choice_value",
+                "schema_target_folder"}) {
+            assertThat(updatableColumns(table)).as("no column of " + table + " is updated: a schema version is "
+                + "never changed (V9)").isEmpty();
+        }
+        assertThat(updatableColumns("field_definition")).as("of a field definition, acyclic_from_version alone, "
+            + "set once by folder_declare (V9)").isEqualTo("acyclic_from_version");
+
+        DatabaseResource.asMigrator("GRANT UPDATE (type) ON documents.field_definition TO " + DatabaseResource.RUNTIME,
+            "GRANT UPDATE (number) ON documents.schema_version TO " + DatabaseResource.RUNTIME);
+        try {
+            assertThat(updatableColumns("field_definition"))
+                .as("RED STATE: an UPDATE on the type of a field definition, which a name keeps, is found")
+                .isEqualTo("acyclic_from_version type");
+            assertThat(updatableColumns("schema_version"))
+                .as("RED STATE: an UPDATE on the number of a schema version is found").isEqualTo("number");
+        } finally {
+            DatabaseResource.asMigrator("REVOKE UPDATE (type) ON documents.field_definition FROM "
+                + DatabaseResource.RUNTIME, "REVOKE UPDATE (number) ON documents.schema_version FROM "
+                + DatabaseResource.RUNTIME);
+        }
+        assertThat(updatableColumns("field_definition")).as("the column grant is back")
+            .isEqualTo("acyclic_from_version");
+        assertThat(updatableColumns("schema_version")).as("the version is back without UPDATE").isEmpty();
     }
 
     /**
-     * The columns of {@code documents.folder} on which the runtime role holds
+     * The columns of {@code documents.<table>} on which the runtime role holds
      * UPDATE, read with {@code has_column_privilege} in a session of the
      * runtime role, by name.
      */
-    private static String updatableFolderColumns() {
+    private static String updatableColumns(String table) {
         return DatabaseResource.textAsRuntime(TENANT, WRITER, "SELECT coalesce(string_agg(a.attname, ' ' ORDER BY "
-            + "a.attname), '') FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'documents.folder'::regclass "
+            + "a.attname), '') FROM pg_catalog.pg_attribute a WHERE a.attrelid = 'documents." + table + "'::regclass "
             + "AND a.attnum > 0 AND NOT a.attisdropped AND has_column_privilege('" + DatabaseResource.RUNTIME
             + "', a.attrelid, a.attnum, 'UPDATE')");
     }

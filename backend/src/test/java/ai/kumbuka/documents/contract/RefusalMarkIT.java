@@ -64,7 +64,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * carry the value. The start of an export from the console in a scope whose
  * job runs raises {@code EXPORT_RUNNING} with the marked value in its filter
  * and in a header it does not read; its answer names the read of the running
- * job, whose path does not carry the value.
+ * job, whose path does not carry the value. The declaration of a folder from
+ * the console whose inverse takes the name of a platform field raises
+ * {@code DECLARATION_CONFLICT} with the marked value in its title, its
+ * purpose, a description and a header it does not read.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -249,6 +252,20 @@ class RefusalMarkIT {
 
         refused(RefusalCode.EXPORT_RUNNING, json().header("Idempotency-Key", MARK).body("{\"filter\":\"slug eq '"
             + MARK + "'\"}").post("/api/" + scope + "/admin/exports"));
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
+    void no_refusal_of_a_declaration_of_a_folder_gives_the_marked_value_back() {
+        String scope = "mark-declare";
+        String scopeId = DatabaseResource.scope(scope);
+        FolderCalls.seeded(DatabaseResource.TENANT, scopeId, "reports", false, "2026-12-24T06:00:00Z");
+
+        refused(RefusalCode.DECLARATION_CONFLICT, json().header("If-Match", "\"2026-12-24T06:00:00Z\"")
+            .header("Idempotency-Key", MARK).body("{\"title\":\"" + MARK + "\",\"purpose\":\"" + MARK + "\","
+                + "\"fields\":{\"link\":{\"type\":\"ref\",\"description\":\"" + MARK + "\",\"target\":"
+                + "[\"reports\"],\"inverse\":\"title\"}}}").post("/api/" + scope + "/admin/reports:declare"));
     }
 
     /** Lays down a document as the caller, and answers its REST path. */

@@ -9,8 +9,10 @@ package ai.kumbuka.documents.domain;
 
 /**
  * What {@code folder_create} answers (REA-0002 S1): the folder as it stands,
- * and whether this call declared it or a repeated idempotency key answered the
- * folder its first call declared (C10.4), which writes nothing.
+ * and whether this call created it or a repeated idempotency key answered the
+ * folder its first call created (C10.4), which writes nothing. The
+ * declaration of the schema of a folder is {@code folder_declare}
+ * ({@link FolderDeclared}).
  *
  * @param folder  the folder as it stands
  * @param created whether this call laid its row down

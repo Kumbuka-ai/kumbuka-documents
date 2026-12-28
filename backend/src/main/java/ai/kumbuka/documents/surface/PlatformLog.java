@@ -12,6 +12,7 @@ import ai.kumbuka.documents.domain.AttachmentView;
 import ai.kumbuka.documents.domain.DocumentView;
 import ai.kumbuka.documents.domain.ExportFile;
 import ai.kumbuka.documents.domain.ExportJobView;
+import ai.kumbuka.documents.domain.FolderSchemaView;
 import ai.kumbuka.documents.domain.FolderView;
 import ai.kumbuka.documents.domain.SectionView;
 import ai.kumbuka.documents.platform.ScopeDirectory;
@@ -31,8 +32,9 @@ import java.util.UUID;
  * message is a constant, written in the call that logs it. The request id reaches the line through the MDC and
  * the format, the service through the logger's category; the lines that name
  * the acting subject of a fetch or a deletion of an export job, and the
- * attributable line written once the declaration, the withdrawal or the
- * restore of a folder has committed ({@link #committed}), are written
+ * attributable line written once the creation, the withdrawal, the restore
+ * or the declaration of a folder has committed ({@link #committed},
+ * {@link #declared}), are written
  * without it ({@link Unattributed}).
  */
 public final class PlatformLog {
@@ -98,7 +100,7 @@ public final class PlatformLog {
 
     /**
      * INFO: a change of the administration surface has committed -- the
-     * declaration, the withdrawal or the restore of a folder --, with the
+     * creation, the withdrawal or the restore of a folder --, with the
      * call, the technical address of the object, the acting subject, the
      * scope's id and the outcome {@code committed} (C13.3); written once the
      * transaction of the change has committed, never for a change that rolled
@@ -109,6 +111,25 @@ public final class PlatformLog {
         Unattributed context = Unattributed.leave();
         try {
             LOG.infof("write committed: %s %s by %s scope %s", call, object, actor, scope);
+        } finally {
+            context.restore();
+        }
+    }
+
+    /**
+     * INFO: a declaration of a folder has committed and changed it, with the
+     * call, the technical address of the folder, the number of its schema
+     * version in force, the acting subject, the scope's id and the outcome
+     * {@code committed} (C13.3); written once the transaction of the
+     * declaration has committed, never for one that rolled back or changed
+     * nothing. Never the selector, the title, the purpose, a field name, a
+     * description or a choice value.
+     */
+    public static void declared(VerbName call, TechnicalAddress folder, TechnicalAddress version,
+                                TechnicalAddress actor, ScopeId scope) {
+        Unattributed context = Unattributed.leave();
+        try {
+            LOG.infof("write committed: %s %s %s by %s scope %s", call, folder, version, actor, scope);
         } finally {
             context.restore();
         }
@@ -241,6 +262,15 @@ public final class PlatformLog {
             return new TechnicalAddress(subject.toString());
         }
 
+        /**
+         * The technical address of the schema version in force of a folder,
+         * beside the address of the folder: {@code schema_version/<number>},
+         * the number the service gave it.
+         */
+        public static TechnicalAddress of(FolderSchemaView version) {
+            return new TechnicalAddress("schema_version/" + version.number());
+        }
+
         /** The technical address of the row of a folder: {@code folder/<id>}, never its selector. */
         public static TechnicalAddress of(FolderView.Stored folder) {
             return new TechnicalAddress("folder/" + folder.id());
@@ -342,6 +372,8 @@ public final class PlatformLog {
         /** A code of the catalogue lacks its message or its remedy. */
         REFUSAL_TEXT_MISSING,
         /** A verb is declared incompletely. */
-        DECLARATION_INCOMPLETE
+        DECLARATION_INCOMPLETE,
+        /** The meta-schema of the folder declarations cannot be read, or names a modifier without a place. */
+        META_SCHEMA_UNREADABLE
     }
 }

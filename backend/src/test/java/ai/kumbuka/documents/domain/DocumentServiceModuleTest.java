@@ -14,6 +14,7 @@ import ai.kumbuka.documents.repository.FolderRepository;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.MachineFieldRepository;
 import ai.kumbuka.documents.repository.KeysetClause;
+import ai.kumbuka.documents.repository.SchemaRepository;
 import ai.kumbuka.documents.repository.ScopeAccessRepository;
 import ai.kumbuka.documents.repository.SectionRepository;
 import ai.kumbuka.documents.repository.TagAttachmentRepository;
@@ -65,7 +66,7 @@ class DocumentServiceModuleTest {
     private final Scope scope = mock(Scope.class);
     private final DocumentService service = new DocumentService(documents, mock(SectionRepository.class),
         mock(EdgeRepository.class), keys, scopes, mock(TagAttachmentRepository.class),
-        mock(MachineFieldRepository.class), folders,
+        mock(MachineFieldRepository.class), folders, mock(SchemaRepository.class),
         tenants, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
@@ -506,7 +507,8 @@ class DocumentServiceModuleTest {
         when(folders.of(SCOPE_ID)).thenReturn(List.of());
 
         assertThat(service.digest("probe-documents", SCOPE_ID, new DigestRequest(50, Optional.empty())).folders())
-            .contains(List.of(new FolderView("default", Optional.empty(), Optional.empty(), false, Optional.empty())));
+            .contains(List.of(new FolderView("default", Optional.empty(), Optional.empty(), false, Optional.empty(),
+                Optional.empty())));
         Digest later = service.digest("probe-documents", SCOPE_ID, new DigestRequest(50,
             Optional.of(new DigestCursor(TENANT, "probe-documents", "default", "a"))));
         assertThat(later.folders()).isEmpty();

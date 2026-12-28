@@ -8,6 +8,7 @@
 package ai.kumbuka.documents.repository;
 
 import ai.kumbuka.documents.domain.Scope;
+import ai.kumbuka.documents.domain.ScopeState;
 import ai.kumbuka.documents.domain.Tag;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -77,6 +78,26 @@ public class ScopeAccessRepository {
         requireBound();
         return entities.createQuery("SELECT s FROM Scope s WHERE s.slug = :slug", Scope.class)
             .setParameter("slug", slug).getResultStream().findFirst();
+    }
+
+    /**
+     * Whether the scope {@code scopeId} takes a write now, as the bound
+     * subject sees it: its flags read as values by a statement of their own,
+     * so that a scope this transaction read before -- and a persistence
+     * context holds -- is not read from that copy. A write that holds its
+     * locks reads it here at its write boundary.
+     */
+    @Transactional
+    public ScopeState stateNow(UUID scopeId) {
+        requireBound();
+        List<Object[]> flags = entities.createQuery("SELECT s.locked, s.archived FROM Scope s WHERE s.id = :scope",
+                Object[].class)
+            .setParameter("scope", scopeId).getResultList();
+        if (flags.isEmpty()) {
+            return ScopeState.ABSENT;
+        }
+        return Boolean.TRUE.equals(flags.get(0)[0]) || Boolean.TRUE.equals(flags.get(0)[1]) ? ScopeState.LOCKED
+            : ScopeState.WRITABLE;
     }
 
     /**
