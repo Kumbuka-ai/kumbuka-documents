@@ -1422,8 +1422,10 @@ under `offenders` -- `values.<field>`, or `values.<field>.<position>` for one
 element of a list, from 0 -- and carries no value, in the answer as in a log
 line; a field the schema version does not declare is answered with the paths
 it declares under `accepts` instead, the empty list for a document without a
-schema version, and the name that arrived is repeated nowhere. No new code:
-the shared table holds them.
+schema version, and this refusal repeats the name that arrived nowhere. A
+value refused for its shape, before the schema version is looked at (above),
+is named by `values.<field>` with the name as it was sent, declared or not.
+No new code: the shared table holds them.
 
 | Case | Code |
 |---|---|

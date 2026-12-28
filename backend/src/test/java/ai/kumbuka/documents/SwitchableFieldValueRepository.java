@@ -11,6 +11,7 @@ import ai.kumbuka.documents.repository.FieldValueRepository;
 import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Alternative;
+import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 
 import java.util.UUID;
@@ -32,8 +33,14 @@ public class SwitchableFieldValueRepository extends FieldValueRepository {
 
     private static final AtomicBoolean COUNTLESS = new AtomicBoolean();
 
+    @Inject
     public SwitchableFieldValueRepository(EntityManager entities) {
         super(entities);
+    }
+
+    /** The constructor the container needs for the client proxy of this bean, which hands every call on. */
+    protected SwitchableFieldValueRepository() {
+        super(null);
     }
 
     /** Switches the check of the count off until {@link #restore}. */

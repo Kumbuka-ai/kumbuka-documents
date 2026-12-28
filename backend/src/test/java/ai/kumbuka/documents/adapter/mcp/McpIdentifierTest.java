@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
  * each read by the reader of the adapter from the literal it was sent as; and
  * the serialiser of the service refuses a decimal of more than 4096
  * characters in plain notation instead of writing it. The bounds are the
- * order's literals.
+ * service's own, written here as literals.
  */
 class McpIdentifierTest {
 

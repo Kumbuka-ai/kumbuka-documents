@@ -17,8 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * The length of the plain notation of a decimal, computed from its precision
  * and scale, against the length of the plain notation written out; the
- * expected lengths are counted by hand, and for the short literals of
- * unbounded notation they are the order's.
+ * expected lengths are counted by hand and written here as literals, for the
+ * short literals of unbounded notation as well.
  */
 class DecimalFormTest {
 

@@ -28,8 +28,10 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
  * The type check of the community edition against the rules of the order
  * that builds it (DEC-0060 C2, C4, C5, C7, C8, C12, C13): every refusal with
  * its code and its path, the forms each type takes from the wire, stores and
- * answers. The expectations are literals of those rules, never values the
- * check computes; the platform address is a stand-in that takes the addresses
+ * answers, and the bounds this service sets beside them (at most 4096
+ * characters of the plain notation of a number, at most 19 digits of a
+ * component of a duration). The expectations are literals of those rules and
+ * bounds, never values the check computes; the platform address is a stand-in that takes the addresses
  * of one fixed form, so that the check is seen to ask it.
  */
 class CommunityTypeCheckTest {

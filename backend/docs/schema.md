@@ -1159,9 +1159,10 @@ state refused keeps to that form. The tests below depart from it as stated:
   reads the source of `field_value_applicable` from `pg_proc` and finds both share locks in it; it then
   holds the row of a document as an `UPDATE` holds it (`FOR NO KEY UPDATE`) in a transaction of the
   superuser and observes the insert of a value on it, under the runtime role with a lock timeout of
-  half a second, give up with `lock_not_available` (`55P03`). Its red state replaces the function by its
-  definition without the share lock on the document, observes the value laid down without waiting, and
-  puts the definition back in a `finally`.
+  half a second, give up with `lock_not_available` (`55P03`), for a value of the document and for a
+  value of one of its sections alike. Its red state replaces the function by its definition without
+  either share lock, observes both values laid down without waiting, and puts the definition back in a
+  `finally`.
 - `FieldValueGuardIT.a_value_belongs_to_a_member_of_the_schema_version_its_owner_carries` observes four
   refusals of `field_value_applicable` and of `document_schema_version_held` -- a definition of the
   folder outside the version its document carries, a member of a version of another folder, a document

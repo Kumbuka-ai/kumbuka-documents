@@ -429,21 +429,31 @@ class FieldValueGuardIT {
         Seeded rows = seeded(TENANT, VISIBLE_ID);
         String other = id();
         DatabaseResource.execute(documentCarrying(other, TENANT, VISIBLE_ID, rows.version()));
+        String section = id();
+        DatabaseResource.execute(section(section, TENANT, VISIBLE_ID, other, "locked", 1));
         String value = fieldValue(id(), TENANT, VISIBLE_ID, other, null, note(rows));
+        String sectionValue = fieldValue(id(), TENANT, VISIBLE_ID, null, section, note(rows));
         assertThat(insertedBesideAnUpdate(other, value)).as("an insert of a value while an update of its document "
             + "holds the row waits and gives up after its lock timeout").isEqualTo(LOCK_NOT_AVAILABLE);
+        assertThat(insertedBesideAnUpdate(other, sectionValue)).as("an insert of a value of a section while an "
+            + "update of the document of the section holds its row waits as well").isEqualTo(LOCK_NOT_AVAILABLE);
 
         String applicable = "documents.field_value_applicable()";
         String original = asMigratorText("SELECT pg_get_functiondef('" + applicable + "'::regprocedure)");
-        DatabaseResource.asMigrator(original.replace(" FOR SHARE;", ";"));
+        DatabaseResource.asMigrator(original.replace(" FOR SHARE;", ";").replace("FOR SHARE OF s, d;", ";"));
         try {
             assertThat(insertedBesideAnUpdate(other, value))
                 .as("RED STATE: without the share lock, the check reads the document beside the update and the "
                     + "value is laid down without waiting").isEqualTo("1");
+            assertThat(insertedBesideAnUpdate(other, sectionValue))
+                .as("RED STATE: without the share locks, the value of the section is laid down without waiting")
+                .isEqualTo("1");
         } finally {
             DatabaseResource.asMigrator(original);
         }
         assertThat(insertedBesideAnUpdate(other, value)).as("the share lock is back in force")
+            .isEqualTo(LOCK_NOT_AVAILABLE);
+        assertThat(insertedBesideAnUpdate(other, sectionValue)).as("the share locks of a section are back in force")
             .isEqualTo(LOCK_NOT_AVAILABLE);
     }
 

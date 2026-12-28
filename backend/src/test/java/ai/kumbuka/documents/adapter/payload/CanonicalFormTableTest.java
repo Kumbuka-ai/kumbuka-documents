@@ -38,8 +38,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * The canonical form of every row of the shared table (DEC-0060 C6), byte
  * for byte: the table is the test data {@code contract/canonical-forms.md}, its
  * 37 rows read here, never copied into code. Each input travels the way of a
- * value on the wire -- read by a reader configured as the adapters read a
- * body, closed as {@code values} by {@link ArgumentForm#values}, stored by the
+ * value on the wire -- read by a reader of this test with the one setting the
+ * adapters read a number with (exact decimals; the readers of the adapters
+ * themselves are held by {@code WireNumberTest} and {@code McpNumberTest}), closed as {@code values} by {@link ArgumentForm#values}, stored by the
  * type check of the community edition -- and its canonical form is computed
  * from what is stored ({@link CanonicalValue}) and compared with the bytes of
  * the last column. A choice is checked against a membership that declares the
