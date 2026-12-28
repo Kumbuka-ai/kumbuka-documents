@@ -28,6 +28,7 @@ import ai.kumbuka.documents.domain.Projection;
 import ai.kumbuka.documents.domain.QueryModel;
 import ai.kumbuka.documents.domain.SectionCuration;
 import ai.kumbuka.documents.domain.SectionWrite;
+import ai.kumbuka.documents.domain.SentValues;
 import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.domain.TagAttachment;
 import ai.kumbuka.documents.domain.TimeRange;
@@ -41,6 +42,8 @@ import ai.kumbuka.documents.surface.SurfaceDeclaration;
 import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.Verb;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -100,6 +103,7 @@ public final class ArgumentForm {
     private static final String MODEL = "model";
     private static final String NODE = "node";
     private static final String INPUT_VERSION = "input_version";
+    private static final String VALUES = SentValues.ARGUMENT;
     private static final int NANOS_PER_MICRO = 1_000;
     /** The character U+0000, which no text column of PostgreSQL holds. */
     private static final char NUL = '\u0000';
@@ -160,10 +164,12 @@ public final class ArgumentForm {
         if (!LANGUAGE.matcher(language).matches()) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(FIELD + LANGUAGE_FIELD));
         }
+        SentValues values = values(arguments);
         String scope = AddressParser.scope(given(arguments, SCOPE));
         String folder = AddressParser.folder(given(arguments, FOLDER));
         String slug = AddressParser.slug(given(arguments, SLUG));
-        return Arguments.create(scope, new DocumentDraft(folder, slug, title, purpose, language), key(arguments));
+        return Arguments.create(scope, new DocumentDraft(folder, slug, title, purpose, language, values),
+            key(arguments));
     }
 
     /**
@@ -272,10 +278,12 @@ public final class ArgumentForm {
     }
 
     /**
-     * The arguments of an edit. At least one of its fields is sent: an edit
-     * without one, or with every one {@code null} (C7.4), is missing its
+     * The arguments of an edit. At least one of its fields is sent, or
+     * {@code values}: an edit without either, or with every field
+     * {@code null} (C7.4) and no {@code values}, is missing its
      * {@code fields}, refused with {@code ARGUMENT_MISSING} naming
-     * {@code fields}. A field it sends holds its bound, holds no U+0000 and is
+     * {@code fields}. {@code values} has the form {@link #values} holds. A
+     * field it sends holds its bound, holds no U+0000 and is
      * not blank, since a blank value would remove what stands, and removing is
      * no form of this step (C7.7). The conflict token is not required here: a
      * missing token is the object rule {@code CONFLICT_TOKEN_MISSING}, decided
@@ -287,9 +295,10 @@ public final class ArgumentForm {
     private static Arguments edit(Map<String, Object> arguments, Map<String, Object> fields, Caller caller) {
         required(arguments, ADDRESS);
         text(arguments, ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY);
-        if (fields.isEmpty()) {
+        if (fields.isEmpty() && !arguments.containsKey(VALUES)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(FIELDS));
         }
+        SentValues values = values(arguments);
         Optional<String> title = optionalBounded(fields, TITLE, DocumentDraft.TITLE_MAXIMUM);
         Optional<String> purpose = optionalBounded(fields, PURPOSE, DocumentDraft.PURPOSE_MAXIMUM);
         Optional<String> summary = optionalBounded(fields, SUMMARY, DocumentEdit.SUMMARY_MAXIMUM);
@@ -300,7 +309,68 @@ public final class ArgumentForm {
             throw SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED, caller.names(SECTION_VERBS));
         }
         return Arguments.edit(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
-            new DocumentEdit(title, purpose, summary, order), key(arguments));
+            new DocumentEdit(title, purpose, summary, order, values), key(arguments));
+    }
+
+    /**
+     * The member {@code values} of a create or an edit, in its form, before
+     * any scope is looked at: absent, none; else a JSON object of at most
+     * {@value SentValues#FIELDS_MAXIMUM} members, else {@code ARGUMENT_INVALID}
+     * naming {@code values}, each member whose value is a list holding at
+     * most {@value SentValues#ELEMENTS_MAXIMUM} elements, else
+     * {@code ARGUMENT_INVALID} naming {@code values.<field>}; both bounds hold
+     * against overload. A member sent as {@code null} is kept as such, since
+     * on an edit it removes the value of its field. Every JSON number of the
+     * tree is handed on as an exact decimal ({@link BigDecimal}): the adapters
+     * read a number with a fraction or an exponent as one from its literal,
+     * and a whole number is widened to one without loss (DEC-0060 C12). The
+     * names and the form of each value against a type are decided against the
+     * schema version of the document, after the scope's visibility.
+     */
+    @SuppressWarnings("unchecked")
+    static SentValues values(Map<String, Object> arguments) {
+        Object given = arguments.get(VALUES);
+        if (given == null) {
+            return SentValues.NONE;
+        }
+        if (!(given instanceof Map<?, ?> members) || members.size() > SentValues.FIELDS_MAXIMUM) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, List.of(VALUES));
+        }
+        Map<String, Optional<Object>> fields = new LinkedHashMap<>();
+        List<String> oversized = new ArrayList<>();
+        ((Map<String, Object>) members).forEach((name, value) -> {
+            if (value instanceof List<?> elements && elements.size() > SentValues.ELEMENTS_MAXIMUM) {
+                oversized.add(VALUES + "." + name);
+            }
+            fields.put(name, Optional.ofNullable(value).map(ArgumentForm::exact));
+        });
+        if (!oversized.isEmpty()) {
+            throw SurfaceException.offenders(RefusalCode.ARGUMENT_INVALID, oversized);
+        }
+        return new SentValues(fields);
+    }
+
+    /**
+     * {@code tree} with every whole number widened to an exact decimal, a
+     * decimal kept as it is, and every list and object walked; a number of
+     * any other kind -- a binary floating point value, which no adapter of the
+     * service reads -- is kept as it is, for the type check to refuse.
+     */
+    private static Object exact(Object tree) {
+        return switch (tree) {
+            case Integer number -> BigDecimal.valueOf(number);
+            case Long number -> BigDecimal.valueOf(number);
+            case Short number -> BigDecimal.valueOf(number);
+            case BigInteger number -> new BigDecimal(number);
+            case List<?> elements -> elements.stream().map(element -> element == null ? null : exact(element))
+                .collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+            case Map<?, ?> members -> {
+                Map<Object, Object> walked = new LinkedHashMap<>();
+                members.forEach((name, member) -> walked.put(name, member == null ? null : exact(member)));
+                yield walked;
+            }
+            default -> tree;
+        };
     }
 
     /**

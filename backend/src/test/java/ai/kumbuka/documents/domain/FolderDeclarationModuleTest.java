@@ -66,7 +66,7 @@ class FolderDeclarationModuleTest {
     private final DocumentService service = new DocumentService(mock(DocumentRepository.class),
         mock(SectionRepository.class), mock(EdgeRepository.class), mock(IdempotencyRepository.class), scopes,
         mock(TagAttachmentRepository.class), mock(MachineFieldRepository.class), folders, schemas,
-        mock(TenantContext.class), Clock.fixed(NOW, ZoneOffset.UTC));
+        CommunityFieldValues.of(), mock(TenantContext.class), Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
     void anOpenScopeWithFolders() {

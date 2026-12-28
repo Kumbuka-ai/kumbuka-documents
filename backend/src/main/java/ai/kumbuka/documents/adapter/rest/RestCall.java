@@ -12,6 +12,7 @@ import ai.kumbuka.documents.surface.RefusalCode;
 import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.VerbName;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.ws.rs.core.HttpHeaders;
@@ -40,7 +41,14 @@ public class RestCall {
     public static final String REQUEST_ID = "Kumbuka-Request-Id";
 
     private static final String SURFACE_HEADER = "Kumbuka-Surface";
-    private static final ObjectMapper JSON = new ObjectMapper();
+    /**
+     * The reader of a body: a JSON number with a fraction or an exponent is
+     * read from its literal as an exact decimal, never through a binary
+     * floating point value, so that the value of a declared field of type
+     * number reaches the service as it was sent (DEC-0060 C12).
+     */
+    private static final ObjectMapper JSON = new ObjectMapper()
+        .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
     private static final Pattern UUID_FORM =
         Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
@@ -143,7 +151,10 @@ public class RestCall {
 
     /**
      * The members of a JSON object body; none where the body is absent or
-     * blank, and {@code PAYLOAD_MALFORMED} where it is no JSON object.
+     * blank, and {@code PAYLOAD_MALFORMED} where it is no JSON object. A
+     * number with a fraction or an exponent is an exact decimal
+     * ({@link java.math.BigDecimal}), a whole number an {@code Integer}, a
+     * {@code Long} or a {@code BigInteger} by its size.
      */
     @SuppressWarnings("unchecked")
     static Map<String, Object> members(@Nullable String body) {

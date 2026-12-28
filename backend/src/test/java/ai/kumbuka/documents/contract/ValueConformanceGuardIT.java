@@ -1,0 +1,394 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.contract;
+
+import ai.kumbuka.documents.DatabaseResource;
+import ai.kumbuka.documents.SwitchableTypeCheck;
+import ai.kumbuka.documents.WithTestParts;
+import ai.kumbuka.documents.WithoutRealm;
+import ai.kumbuka.documents.contract.OutlineCalls.Surface;
+import ai.kumbuka.documents.platform.CallerPermissions;
+import io.quarkus.test.common.WithTestResource;
+import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.TestProfile;
+import io.quarkus.test.security.TestSecurity;
+import io.quarkus.test.security.oidc.Claim;
+import io.quarkus.test.security.oidc.OidcSecurity;
+import org.jboss.logmanager.ExtLogRecord;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The conformance probe of the documents service against the type catalogue
+ * (DEC-0060 C10): a probe of this service alone, no shared code. A folder
+ * declares one field of every type of the catalogue of the build, once single
+ * and once many, beside a required text, a required list of a choice and a
+ * field maintained by machine; every type takes a valid value through create
+ * and through edit and answers it in its answer form, on REST and on MCP; and
+ * every refusal of the order of the values is observed with its code and its
+ * path, on create and on edit, each with its red state: the check of that one
+ * case switched off by the test double of the type check
+ * ({@link SwitchableTypeCheck}, a replaceable part, DEC-0060 C11), the same
+ * call is no longer refused with its code, and switched on again, it is. The
+ * round trips of C12 and C13 and the cases of C4 are read back on both
+ * surfaces, and a record and a versioned_ref, which the community build does
+ * not carry, are planted by SQL as a schema version past the declaration and
+ * refused on every write. The log lines of the refused calls are caught and
+ * hold no value sent, nor does any refusal. The expected forms are literals
+ * of DEC-0060 C6, C12 and C13 and of the order that builds the values.
+ */
+@QuarkusTest
+@WithTestResource(DatabaseResource.class)
+@TestProfile(WithTestParts.class)
+@TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+@OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
+class ValueConformanceGuardIT {
+
+    private static final String SCOPE = "values-conformance";
+    private static final String FOLDER = "catalogue";
+    private static final String CHOICES = "\"choices\":[{\"name\":\"low\"},{\"name\":\"high\"}]";
+    private static final String DECLARATION = "{"
+        + "\"flag\":{\"type\":\"boolean\"},\"flags\":{\"type\":\"boolean\",\"many\":true},"
+        + "\"amount\":{\"type\":\"number\"},\"amounts\":{\"type\":\"number\",\"many\":true},"
+        + "\"day\":{\"type\":\"date\"},\"days\":{\"type\":\"date\",\"many\":true},"
+        + "\"at\":{\"type\":\"datetime\"},\"ats\":{\"type\":\"datetime\",\"many\":true},"
+        + "\"clock\":{\"type\":\"time\"},\"clocks\":{\"type\":\"time\",\"many\":true},"
+        + "\"span\":{\"type\":\"duration\"},\"spans\":{\"type\":\"duration\",\"many\":true},"
+        + "\"note\":{\"type\":\"text\"},\"notes\":{\"type\":\"text\",\"many\":true},"
+        + "\"level\":{\"type\":\"choice\"," + CHOICES + "},\"levels\":{\"type\":\"choice\",\"many\":true," + CHOICES
+        + "},\"link\":{\"type\":\"ref\"},\"links\":{\"type\":\"ref\",\"many\":true},"
+        + "\"secret\":{\"type\":\"secret_ref\"},\"secrets\":{\"type\":\"secret_ref\",\"many\":true},"
+        + "\"needed\":{\"type\":\"text\",\"required\":true},"
+        + "\"needed_many\":{\"type\":\"choice\",\"many\":true,\"required\":true," + CHOICES + "},"
+        + "\"score\":{\"type\":\"number\",\"maintained\":\"machine\"}}";
+    private static final String REQUIRED = "\"needed\":\"present\",\"needed_many\":[\"low\"]";
+    private static final String LINK = "documents://values-conformance/catalogue/target";
+    private static final String INVALID = "ARGUMENT_INVALID";
+    private static final String MISSING = "ARGUMENT_MISSING";
+    private static final String UNKNOWN = "ARGUMENT_UNKNOWN";
+    private static final String UNDECLARED = "VALUE_UNDECLARED";
+
+    private static int counter;
+
+    /** One refusal of the order: the member sent, the code and the path it names, the value never to travel. */
+    private record Case(String member, String reason, String path, String sent) {
+
+        int status() {
+            return UNDECLARED.equals(reason) ? 422 : 400;
+        }
+    }
+
+    /** Every refusal of the values but those of a document without schema version and of a planted type. */
+    private static final List<Case> CASES = List.of(
+        new Case("\"colour\":\"red\"", UNKNOWN, "values.colour", "red-colour-sent"),
+        new Case("\"needed\":null", MISSING, "values.needed", ""),
+        new Case("\"needed_many\":[]", MISSING, "values.needed_many", ""),
+        new Case("\"level\":\"medium\"", UNDECLARED, "values.level", "medium"),
+        new Case("\"levels\":[\"low\",\"medium-level\"]", UNDECLARED, "values.levels.1", "medium-level"),
+        new Case("\"flag\":\"true\"", INVALID, "values.flag", ""),
+        new Case("\"amount\":\"12.5\"", INVALID, "values.amount", ""),
+        new Case("\"note\":17", INVALID, "values.note", ""),
+        new Case("\"notes\":\"one-scalar-sent\"", INVALID, "values.notes", "one-scalar-sent"),
+        new Case("\"note\":[\"listed-text-sent\"]", INVALID, "values.note", "listed-text-sent"),
+        new Case("\"link\":\"not-an-address-sent\"", INVALID, "values.link", "not-an-address-sent"),
+        new Case("\"secret\":\"" + "s".repeat(256) + "\"", INVALID, "values.secret", "s".repeat(256)),
+        new Case("\"secret\":\"vault name sent\"", INVALID, "values.secret", "vault name sent"),
+        new Case("\"clock\":\"24:00:00\"", INVALID, "values.clock", "24:00:00"),
+        new Case("\"clock\":\"12:00:00+01:00\"", INVALID, "values.clock", "12:00:00+01:00"),
+        new Case("\"at\":\"10000-01-01T00:00:00Z\"", INVALID, "values.at", "10000-01-01T00:00:00Z"),
+        new Case("\"at\":\"2026-12-20T23:59:60Z\"", INVALID, "values.at", "2026-12-20T23:59:60Z"),
+        new Case("\"at\":\"2026-12-20T09:18:00.1234Z\"", INVALID, "values.at", "2026-12-20T09:18:00.1234Z"),
+        new Case("\"span\":\"P1M\"", INVALID, "values.span", ""),
+        new Case("\"span\":\"-PT1S\"", INVALID, "values.span", "-PT1S"),
+        new Case("\"span\":\"PT1.5M\"", INVALID, "values.span", "PT1.5M"),
+        new Case("\"span\":\"P\"", INVALID, "values.span", ""),
+        new Case("\"span\":\"PT9223372036854775.808S\"", INVALID, "values.span", "PT9223372036854775.808S"),
+        new Case("\"day\":\"2026-02-30\"", INVALID, "values.day", "2026-02-30"),
+        new Case("\"note\":\"" + "x".repeat(4097) + "\"", INVALID, "values.note", "x".repeat(4097)),
+        new Case("\"levels\":[\"low\",\"low\"]", INVALID, "values.levels.1", ""),
+        new Case("\"links\":[\"" + LINK + "\",\"" + LINK + "\"]", INVALID, "values.links.1", ""),
+        new Case("\"score\":3", INVALID, "values.score", ""));
+
+    private final List<String> lines = new CopyOnWriteArrayList<>();
+    private final Handler catcher = new Handler() {
+        private final SimpleFormatter format = new SimpleFormatter();
+
+        @Override
+        public void publish(LogRecord line) {
+            String message = line instanceof ExtLogRecord formatted ? formatted.getFormattedMessage()
+                : format.formatMessage(line);
+            lines.add(message + " " + Arrays.toString(line.getParameters()) + (line.getThrown() == null ? ""
+                : " " + line.getThrown()));
+        }
+
+        @Override
+        public void flush() {
+            // every line is held as it comes
+        }
+
+        @Override
+        public void close() {
+            // nothing to release
+        }
+    };
+
+    @AfterEach
+    void restore() {
+        SwitchableTypeCheck.restore();
+        Logger.getLogger("").removeHandler(catcher);
+    }
+
+    private static synchronized String slug(String stem) {
+        counter++;
+        return stem + "-" + counter;
+    }
+
+    private static void ready() {
+        DatabaseResource.scope(SCOPE);
+        if (FolderCalls.read(SCOPE, FOLDER).statusCode() == 404) {
+            ValueCalls.declared(SCOPE, FOLDER, DECLARATION);
+        }
+    }
+
+    @Test
+    void every_type_of_the_catalogue_takes_its_value_through_create_and_edit_in_its_answer_form() {
+        ready();
+        for (Surface surface : Surface.values()) {
+            String slug = slug("valid-" + surface.name().toLowerCase());
+            MoveCalls.Answer created = ValueCalls.created(surface, SCOPE, FOLDER, slug, "{" + REQUIRED
+                + ",\"flag\":true,\"flags\":[true,false],\"amount\":1.50,\"amounts\":[1e3,2.5E-3],"
+                + "\"day\":\"2026-12-10\",\"days\":[\"2024-02-29\"],\"at\":\"2026-12-20T10:18:00+01:00\","
+                + "\"ats\":[\"2026-12-20t10:18:00z\",\"2025-12-31T23:59:59.999-01:00\"],\"clock\":\"12:00:00.5\","
+                + "\"clocks\":[\"00:00:00\",\"23:59:59.999\"],\"span\":\"PT90M\",\"spans\":[\"PT0.500S\",\"PT0S\"],"
+                + "\"note\":\"e\\u0301 stays\",\"notes\":[\"b\",\"a\",\"b\"],\"level\":\"high\",\"levels\":[\"high\","
+                + "\"low\"],\"link\":\"" + LINK + "\",\"links\":[\"" + LINK + "\"],"
+                + "\"secret\":\"vault:prod/db.password\","
+                + "\"secrets\":[]}");
+            String raw = created.raw();
+            assertThat(created.body().getLong("fields.schema_version")).as(raw).isEqualTo(1);
+            assertThat(created.body().getBoolean("fields.values.flag")).as(raw).isTrue();
+            assertThat(created.body().getList("fields.values.flags")).containsExactly(true, false);
+            assertThat(raw).as("1.50 keeps its scale, 1e3 and 2.5E-3 come in plain notation")
+                .contains("\"amount\":1.50").contains("\"amounts\":[1000,0.0025]");
+            assertThat(created.body().getString("fields.values.day")).isEqualTo("2026-12-10");
+            assertThat(created.body().getList("fields.values.days")).containsExactly("2024-02-29");
+            assertThat(created.body().getString("fields.values.at")).isEqualTo("2026-12-20T09:18:00.000Z");
+            assertThat(created.body().getList("fields.values.ats"))
+                .containsExactly("2026-12-20T10:18:00.000Z", "2026-01-01T00:59:59.999Z");
+            assertThat(created.body().getString("fields.values.clock")).isEqualTo("12:00:00.500");
+            assertThat(created.body().getList("fields.values.clocks")).containsExactly("00:00:00.000", "23:59:59.999");
+            assertThat(created.body().getString("fields.values.span")).isEqualTo("PT1H30M");
+            assertThat(created.body().getList("fields.values.spans")).containsExactly("PT0.5S", "PT0S");
+            assertThat(created.body().getString("fields.values.note")).as("the text stays as sent, not normalised")
+                .isEqualTo("é stays");
+            assertThat(created.body().getList("fields.values.notes")).containsExactly("b", "a", "b");
+            assertThat(created.body().getString("fields.values.level")).isEqualTo("high");
+            assertThat(created.body().getList("fields.values.levels")).containsExactly("high", "low");
+            assertThat(created.body().getString("fields.values.link")).isEqualTo(LINK);
+            assertThat(created.body().getList("fields.values.links")).containsExactly(LINK);
+            assertThat(created.body().getString("fields.values.secret")).isEqualTo("vault:prod/db.password");
+            assertThat(created.body().getList("fields.values.secrets")).as("the empty list reads as []").isEmpty();
+            assertThat(created.body().getMap("fields.values")).as("a field never written is absent")
+                .doesNotContainKey("score");
+            assertThat(ValueCalls.read(surface, SCOPE, FOLDER, slug).body().getMap("fields.values"))
+                .as("read answers what create answered").isEqualTo(created.body().getMap("fields.values"));
+
+            MoveCalls.Answer edited = ValueCalls.edit(surface, SCOPE, FOLDER, slug, ValueCalls.token(created), null,
+                "{\"flag\":false,\"amount\":-0,\"at\":\"2026-12-20t10:18:00z\",\"clock\":\"00:00:00\","
+                    + "\"span\":\"P1DT0.5S\",\"notes\":[],\"level\":\"low\",\"secret\":\"a\",\"days\":null}");
+            assertThat(edited.refused()).as(edited.raw()).isFalse();
+            assertThat(edited.body().getBoolean("fields.values.flag")).isFalse();
+            assertThat(edited.raw()).contains("\"amount\":0");
+            assertThat(edited.body().getString("fields.values.at")).isEqualTo("2026-12-20T10:18:00.000Z");
+            assertThat(edited.body().getString("fields.values.span")).isEqualTo("P1DT0.5S");
+            assertThat(edited.body().getList("fields.values.notes")).isEmpty();
+            assertThat(edited.body().getMap("fields.values")).as("null removed days, the fields left out stay")
+                .doesNotContainKey("days").containsEntry("level", "low").containsEntry("note", "é stays");
+        }
+    }
+
+    @Test
+    void the_numbers_and_the_times_of_dec_0060_come_back_on_rest_and_mcp_as_the_decision_names_them() {
+        ready();
+        for (Surface surface : Surface.values()) {
+            String slug = slug("round-" + surface.name().toLowerCase());
+            MoveCalls.Answer created = ValueCalls.created(surface, SCOPE, FOLDER, slug, "{" + REQUIRED
+                + ",\"amounts\":[0.1,0.2,0.123456789012345678901234567890,0.12345678901234567890],"
+                + "\"at\":\"2026-12-20T10:18:00+01:00\",\"span\":\"PT90M\",\"spans\":[\"PT0.500S\",\"PT0S\"]}");
+            MoveCalls.Answer read = ValueCalls.read(surface, SCOPE, FOLDER, slug);
+            for (MoveCalls.Answer answer : List.of(created, read)) {
+                assertThat(answer.raw()).as(surface + ": the decimals unchanged, C12")
+                    .contains("\"amounts\":[0.1,0.2,0.123456789012345678901234567890,0.12345678901234567890]");
+                assertThat(answer.body().getString("fields.values.at")).isEqualTo("2026-12-20T09:18:00.000Z");
+                assertThat(answer.body().getString("fields.values.span")).isEqualTo("PT1H30M");
+                assertThat(answer.body().getList("fields.values.spans")).containsExactly("PT0.5S", "PT0S");
+            }
+            MoveCalls.Answer edited = ValueCalls.edit(surface, SCOPE, FOLDER, slug, ValueCalls.token(created), null,
+                "{\"at\":\"2026-12-20t10:18:00z\"}");
+            assertThat(edited.body().getString("fields.values.at")).as(edited.raw())
+                .isEqualTo("2026-12-20T10:18:00.000Z");
+        }
+    }
+
+    @Test
+    void every_refusal_names_its_path_on_create_and_on_edit_and_turns_red_with_its_check_switched_off() {
+        ready();
+        MoveCalls.Answer standing = ValueCalls.created(Surface.REST, SCOPE, FOLDER, slug("edited"), "{" + REQUIRED
+            + "}");
+        String edited = standing.body().getString("address").substring(standing.body().getString("address")
+            .lastIndexOf('/') + 1);
+        String token = ValueCalls.token(standing);
+        List<String> refusals = new ArrayList<>();
+        Logger service = Logger.getLogger("ai.kumbuka.documents");
+        Level before = service.getLevel();
+        service.setLevel(Level.ALL);
+        catcher.setLevel(Level.ALL);
+        Logger.getLogger("").addHandler(catcher);
+        for (Case refusal : CASES) {
+            String values = createValues(refusal.member());
+            for (Surface surface : Surface.values()) {
+                MoveCalls.Answer created = ValueCalls.create(surface, SCOPE, FOLDER, slug("refused"), values);
+                ValueCalls.refused(surface, created, refusal.reason(), refusal.status(), List.of(refusal.path()));
+                refusals.add(created.raw());
+                MoveCalls.Answer edit = ValueCalls.edit(surface, SCOPE, FOLDER, edited, token, null,
+                    "{" + refusal.member() + "}");
+                ValueCalls.refused(surface, edit, refusal.reason(), refusal.status(), List.of(refusal.path()));
+                refusals.add(edit.raw());
+            }
+            Logger.getLogger("").removeHandler(catcher);
+            SwitchableTypeCheck.bypass(refusal.path());
+            MoveCalls.Answer bypassed = ValueCalls.create(Surface.REST, SCOPE, FOLDER, slug("bypassed"), values);
+            assertThat(bypassed.refused() && refusal.reason().equals(bypassed.reason())
+                    && List.of(refusal.path()).equals(bypassed.body().getList("data.offenders")))
+                .as("RED STATE, observed: the check of " + refusal.path() + " switched off, the same create is no "
+                    + "longer refused with " + refusal.reason() + ": " + bypassed.raw()).isFalse();
+            SwitchableTypeCheck.restore();
+            Logger.getLogger("").addHandler(catcher);
+            ValueCalls.refused(Surface.REST, ValueCalls.create(Surface.REST, SCOPE, FOLDER, slug("restored"),
+                values), refusal.reason(), refusal.status(), List.of(refusal.path()));
+        }
+        Logger.getLogger("").removeHandler(catcher);
+        service.setLevel(before);
+        assertThat(ValueCalls.read(Surface.REST, SCOPE, FOLDER, edited).body().getString("conflict_token"))
+            .as("no refused edit changed the document").isEqualTo(token);
+        for (Case refusal : CASES) {
+            if (refusal.sent().isEmpty()) {
+                continue;
+            }
+            assertThat(refusals).as("no refusal carries the value sent for " + refusal.path())
+                .noneMatch(raw -> raw.contains(refusal.sent()));
+            assertThat(lines).as("no log line of a refused call carries the value sent for " + refusal.path())
+                .noneMatch(line -> line.contains(refusal.sent()));
+        }
+        assertThat(lines).as("the log lines of the refused calls were caught, the refusals among them")
+            .anyMatch(line -> line.contains("refused: ARGUMENT_INVALID"));
+    }
+
+    @Test
+    void a_document_without_a_schema_version_takes_the_empty_object_alone_and_refuses_a_field_as_unknown() {
+        ready();
+        DatabaseResource.scope(SCOPE);
+        for (Surface surface : Surface.values()) {
+            MoveCalls.Answer plain = ValueCalls.created(surface, SCOPE, "default", slug("plain"), "{}");
+            assertThat(plain.body().getMap("fields")).as(plain.raw()).doesNotContainKey("schema_version");
+            assertThat(plain.body().getMap("fields.values")).isEmpty();
+            MoveCalls.Answer refused = ValueCalls.create(surface, SCOPE, "default", slug("plain"),
+                "{\"note\":\"x\"}");
+            ValueCalls.refused(surface, refused, UNKNOWN, 400, List.of("values.note"));
+            assertThat(refused.body().getList("data.accepts")).as("a document of default declares no field")
+                .isNull();
+            MoveCalls.Answer edit = ValueCalls.edit(surface, SCOPE, "default", plain.body().getString("address")
+                .substring(plain.body().getString("address").lastIndexOf('/') + 1), ValueCalls.token(plain), null,
+                "{\"note\":\"x\"}");
+            ValueCalls.refused(surface, edit, UNKNOWN, 400, List.of("values.note"));
+        }
+        SwitchableTypeCheck.bypass("values.note");
+        MoveCalls.Answer bypassed = ValueCalls.create(Surface.REST, SCOPE, "default", slug("plain"),
+            "{\"note\":\"x\"}");
+        assertThat(bypassed.refused()).as("RED STATE, observed: the check of values.note switched off, the create "
+            + "of a document of default is no longer refused, and the value goes nowhere: " + bypassed.raw())
+            .isFalse();
+        assertThat(bypassed.body().getMap("fields.values")).isEmpty();
+        SwitchableTypeCheck.restore();
+    }
+
+    @Test
+    void a_record_and_a_versioned_ref_planted_past_the_declaration_are_refused_on_every_write() {
+        ready();
+        String scopeId = DatabaseResource.scope(SCOPE);
+        String folder = "planted";
+        if (FolderCalls.read(SCOPE, folder).statusCode() == 404) {
+            FolderCalls.declared(SCOPE, folder);
+            String row = "(SELECT id FROM documents.folder WHERE scope_id = '" + scopeId + "' AND selector = '"
+                + folder + "')";
+            String version = "(SELECT id FROM documents.schema_version WHERE folder_id = " + row + ")";
+            DatabaseResource.executeInOne(
+                "INSERT INTO documents.schema_version (id, tenant_id, scope_id, folder_id, number, "
+                    + "meta_schema_version, created_at) SELECT gen_random_uuid(), '" + DatabaseResource.TENANT
+                    + "', '" + scopeId + "', " + row + ", 1, 1, now()",
+                definition(scopeId, row, "rec", "record"), definition(scopeId, row, "vref", "versioned_ref"),
+                member(scopeId, version, row, "rec", 0), member(scopeId, version, row, "vref", 1));
+        }
+        for (Surface surface : Surface.values()) {
+            ValueCalls.refused(surface, ValueCalls.create(surface, SCOPE, folder, slug("planted"),
+                "{\"rec\":{\"a\":1}}"), INVALID, 400, List.of("values.rec"));
+            ValueCalls.refused(surface, ValueCalls.create(surface, SCOPE, folder, slug("planted"),
+                "{\"vref\":\"" + ValueCalls.address(SCOPE, folder, "x") + "@1\"}"), INVALID, 400,
+                List.of("values.vref"));
+        }
+        MoveCalls.Answer plain = ValueCalls.created(Surface.MCP, SCOPE, folder, slug("planted"), null);
+        assertThat(plain.body().getLong("fields.schema_version")).as("the planted version is in force").isEqualTo(1);
+        ValueCalls.refused(Surface.REST, ValueCalls.edit(Surface.REST, SCOPE, folder, plain.body()
+            .getString("address").substring(plain.body().getString("address").lastIndexOf('/') + 1),
+            ValueCalls.token(plain), null, "{\"rec\":null}"), INVALID, 400, List.of("values.rec"));
+        SwitchableTypeCheck.bypass("values.vref");
+        MoveCalls.Answer bypassed = ValueCalls.create(Surface.REST, SCOPE, folder, slug("planted"),
+            "{\"vref\":\"" + ValueCalls.address(SCOPE, folder, "x") + "@1\"}");
+        assertThat(bypassed.refused() && INVALID.equals(bypassed.reason()))
+            .as("RED STATE, observed: the refusal of a type the build does not carry switched off, the create is "
+                + "no longer refused with ARGUMENT_INVALID: " + bypassed.raw()).isFalse();
+        SwitchableTypeCheck.restore();
+    }
+
+    /** The values of a create that meets {@code member} alone: the required fields beside it, unless it is one. */
+    private static String createValues(String member) {
+        if (member.startsWith("\"needed\":")) {
+            return "{\"needed_many\":[\"low\"]," + member + "}";
+        }
+        if (member.startsWith("\"needed_many\":")) {
+            return "{\"needed\":\"present\"," + member + "}";
+        }
+        return "{" + REQUIRED + "," + member + "}";
+    }
+
+    private static String definition(String scopeId, String folder, String name, String type) {
+        return "INSERT INTO documents.field_definition (id, tenant_id, scope_id, folder_id, name, type, inverse, "
+            + "created_in, acyclic_from_version) SELECT gen_random_uuid(), '" + DatabaseResource.TENANT + "', '"
+            + scopeId + "', " + folder + ", '" + name + "', '" + type + "', NULL, 1, NULL";
+    }
+
+    private static String member(String scopeId, String version, String folder, String name, int ordinal) {
+        return "INSERT INTO documents.schema_version_field (id, tenant_id, scope_id, schema_version_id, "
+            + "field_definition_id, ordinal, required, many, description, maintained, resolution_obligation, laid_in) "
+            + "SELECT gen_random_uuid(), '" + DatabaseResource.TENANT + "', '" + scopeId + "', " + version
+            + ", (SELECT id FROM documents.field_definition WHERE folder_id = " + folder + " AND name = '" + name
+            + "'), " + ordinal + ", false, false, NULL, 'caller', false, '0'";
+    }
+}

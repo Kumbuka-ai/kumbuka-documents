@@ -102,7 +102,7 @@ class CreatorContributorModuleTest {
     private final DocumentService service = new DocumentService(documents, sections, mock(EdgeRepository.class),
         keys, scopes, tags, mock(MachineFieldRepository.class), mock(FolderRepository.class),
         mock(SchemaRepository.class),
-        mock(TenantContext.class), Clock.fixed(NOW, ZoneOffset.UTC));
+        CommunityFieldValues.of(), mock(TenantContext.class), Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID, DRAFT, new Stamp(A, LAID));
     private final Section section = new Section(UUID.randomUUID(), document, "intro", 1, "Intro", "Body",
         new Stamp(A, LAID));

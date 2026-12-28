@@ -28,9 +28,11 @@ import java.util.UUID;
  * per scope and folder. The time is read from the injected clock, and the
  * conflict token is the moment of the last change (C10.1).
  *
- * <p>An edit changes the head -- title, purpose and summary -- and the order
- * of the sections through {@link #change}; the slug, the folder and the
- * language stay as laid down. A section appended or removed changes the
+ * <p>An edit changes the head -- title, purpose and summary -- through
+ * {@link #change}, which also counts a new order of the sections and a
+ * changed value of a declared field, both written by the caller before, as a
+ * change of the document; the slug, the folder, the language and the schema
+ * version stay as laid down. A section appended or removed changes the
  * outline, which is data of the document, through {@link #touch}. A trash
  * moves it from live to the trash through {@link #trash}, which writes the
  * columns of the trash ({@code trashed_by}, {@code trashed_at}), and a restore
@@ -119,6 +121,15 @@ public class Document {
     @Column(name = "contributor")
     private @Nullable String contributor;
 
+    /**
+     * The schema version it carries (V10): the version in force of its folder
+     * when it was laid down; absent in {@code default}, in a folder without a
+     * schema version and for a document laid down before V10. Never changed
+     * after the insert by a call of this step.
+     */
+    @Column(name = "schema_version_id", updatable = false)
+    private @Nullable UUID schemaVersionId;
+
     /** For the ORM. */
     protected Document() {
         this.id = new UUID(0, 0);
@@ -137,10 +148,20 @@ public class Document {
     /**
      * A new document, live, at version 1, its conflict token the moment it is
      * laid down, its {@code creator} and {@code contributor} the subject who
-     * lays it down.
+     * lays it down, without a schema version.
      */
     Document(UUID id, UUID scopeId, DocumentDraft draft, Stamp laid) {
+        this(id, scopeId, draft, laid, Optional.empty());
+    }
+
+    /**
+     * A new document as {@link #Document(UUID, UUID, DocumentDraft, Stamp)}
+     * lays it down, carrying {@code schemaVersion}, the schema version in
+     * force of its folder, where the folder has one (REA-0002 S4).
+     */
+    Document(UUID id, UUID scopeId, DocumentDraft draft, Stamp laid, Optional<UUID> schemaVersion) {
         this.id = id;
+        this.schemaVersionId = schemaVersion.orElse(null);
         this.scopeId = scopeId;
         this.folder = draft.folder();
         this.slug = draft.slug();
@@ -158,17 +179,20 @@ public class Document {
      * Changes the head to {@code edit}, where the edit changes anything: the
      * fields it sends take their new values, the version rises by one, and the
      * time of the change becomes the conflict token and {@code updated_at},
-     * its subject {@code contributor} (REA-0001 S6, C10.1). An edit whose every field equals what stands, and
+     * its subject {@code contributor} (REA-0001 S6, C10.1). An edit whose every field equals what stands,
      * whose order of the sections, where it sends one, is the order that
-     * stands, changes nothing, neither the version nor the time nor the token.
+     * stands, and whose values, where it sends them, are those that stand,
+     * changes nothing, neither the version nor the time nor the token.
      *
      * @param edit      what the call sends
-     * @param reordered whether the edit gives the sections another order, which the caller has already placed
+     * @param beyond    whether the edit changed the document beyond its head: gave the sections another order,
+     *                  which the caller has already placed, or changed a value of a declared field, which the
+     *                  caller has already written
      * @param change    who changes it and when, the time never earlier than the token it replaces
      * @return whether the document changed
      */
-    boolean change(DocumentEdit edit, boolean reordered, Stamp change) {
-        boolean changes = reordered || edit.title().filter(text -> !text.equals(title)).isPresent()
+    boolean change(DocumentEdit edit, boolean beyond, Stamp change) {
+        boolean changes = beyond || edit.title().filter(text -> !text.equals(title)).isPresent()
             || edit.purpose().filter(text -> !text.equals(purpose)).isPresent()
             || edit.summary().filter(text -> !Objects.equals(text, summary)).isPresent();
         if (!changes) {
@@ -323,5 +347,10 @@ public class Document {
     /** Who made the last change of this service that set {@code updated_at} (see the class); empty where none did. */
     public Optional<String> contributor() {
         return Optional.ofNullable(contributor);
+    }
+
+    /** The schema version it carries; empty where it carries none (see the field). */
+    public Optional<UUID> schemaVersionId() {
+        return Optional.ofNullable(schemaVersionId);
     }
 }

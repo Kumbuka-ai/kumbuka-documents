@@ -27,6 +27,9 @@ public interface ArgumentDescriptions {
     String idempotencyKey();
 
     @Message
+    String values(Bound fields, Bound elements);
+
+    @Message
     String fields();
 
     @Message

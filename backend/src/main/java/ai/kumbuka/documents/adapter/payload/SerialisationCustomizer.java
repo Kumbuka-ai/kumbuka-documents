@@ -18,14 +18,19 @@ import io.quarkus.jackson.ObjectMapperCustomizer;
 import jakarta.inject.Singleton;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
 /**
  * The one customizer of the service's JSON (C7.2, C7.3): a member without a
  * value -- null or an empty {@code Optional} -- is absent, in a record and in a
- * map alike, and an instant is written
- * as ISO-8601 UTC at the microsecond, here and nowhere else.
+ * map alike, an instant is written
+ * as ISO-8601 UTC at the microsecond, here and nowhere else, and an exact
+ * decimal -- the value of a declared field of type number -- as a JSON number
+ * in plain notation with its scale, never with an exponent (DEC-0060 C12:
+ * {@code 1.50} is answered as {@code 1.50}, {@code 0.0000001} as
+ * {@code 0.0000001}).
  */
 @Singleton
 public class SerialisationCustomizer implements ObjectMapperCustomizer {
@@ -42,8 +47,24 @@ public class SerialisationCustomizer implements ObjectMapperCustomizer {
             JsonInclude.Include.NON_ABSENT));
         mapper.disable(SerializationFeature.FAIL_ON_EMPTY_BEANS);
         mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        mapper.registerModule(new SimpleModule("instants-to-the-microsecond")
-            .addSerializer(Instant.class, new InstantSerializer()));
+        mapper.registerModule(new SimpleModule("instants-and-decimals")
+            .addSerializer(Instant.class, new InstantSerializer())
+            .addSerializer(BigDecimal.class, new PlainDecimalSerializer()));
+    }
+
+    /** An exact decimal as a JSON number in plain notation, its scale kept. */
+    static final class PlainDecimalSerializer extends StdSerializer<BigDecimal> {
+
+        private static final long serialVersionUID = 1L;
+
+        PlainDecimalSerializer() {
+            super(BigDecimal.class);
+        }
+
+        @Override
+        public void serialize(BigDecimal number, JsonGenerator out, SerializerProvider provider) throws IOException {
+            out.writeNumber(number.toPlainString());
+        }
     }
 
     /** An instant in UTC, truncated to the microsecond. */

@@ -67,7 +67,7 @@ class DocumentServiceModuleTest {
     private final DocumentService service = new DocumentService(documents, mock(SectionRepository.class),
         mock(EdgeRepository.class), keys, scopes, mock(TagAttachmentRepository.class),
         mock(MachineFieldRepository.class), folders, mock(SchemaRepository.class),
-        tenants, Clock.fixed(NOW, ZoneOffset.UTC));
+        CommunityFieldValues.of(), tenants, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
     void anOpenScope() {

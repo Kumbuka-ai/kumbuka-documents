@@ -69,7 +69,7 @@ class SectionServiceModuleTest {
     private final DocumentService service = new DocumentService(documents, sections, mock(EdgeRepository.class), keys,
         scopes, mock(TagAttachmentRepository.class),
             mock(MachineFieldRepository.class), mock(FolderRepository.class),
-            mock(SchemaRepository.class), mock(TenantContext.class),
+            mock(SchemaRepository.class), CommunityFieldValues.of(), mock(TenantContext.class),
         Clock.fixed(NOW, ZoneOffset.UTC));
     private final Document document = new Document(UUID.randomUUID(), SCOPE_ID,
         new DocumentDraft("default", "guide", "The guide", "How to begin", "de"), new Stamp(WRITER, LAID));

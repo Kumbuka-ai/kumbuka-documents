@@ -214,7 +214,7 @@ class LifecycleServiceModuleTest {
         return new DocumentService(documents, sections, mock(EdgeRepository.class), mock(IdempotencyRepository.class),
             scopes, mock(TagAttachmentRepository.class),
             mock(MachineFieldRepository.class), mock(FolderRepository.class),
-            mock(SchemaRepository.class), mock(TenantContext.class),
+            mock(SchemaRepository.class), CommunityFieldValues.of(), mock(TenantContext.class),
             Clock.fixed(now, ZoneOffset.UTC));
     }
 

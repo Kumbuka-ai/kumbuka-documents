@@ -328,9 +328,9 @@ class DocumentOutlineCursorIT {
         OutlineCalls.Answer meta = OutlineCalls.read(surface, document, "meta", Optional.empty());
         assertThat(meta.refused()).as(meta.raw()).isFalse();
         assertThat(meta.body().getMap("fields").keySet()).as("meta reads the fields of the document, the platform "
-                + "fields creator and contributor among them")
+                + "fields creator and contributor among them, and the values of a document without a schema version")
             .containsExactlyInAnyOrder("title", "purpose", "language", "existence", "version", "created_at",
-                "updated_at", "creator", "contributor", "tags");
+                "updated_at", "creator", "contributor", "tags", "values");
         OutlineCalls.Answer body = OutlineCalls.readSection(surface, document, "big-0", "body",
             Optional.empty());
         assertThat(body.body().getString("fields.body")).hasSize(HARD_BOUND);

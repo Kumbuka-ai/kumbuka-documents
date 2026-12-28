@@ -79,7 +79,9 @@ import java.util.UUID;
  * section are held at a time; a document or a section that carries more
  * ends its unit as {@link UnitOutcome#OVERSIZE}. The tags are put in the order
  * of their bytes by {@link ExportUnit}, not by the statement, whose collation
- * is not that order.
+ * is not that order. The schema version and the values of the declared fields
+ * of the document are read with the head, by the statements a read of the
+ * document makes ({@link FieldValues#shown}).
  * The writer of the run writes them into the local temporary file of the open
  * part of the archive, within the transaction of the unit; it sends nothing
  * to the store there. The export as a whole is no snapshot:
@@ -114,17 +116,19 @@ public class ExportRun {
     private final TagAttachmentRepository tags;
     private final MachineFieldRepository machineFields;
     private final AttachmentRepository objects;
+    private final FieldValues values;
     private final TenantContext tenants;
 
     public ExportRun(ExportJobRepository jobs, DocumentRepository documents, SectionRepository sections,
                      TagAttachmentRepository tags, MachineFieldRepository machineFields,
-                     AttachmentRepository objects, TenantContext tenants) {
+                     AttachmentRepository objects, FieldValues values, TenantContext tenants) {
         this.jobs = jobs;
         this.documents = documents;
         this.sections = sections;
         this.tags = tags;
         this.machineFields = machineFields;
         this.objects = objects;
+        this.values = values;
         this.tenants = tenants;
     }
 
@@ -212,7 +216,7 @@ public class ExportRun {
             return UnitOutcome.OVERSIZE;
         }
         if (!writer.begin(address, ExportUnit.entry(document), ExportUnit.head(prefix, document, documentTags,
-                machineFields.ofDocumentIn(scopeId, document.id())))) {
+                machineFields.ofDocumentIn(scopeId, document.id()), values.shown(document)))) {
             return UnitOutcome.STOPPED;
         }
         long after = 0;

@@ -33,7 +33,11 @@ import java.util.UUID;
  * and INSERT on the five tables and UPDATE on
  * {@code field_definition.acyclic_from_version} alone (V9): the declaration of
  * a folder lays rows down ({@link #insert}) and records once from which
- * version {@code acyclic} holds ({@link #save}); nothing is deleted.
+ * version {@code acyclic} holds ({@link #save}); nothing is deleted. The
+ * values of a document read the schema version it carries
+ * ({@link #version}) and the members of that version, with their
+ * definitions and the values of a choice ({@link #members},
+ * {@link #definitionsOf}, {@link #choicesOf}).
  *
  * <p>The checks of a declaration are driven by the declaration: every
  * statement reads only what the names and the target folders of the
@@ -86,6 +90,18 @@ public class SchemaRepository {
                 + "ORDER BY v.number DESC", SchemaVersion.class)
             .setParameter(SCOPE, scopeId).setParameter(FOLDER, folderId).setMaxResults(1).getResultStream()
             .findFirst();
+    }
+
+    /**
+     * The schema version {@code versionId} of the scope {@code scopeId}: the
+     * version a document carries, whose number a read of the document shows
+     * and whose members its values are checked and read against.
+     */
+    @Transactional
+    public Optional<SchemaVersion> version(UUID scopeId, UUID versionId) {
+        return entities.createQuery("SELECT v FROM SchemaVersion v WHERE v.scopeId = :scope AND v.id = :version",
+                SchemaVersion.class)
+            .setParameter(SCOPE, scopeId).setParameter(VERSION, versionId).getResultStream().findFirst();
     }
 
     /**

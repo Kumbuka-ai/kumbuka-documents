@@ -146,7 +146,11 @@ public class VerbSurface {
      * {@code SELECTOR_WITHDRAWN} (REA-0002 S1), both before the permission, so
      * that a reader learns them too; then the domain service, which decides
      * the permission, the lock of the scope, the idempotency key, the folder
-     * again under the lock of its row, and the address.
+     * again under the lock of its row, the address, and the values of the
+     * declared fields against the schema version in force of the folder.
+     * The form of {@code values} -- an object of at most 200 fields, a list
+     * of at most 1000 elements -- has been decided by the adapter before the
+     * scope's visibility.
      */
     public Answer create(Arguments arguments, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
@@ -249,7 +253,12 @@ public class VerbSurface {
         return shape.of(page, caller);
     }
 
-    /** Changes the head of a document, or the order of its sections, under its conflict token. */
+    /**
+     * Changes the head of a document, the order of its sections or the values
+     * of its declared fields, under its conflict token; the values are
+     * checked against the schema version the document carries, by the
+     * domain service once the token is compared.
+     */
     public Answer edit(Arguments arguments, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
         AddressParser.Address address = arguments.target();

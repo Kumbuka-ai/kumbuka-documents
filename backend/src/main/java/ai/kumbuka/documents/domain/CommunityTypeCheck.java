@@ -1,0 +1,435 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.domain;
+
+import io.quarkus.arc.DefaultBean;
+import jakarta.enterprise.context.ApplicationScoped;
+
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+/**
+ * The type check of the community edition (DEC-0060 C5, C7, C8, C12, C13;
+ * REA-0002 S3): the types of {@link CommunityTypeCatalogue}, each with its
+ * wire form, its bounds, the form it is stored in and the form an answer
+ * carries. A type the catalogue of the build does not carry, or that this
+ * check holds no form of, is refused as such, naming the field; the community
+ * code holds no other knowledge of a type of another edition.
+ *
+ * <p><strong>The refusals</strong>, each naming {@code values.<field>}, or
+ * {@code values.<field>.<position>} for one element of a list, and never a
+ * value: a field the schema version does not declare,
+ * {@code ARGUMENT_UNKNOWN}; a required field without a value after the call
+ * ({@link #missing}), and a field that is many and required sent as the
+ * empty list, {@code ARGUMENT_MISSING}; a name outside the values of a
+ * choice, {@code VALUE_UNDECLARED}; every other case, {@code ARGUMENT_INVALID}:
+ * a field maintained by machine, a type the build does not carry, a list at a
+ * field that is not many or anything but a list at one that is, a value of
+ * another JSON type or of another form, a value outside its bounds, and a
+ * repeated value in the list of a choice or a reference (DEC-0060 C2).
+ *
+ * <p><strong>The forms</strong>, from the wire, stored, answered:
+ * <ul>
+ *   <li>boolean: a JSON boolean; {@code true} or {@code false}; a JSON boolean.</li>
+ *   <li>number: a JSON number, read by the adapter from its literal as an exact
+ *       decimal ({@link BigDecimal}), never through a binary floating point
+ *       value (C12), a number sent as a text refused; the decimal in plain
+ *       notation with the scale it was sent with, at most
+ *       {@value #NUMBER_MAXIMUM} characters, a bound against a short literal
+ *       such as {@code 1e999999999} whose plain notation no store could hold;
+ *       a JSON number in plain notation with the stored scale.</li>
+ *   <li>date: {@code YYYY-MM-DD}, a day of the calendar; as sent; as stored.</li>
+ *   <li>datetime: the date-time of RFC 3339, {@code T} and {@code Z} also in
+ *       lower case, at most three digits of the fraction of a second, any
+ *       offset, a second of 60 refused, converted to UTC without loss, within
+ *       {@code 0001-01-01T00:00:00.000Z} to {@code 9999-12-31T23:59:59.999Z};
+ *       {@code YYYY-MM-DDTHH:MM:SS.sssZ} in UTC (C6); as stored.</li>
+ *   <li>time: {@code HH:MM:SS} with at most three digits of the fraction of a
+ *       second and no offset, {@code 00:00:00} to {@code 23:59:59.999};
+ *       {@code HH:MM:SS.sss} (C6); as stored.</li>
+ *   <li>duration: {@code P[nD][T[nH][nM][n[.f]S]]} with at least one
+ *       component, whole numbers for days, hours and minutes, at most three
+ *       digits of a fraction on the seconds alone, no sign, a day of 24 hours,
+ *       at most {@value Long#MAX_VALUE} milliseconds; its whole number of
+ *       milliseconds; its normal form (C13): days, then hours below 24,
+ *       minutes below 60 and seconds below 60, a fraction only where it is not
+ *       zero and without trailing zeros, every component of zero left out, and
+ *       {@code PT0S} for zero.</li>
+ *   <li>text: a JSON string of at most {@value #TEXT_MAXIMUM} characters
+ *       (code points), without U+0000, which no text column of the store
+ *       holds; as sent, never normalised; as stored.</li>
+ *   <li>choice: a JSON string, a name of the values of the choice the
+ *       membership declares; as sent; as stored.</li>
+ *   <li>ref: a JSON string in the form of a platform address
+ *       ({@link AddressForm}), its form alone: no resolution and no edge;
+ *       as sent; as stored.</li>
+ *   <li>secret_ref: a JSON string of 1 to 255 ASCII letters, digits and
+ *       {@code . _ / : -} (C8), a name, never resolved; as sent; as stored.</li>
+ * </ul>
+ *
+ * <p>A default bean: an edition that carries more types brings its own
+ * {@link TypeCheck} and this one stands down.
+ */
+@DefaultBean
+@ApplicationScoped
+public class CommunityTypeCheck implements TypeCheck {
+
+    /** The most characters (code points) a text holds (DEC-0060 C7). */
+    public static final int TEXT_MAXIMUM = 4096;
+
+    /** The most characters the plain notation of a number holds, the sign and the point included. */
+    public static final int NUMBER_MAXIMUM = 4096;
+
+    private static final Pattern DATE = Pattern.compile("(\\d{4})-(\\d{2})-(\\d{2})");
+    private static final Pattern DATETIME = Pattern.compile("(\\d{4})-(\\d{2})-(\\d{2})[Tt](\\d{2}):(\\d{2}):(\\d{2})"
+        + "(?:\\.(\\d{1,3}))?([Zz]|([+-])(\\d{2}):(\\d{2}))");
+    private static final Pattern TIME = Pattern.compile("(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{1,3}))?");
+    private static final Pattern DURATION = Pattern.compile("P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?"
+        + "(?:(\\d+)(?:\\.(\\d{1,3}))?S)?)?");
+    private static final Pattern SECRET = Pattern.compile("[A-Za-z0-9._/:-]{1,255}");
+
+    private static final Instant EARLIEST = Instant.parse("0001-01-01T00:00:00Z");
+    private static final Instant LATEST = Instant.parse("9999-12-31T23:59:59.999Z");
+    private static final DateTimeFormatter UTC = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'")
+        .withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss.SSS");
+
+    private static final long SECOND = 1_000L;
+    private static final long MINUTE = 60 * SECOND;
+    private static final long HOUR = 60 * MINUTE;
+    private static final long DAY = 24 * HOUR;
+    private static final int HOURS = 24;
+    private static final int SIXTY = 60;
+    private static final int MILLIS_DIGITS = 3;
+
+    private static final String BOOLEAN = "boolean";
+    private static final String NUMBER = "number";
+    private static final String DATE_TYPE = "date";
+    private static final String DATETIME_TYPE = "datetime";
+    private static final String TIME_TYPE = "time";
+    private static final String DURATION_TYPE = "duration";
+    private static final String TEXT = "text";
+    private static final String CHOICE = "choice";
+    private static final String REF = "ref";
+    private static final String SECRET_REF = "secret_ref";
+
+    /** The types this check holds a form of: the community part of the catalogue (DEC-0060 C1). */
+    private static final Set<String> FORMS = Set.of(BOOLEAN, NUMBER, DATE_TYPE, DATETIME_TYPE, TIME_TYPE,
+        DURATION_TYPE, TEXT, CHOICE, REF, SECRET_REF);
+
+    private final TypeCatalogue catalogue;
+    private final AddressForm addresses;
+
+    public CommunityTypeCheck(TypeCatalogue catalogue, AddressForm addresses) {
+        this.catalogue = catalogue;
+        this.addresses = addresses;
+    }
+
+    @Override
+    public List<ValueRefusal> check(List<Membership> members, SentValues sent) {
+        Map<String, Membership> byName = members.stream()
+            .collect(Collectors.toMap(Membership::name, Function.identity()));
+        List<ValueRefusal> refusals = new ArrayList<>();
+        sent.fields().forEach((name, tree) -> {
+            String path = SentValues.ARGUMENT + "." + name;
+            Membership member = byName.get(name);
+            if (member == null) {
+                refusals.add(new ValueRefusal(DocumentsException.Reason.ARGUMENT_UNKNOWN, path));
+            } else if (!member.byCaller() || !carried(member.type())) {
+                refusals.add(invalid(path));
+            } else {
+                tree.ifPresent(value -> field(member, value, refusals));
+            }
+        });
+        return List.copyOf(refusals);
+    }
+
+    /**
+     * {@inheritDoc} A required field missing after the call is
+     * {@code ARGUMENT_MISSING} naming {@code values.<field>}; a field
+     * maintained by machine is no field a caller writes, so it is never
+     * missing here (the meta-schema excludes {@code required} beside it).
+     */
+    @Override
+    public List<ValueRefusal> missing(List<Membership> members, Set<String> held) {
+        return members.stream().filter(member -> member.required() && member.byCaller()
+                && !held.contains(member.name()))
+            .map(member -> new ValueRefusal(DocumentsException.Reason.ARGUMENT_MISSING, member.path())).toList();
+    }
+
+    /** Whether the build carries {@code type} and this check holds a form of it. */
+    private boolean carried(String type) {
+        return catalogue.types().contains(type) && FORMS.contains(type);
+    }
+
+    /** The refusals of the value {@code value} of {@code member}, a field the caller writes. */
+    private void field(Membership member, Object value, List<ValueRefusal> refusals) {
+        String path = member.path();
+        if (!member.many()) {
+            if (value instanceof List<?>) {
+                refusals.add(invalid(path));
+            } else {
+                element(member, value, path).ifPresent(refusals::add);
+            }
+            return;
+        }
+        if (!(value instanceof List<?> elements)) {
+            refusals.add(invalid(path));
+            return;
+        }
+        if (elements.isEmpty() && member.required()) {
+            refusals.add(new ValueRefusal(DocumentsException.Reason.ARGUMENT_MISSING, path));
+        }
+        boolean distinct = CHOICE.equals(member.type()) || REF.equals(member.type());
+        Set<Object> seen = new HashSet<>();
+        for (int position = 0; position < elements.size(); position++) {
+            Object item = elements.get(position);
+            String at = path + "." + position;
+            Optional<ValueRefusal> refused = item == null ? Optional.of(invalid(at)) : element(member, item, at);
+            if (refused.isPresent()) {
+                refusals.add(refused.get());
+            } else if (distinct && !seen.add(item)) {
+                refusals.add(invalid(at));
+            }
+        }
+    }
+
+    /** The refusal of one element {@code value} of {@code member} at {@code path}; empty where it is of its form. */
+    private Optional<ValueRefusal> element(Membership member, Object value, String path) {
+        boolean valid = switch (member.type()) {
+            case BOOLEAN -> value instanceof Boolean;
+            case NUMBER -> value instanceof BigDecimal number && plain(number) <= NUMBER_MAXIMUM;
+            case DATE_TYPE -> value instanceof String text && date(text).isPresent();
+            case DATETIME_TYPE -> value instanceof String text && instant(text).isPresent();
+            case TIME_TYPE -> value instanceof String text && time(text).isPresent();
+            case DURATION_TYPE -> value instanceof String text && millis(text).isPresent();
+            case TEXT -> value instanceof String text && text.indexOf('\u0000') < 0
+                && text.codePointCount(0, text.length()) <= TEXT_MAXIMUM;
+            case REF -> value instanceof String text && addresses.accepts(text);
+            case SECRET_REF -> value instanceof String text && SECRET.matcher(text).matches();
+            case CHOICE -> value instanceof String;
+            default -> false;
+        };
+        if (CHOICE.equals(member.type()) && value instanceof String text && !member.choices().contains(text)) {
+            return Optional.of(new ValueRefusal(DocumentsException.Reason.VALUE_UNDECLARED, path));
+        }
+        return valid ? Optional.empty() : Optional.of(invalid(path));
+    }
+
+    @Override
+    public List<String> stored(Membership member, Object value) {
+        if (!member.many()) {
+            return List.of(storedElement(member.type(), value));
+        }
+        List<String> stored = new ArrayList<>();
+        for (Object element : (List<?>) value) {
+            stored.add(storedElement(member.type(), element));
+        }
+        return List.copyOf(stored);
+    }
+
+    /** One element as stored; called only for an element {@link #check} refused nothing of. */
+    private String storedElement(String type, Object value) {
+        return switch (type) {
+            case NUMBER -> ((BigDecimal) value).toPlainString();
+            case DATETIME_TYPE -> UTC.format(instant((String) value).orElseThrow(() -> unchecked(type)));
+            case TIME_TYPE -> CLOCK.format(time((String) value).orElseThrow(() -> unchecked(type)));
+            case DURATION_TYPE -> Long.toString(millis((String) value).orElseThrow(() -> unchecked(type)));
+            case BOOLEAN -> value.toString();
+            case DATE_TYPE, TEXT, CHOICE, REF, SECRET_REF -> (String) value;
+            default -> throw unchecked(type);
+        };
+    }
+
+    @Override
+    public Object answered(Membership member, List<String> stored) {
+        if (member.many()) {
+            return stored.stream().map(element -> answeredElement(member.type(), element)).toList();
+        }
+        if (stored.size() != 1) {
+            throw new IllegalStateException("a field that is not many holds one element, and holds "
+                + stored.size());
+        }
+        return answeredElement(member.type(), stored.get(0));
+    }
+
+    /** One stored element as an answer carries it. */
+    private static Object answeredElement(String type, String stored) {
+        return switch (type) {
+            case BOOLEAN -> Boolean.valueOf(stored);
+            case NUMBER -> new BigDecimal(stored);
+            case DURATION_TYPE -> normal(Long.parseLong(stored));
+            default -> stored;
+        };
+    }
+
+    /** The characters of the plain notation of {@code number}, computed without writing it. */
+    static long plain(BigDecimal number) {
+        long digits = Math.max((long) number.precision() - number.scale(), 1L);
+        long fraction = Math.max(number.scale(), 0);
+        return digits + fraction + (fraction > 0 ? 1 : 0) + (number.signum() < 0 ? 1 : 0);
+    }
+
+    /** The day {@code text} names in the form {@code YYYY-MM-DD}; empty where it names none. */
+    private static Optional<LocalDate> date(String text) {
+        Matcher form = DATE.matcher(text);
+        if (!form.matches()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(LocalDate.of(Integer.parseInt(form.group(1)), Integer.parseInt(form.group(2)),
+                Integer.parseInt(form.group(3))));
+        } catch (DateTimeException none) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * The instant {@code text} names in the date-time form of RFC 3339 with
+     * at most three digits of the fraction, within the bounds of C7; empty
+     * where it names none, a second of 60 among them. The offset is
+     * subtracted from the local time by hand, since RFC 3339 admits offsets
+     * up to 23:59 and the zone offsets of Java stop at 18:00.
+     */
+    static Optional<Instant> instant(String text) {
+        Matcher form = DATETIME.matcher(text);
+        if (!form.matches()) {
+            return Optional.empty();
+        }
+        try {
+            LocalDateTime local = LocalDateTime.of(Integer.parseInt(form.group(1)), Integer.parseInt(form.group(2)),
+                Integer.parseInt(form.group(3)), Integer.parseInt(form.group(4)), Integer.parseInt(form.group(5)),
+                Integer.parseInt(form.group(6)), millisOf(form.group(7)) * 1_000_000);
+            int offset = 0;
+            if (form.group(9) != null) {
+                int hours = Integer.parseInt(form.group(10));
+                int minutes = Integer.parseInt(form.group(11));
+                if (hours >= HOURS || minutes >= SIXTY) {
+                    return Optional.empty();
+                }
+                offset = (hours * SIXTY + minutes) * SIXTY * ("-".equals(form.group(9)) ? -1 : 1);
+            }
+            Instant at = local.toInstant(ZoneOffset.UTC).minusSeconds(offset);
+            return at.isBefore(EARLIEST) || at.isAfter(LATEST) ? Optional.empty() : Optional.of(at);
+        } catch (DateTimeException none) {
+            return Optional.empty();
+        }
+    }
+
+    /** The time of day {@code text} names as {@code HH:MM:SS} with at most three digits of the fraction. */
+    static Optional<LocalTime> time(String text) {
+        Matcher form = TIME.matcher(text);
+        if (!form.matches()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(LocalTime.of(Integer.parseInt(form.group(1)), Integer.parseInt(form.group(2)),
+                Integer.parseInt(form.group(3)), millisOf(form.group(4)) * 1_000_000));
+        } catch (DateTimeException none) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * The whole number of milliseconds of the duration {@code text} names, at
+     * most {@value Long#MAX_VALUE}; empty where it names none: no component,
+     * a {@code T} without a component after it, a sign, a year, a month or a
+     * week, a fraction on a component but the seconds, more than three digits
+     * of a fraction.
+     */
+    static Optional<Long> millis(String text) {
+        Matcher form = DURATION.matcher(text);
+        if (!form.matches() || (form.group(1) == null && form.group(2) == null && form.group(3) == null
+                && form.group(4) == null) || text.endsWith("T")) {
+            return Optional.empty();
+        }
+        BigInteger total = component(form.group(1), DAY).add(component(form.group(2), HOUR))
+            .add(component(form.group(3), MINUTE)).add(component(form.group(4), SECOND))
+            .add(BigInteger.valueOf(millisOf(form.group(5))));
+        return total.bitLength() < Long.SIZE ? Optional.of(total.longValueExact()) : Optional.empty();
+    }
+
+    /** A whole component of a duration in milliseconds; zero where the duration leaves it out. */
+    private static BigInteger component(String digits, long unit) {
+        return digits == null ? BigInteger.ZERO : new BigInteger(digits).multiply(BigInteger.valueOf(unit));
+    }
+
+    /** The milliseconds of a fraction of a second of at most three digits; zero where there is none. */
+    private static int millisOf(String fraction) {
+        if (fraction == null) {
+            return 0;
+        }
+        StringBuilder digits = new StringBuilder(fraction);
+        while (digits.length() < MILLIS_DIGITS) {
+            digits.append('0');
+        }
+        return Integer.parseInt(digits.toString());
+    }
+
+    /** The normal form of a duration of {@code millis} milliseconds (DEC-0060 C13). */
+    static String normal(long millis) {
+        if (millis == 0) {
+            return "PT0S";
+        }
+        long days = millis / DAY;
+        long rest = millis % DAY;
+        long hours = rest / HOUR;
+        rest %= HOUR;
+        long minutes = rest / MINUTE;
+        rest %= MINUTE;
+        long seconds = rest / SECOND;
+        long fraction = rest % SECOND;
+        StringBuilder text = new StringBuilder("P");
+        if (days > 0) {
+            text.append(days).append('D');
+        }
+        if (hours > 0 || minutes > 0 || seconds > 0 || fraction > 0) {
+            text.append('T');
+            if (hours > 0) {
+                text.append(hours).append('H');
+            }
+            if (minutes > 0) {
+                text.append(minutes).append('M');
+            }
+            if (seconds > 0 || fraction > 0) {
+                text.append(seconds);
+                if (fraction > 0) {
+                    String digits = String.format("%03d", fraction);
+                    text.append('.').append(digits.replaceAll("0+$", ""));
+                }
+                text.append('S');
+            }
+        }
+        return text.toString();
+    }
+
+    private static ValueRefusal invalid(String path) {
+        return new ValueRefusal(DocumentsException.Reason.ARGUMENT_INVALID, path);
+    }
+
+    private static IllegalStateException unchecked(String type) {
+        return new IllegalStateException("a value of type " + type + " is stored only once the check took it");
+    }
+}

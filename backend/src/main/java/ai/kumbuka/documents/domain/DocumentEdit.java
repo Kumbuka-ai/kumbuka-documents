@@ -13,23 +13,34 @@ import java.util.Optional;
 /**
  * What an edit call changes on a document, in its declared form: the
  * arguments have passed the form checks of the adapters (C1.2). A field the
- * call leaves out stays as it is; {@code null} is a field left out (C7.4), so
- * an edit removes nothing. The slug is frozen and the language is no field an
+ * call leaves out stays as it is; {@code null} in {@code fields} is a field
+ * left out (C7.4), so an edit removes no field of the head. The slug is frozen and the language is no field an
  * edit changes (REA-0001 S4, S6). The order names the slugs of all sections of
  * the document in their new order; that it names each of them once is an
- * object rule, decided against the sections that stand.
+ * object rule, decided against the sections that stand. The values of the
+ * declared fields write each field they name as a whole (DEC-0060 C3) and
+ * leave the others as they are; there, and only there, {@code null} removes
+ * the value of a field. They are checked against the schema version the
+ * document carries by the domain service ({@link FieldValues}).
  *
  * @param title   the new title, where the call sends one
  * @param purpose the new purpose, where the call sends one
  * @param summary the new summary, where the call sends one
  * @param order   the new order of the sections, where the call sends one
+ * @param values  the values of the declared fields the call sends; none where it sends no {@code values}
  */
 public record DocumentEdit(Optional<String> title, Optional<String> purpose, Optional<String> summary,
-                           Optional<List<String>> order) {
+                           Optional<List<String>> order, SentValues values) {
 
-    /** An edit of the head alone, without an order. */
+    /** An edit of the head alone, without an order and without values. */
     public DocumentEdit(Optional<String> title, Optional<String> purpose, Optional<String> summary) {
         this(title, purpose, summary, Optional.empty());
+    }
+
+    /** An edit of the head and the order, without values. */
+    public DocumentEdit(Optional<String> title, Optional<String> purpose, Optional<String> summary,
+                        Optional<List<String>> order) {
+        this(title, purpose, summary, order, SentValues.NONE);
     }
 
     /** The most characters a summary holds (the sections concept, provisional until measured). */
@@ -42,7 +53,9 @@ public record DocumentEdit(Optional<String> title, Optional<String> purpose, Opt
      * so that two calls that differ never share a fingerprint, and a create
      * never shares one with an edit. An order is a last part, written only
      * where the call sends one, so that an edit without an order keeps the
-     * fingerprint it had before the order was a field.
+     * fingerprint it had before the order was a field; the values follow it,
+     * written only where the call sends a field, marked so that they never
+     * read as an order.
      */
     String fingerprint(String scope, String folder, String slug, String conflictToken) {
         StringBuilder text = new StringBuilder();
@@ -51,6 +64,10 @@ public record DocumentEdit(Optional<String> title, Optional<String> purpose, Opt
             text.append(part.length()).append(':').append(part);
         }
         order.map(slugs -> "=" + listed(slugs)).ifPresent(part -> text.append(part.length()).append(':').append(part));
+        if (!values.isEmpty()) {
+            String part = "values=" + values.fingerprint();
+            text.append(part.length()).append(':').append(part);
+        }
         return text.toString();
     }
 

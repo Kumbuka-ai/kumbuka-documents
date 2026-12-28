@@ -23,6 +23,7 @@ import ai.kumbuka.documents.surface.SurfaceException;
 import ai.kumbuka.documents.surface.Verb;
 import ai.kumbuka.documents.surface.VerbSurface;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quarkus.security.identity.SecurityIdentity;
 import jakarta.ws.rs.Consumes;
@@ -85,7 +86,7 @@ public class McpAdapter {
         }
         Object parsed;
         try {
-            parsed = json.readValue(body == null ? "" : body, Object.class);
+            parsed = parsed(json, body == null ? "" : body);
         } catch (JsonProcessingException unreadable) {
             return answer(failure(null, -32700, messages.parseError(), null));
         }
@@ -107,6 +108,17 @@ public class McpAdapter {
             case "tools/call" -> answer(call(id, params));
             default -> answer(failure(id, -32601, messages.methodUnknown(), null));
         };
+    }
+
+    /**
+     * The JSON-RPC request {@code body}, read by {@code json}, the mapper of
+     * the service, with every number that carries a fraction or an exponent
+     * read from its literal as an exact decimal, never through a binary
+     * floating point value, so that the value of a declared field of type
+     * number reaches the service as it was sent (DEC-0060 C12).
+     */
+    static Object parsed(ObjectMapper json, String body) throws JsonProcessingException {
+        return json.readerFor(Object.class).with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue(body);
     }
 
     @SuppressWarnings("unchecked")
