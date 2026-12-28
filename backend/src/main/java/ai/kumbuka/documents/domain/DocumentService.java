@@ -126,14 +126,18 @@ import java.util.stream.Collectors;
  * statement for the page.
  *
  * <p>A create in a folder with a schema version lays the document down
- * carrying the version in force of the folder, and a create and an edit write
- * the values of its declared fields (REA-0002 S3, S4): checked as a whole
- * against the version the document carries before anything is written, each
- * field written as a whole, a value that changes counted as an effective
- * change of the document ({@link FieldValues}). Every answer that shows a
- * document as a read with {@code include=meta} does shows its schema version
- * and its values ({@link DocumentView}); no call changes the schema version of
- * a document.
+ * carrying the version in force of the folder, a create and an edit write
+ * the values of its declared fields, and a write those of a section
+ * (REA-0002 S3, S4): checked as a whole against the version the document
+ * carries -- for a section, read under the lock of its document -- before
+ * anything is written, each field written as a whole, a value that changes
+ * counted as an effective change of its owner ({@link FieldValues}). Every
+ * answer that shows a document as a read with {@code include=meta} does shows
+ * its schema version and its values ({@link DocumentView}), and every answer
+ * that shows a section the values of the section ({@link SectionView}). A
+ * raise alone changes the schema version of a document ({@link #raise}): to
+ * the version in force of its folder, its whole stock of values checked
+ * against it first; no other call changes it.
  */
 @ApplicationScoped
 public class DocumentService {
@@ -420,7 +424,11 @@ public class DocumentService {
      * <p>The sums come from one aggregate of the store, and the rows of the
      * outline are read without their bodies; the full document reads the bodies
      * of the rows of its page alone, once the page is cut, and the tags of the
-     * rows of its page by one statement for the page. The availability of
+     * rows of its page by one statement for the page. Every row carries the
+     * values of the declared fields of its section under {@code values}, the
+     * empty object where it holds none, read for the page with the statements
+     * of {@link FieldValues#shown(Document, List)}, whatever the number of its
+     * rows. The availability of
      * each row is computed at the time of the read ({@link Availability}).
      *
      * @param scope   the slug of the scope, as the call addresses it
@@ -455,10 +463,13 @@ public class DocumentService {
         SectionLine last = page.get(page.size() - 1);
         Map<Long, String> bodies = request.projection().withBodies()
             ? sections.bodies(document.id(), page.get(0).ordinal(), last.ordinal()) : Map.of();
-        Map<UUID, List<String>> attached = tags.ofSections(page.stream().map(SectionLine::id).toList());
+        List<UUID> ids = page.stream().map(SectionLine::id).toList();
+        Map<UUID, List<String>> attached = tags.ofSections(ids);
+        Map<UUID, Map<String, Object>> valued = values.shown(document, ids);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (SectionLine line : page) {
             Map<String, Object> row = line.fields(now, attached.getOrDefault(line.id(), List.of()));
+            row.put(SentValues.ARGUMENT, valued.getOrDefault(line.id(), Map.of()));
             if (request.projection().withBodies()) {
                 row.put("body", Objects.requireNonNull(bodies.get(line.ordinal()), "the body of a row of the page"));
             }
@@ -512,9 +523,9 @@ public class DocumentService {
      * the others stay, and a required field is judged at the state after the
      * call (REA-0002 S4, DEC-0060 C3; {@link FieldValues}). A value that
      * changes is an effective change of the document under the rule above;
-     * values equal to those that stand change nothing. No call changes the
-     * schema version a document carries. The answer shows the schema version
-     * and the values.
+     * values equal to those that stand change nothing. An edit never changes
+     * the schema version a document carries; a raise does ({@link #raise}).
+     * The answer shows the schema version and the values.
      *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
@@ -551,6 +562,87 @@ public class DocumentService {
         if (document.change(edit, reordered || revalued, new Stamp(caller, after(standing.conflictToken(), now)))) {
             documents.save(document);
         }
+        idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
+            document.id(), now)));
+        return valued(scope, document);
+    }
+
+    /**
+     * Raises the document at {@code folder}/{@code slug} of {@code scope} to
+     * the schema version in force of its folder (REA-0002 S4, A3), an
+     * explicit act under the permission to change a document, which it
+     * implies, and under its conflict token (ADR-0017). No argument names a
+     * version: the target is the version in force, read in this transaction.
+     *
+     * <p>The checks, in this order: the lock and the retirement of the scope,
+     * read now and again once the document is locked, as for an edit; the
+     * conflict token required ({@code CONFLICT_TOKEN_MISSING}); a repeated
+     * idempotency key with the same arguments answers the document its first
+     * call raised, as it now stands, with other arguments
+     * {@code IDEMPOTENCY_KEY_REUSED} (C10.4); the document locked and read
+     * again under the lock, a former address refused with
+     * {@code ADDRESS_MOVED} and a document in the trash with
+     * {@code TRANSITION_REFUSED}, as for an edit; the token compared under the
+     * lock, a stale one refused with the document as it stands; then the row
+     * of its folder read under a shared lock ({@link FolderRepository#share})
+     * and its version in force with it, and {@code TRANSITION_REFUSED} where
+     * there is none -- the folder {@code default}, which takes no
+     * declaration, and a folder without a schema version -- or where the
+     * document carries it already. A withdrawn folder refuses nothing, as it
+     * refuses no edit. A document laid down without a schema version in a
+     * folder that has one since is raised as any other.
+     *
+     * <p>The values are then checked as a whole against the version in force,
+     * before anything is written ({@link FieldValues#raised}): the values of
+     * the document after the act, with its required fields, and the values
+     * that stand on each of its sections, without them; a refusal names the
+     * paths, {@code values.<field>} and {@code sections.<section>.values.<field>},
+     * and no value, and writes nothing. The act then deletes the values the
+     * call replaces or removes, sets the schema version of the document, its
+     * version raised by one and its time and token to
+     * {@code max(now, token + 1 µs)} (C10.1), and lays down the values the
+     * call sends, in this order, which the triggers of V10 admit. The answer
+     * shows the document as it then stands, with its schema version and its
+     * values.
+     *
+     * @param scope          the slug of the scope, as the call addresses it
+     * @param caller         the acting subject, to whom an idempotency key belongs
+     * @param folder         the folder of the document
+     * @param slug           the slug of the document
+     * @param conflictToken  the conflict token the caller read, where the call sends one
+     * @param sent           the values the call sends with the raise; {@link SentValues#NONE} where it sends none
+     * @param idempotencyKey the idempotency key, where the call sends one
+     */
+    @PermissionsAllowed(value = PERMISSION_EDIT, permission = ScopePermission.class, params = "scope")
+    public DocumentView raise(String scope, String caller, String folder, String slug, Optional<String> conflictToken,
+                              SentValues sent, Optional<String> idempotencyKey) {
+        Scope target = writable(scope, caller);
+        Instant now = now();
+        String token = conflictToken
+            .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
+        String fingerprint = raising(scope, folder, slug, token, sent);
+        if (idempotencyKey.isPresent()) {
+            Optional<DocumentView> repeated = repeated(scope, caller, idempotencyKey.get(), fingerprint, now);
+            if (repeated.isPresent()) {
+                return repeated.get();
+            }
+        }
+        Document document = lockedLive(scope, target.id(), new DocumentPath(folder, slug, Optional.empty()));
+        requireWritableNow(target.id());
+        DocumentView standing = view(scope, document);
+        if (!standing.token().equals(token)) {
+            throw DocumentsException.stale(standing.withValues(values.shown(document)));
+        }
+        Optional<SchemaVersion> inForce = Folders.DEFAULT.equals(folder) ? Optional.empty()
+            : folderRows.share(target.id(), folder).flatMap(row -> values.inForce(target.id(), row));
+        if (inForce.isEmpty() || document.schemaVersionId().equals(Optional.of(inForce.get().id()))) {
+            throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
+        }
+        FieldValues.Write raised = values.raised(document, inForce.get(), sent);
+        values.raise(document, raised, () -> {
+            document.raise(inForce.get().id(), new Stamp(caller, after(standing.conflictToken(), now)));
+            documents.raise(document);
+        });
         idempotencyKey.ifPresent(key -> keys.spend(new IdempotencyKey(target.id(), caller, key, fingerprint,
             document.id(), now)));
         return valued(scope, document);
@@ -623,7 +715,7 @@ public class DocumentService {
             throw DocumentsException.offenders(DocumentsException.Reason.CURSOR_FOREIGN, List.of(AFTER));
         }
         Instant now = now();
-        return index.page(scope, scopeId, view(scope, document), section.map(found -> view(scope, document, found,
+        return index.page(scope, scopeId, view(scope, document), section.map(found -> bare(scope, document, found,
             now)), request, tenants.current());
     }
 
@@ -651,6 +743,22 @@ public class DocumentService {
      * write whose fields equal what stands moves nothing; a changed body moves
      * the version, the time and the token; a changed title alone moves the time
      * and the token and not the version. The document is not touched.
+     *
+     * <p><strong>The values</strong> of the declared fields of the section
+     * ({@code values}, REA-0002 S3) are checked against the schema version
+     * the document carries, read under the lock of the document this call
+     * takes first, in its transaction, before anything is written: on a free
+     * address once the title and the body are found sent, on a section that
+     * stands once its token is compared, with the refusals, codes and paths
+     * of an edit, but that no field is required on a section
+     * ({@link FieldValues#prepared(Document, Optional, SentValues)}). A
+     * section of a document without a schema version takes no field. Each
+     * field the call names is written as a whole, {@code null} removes the
+     * value of a section that stands, and the others stay. A changed value of
+     * a section that stands moves its version, its time and its token as a
+     * changed body does, and leaves its edges and the document untouched; a
+     * section laid down with values moves its document as every section laid
+     * down does.
      *
      * <p>A repeated idempotency key with the same arguments answers the section
      * its first call wrote, as it now stands; with other arguments, or where the
@@ -1908,9 +2016,12 @@ public class DocumentService {
         if (!missing.isEmpty()) {
             throw DocumentsException.offenders(DocumentsException.Reason.ARGUMENT_MISSING, missing);
         }
+        Optional<FieldValues.Write> valued = write.values().isEmpty() ? Optional.empty()
+            : Optional.of(values.prepared(document, Optional.empty(), write.values()));
         Section laid = sections.insert(new Section(UUID.randomUUID(), document, section,
             sections.lastOrdinal(document.id()) + 1, write.title().orElseThrow(), write.body().orElseThrow(),
             new Stamp(caller, now)));
+        valued.ifPresent(checked -> values.write(document, laid, checked));
         index.derive(scope, laid, write.references(), now);
         document.touch(new Stamp(caller, after(DocumentView.conflictTokenOf(document), now)));
         documents.save(document);
@@ -1930,7 +2041,11 @@ public class DocumentService {
         String token = conflictToken
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
         SectionView current = current(scope, document, section, token, now);
-        Section.Outcome outcome = section.change(write, new Stamp(caller, after(current.conflictToken(), now)));
+        Optional<FieldValues.Write> valued = write.values().isEmpty() ? Optional.empty()
+            : Optional.of(values.prepared(document, Optional.of(section), write.values()));
+        boolean revalued = valued.map(checked -> values.write(document, section, checked)).orElse(false);
+        Section.Outcome outcome = section.change(write, revalued, new Stamp(caller,
+            after(current.conflictToken(), now)));
         if (outcome != Section.Outcome.NOTHING) {
             sections.save(section);
         }
@@ -1970,6 +2085,21 @@ public class DocumentService {
      */
     private static String removal(String scope, String folder, String slug, String section, String token) {
         return fingerprint("remove", scope, folder, slug, section, token);
+    }
+
+    /**
+     * The fingerprint of a raise call, which a repeated idempotency key is held
+     * against (C10.4): its address and its token as a trash writes them, and
+     * the values it sends as a last part where it sends a field, as an edit
+     * writes them.
+     */
+    private static String raising(String scope, String folder, String slug, String token, SentValues sent) {
+        String fingerprint = fingerprint("raise", scope, folder, slug, token);
+        if (sent.isEmpty()) {
+            return fingerprint;
+        }
+        String part = "values=" + sent.fingerprint();
+        return fingerprint + part.length() + ':' + part;
     }
 
     /**
@@ -2069,7 +2199,7 @@ public class DocumentService {
     }
 
     /**
-     * The document as the answers of a create and an edit show it: with its
+     * The document as the answers of a create, an edit and a raise show it: with its
      * tags, its schema version and the values of its declared fields; for a
      * document without a schema version no statement more than for its tags.
      */
@@ -2077,7 +2207,11 @@ public class DocumentService {
         return view(scope, document).withValues(values.shown(document));
     }
 
-    /** The section as a read with {@code include=meta} shows it at {@code now}: with its tags and its machine fields. */
+    /**
+     * The section as a read with {@code include=meta} shows it at {@code now}:
+     * with its tags, the values of its declared fields and its machine
+     * fields.
+     */
     private SectionView described(String scope, Document document, Section section, Instant now) {
         return view(scope, document, section, now).withDerived(machineFields.ofSection(section.id()).stream()
             .map(field -> DerivedField.of(field, section.version())).toList());
@@ -2089,17 +2223,34 @@ public class DocumentService {
             .getOrDefault(document.id(), List.of()));
     }
 
-    /** The section as a caller reads it at {@code now}, with its own tags: one statement for them. */
+    /**
+     * The section as a caller reads it at {@code now}, with its own tags and
+     * the values of its declared fields: one statement for the tags, and for
+     * a section of a document with a schema version four for the values
+     * ({@link FieldValues#shown(Document, Section)}).
+     */
     private SectionView view(String scope, Document document, Section section, Instant now) {
+        return bare(scope, document, section, now).withValues(values.shown(document, section));
+    }
+
+    /**
+     * The section at {@code now} with its own tags and without its values,
+     * for what reads no field of it but its address and its token: the read
+     * of its edges and the comparison of a token.
+     */
+    private SectionView bare(String scope, Document document, Section section, Instant now) {
         return SectionView.of(scope, document, section, tags.ofSections(List.of(section.id()))
             .getOrDefault(section.id(), List.of()), now);
     }
 
-    /** The section as it stands, where {@code token} is its token; else refused with it (C10.2). */
+    /**
+     * The section as it stands, where {@code token} is its token, without its
+     * values; else refused with it, its values among its fields (C10.2).
+     */
     private SectionView current(String scope, Document document, Section section, String token, Instant now) {
-        SectionView current = view(scope, document, section, now);
+        SectionView current = bare(scope, document, section, now);
         if (!current.token().equals(token)) {
-            throw DocumentsException.stale(current);
+            throw DocumentsException.stale(current.withValues(values.shown(document, section)));
         }
         return current;
     }

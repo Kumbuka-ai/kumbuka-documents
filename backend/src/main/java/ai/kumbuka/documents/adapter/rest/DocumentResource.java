@@ -80,7 +80,8 @@ import java.util.Optional;
  *
  * <p>The section path, one segment more: {@code GET
  * /api/{scope}/{folder}/{document}/{section}} reads a section, {@code include}
- * a query parameter; {@code PUT} on it writes the section, its fields in the
+ * a query parameter; {@code PUT} on it writes the section, its fields and the
+ * values of its declared fields ({@code values}) in the
  * body, its conflict token in {@code If-Match} and its idempotency key in
  * {@code Idempotency-Key} -- a {@code PUT} because the caller names the address
  * and the call puts the section there, laying it down where the address is
@@ -104,6 +105,12 @@ import java.util.Optional;
  * {@code {"fields": {...}, "model": "...", "node": "...", "input_version": n}}
  * with {@code node} free: as for a tag, no conflict token and no idempotency
  * key, and {@code If-Match} and {@code Idempotency-Key} are not read.
+ * {@code POST /api/{scope}/{folder}/{document}:raise} raises a document to
+ * the schema version in force of its folder (REA-0002 S4, A3), a colon verb
+ * because the act is no plain change of fields: its values in the body as
+ * {@code {"values": {...}}}, the body optional, its conflict token in
+ * {@code If-Match} and its idempotency key in {@code Idempotency-Key}, as for
+ * an edit; it is no verb of the section path.
  *
  * <p>A path of one segment after {@code /api} is the scope, and carries one
  * verb: {@code POST /api/{scope}:digest} reads the catalogue of the scope
@@ -240,6 +247,7 @@ public class DocumentResource {
             case DIGEST -> Response.ok(DigestPayload.of(surface.digest(arguments, caller)),
                 MediaType.APPLICATION_JSON).build();
             case DERIVE -> object(200, surface.derive(arguments, caller));
+            case RAISE -> object(200, surface.raise(arguments, caller));
         };
     }
 
@@ -286,7 +294,7 @@ public class DocumentResource {
      * The route a method and a path stand for; empty where no route of the
      * service is at the path: a scope (one segment), a folder (two), a
      * document (three) and a section (four). The colon verbs are
-     * {@code :digest} on a scope, {@code :trash} on a document,
+     * {@code :digest} on a scope, {@code :trash} and {@code :raise} on a document,
      * {@code :remove}, {@code :curate} and {@code :protect} on a section, and
      * {@code :tag_attach}, {@code :tag_detach} and {@code :derive} on both, each with
      * {@code POST} on the last segment alone; every other colon segment
@@ -306,7 +314,8 @@ public class DocumentResource {
         }
         List<Verb> carried = switch (segments.length) {
             case 2 -> List.of(Verb.CREATE, Verb.QUERY);
-            case 3 -> List.of(Verb.READ, Verb.EDIT, Verb.TRASH, Verb.TAG_ATTACH, Verb.TAG_DETACH, Verb.DERIVE);
+            case 3 -> List.of(Verb.READ, Verb.EDIT, Verb.TRASH, Verb.TAG_ATTACH, Verb.TAG_DETACH, Verb.DERIVE,
+                Verb.RAISE);
             default -> List.of(Verb.READ, Verb.WRITE, Verb.REMOVE, Verb.CURATE, Verb.PROTECT, Verb.TAG_ATTACH,
                 Verb.TAG_DETACH, Verb.DERIVE);
         };
@@ -351,7 +360,7 @@ public class DocumentResource {
     /** Whether {@code verb} is carried by a colon segment on its object's path, never by the bare path. */
     private static boolean colonVerb(Verb verb) {
         return switch (verb) {
-            case REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST, DERIVE -> true;
+            case REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST, DERIVE, RAISE -> true;
             case CREATE, READ, EDIT, QUERY, WRITE -> false;
         };
     }
@@ -365,7 +374,7 @@ public class DocumentResource {
     private static String method(Verb verb) {
         return switch (verb) {
             case READ, QUERY -> "GET";
-            case CREATE, REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST, DERIVE -> "POST";
+            case CREATE, REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST, DERIVE, RAISE -> "POST";
             case EDIT -> "PATCH";
             case WRITE -> "PUT";
         };
@@ -383,7 +392,7 @@ public class DocumentResource {
         List<String> queryNames = switch (verb) {
             case READ -> List.of("include", AFTER);
             case QUERY -> route.inBody() ? List.of() : QUERY_ARGUMENTS;
-            case CREATE, EDIT, WRITE, REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST, DERIVE ->
+            case CREATE, EDIT, WRITE, REMOVE, CURATE, PROTECT, TRASH, TAG_ATTACH, TAG_DETACH, DIGEST, DERIVE, RAISE ->
                 List.of();
         };
         Map<String, Object> arguments = new LinkedHashMap<>();
@@ -407,14 +416,14 @@ public class DocumentResource {
             }
             case READ -> arguments.put(ADDRESS, address(route));
             case EDIT, WRITE, CURATE -> {
-                bodyMembers(verb, body, verb == Verb.EDIT ? List.of(FIELDS, ArgumentNames.VALUES) : List.of(FIELDS),
+                bodyMembers(verb, body, verb == Verb.CURATE ? List.of(FIELDS) : List.of(FIELDS, ArgumentNames.VALUES),
                     arguments);
                 arguments.put(ADDRESS, address(route));
                 token(headers.getHeaderString("If-Match")).ifPresent(token -> arguments.put(CONFLICT_TOKEN, token));
                 arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));
             }
-            case REMOVE, PROTECT, TRASH -> {
-                bodyMembers(verb, body, List.of(), arguments);
+            case REMOVE, PROTECT, TRASH, RAISE -> {
+                bodyMembers(verb, body, verb == Verb.RAISE ? List.of(ArgumentNames.VALUES) : List.of(), arguments);
                 arguments.put(ADDRESS, address(route));
                 token(headers.getHeaderString("If-Match")).ifPresent(token -> arguments.put(CONFLICT_TOKEN, token));
                 arguments.put(IDEMPOTENCY_KEY, headers.getHeaderString(IDEMPOTENCY_KEY_HEADER));

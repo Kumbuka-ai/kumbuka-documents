@@ -52,7 +52,8 @@ class AdministrationSurfaceIT {
 
     private static final List<String> TOOLS = List.of("documents_create", "documents_read", "documents_edit",
         "documents_query", "documents_write", "documents_remove", "documents_curate", "documents_protect",
-        "documents_trash", "documents_tag_attach", "documents_tag_detach", "documents_digest", "documents_derive");
+        "documents_trash", "documents_tag_attach", "documents_tag_detach", "documents_digest", "documents_derive",
+        "documents_raise");
 
     @Test
     @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)

@@ -15,6 +15,7 @@ import jakarta.enterprise.inject.Alternative;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -49,7 +50,7 @@ public class RecordingReadFilter implements ReadFilter {
     }
 
     @Override
-    public Map<String, Object> filter(UUID scopeId, UUID document, List<Membership> members,
+    public Map<String, Object> filter(UUID scopeId, UUID document, Optional<UUID> section, List<Membership> members,
                                       Map<String, Object> values) {
         CALLS.incrementAndGet();
         Map<String, Object> shown = new LinkedHashMap<>(values);

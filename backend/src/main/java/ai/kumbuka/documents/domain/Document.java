@@ -31,8 +31,10 @@ import java.util.UUID;
  * <p>An edit changes the head -- title, purpose and summary -- through
  * {@link #change}, which also counts a new order of the sections and a
  * changed value of a declared field, both written by the caller before, as a
- * change of the document; the slug, the folder, the language and the schema
- * version stay as laid down. A section appended or removed changes the
+ * change of the document; the slug, the folder and the language stay as laid
+ * down. The schema version changes by a raise alone ({@link #raise}), whose
+ * column the repository writes by a statement of its own
+ * ({@code DocumentRepository#raise}). A section appended or removed changes the
  * outline, which is data of the document, through {@link #touch}. A trash
  * moves it from live to the trash through {@link #trash}, which writes the
  * columns of the trash ({@code trashed_by}, {@code trashed_at}), and a restore
@@ -123,9 +125,12 @@ public class Document {
 
     /**
      * The schema version it carries (V10): the version in force of its folder
-     * when it was laid down; absent in {@code default}, in a folder without a
-     * schema version and for a document laid down before V10. Never changed
-     * after the insert by a call of this step.
+     * when it was laid down, or when it was last raised; absent in
+     * {@code default}, in a folder without a schema version and for a document
+     * laid down before V10 and never raised. Mapped as not updatable, so that
+     * no flush of a change of the document writes it: the raise sets it here
+     * and the repository writes it by one statement of its own
+     * ({@code DocumentRepository#raise}).
      */
     @Column(name = "schema_version_id", updatable = false)
     private @Nullable UUID schemaVersionId;
@@ -204,6 +209,23 @@ public class Document {
         this.version = version + 1;
         stamp(change);
         return true;
+    }
+
+    /**
+     * Raises it to the schema version {@code version}, the version in force
+     * of its folder (REA-0002 S4): the version rises by one, and the time of
+     * the change becomes the conflict token and {@code updated_at}, its
+     * subject {@code contributor}. The caller has checked the values of the
+     * document and of its sections against {@code version} before, and
+     * writes the column through the repository, since the mapping does not.
+     *
+     * @param version the identity of the schema version it carries from now on
+     * @param change  who raises it and when, the time never earlier than the token it replaces
+     */
+    void raise(UUID version, Stamp change) {
+        this.schemaVersionId = version;
+        this.version = this.version + 1;
+        stamp(change);
     }
 
     /**

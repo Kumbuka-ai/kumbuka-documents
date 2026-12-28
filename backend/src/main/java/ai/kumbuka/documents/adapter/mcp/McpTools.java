@@ -21,9 +21,9 @@ import java.util.Objects;
  * The tools of {@code tools/list}, generated from the declaration (C4.2): one
  * per call, named by its identity, its arguments a JSON Schema closed at every
  * level the declaration describes member by member -- {@code values} of
- * create and edit, an object whose members the schema version of the document
- * decides, is described as an object and its members are held by the service
- * --, every fixed value of an argument enumerated as the declaration
+ * create, edit, write and raise, an object whose members the schema version
+ * of the document decides, is described as an object and its members are
+ * held by the service --, every fixed value of an argument enumerated as the declaration
  * declares it (C4.7), an array argument as a list of texts, each held to the
  * pattern the declaration names for its items, where it names one, a
  * member of {@code fields} the call clears with {@code null}

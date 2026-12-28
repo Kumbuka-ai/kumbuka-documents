@@ -70,7 +70,7 @@ public record SectionHit(String scope, String folder, String document, String sl
             row.validUntil().map(SectionHit::micros), row.guarded(),
             Document.TRASHED.equals(row.documentExistence()) ? Document.TRASHED : row.existence(), row.version(),
             micros(row.createdAt()), micros(row.updatedAt()), row.creator(), row.contributor(),
-            micros(row.conflictToken()), TagAttachment.inByteOrder(tags), List.of());
+            micros(row.conflictToken()), TagAttachment.inByteOrder(tags), List.of(), Optional.empty());
         Map<String, Object> complete = view.fields(false);
         complete.put(SectionMember.TOKENS_ESTIMATED.member(), OutlineTotals.estimate(row.size()));
         summaryState.ifPresent(state -> complete.put(SummaryState.MEMBER, state));

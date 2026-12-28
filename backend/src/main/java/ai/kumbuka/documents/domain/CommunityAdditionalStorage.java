@@ -26,7 +26,7 @@ import java.util.UUID;
 public class CommunityAdditionalStorage implements AdditionalStorage {
 
     @Override
-    public void written(UUID scopeId, UUID document, List<Membership> members,
+    public void written(UUID scopeId, UUID document, Optional<UUID> section, List<Membership> members,
                         Map<String, Optional<List<String>>> written) {
         // the community edition keeps no value beside the rows of V10
     }

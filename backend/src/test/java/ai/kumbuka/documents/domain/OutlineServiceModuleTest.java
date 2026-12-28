@@ -90,8 +90,8 @@ class OutlineServiceModuleTest {
         assertThat(outline.sections()).extracting(row -> row.get("slug")).containsExactly("part-1", "part-2",
             "part-3");
         assertThat(outline.sections().get(0)).containsOnlyKeys("slug", "title", "size", "availability", "version",
-            "tags");
-        assertThat(outline.sections().get(0)).containsEntry("tags", List.of());
+            "tags", "values");
+        assertThat(outline.sections().get(0)).containsEntry("tags", List.of()).containsEntry("values", Map.of());
         verify(sections, never()).bodies(document.id(), 1, 3);
     }
 

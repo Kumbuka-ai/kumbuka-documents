@@ -154,11 +154,11 @@ class ExportUnitModuleTest {
             + "\"witnessed\":false,\"written_at\":\"2026-12-24T08:11:00Z\",\"written_by\":\"probe-agent\"},"
             + "\"value\":[\"alpha\"]}},\"existence\":\"live\",\"language_effective\":\"en\",\"protected\":false,"
             + "\"slug\":\"intro\",\"tags\":[\"beta\"],\"title\":\"Intro \",\"updated_at\":\"2026-12-24T08:05:00Z\","
-            + "\"version\":1}},{\"address\":\"documents://probe/default/notes/after\",\"conflict_token\":"
+            + "\"values\":{},\"version\":1}},{\"address\":\"documents://probe/default/notes/after\",\"conflict_token\":"
             + "\"2026-12-24T08:06:00Z\",\"fields\":{\"availability\":\"active\",\"body\":\"\u00e9 vs e\u0301\","
             + "\"contributor\":\"probe-writer\",\"created_at\":\"2026-12-24T08:06:00Z\",\"creator\":\"probe-writer\","
             + "\"existence\":\"live\",\"language_effective\":\"en\",\"protected\":false,\"slug\":\"after\",\"tags\":[],"
-            + "\"title\":\"After\",\"updated_at\":\"2026-12-24T08:06:00Z\",\"version\":1}}]}");
+            + "\"title\":\"After\",\"updated_at\":\"2026-12-24T08:06:00Z\",\"values\":{},\"version\":1}}]}");
         assertThat(unit.bytes())
             .as("the combining accent stays two characters in UTF-8, the precomposed letter one")
             .containsSequence(0x65, 0xCC, 0x81).containsSequence(0xC3, 0xA9);
@@ -267,7 +267,7 @@ class ExportUnitModuleTest {
                     + "\"created_at\":\"2026-12-24T08:00:00.123456Z\",\"creator\":\"probe-writer\",\"existence\":"
                     + "\"live\",\"language_effective\":\"en\",\"protected\":false,\"slug\":\"s").append(n)
                 .append("\",\"tags\":").append(array(tokens(prefixes.get(n - 1), 4_000))).append(",\"title\":\"T")
-                .append(n).append("\",\"updated_at\":\"2026-12-24T08:00:00.123456Z\",\"version\":1}}");
+                .append(n).append("\",\"updated_at\":\"2026-12-24T08:00:00.123456Z\",\"values\":{},\"version\":1}}");
         }
         expected.append("]}");
         assertThat(text).isEqualTo(expected.toString());
@@ -310,7 +310,7 @@ class ExportUnitModuleTest {
                     + "\"created_at\":\"2026-12-24T08:00:00.123456Z\",\"creator\":\"probe-writer\",\"existence\":"
                     + "\"live\",\"language_effective\":\"en\",\"protected\":false,\"slug\":\"s").append(n)
                 .append("\",\"tags\":[],\"title\":\"T").append(n).append("\",\"updated_at\":"
-                    + "\"2026-12-24T08:00:00.123456Z\",\"version\":1}}");
+                    + "\"2026-12-24T08:00:00.123456Z\",\"values\":{},\"version\":1}}");
         }
         expected.append("]}");
         assertThat(unit.text()).isEqualTo(expected.toString());

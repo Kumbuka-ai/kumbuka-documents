@@ -21,14 +21,15 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /**
  * A test double of the additional storage (DEC-0060 C11), enabled by
  * {@link WithTestParts} alone: it keeps what each write handed it, by the
- * document and the names of the fields written. It holds no test.
+ * document, the section where a section owns the values, and the names of the
+ * fields written. It holds no test.
  */
 @Alternative
 @ApplicationScoped
 public class RecordingAdditionalStorage implements AdditionalStorage {
 
-    /** One write as the storage took it: the document and the fields written, by name. */
-    public record Taken(UUID document, Map<String, Optional<List<String>>> written) {
+    /** One write as the storage took it: the document, the section if any, and the fields written, by name. */
+    public record Taken(UUID document, Optional<UUID> section, Map<String, Optional<List<String>>> written) {
     }
 
     private static final List<Taken> TAKEN = new CopyOnWriteArrayList<>();
@@ -39,8 +40,8 @@ public class RecordingAdditionalStorage implements AdditionalStorage {
     }
 
     @Override
-    public void written(UUID scopeId, UUID document, List<Membership> members,
+    public void written(UUID scopeId, UUID document, Optional<UUID> section, List<Membership> members,
                         Map<String, Optional<List<String>>> written) {
-        TAKEN.add(new Taken(document, Map.copyOf(written)));
+        TAKEN.add(new Taken(document, section, Map.copyOf(written)));
     }
 }

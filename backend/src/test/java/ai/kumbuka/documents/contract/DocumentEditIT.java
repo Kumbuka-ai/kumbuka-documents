@@ -205,7 +205,7 @@ class DocumentEditIT {
         assertThat(put.statusCode()).as(put.asString()).isEqualTo(405);
         assertThat(put.header("Allow")).isEqualTo("GET, PATCH, POST");
         assertThat(put.jsonPath().getList("data.accepts")).containsExactly("read", "edit", "trash", "tag_attach",
-            "tag_detach", "derive");
+            "tag_detach", "derive", "raise");
     }
 
     /** Lays down a document and answers the answer of its create. */

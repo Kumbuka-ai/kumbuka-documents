@@ -59,7 +59,7 @@ import java.util.function.Supplier;
  * body -- and the object rules the domain service holds. The transaction opens
  * on its public methods (C1.4), with the tenant bound (C19.3).
  *
- * <p>An edit, a write and a trash resolve their document, a remove, a
+ * <p>An edit, a raise, a write and a trash resolve their document, a remove, a
  * curate and a protect their section, and a tag attach, a tag detach and a derive their
  * document or section, through the read before their own
  * permission is checked, so that an absent
@@ -76,8 +76,8 @@ import java.util.function.Supplier;
  * the scope holds it -- answers the redirect, whatever the read asks for,
  * where the read of the object would answer {@code NOT_FOUND}, after the
  * scope's visibility and the form of every argument (REA-0001 A1). An edit, a
- * write, a remove, a curate, a protect, a trash, a tag attach, a tag detach
- * and a derive on a former address pass
+ * raise, a write, a remove, a curate, a protect, a trash, a tag attach, a tag
+ * detach and a derive on a former address pass
  * the resolution through the read, and the domain service refuses them with
  * {@code ADDRESS_MOVED} where it would refuse an absent object, after the
  * permission and the lock of the scope.
@@ -273,10 +273,36 @@ public class VerbSurface {
     }
 
     /**
+     * Raises a document to the schema version in force of its folder under
+     * its conflict token, with the values the call sends (REA-0002 S4, A3),
+     * and answers it as it then stands. The document is resolved through the
+     * read first, as for an edit, so that an absent one answers
+     * {@code NOT_FOUND} before the permission of the raise; the domain service
+     * decides the permission -- {@code documents.document.edit}, which the act
+     * implies --, the lock of the scope, the token, the state of the document
+     * and of its folder, and the values against the version in force.
+     */
+    public Answer raise(Arguments arguments, Caller caller) {
+        ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);
+        AddressParser.Address address = arguments.target();
+        if (moved(scope, address).isEmpty()) {
+            permitted(() -> documents.read(scope.slug(), scope.id(), address.folder(), address.slug()));
+        }
+        DocumentView document = permitted(() -> documents.raise(scope.slug(), caller.subject(), address.folder(),
+            address.slug(), arguments.conflictToken(), arguments.raised(), arguments.idempotencyKey()));
+        PlatformLog.written(Verb.RAISE.name(false), PlatformLog.TechnicalAddress.of(document),
+            PlatformLog.ScopeId.of(scope));
+        return shape.of(document, caller);
+    }
+
+    /**
      * Writes a section: lays it down on a free address of a document that
-     * stands, or writes it in place under its conflict token (REA-0001 S6, D7).
-     * The document is resolved through the read first, so that an absent one
-     * answers {@code NOT_FOUND} before the permission of the write.
+     * stands, or writes it in place under its conflict token (REA-0001 S6, D7),
+     * with the values of its declared fields where the call sends them,
+     * checked by the domain service against the schema version the document
+     * carries (REA-0002 S3). The document is resolved through the read first,
+     * so that an absent one answers {@code NOT_FOUND} before the permission of
+     * the write.
      */
     public Written write(Arguments arguments, Caller caller) {
         ScopeDirectory.VisibleScope scope = visible(arguments.scope(), caller);

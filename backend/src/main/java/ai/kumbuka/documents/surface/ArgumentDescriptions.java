@@ -30,6 +30,12 @@ public interface ArgumentDescriptions {
     String values(Bound fields, Bound elements);
 
     @Message
+    String sectionValues(Bound fields, Bound elements);
+
+    @Message
+    String raiseValues(Bound fields, Bound elements);
+
+    @Message
     String fields();
 
     @Message

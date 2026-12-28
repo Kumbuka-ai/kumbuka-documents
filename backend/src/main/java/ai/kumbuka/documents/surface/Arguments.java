@@ -22,6 +22,7 @@ import ai.kumbuka.documents.domain.QueryModel;
 import ai.kumbuka.documents.domain.Projection;
 import ai.kumbuka.documents.domain.SectionCuration;
 import ai.kumbuka.documents.domain.SectionWrite;
+import ai.kumbuka.documents.domain.SentValues;
 
 import java.util.Optional;
 
@@ -33,7 +34,7 @@ import java.util.Optional;
  * @param scope          the slug of the scope the call addresses
  * @param address        the address of the document or the section, for a read, an edit, a write and a remove
  * @param draft          what a create lays down
- * @param edit           what an edit changes
+ * @param edit           what an edit changes; for a raise, the values it sends, held as an edit of them alone
  * @param write          what a write writes
  * @param withBody       whether a read of a section reads its body ({@code include=body})
  * @param conflictToken  the conflict token an edit, a write, a remove, a curate, a protect or a trash presents,
@@ -197,6 +198,18 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
             Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
+    /**
+     * The arguments of a raise: the address of a document, its conflict token
+     * where the call sends one, the values it sends -- held as an edit that
+     * changes nothing but them, which the domain service never reads as an
+     * edit --, and the idempotency key.
+     */
+    public static Arguments raise(AddressParser.Address address, Optional<String> conflictToken, SentValues values,
+                                  Optional<String> idempotencyKey) {
+        return edit(address, conflictToken, new DocumentEdit(Optional.empty(), Optional.empty(), Optional.empty(),
+            Optional.empty(), values), idempotencyKey);
+    }
+
     /** The arguments of a write. */
     public static Arguments write(AddressParser.Address address, Optional<String> conflictToken, SectionWrite write,
                                   Optional<String> idempotencyKey) {
@@ -278,6 +291,11 @@ public record Arguments(String scope, Optional<AddressParser.Address> address, O
     /** What an edit changes. */
     public DocumentEdit changed() {
         return edit.orElseThrow(() -> new IllegalStateException("the call changes no document"));
+    }
+
+    /** The values a raise sends with it; {@link SentValues#NONE} where it sends none. */
+    public SentValues raised() {
+        return changed().values();
     }
 
     /** What a curate sets. */

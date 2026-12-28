@@ -81,7 +81,9 @@ import java.util.UUID;
  * of their bytes by {@link ExportUnit}, not by the statement, whose collation
  * is not that order. The schema version and the values of the declared fields
  * of the document are read with the head, by the statements a read of the
- * document makes ({@link FieldValues#shown}).
+ * document makes ({@link FieldValues#shown(Document)}), and the values of the
+ * sections of a page with the page, by the statements of a page of the
+ * outline ({@link FieldValues#shown(Document, List)}).
  * The writer of the run writes them into the local temporary file of the open
  * part of the archive, within the transaction of the unit; it sends nothing
  * to the store there. The export as a whole is no snapshot:
@@ -228,7 +230,8 @@ public class ExportRun {
             List<Section> page = sections.pageOfDocument(scopeId, document.id(), after, SECTION_PAGE);
             List<UUID> ids = page.stream().map(Section::id).toList();
             List<MachineField> fields = machineFields.ofSectionsIn(scopeId, ids);
-            Optional<UnitOutcome> stopped = sectionsWritten(scopeId, address, page, fields, writer);
+            Map<UUID, Map<String, Object>> valued = values.shown(document, ids);
+            Optional<UnitOutcome> stopped = sectionsWritten(scopeId, address, page, fields, valued, writer);
             if (stopped.isPresent()) {
                 return stopped.get();
             }
@@ -248,7 +251,8 @@ public class ExportRun {
      * where every section was written.
      */
     private Optional<UnitOutcome> sectionsWritten(UUID scopeId, String address, List<Section> page,
-                                                  List<MachineField> fields, ExportUnitWriter writer)
+                                                  List<MachineField> fields, Map<UUID, Map<String, Object>> valued,
+                                                  ExportUnitWriter writer)
             throws IOException {
         if (page.isEmpty()) {
             return Optional.empty();
@@ -256,7 +260,8 @@ public class ExportRun {
         Optional<Map<UUID, List<String>>> attached = pageTags(scopeId, page);
         if (attached.isPresent()) {
             for (Section section : page) {
-                if (!writer.section(ExportUnit.section(address, section, attached.get(), fields))) {
+                if (!writer.section(ExportUnit.section(address, section, attached.get(), fields,
+                        valued.getOrDefault(section.id(), Map.of())))) {
                     return Optional.of(UnitOutcome.STOPPED);
                 }
             }
@@ -270,7 +275,8 @@ public class ExportRun {
             if (sectionTags.size() > TAG_MAXIMUM) {
                 return Optional.of(UnitOutcome.OVERSIZE);
             }
-            if (!writer.section(ExportUnit.section(address, section, Map.of(section.id(), sectionTags), fields))) {
+            if (!writer.section(ExportUnit.section(address, section, Map.of(section.id(), sectionTags), fields,
+                    valued.getOrDefault(section.id(), Map.of())))) {
                 return Optional.of(UnitOutcome.STOPPED);
             }
         }

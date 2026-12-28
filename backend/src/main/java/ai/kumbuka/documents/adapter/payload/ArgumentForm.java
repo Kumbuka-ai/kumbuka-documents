@@ -109,7 +109,7 @@ public final class ArgumentForm {
     private static final char NUL = '\u0000';
     /** The calls a document address carries, as a refusal on it names them. */
     private static final List<Verb> DOCUMENT_VERBS = List.of(Verb.READ, Verb.EDIT, Verb.TRASH, Verb.TAG_ATTACH,
-        Verb.TAG_DETACH, Verb.DERIVE);
+        Verb.TAG_DETACH, Verb.DERIVE, Verb.RAISE);
     /** The calls a section address carries, as a refusal on it names them. */
     private static final List<Verb> SECTION_VERBS = List.of(Verb.READ, Verb.WRITE, Verb.REMOVE, Verb.CURATE,
         Verb.PROTECT, Verb.TAG_ATTACH, Verb.TAG_DETACH, Verb.DERIVE);
@@ -148,6 +148,7 @@ public final class ArgumentForm {
             case TAG_ATTACH, TAG_DETACH -> tagged(arguments, caller);
             case DIGEST -> digest(arguments);
             case DERIVE -> derive(arguments, fields, caller);
+            case RAISE -> raise(arguments, caller);
         };
     }
 
@@ -313,8 +314,8 @@ public final class ArgumentForm {
     }
 
     /**
-     * The member {@code values} of a create or an edit, in its form, before
-     * any scope is looked at and before its tree is copied element by
+     * The member {@code values} of a create, an edit, a write or a raise, in
+     * its form, before any scope is looked at and before its tree is copied element by
      * element ({@link #exact}) or fingerprinted -- the MCP adapter has copied
      * the outer map of the arguments flat before, which takes this member
      * over by reference and walks nothing below it: absent,
@@ -372,9 +373,11 @@ public final class ArgumentForm {
     }
 
     /**
-     * The arguments of a write. At least one of its fields is sent, as for an
-     * edit; that a write on a free address sends both is decided once the
-     * section is looked for (REA-0001 D7). A title holds its bound, holds no
+     * The arguments of a write. At least one of its fields is sent, or
+     * {@code values}, as for an edit; that a write on a free address sends
+     * both its title and its body is decided once the section is looked for
+     * (REA-0001 D7). {@code values} has the form {@link #values} holds, as for
+     * an edit (REA-0002 S3). A title holds its bound, holds no
      * U+0000 and is not blank. A body is held, in this order, against its
      * bound of 65536 bytes in UTF-8 ({@code BODY_OVERSIZE}), never cut and
      * never split, and against the Markdown a section takes
@@ -389,16 +392,39 @@ public final class ArgumentForm {
     private static Arguments write(Map<String, Object> arguments, Map<String, Object> fields, Caller caller) {
         required(arguments, ADDRESS);
         text(arguments, ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY);
-        if (fields.isEmpty()) {
+        if (fields.isEmpty() && !arguments.containsKey(VALUES)) {
             throw SurfaceException.offenders(RefusalCode.ARGUMENT_MISSING, List.of(FIELDS));
         }
+        SentValues values = values(arguments);
         Optional<String> title = optionalBounded(fields, TITLE, SectionWrite.TITLE_MAXIMUM);
         Optional<String> body = fields.containsKey(BODY) ? Optional.of(body(fields.get(BODY))) : Optional.empty();
         AddressParser.Address address = section(given(arguments, ADDRESS), caller);
         BodyReferences references = body.map(text -> ReferenceForm.of(text, address.scope(), FIELD + BODY))
             .orElse(BodyReferences.NONE);
         return Arguments.write(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)),
-            new SectionWrite(title, body, references), key(arguments));
+            new SectionWrite(title, body, references, values), key(arguments));
+    }
+
+    /**
+     * The arguments of a raise (REA-0002 S4): the address of a document,
+     * required; {@code values}, in the form {@link #values} holds, where the
+     * call sends it; the conflict token and the idempotency key, texts where
+     * sent, the token required by the object rule {@code CONFLICT_TOKEN_MISSING}
+     * (C8.7), as for an edit. It names no version and takes no
+     * {@code fields}: either is an unknown argument. The address of a section
+     * carries no raise, refused with {@code VERB_NOT_CARRIED} naming the calls
+     * a section address carries, as for an edit and a trash.
+     */
+    private static Arguments raise(Map<String, Object> arguments, Caller caller) {
+        required(arguments, ADDRESS);
+        text(arguments, ADDRESS, CONFLICT_TOKEN, IDEMPOTENCY_KEY);
+        SentValues values = values(arguments);
+        AddressParser.Address address = complete(given(arguments, ADDRESS), caller);
+        if (address.section().isPresent()) {
+            throw SurfaceException.accepts(RefusalCode.VERB_NOT_CARRIED, caller.names(SECTION_VERBS));
+        }
+        return Arguments.raise(address, Optional.ofNullable((String) arguments.get(CONFLICT_TOKEN)), values,
+            key(arguments));
     }
 
     /**

@@ -41,7 +41,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * create, an edit and a read call each where the order says -- the type check
  * on every write that names a field, the additional storage on every write
  * that changes a value, the read filter on every read of the values, whose
- * verdict the answer then shows.
+ * verdict the answer then shows --, and a write of a section and its read
+ * call them as well, the section named to the storage and to the filter.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -104,6 +105,34 @@ class ReplaceablePartsIT {
         int reads = RecordingReadFilter.calls();
         MoveCalls.Answer read = ValueCalls.read(Surface.REST, SCOPE, FOLDER, "parts-doc");
         assertThat(RecordingReadFilter.calls()).as("the read passed the filter").isGreaterThan(reads);
+        assertThat(read.body().getMap("fields.values")).as("the read shows what the filter lets through: "
+            + read.raw()).isEmpty();
+    }
+
+    @Test
+    void a_write_of_a_section_asks_the_type_check_hands_the_storage_its_section_and_its_read_passes_the_filter() {
+        DatabaseResource.scope(SCOPE);
+        if (FolderCalls.read(SCOPE, FOLDER).statusCode() == 404) {
+            ValueCalls.declared(SCOPE, FOLDER, "{\"note\":{\"type\":\"text\"},\"size\":{\"type\":\"number\"}}");
+        }
+        ValueCalls.created(Surface.REST, SCOPE, FOLDER, "parts-sectioned", null);
+        int checks = SwitchableTypeCheck.calls();
+        int taken = RecordingAdditionalStorage.taken().size();
+
+        MoveCalls.Answer written = ValueCalls.written(Surface.MCP, SCOPE, FOLDER, "parts-sectioned", "intro", null,
+            "{\"title\":\"Intro\",\"body\":\"Text.\"}", "{\"note\":\"on the section\"}");
+        assertThat(SwitchableTypeCheck.calls()).as("the write asked the type check").isGreaterThan(checks);
+        assertThat(RecordingAdditionalStorage.taken()).as("the write handed the storage what it wrote, with its "
+            + "section").hasSize(taken + 1).last().satisfies(write -> {
+                assertThat(write.section()).isPresent();
+                assertThat(write.written()).isEqualTo(Map.of("note", Optional.of(List.of("on the section"))));
+            });
+        assertThat(written.body().getString("fields.values.note")).isEqualTo("on the section");
+
+        RecordingReadFilter.hide("note");
+        int reads = RecordingReadFilter.calls();
+        MoveCalls.Answer read = ValueCalls.readSection(Surface.REST, SCOPE, FOLDER, "parts-sectioned", "intro");
+        assertThat(RecordingReadFilter.calls()).as("the read of the section passed the filter").isGreaterThan(reads);
         assertThat(read.body().getMap("fields.values")).as("the read shows what the filter lets through: "
             + read.raw()).isEmpty();
     }

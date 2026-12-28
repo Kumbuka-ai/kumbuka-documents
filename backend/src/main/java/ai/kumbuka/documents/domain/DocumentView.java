@@ -47,8 +47,8 @@ import java.util.UUID;
  *                      shows it: a query alone; empty for every other answer
  * @param valued        its schema version and the values of its declared fields, where the answer shows them:
  *                      every answer that shows the document as a read with {@code include=meta} does -- the
- *                      read itself, its outline and its full document, the answers of create, edit, remove,
- *                      trash, restore, and of tag_attach, tag_detach and derive on the document, the object a
+ *                      read itself, its outline and its full document, the answers of create, edit, raise,
+ *                      remove, trash, restore, and of tag_attach, tag_detach and derive on the document, the object a
  *                      repeated idempotency key answers, and the document a refusal
  *                      {@code CONFLICT_TOKEN_STALE} carries; empty for an object of a query, an entry of the
  *                      catalogue and a document the emptying of the trash answers

@@ -22,11 +22,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The calls the contract tests of the values of declared fields make, on REST
- * and on MCP: a create and an edit with {@code values} sent as the JSON text
- * the test writes, so that a number travels with the literal the test chose
- * and never through a writer that reformats it; a read with
- * {@code include=meta}; the folder of a scope declared with a schema version;
- * and the rows of the store as the migrator counts them. Every helper that
+ * and on MCP: a create, an edit, a write of a section and a raise with
+ * {@code values} sent as the JSON text the test writes, so that a number
+ * travels with the literal the test chose and never through a writer that
+ * reformats it; a read of a document or a section with {@code include=meta};
+ * the folder of a scope declared with a schema version; and the rows of the
+ * store as the migrator counts them. Every helper that
  * needs a call to succeed fails loudly where it is refused; it holds no test.
  */
 final class ValueCalls {
@@ -87,6 +88,94 @@ final class ValueCalls {
         }
         return mcp("documents_edit", "{\"address\":\"" + address(scope, folder, slug) + "\",\"conflict_token\":\""
             + token + "\"" + (members.isEmpty() ? "" : "," + members) + "}");
+    }
+
+    /**
+     * A write of the section {@code section} of {@code slug} in {@code folder}
+     * of {@code scope}, under {@code token} where given, with {@code fields}
+     * and {@code values}, each a JSON text or none, and {@code key} where
+     * given.
+     */
+    static MoveCalls.Answer write(Surface surface, String scope, String folder, String slug, String section,
+                                  String token, String fields, String values, String key) {
+        StringBuilder members = new StringBuilder();
+        if (fields != null) {
+            members.append("\"fields\":").append(fields);
+        }
+        if (values != null) {
+            members.append(members.isEmpty() ? "" : ",").append("\"values\":").append(values);
+        }
+        if (surface == Surface.REST) {
+            RequestSpecification call = given().contentType("application/json").redirects().follow(false);
+            if (token != null) {
+                call = call.header("If-Match", "\"" + token + "\"");
+            }
+            if (key != null) {
+                call = call.header("Idempotency-Key", key);
+            }
+            return MoveCalls.rest(call.body("{" + members + "}").put("/api/" + scope + "/" + folder + "/" + slug
+                + "/" + section));
+        }
+        return mcp("documents_write", "{\"address\":\"" + address(scope, folder, slug) + "/" + section + "\""
+            + (token == null ? "" : ",\"conflict_token\":\"" + token + "\"")
+            + (key == null ? "" : ",\"idempotency_key\":\"" + key + "\"")
+            + (members.isEmpty() ? "" : "," + members) + "}");
+    }
+
+    /** A write of a section that must succeed; answers its answer. */
+    static MoveCalls.Answer written(Surface surface, String scope, String folder, String slug, String section,
+                                    String token, String fields, String values) {
+        MoveCalls.Answer answer = write(surface, scope, folder, slug, section, token, fields, values, null);
+        assertThat(answer.refused()).as("the section is written: " + answer.raw()).isFalse();
+        return answer;
+    }
+
+    /**
+     * A raise of {@code slug} in {@code folder} of {@code scope} under
+     * {@code token} where given, with {@code values}, a JSON text or none, and
+     * {@code key} where given.
+     */
+    static MoveCalls.Answer raise(Surface surface, String scope, String folder, String slug, String token,
+                                  String values, String key) {
+        if (surface == Surface.REST) {
+            RequestSpecification call = given().contentType("application/json").redirects().follow(false);
+            if (token != null) {
+                call = call.header("If-Match", "\"" + token + "\"");
+            }
+            if (key != null) {
+                call = call.header("Idempotency-Key", key);
+            }
+            return MoveCalls.rest(call.body(values == null ? "" : "{\"values\":" + values + "}")
+                .post("/api/" + scope + "/" + folder + "/" + slug + ":raise"));
+        }
+        return mcp("documents_raise", "{\"address\":\"" + address(scope, folder, slug) + "\""
+            + (token == null ? "" : ",\"conflict_token\":\"" + token + "\"")
+            + (key == null ? "" : ",\"idempotency_key\":\"" + key + "\"")
+            + (values == null ? "" : ",\"values\":" + values) + "}");
+    }
+
+    /** A read of the section {@code section} of {@code slug} in {@code folder} of {@code scope}, with meta. */
+    static MoveCalls.Answer readSection(Surface surface, String scope, String folder, String slug, String section) {
+        if (surface == Surface.REST) {
+            return MoveCalls.rest(given().redirects().follow(false).queryParam("include", "meta")
+                .get("/api/" + scope + "/" + folder + "/" + slug + "/" + section));
+        }
+        return mcp("documents_read", "{\"address\":\"" + address(scope, folder, slug) + "/" + section
+            + "\",\"include\":\"meta\"}");
+    }
+
+    /**
+     * How many rows of {@code table} hang on the sections of the document
+     * {@code slug} of {@code folder}, or on its section {@code section} where
+     * given, past every policy.
+     */
+    static long sectionRows(String scopeId, String folder, String slug, String section, String table) {
+        String sections = "(SELECT s.id FROM documents.section s JOIN documents.document d ON d.id = s.document_id "
+            + "WHERE d.scope_id = '" + scopeId + "' AND d.folder = '" + folder + "' AND d.slug = '" + slug + "'"
+            + (section == null ? "" : " AND s.slug = '" + section + "'") + ")";
+        String where = "field_value".equals(table) ? "section_id IN " + sections
+            : "field_value_id IN (SELECT id FROM documents.field_value WHERE section_id IN " + sections + ")";
+        return DatabaseResource.countPastPolicies("SELECT count(*) FROM documents." + table + " WHERE " + where);
     }
 
     /** A read of {@code slug} in {@code folder} of {@code scope} with {@code include=meta}. */

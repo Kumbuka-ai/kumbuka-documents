@@ -142,6 +142,33 @@ public class DocumentRepository {
     }
 
     /**
+     * Writes the raise of a document this transaction holds under its lock
+     * (REA-0002 S4): first its changes as {@link #save} writes them -- the
+     * version, the time, the token and {@code contributor} --, then its
+     * schema version by an UPDATE of that column alone, scoped to the scope
+     * and the identity of the document, which the column grant of V10 carries
+     * and the trigger {@code document_schema_version_held} of V10 holds: every
+     * value of the document and of its sections must then be one of a field of
+     * that version. The mapping of the column is not updatable, so that no
+     * other change of a document ever writes it.
+     *
+     * @throws IllegalStateException where the statement updates other than one row
+     */
+    @Transactional
+    public void raise(Document document) {
+        save(document);
+        UUID version = document.schemaVersionId()
+            .orElseThrow(() -> new IllegalStateException("a raised document carries a schema version"));
+        int updated = entities.createQuery("UPDATE Document d SET d.schemaVersionId = :version "
+                + "WHERE d.scopeId = :scope AND d.id = :id")
+            .setParameter("version", version).setParameter(SCOPE, document.scopeId())
+            .setParameter("id", document.id()).executeUpdate();
+        if (updated != 1) {
+            throw new IllegalStateException("the raise of a document updated " + updated + " rows");
+        }
+    }
+
+    /**
      * Deletes a document this transaction has locked: the emptying of the
      * trash, the one call that deletes a document (REA-0001 S12). The database
      * takes its sections, its tag attachments, its edges and its attachment

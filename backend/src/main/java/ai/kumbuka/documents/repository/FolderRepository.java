@@ -33,7 +33,7 @@ import java.util.UUID;
  *
  * <p>Every statement that finds a row binds the scope in its own statement
  * ({@link #of}, {@link #find}, {@link #findById}, {@link #keys},
- * {@link #lock}); the refresh
+ * {@link #lock}, {@link #share}); the refresh
  * under a lock and the update of a row address the row such a statement found,
  * by its identity. The table's restrictive
  * policy {@code folder_scope_visible} holds for INSERT alone, so without that
@@ -93,6 +93,21 @@ public class FolderRepository {
     @Transactional
     public Optional<Folder> lock(UUID scopeId, String selector) {
         return bySelector(scopeId, selector).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultStream()
+            .findFirst().map(this::underLock);
+    }
+
+    /**
+     * The row of the folder {@code selector} of the scope {@code scopeId},
+     * under a shared lock for the transaction ({@code PESSIMISTIC_READ}) and
+     * read again under it (C11.1): the raise of a document reads the schema
+     * version in force of the folder under it, and a declaration, which
+     * locks the row to change it ({@link #lock}), waits until the raise ends,
+     * so that no version is laid down between the read and the end of the
+     * raise; other raises and reads do not wait.
+     */
+    @Transactional
+    public Optional<Folder> share(UUID scopeId, String selector) {
+        return bySelector(scopeId, selector).setLockMode(LockModeType.PESSIMISTIC_READ).getResultStream()
             .findFirst().map(this::underLock);
     }
 

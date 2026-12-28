@@ -16,6 +16,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,20 +26,24 @@ import java.util.UUID;
  * The values of the declared fields in the store (V10). The access API lives
  * here and nowhere else (C17.1), bound to the tenant and in a transaction on
  * every public method (C19.3). The runtime role holds SELECT and INSERT on
- * both tables, DELETE on field_value alone, and no UPDATE (V10): create and
- * edit lay a value and its elements down ({@link #insert}), edit deletes the value that stands of a
- * field it writes anew or removes, its elements with it by the cascade of V10,
- * and fails where the deletion does not take exactly that value
- * ({@link #delete}), and a read reads the values of one document
- * ({@link #ofDocument}).
+ * both tables, DELETE on field_value alone, and no UPDATE (V10): create, edit,
+ * raise and write lay a value and its elements down ({@link #insert}) on a
+ * document or a section; edit, raise and write delete the value that stands
+ * of a field they write anew or remove, its elements with it by the cascade of
+ * V10, and fail where the deletion does not take exactly that value
+ * ({@link #delete}); a read reads the values of one document
+ * ({@link #ofDocument}), of one section ({@link #ofSection}), of the sections
+ * of a page ({@link #ofSections}), and a raise those of every section of its
+ * document ({@link #ofSectionsOfDocument}).
  *
  * <p>Every statement binds the scope in its own statement, as the statements
  * of the schema versions do: the tables carry restrictive policies for INSERT
  * and, field_value, for DELETE alone, so without that binding a read of a session of the tenant
  * would reach the rows of every scope of the tenant; the tenant policy and the
- * ORM bind the tenant. The values of one document are read with one
- * statement, whatever their number, by the unique index of the owner and the
- * definition and the unique index of the value and the position.
+ * ORM bind the tenant. The values of one owner, and of the sections of a page
+ * or of a document, are read with one statement, whatever their number, by
+ * the unique index of the owner and the definition and the unique index of
+ * the value and the position.
  */
 @ApplicationScoped
 @TenantBound
@@ -60,20 +65,82 @@ public class FieldValueRepository {
      */
     @Transactional
     public List<StoredValue> ofDocument(UUID scopeId, UUID documentId) {
-        List<Object[]> rows = entities.createQuery("SELECT v.id, v.fieldDefinitionId, i.value FROM FieldValue v "
-                + "LEFT JOIN FieldValueItem i ON i.fieldValueId = v.id AND i.scopeId = :scope "
+        return List.copyOf(grouped(entities.createQuery("SELECT v.documentId, v.id, v.fieldDefinitionId, i.value "
+                + "FROM FieldValue v LEFT JOIN FieldValueItem i ON i.fieldValueId = v.id AND i.scopeId = :scope "
                 + "WHERE v.scopeId = :scope AND v.documentId = :document ORDER BY v.id, i.position", Object[].class)
-            .setParameter(SCOPE, scopeId).setParameter("document", documentId).getResultList();
-        Map<UUID, Held> held = new LinkedHashMap<>();
+            .setParameter(SCOPE, scopeId).setParameter("document", documentId).getResultList())
+            .getOrDefault(documentId, List.of()));
+    }
+
+    /**
+     * The values of the section {@code sectionId} of the scope
+     * {@code scopeId}, as {@link #ofDocument} reads those of a document: one
+     * statement.
+     */
+    @Transactional
+    public List<StoredValue> ofSection(UUID scopeId, UUID sectionId) {
+        return ofSections(scopeId, List.of(sectionId)).getOrDefault(sectionId, List.of());
+    }
+
+    /**
+     * The values of the sections {@code sectionIds} of the scope
+     * {@code scopeId}, by section, each with its elements in the order of
+     * their positions: one statement for every section of a page, whatever
+     * their number, and none where the page names no section; a section
+     * without a value is absent.
+     */
+    @Transactional
+    public Map<UUID, List<StoredValue>> ofSections(UUID scopeId, Collection<UUID> sectionIds) {
+        if (sectionIds.isEmpty()) {
+            return Map.of();
+        }
+        return grouped(entities.createQuery("SELECT v.sectionId, v.id, v.fieldDefinitionId, i.value "
+                + "FROM FieldValue v LEFT JOIN FieldValueItem i ON i.fieldValueId = v.id AND i.scopeId = :scope "
+                + "WHERE v.scopeId = :scope AND v.sectionId IN :sections ORDER BY v.id, i.position", Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter("sections", sectionIds).getResultList());
+    }
+
+    /**
+     * The values of every section of the document {@code documentId} of the
+     * scope {@code scopeId}, by the slug of the section, the sections in the
+     * order of the outline: one statement, whatever the number of the
+     * sections; a section without a value is absent. The raise of a document
+     * checks them against the version it raises the document to.
+     */
+    @Transactional
+    public Map<String, List<StoredValue>> ofSectionsOfDocument(UUID scopeId, UUID documentId) {
+        return grouped(entities.createQuery("SELECT s.slug, v.id, v.fieldDefinitionId, i.value "
+                + "FROM FieldValue v JOIN Section s ON s.id = v.sectionId "
+                + "LEFT JOIN FieldValueItem i ON i.fieldValueId = v.id AND i.scopeId = :scope "
+                + "WHERE v.scopeId = :scope AND s.documentId = :document ORDER BY s.ordinal, v.id, i.position",
+                Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter("document", documentId).getResultList());
+    }
+
+    /**
+     * The rows {@code (owner, value, definition, element)} of one statement,
+     * as values by their owner in the order the statement found the owners:
+     * each value with its elements in the order of the rows, a value without
+     * an element with none.
+     */
+    private static <K> Map<K, List<StoredValue>> grouped(List<Object[]> rows) {
+        Map<K, Map<UUID, Held>> held = new LinkedHashMap<>();
         for (Object[] row : rows) {
-            Held value = held.computeIfAbsent((UUID) row[0], id -> new Held((UUID) row[1], new ArrayList<>()));
-            if (row[2] != null) {
-                value.elements().add((String) row[2]);
+            @SuppressWarnings("unchecked")
+            K owner = (K) row[0];
+            Held value = held.computeIfAbsent(owner, key -> new LinkedHashMap<>())
+                .computeIfAbsent((UUID) row[1], id -> new Held((UUID) row[2], new ArrayList<>()));
+            if (row[3] != null) {
+                value.elements().add((String) row[3]);
             }
         }
-        List<StoredValue> stored = new ArrayList<>();
-        held.forEach((id, value) -> stored.add(new StoredValue(id, value.definition(), value.elements())));
-        return List.copyOf(stored);
+        Map<K, List<StoredValue>> stored = new LinkedHashMap<>();
+        held.forEach((owner, values) -> {
+            List<StoredValue> owned = new ArrayList<>();
+            values.forEach((id, value) -> owned.add(new StoredValue(id, value.definition(), value.elements())));
+            stored.put(owner, List.copyOf(owned));
+        });
+        return stored;
     }
 
     /** A value as its rows are read: its field definition and the elements found so far. */
