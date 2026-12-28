@@ -1232,8 +1232,11 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     without a position, decided where the fields of the folder are read.
     Before the statement, the read filter of the edition is asked, for every
     declared field the filter names, whether the caller may filter by it;
-    the community edition admits every field, and an edition that refuses
-    one refuses the call itself, naming the path of the field and no value.
+    the community edition admits every field; an edition that does not admit
+    one refuses the call itself, and is to name the path of the field and no
+    value -- the service hands it the field and the path alone. The member
+    `values` compared on its own, which names no field (`values eq 1`), is
+    `ARGUMENT_INVALID` naming `filter`, as `document` compared on its own is.
     No refusal repeats a value the call sent. The fields are resolved after
     the scope's visibility and the cursor, so a scope the caller does not see
     answers `NOT_FOUND` first.

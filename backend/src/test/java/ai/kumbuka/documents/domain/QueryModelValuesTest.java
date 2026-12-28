@@ -109,9 +109,21 @@ class QueryModelValuesTest {
             .as("a filter on an unknown field shares no fingerprint with a valid one").isNotIn(a1, b1, a2);
         Filter plain = (Filter) QueryModel.parseQuery("title eq 'a'", QueryModel.Target.DOCUMENT);
         assertThat(plain.deferred()).isEmpty();
-        assertThat(plain.fingerprint()).as("a filter without values keeps the fingerprint of the system model")
-            .isEqualTo(((Filter) QueryModel.parse("title eq 'a'")).fingerprint());
+        assertThat(plain.fingerprint()).as("a filter without values keeps the fingerprint it had before the values, "
+            + "measured on the base of this change, so that a cursor handed out then stays valid")
+            .isEqualTo("add9b68c6b73925b8dce7e9eed4a9c388908e46eaf1d7d76d34b1f851610723d");
         assertThat(plain.fingerprint()).isNotIn(a1, b1, a2);
+    }
+
+    @Test
+    void the_member_values_compared_on_its_own_names_no_field_and_is_invalid_naming_the_filter() {
+        assertThat(waiting("values eq 1", QueryModel.Target.DOCUMENT).refusal())
+            .contains(Filter.Refusal.invalid("filter"));
+        assertThat(waiting("document/values eq 1", QueryModel.Target.SECTION).refusal())
+            .contains(Filter.Refusal.invalid("filter"));
+        assertThat(QueryModel.parseQuery("values eq 1 and title eq 'a'", QueryModel.Target.DOCUMENT))
+            .as("a type the parser refuses before the end is a defect of the grammar, as on a system field")
+            .isEqualTo(new QueryModel.Unreadable(13));
     }
 
     @Test

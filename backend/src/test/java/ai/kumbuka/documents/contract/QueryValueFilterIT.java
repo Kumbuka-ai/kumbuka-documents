@@ -229,6 +229,38 @@ class QueryValueFilterIT {
         expected.put("values/scores/all(v: v in (1.5, 2))", "alpha charlie delta echo foxtrot");
         expected.put("values/old eq 'kept'", "alpha");
         expected.put("values/old ne null", "alpha");
+        expected.put("values/amount ne 10 and values/amount ne 9 and values/amount ne 1.5 and values/amount ne -1 "
+            + "and values/amount ne 0.12345678901234567890 and values/amount ne 1000", "");
+        expected.put("values/flag eq true and values/flag eq false", "");
+        expected.put("values/flag ne true and values/flag ne false", "charlie delta echo foxtrot");
+        expected.put("values/flag ne true and values/flag ne false and values/flag ne null", "");
+        expected.put("values/day ne 2026-01-10 and values/day ne 2026-02-01 and values/day ne null", "");
+        expected.put("values/day gt 2026-02-01", "");
+        expected.put("values/day ge 2026-02-02", "");
+        expected.put("values/at ne 2026-06-01T10:00:00Z and values/at ne 2026-06-01T09:00:00Z and values/at ne null",
+            "");
+        expected.put("values/at gt 2026-06-01T10:00:00Z", "");
+        expected.put("values/at ge 2026-06-01T10:00:00.001Z", "");
+        expected.put("values/at in (2026-06-01T10:00:00.001Z)", "");
+        expected.put("values/clock ne 08:30:00 and values/clock ne 17:45:00 and values/clock ne null", "");
+        expected.put("values/clock gt 17:45:00", "");
+        expected.put("values/clock ge 17:45:01", "");
+        expected.put("values/clock in (09:00:00)", "");
+        expected.put("values/span ne duration'PT2H' and values/span ne duration'PT90M' and values/span ne null", "");
+        expected.put("values/span gt duration'PT2H'", "");
+        expected.put("values/span ge duration'PT2H0.001S'", "");
+        expected.put("values/span in (duration'PT91M')", "");
+        expected.put("values/note ne 'Alpha note' and values/note ne 'Bravo 50%_x' and values/note ne null", "");
+        expected.put("values/note gt 'C'", "");
+        expected.put("values/note ge 'Bravo 50%_y'", "");
+        expected.put("startswith(values/note, 'Bravo 50%_y')", "");
+        expected.put("endswith(values/note, 'Alpha')", "");
+        expected.put("values/level ne 'open' and values/level ne 'gone' and values/level ne null", "");
+        expected.put("values/level in ('closed')", "");
+        expected.put("values/link ne '" + LINK_A + "' and values/link ne '" + LINK_B + "' and values/link ne null",
+            "");
+        expected.put("values/link in ('" + LINK_A + "x')", "");
+        expected.put("values/secret ne 'vault:a' and values/secret ne 'vault:b' and values/secret ne null", "");
         expected.put("values/flag eq true or values/amount lt 0", "alpha delta");
         expected.put("not (values/amount gt 1)", "delta echo");
         expected.put("values/level eq 'open' and values/amount gt 100", "foxtrot");

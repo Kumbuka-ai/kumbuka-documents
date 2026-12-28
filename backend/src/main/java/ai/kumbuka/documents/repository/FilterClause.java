@@ -131,8 +131,10 @@ import java.util.function.Function;
  * true for {@code all}. A number and a duration are compared as
  * {@code numeric}, a date, a datetime and a time as such: both sides cast
  * through the SQL fragment of {@code sql()}, the cast of the element under a
- * {@code CASE} on the field definition of its value, so that no element of
- * another field is cast; text, choice, ref, secret_ref and boolean compare
+ * {@code CASE} on the field definition of its value, which PostgreSQL
+ * evaluates only where its condition holds (its documentation of
+ * {@code CASE}, an assumption of this class, not a guard), so that an element
+ * of another field is not cast; text, choice, ref, secret_ref and boolean compare
  * as stored. The operators each type takes, the literal forms and the
  * refusals naming {@code filter.values.<field>} or
  * {@code filter.document.values.<field>} are those of {@code stored} and the
@@ -163,6 +165,10 @@ public final class FilterClause {
     private static final String AND = " AND ";
     private static final String EXISTS = "EXISTS (";
     private static final String NOT = "(NOT ";
+    private static final String WHERE = " WHERE ";
+    private static final String ID_AND = ".id AND ";
+    private static final String IN_SCOPE = ".scopeId = :scope";
+    private static final String CAST = "cast(? as ";
 
     private static final FilterClause NONE = new FilterClause("", Map.of(), false, false, Optional.empty(), List.of());
 
@@ -266,7 +272,7 @@ public final class FilterClause {
             String condition = translation.predicate(filter.expression()
                 .orElseThrow(() -> new IllegalStateException("a filter without a refusal holds its expression")));
             return new FilterClause(condition, translation.parameters, translation.actor, translation.existence,
-                Optional.empty(), List.copyOf(translation.values.values()));
+                Optional.empty(), List.copyOf(translation.named.values()));
         } catch (IllegalArgumentException uncarried) {
             return refused(Filter.Refusal.invalid(String.valueOf(uncarried.getMessage())));
         }
@@ -382,16 +388,19 @@ public final class FilterClause {
          * a duration, {@code date}, {@code timestamptz}, {@code time} -- so
          * that order and equality follow the type. The cast of the element
          * stands under a {@code CASE} on the field definition of its value,
-         * which the planner cannot evaluate on an element alone, so that no
-         * element of another field is ever cast. The fragment is built from
-         * constants of the service; every value in it is a parameter.
+         * a condition on two relations, which the planner cannot evaluate on
+         * an element alone, and whose result PostgreSQL evaluates only where
+         * the condition holds (its documentation of {@code CASE}; an
+         * assumption, not a guard), so that an element of another field is
+         * not cast. The fragment is built from constants of the service;
+         * every value in it is a parameter.
          */
         String compared(String operator, String parameter) {
             Optional<String> cast = cast();
             if (cast.isEmpty()) {
                 return item + ".value " + operator + " " + parameter;
             }
-            return typed("cast(? as " + cast.get() + ") " + operator + " cast(? as " + cast.get() + ")",
+            return typed(CAST + cast.get() + ") " + operator + " " + CAST + cast.get() + ")",
                 List.of(parameter));
         }
 
@@ -401,8 +410,8 @@ public final class FilterClause {
             if (cast.isEmpty()) {
                 return item + ".value IN (" + String.join(", ", parameters) + ")";
             }
-            return typed("cast(? as " + cast.get() + ") IN (" + String.join(", ", parameters.stream()
-                .map(parameter -> "cast(? as " + cast.get() + ")").toList()) + ")", parameters);
+            return typed(CAST + cast.get() + ") IN (" + String.join(", ", parameters.stream()
+                .map(parameter -> CAST + cast.get() + ")").toList()) + ")", parameters);
         }
 
         /**
@@ -440,7 +449,7 @@ public final class FilterClause {
         private final String names;
         private final List<QueryField> fields;
         private final Map<String, Object> parameters = new LinkedHashMap<>();
-        private final Map<String, ValuePath> values = new LinkedHashMap<>();
+        private final Map<String, ValuePath> named = new LinkedHashMap<>();
         private boolean actor;
         private boolean existence;
         private int lambdas;
@@ -631,8 +640,8 @@ public final class FilterClause {
                 throw invalid(reach);
             }
             String alias = names + "t" + lambdas++;
-            String bound = "SELECT 1 FROM TagAttachment " + alias + " WHERE " + alias + "." + reach.owner() + " = "
-                + alias(reach) + ".id AND " + alias + ".scopeId = :scope";
+            String bound = "SELECT 1 FROM TagAttachment " + alias + WHERE + alias + "." + reach.owner() + " = "
+                + alias(reach) + ID_AND + alias + IN_SCOPE;
             return switch (parts.get(first + 1)) {
                 case UriResourceLambdaAny any when any.getExpression() != null -> EXISTS + bound + AND
                     + token(any.getExpression(), any.getLambdaVariable(), alias, reach) + ")";
@@ -696,8 +705,8 @@ public final class FilterClause {
                 return NOTHING;
             }
             String alias = names + "m" + machines++;
-            String bound = "SELECT 1 FROM MachineField " + alias + " WHERE " + alias + "." + reach.owner() + " = "
-                + alias(reach) + ".id AND " + alias + ".scopeId = :scope" + AND + alias + ".name = "
+            String bound = "SELECT 1 FROM MachineField " + alias + WHERE + alias + "." + reach.owner() + " = "
+                + alias(reach) + ID_AND + alias + IN_SCOPE + AND + alias + ".name = "
                 + bound(MachineField.SUMMARY);
             String version = alias(reach) + ".version";
             return switch (value) {
@@ -748,7 +757,7 @@ public final class FilterClause {
             QueryField field = fields.stream().filter(defined -> defined.name().equals(name)).findFirst()
                 .orElseThrow(Translation::unresolved);
             ValueReach reach = new ValueReach(field, first > 0, parts.subList(first + 2, parts.size()));
-            values.putIfAbsent(reach.offender(), new ValuePath(field, reach.offender()));
+            named.putIfAbsent(reach.offender(), new ValuePath(field, reach.offender()));
             return reach;
         }
 
@@ -902,9 +911,9 @@ public final class FilterClause {
             String owner = target == QueryModel.Target.DOCUMENT || reach.navigated()
                 ? value + ".documentId = " + document + ".id" : value + ".sectionId = " + section + ".id";
             String met = condition.apply(new Element(reach.field().type(), value, item, definition));
-            return EXISTS + "SELECT 1 FROM FieldValue " + value + ", FieldValueItem " + item + " WHERE " + item
-                + ".fieldValueId = " + value + ".id AND " + owner + AND + value + ".scopeId = :scope" + AND + item
-                + ".scopeId = :scope" + AND + value + ".fieldDefinitionId = " + definition
+            return EXISTS + "SELECT 1 FROM FieldValue " + value + ", FieldValueItem " + item + WHERE + item
+                + ".fieldValueId = " + value + ID_AND + owner + AND + value + IN_SCOPE + AND + item + IN_SCOPE + AND
+                + value + ".fieldDefinitionId = " + definition
                 + (first ? AND + item + ".position = 0" : "") + (met.isEmpty() ? "" : AND + met) + ")";
         }
 

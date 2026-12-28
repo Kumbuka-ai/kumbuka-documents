@@ -48,9 +48,11 @@ public interface ReadFilter {
      * {@code path} -- {@code filter.values.<field>} or
      * {@code filter.document.values.<field>} --: asked once for each field and
      * path the filter names, after its fields are resolved and before any statement
-     * of the page or the count is read. A filter that may not refuses here,
-     * with a refusal of the service ({@link DocumentsException}) that names
-     * {@code path} and no value; the filter holds no value to name. The
+     * of the page or the count is read. An implementation that does not
+     * admit the field refuses here with a refusal of the service
+     * ({@link DocumentsException}) that names {@code path} and no value -- a
+     * duty of the implementation, which the service does not check; it hands
+     * the method the field and the path alone, no value of the filter. The
      * default admits every field, as the community edition does; a default
      * method, so that every implementation written before it stays one.
      *

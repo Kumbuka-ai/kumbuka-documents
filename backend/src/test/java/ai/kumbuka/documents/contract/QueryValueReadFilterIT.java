@@ -90,7 +90,9 @@ class QueryValueReadFilterIT {
                     .containsExactly(paths.get(i));
                 assertThat(answer.raw()).as(way + ": no value in the refusal").doesNotContain(SENT);
             }
-            assertThat(statements).as(way + ": the fields of the folder are read, no value: " + statements)
+            assertThat(statements).as(way + ": the fields of the folder are read: " + statements)
+                .anyMatch(sql -> sql.contains("field_definition"));
+            assertThat(statements).as(way + ": no value is read: " + statements)
                 .noneMatch(sql -> sql.contains("field_value"));
             assertThat(QueryCalls.paths(QueryCalls.page(way, SCOPE, FOLDER, Map.of("filter", "values/amount eq 3"))))
                 .as(way + ": a field the read filter admits is read").containsExactly("ledger/one");
