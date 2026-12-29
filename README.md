@@ -1124,8 +1124,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     |---|---|---|
     | boolean | `true`, `false` | `eq`, `ne` |
     | number | an exact decimal, numerically, the literal read exactly, never through a binary floating point value (`1.50 eq 1.5`, `10 gt 9`) | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
-    | date | a day (`2026-12-28`) | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
-    | datetime | an instant, the offset taken into account (`2026-12-28T10:00:00+01:00` is `2026-12-28T09:00:00Z`) | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
+    | date | a day (`2026-12-28`), in the order of time for every stored year 0000 to 9999 | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
+    | datetime | an instant, the offset taken into account (`2026-12-28T10:00:00+01:00` is `2026-12-28T09:00:00Z`), in the order of time for every stored year 0000 to 9999 | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
     | time | a time of day (`12:00:00`) | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
     | duration | its milliseconds, numerically (`duration'PT2H' gt duration'PT90M'`) | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
     | text | as stored, upper and lower case apart | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in`, `contains`, `startswith`, `endswith` |
@@ -1325,9 +1325,16 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     the section, or under `document/values/` the document of the section --
     and to the identity of the field definition the service resolved, a
     value that is not `many` read at position 0, the stored form compared by
-    its type (a number and a duration as `numeric`, a date, a datetime and a
-    time as such, through a cast that stands under the field definition of
-    the value, so that no element of another field is ever cast), every
+    its type (a number and a duration as `numeric` and a time as `time`,
+    through a cast that stands under the field definition of the value; a
+    date and a datetime never cast but compared in their stored form, which
+    is of fixed width with a four-digit year, in UTC for a datetime, in the
+    collation `C`, so that the order of the text is the order in time for
+    every year from 0000 to 9999 -- a stored date of the year 0000, which the
+    type check takes, or a datetime of that year compares before every value
+    of the year 1 and breaks no statement --; a literal is written in the
+    same form, a datetime with every digit of its fraction, so that one finer
+    than a millisecond orders after the millisecond it begins with), every
     literal a bound parameter, in the page statement and in the statement of
     `count`. A filter that names a value in a declared folder reads the
     fields of that folder with one statement more, whatever the number of

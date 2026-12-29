@@ -102,12 +102,22 @@ class FilterClauseValuesTest {
     @Test
     void each_type_is_compared_by_its_own_kind_and_the_literal_takes_the_form_it_compares_by() {
         assertThat(clause("values/day ge 2026-12-01")).isEqualTo(first(":f1") + " AND "
-            + typed(":f1", "cast(? as date) >= cast(? as date)", "cast(:f0 as String)") + ")");
+            + typed(":f1", "(? COLLATE \"C\") >= (? COLLATE \"C\")", "cast(:f0 as String)") + ")");
         assertThat(parameters("values/day ge 2026-12-01")).containsEntry("f0", "2026-12-01");
         assertThat(clause("values/at lt 2026-12-20T10:18:00+01:00")).isEqualTo(first(":f1") + " AND "
-            + typed(":f1", "cast(? as timestamptz) < cast(? as timestamptz)", "cast(:f0 as String)") + ")");
+            + typed(":f1", "(left(?, 23) COLLATE \"C\") < (? COLLATE \"C\")",
+            "cast(:f0 as String)") + ")");
         assertThat(parameters("values/at lt 2026-12-20T10:18:00+01:00")).as("the offset converted to UTC")
-            .containsEntry("f0", "2026-12-20T09:18:00Z");
+            .containsEntry("f0", "2026-12-20T09:18:00.000");
+        assertThat(parameters("values/at gt 2026-12-20T09:18:00.0005Z")).as("a literal finer than the millisecond "
+            + "keeps its further digits, and orders after the millisecond it begins with")
+            .containsEntry("f0", "2026-12-20T09:18:00.0005");
+        assertThat(parameters("values/at ge 0001-01-01T00:00:00Z")).as("the first year in four digits")
+            .containsEntry("f0", "0001-01-01T00:00:00.000");
+        assertThat(parameters("values/day lt 0001-01-02")).containsEntry("f0", "0001-01-02");
+        assertThat(clause("values/day in (2026-12-01, 2026-12-02)")).isEqualTo(first(":f2") + " AND "
+            + typed(":f2", "(? COLLATE \"C\") IN ((? COLLATE \"C\"), (? COLLATE \"C\"))",
+            "cast(:f0 as String), cast(:f1 as String)") + ")");
         assertThat(clause("values/clock le 12:00:00")).isEqualTo(first(":f1") + " AND "
             + typed(":f1", "cast(? as time) <= cast(? as time)", "cast(:f0 as String)") + ")");
         assertThat(parameters("values/clock le 12:00:00")).containsEntry("f0", "12:00");

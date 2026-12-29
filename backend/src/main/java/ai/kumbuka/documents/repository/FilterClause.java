@@ -43,6 +43,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -129,12 +131,14 @@ import java.util.function.Function;
  * meets its predicate and {@code all(v: ...)} one without an element that
  * fails it, so the empty and the absent list are false for {@code any} and
  * true for {@code all}. A number and a duration are compared as
- * {@code numeric}, a date, a datetime and a time as such: both sides cast
- * through the SQL fragment of {@code sql()}, the cast of the element under a
- * {@code CASE} on the field definition of its value, which PostgreSQL
- * evaluates only where its condition holds (its documentation of
- * {@code CASE}, an assumption of this class, not a guard), so that an element
- * of another field is not cast; text, choice, ref, secret_ref and boolean compare
+ * {@code numeric} and a time as {@code time}, both sides cast through the SQL
+ * fragment of {@code sql()}, the cast of the element under a {@code CASE} on
+ * the field definition of its value, which PostgreSQL evaluates only where
+ * its condition holds (its documentation of {@code CASE}, an assumption of
+ * this class, not a guard), so that an element of another field is not cast;
+ * a date and a datetime are never cast but compared in their stored form of
+ * fixed width in the collation {@code C}, whose order is their order in time
+ * for every year 0000 to 9999 ({@link Element#compared}); text, choice, ref, secret_ref and boolean compare
  * as stored. The operators each type takes, the literal forms and the
  * refusals naming {@code filter.values.<field>} or
  * {@code filter.document.values.<field>} are those of {@code stored} and the
@@ -169,6 +173,13 @@ public final class FilterClause {
     private static final String ID_AND = ".id AND ";
     private static final String IN_SCOPE = ".scopeId = :scope";
     private static final String CAST = "cast(? as ";
+    /** The collation a stored date or datetime is compared in: by its bytes, so that text order is time order. */
+    private static final String IN_C = "COLLATE \"C\"";
+    /** The characters of a stored datetime before its {@code Z}: {@code YYYY-MM-DDTHH:MM:SS.sss}. */
+    private static final int STORED_INSTANT_WITHOUT_ZONE = 23;
+    private static final DateTimeFormatter STORED_INSTANT = DateTimeFormatter.ofPattern(
+        "uuuu-MM-dd'T'HH:mm:ss.SSS").withZone(ZoneOffset.UTC);
+    private static final int NANOS_PER_MILLISECOND = 1_000_000;
 
     private static final FilterClause NONE = new FilterClause("", Map.of(), false, false, Optional.empty(), List.of());
 
@@ -383,35 +394,44 @@ public final class FilterClause {
         /**
          * {@code element op parameter}: the stored form as it is where the
          * type compares as text -- text, choice, ref, secret_ref, boolean --,
-         * else, through the SQL fragment of {@code sql()}, both sides cast to
-         * the type the field compares by -- {@code numeric} for a number and
-         * a duration, {@code date}, {@code timestamptz}, {@code time} -- so
-         * that order and equality follow the type. The cast of the element
-         * stands under a {@code CASE} on the field definition of its value,
-         * a condition on two relations, which the planner cannot evaluate on
-         * an element alone, and whose result PostgreSQL evaluates only where
-         * the condition holds (its documentation of {@code CASE}; an
-         * assumption, not a guard), so that an element of another field is
-         * not cast. The fragment is built from constants of the service;
-         * every value in it is a parameter.
+         * else through the SQL fragment of {@code sql()}, each side in the
+         * form the type compares by, so that order and equality follow the
+         * type: a number and a duration cast to {@code numeric}, a time of day
+         * to {@code time} -- casts that take every form the type check
+         * stores --, and a date and a datetime compared as text in the
+         * collation {@code C}, never cast. The stored form of both is of fixed
+         * width with the year in four digits ({@code YYYY-MM-DD}, and
+         * {@code YYYY-MM-DDTHH:MM:SS.sssZ} in UTC), so its order as text in
+         * that collation is its order in time for every year 0000 to 9999,
+         * the year 0000 among them, which a cast to {@code date} or
+         * {@code timestamptz} refuses; the literal is written in the same
+         * form ({@link Translation#stored}), a datetime without its {@code Z}
+         * and with every further digit of its fraction, against the first 23
+         * characters of the element, so that a literal finer than a
+         * millisecond orders after the millisecond it begins with. A cast of
+         * the element stands under a {@code CASE} on the field definition of
+         * its value, a condition on two relations, which the planner cannot
+         * evaluate on an element alone, and whose result PostgreSQL evaluates
+         * only where the condition holds (its documentation of {@code CASE};
+         * an assumption, not a guard). The fragment is built from constants
+         * of the service; every value in it is a parameter.
          */
         String compared(String operator, String parameter) {
-            Optional<String> cast = cast();
-            if (cast.isEmpty()) {
+            Optional<String> element = elementForm();
+            if (element.isEmpty()) {
                 return item + ".value " + operator + " " + parameter;
             }
-            return typed(CAST + cast.get() + ") " + operator + " " + CAST + cast.get() + ")",
-                List.of(parameter));
+            return typed(element.get() + " " + operator + " " + literalForm(), List.of(parameter));
         }
 
         /** {@code element in (parameter, ...)}, compared as {@link #compared} compares. */
         String in(List<String> parameters) {
-            Optional<String> cast = cast();
-            if (cast.isEmpty()) {
+            Optional<String> element = elementForm();
+            if (element.isEmpty()) {
                 return item + ".value IN (" + String.join(", ", parameters) + ")";
             }
-            return typed(CAST + cast.get() + ") IN (" + String.join(", ", parameters.stream()
-                .map(parameter -> CAST + cast.get() + ")").toList()) + ")", parameters);
+            return typed(element.get() + " IN (" + String.join(", ", parameters.stream()
+                .map(parameter -> literalForm()).toList()) + ")", parameters);
         }
 
         /**
@@ -427,14 +447,23 @@ public final class FilterClause {
                 .toList()) + ") as Integer) = 1";
         }
 
-        /** The SQL type the stored form of the type is cast to; empty where it compares as text. */
-        private Optional<String> cast() {
+        /** The form the stored element is compared in, its place {@code ?}; empty where it compares as text. */
+        private Optional<String> elementForm() {
             return switch (type) {
-                case ValueType.NUMBER, ValueType.DURATION -> Optional.of("numeric");
-                case ValueType.DATE -> Optional.of("date");
-                case ValueType.DATETIME -> Optional.of("timestamptz");
-                case ValueType.TIME -> Optional.of("time");
+                case ValueType.NUMBER, ValueType.DURATION -> Optional.of(CAST + "numeric)");
+                case ValueType.TIME -> Optional.of(CAST + "time)");
+                case ValueType.DATE -> Optional.of("(? " + IN_C + ")");
+                case ValueType.DATETIME -> Optional.of("(left(?, " + STORED_INSTANT_WITHOUT_ZONE + ") " + IN_C + ")");
                 default -> Optional.empty();
+            };
+        }
+
+        /** The form a literal is compared in, its place {@code ?}, beside {@link #elementForm}. */
+        private String literalForm() {
+            return switch (type) {
+                case ValueType.NUMBER, ValueType.DURATION -> CAST + "numeric)";
+                case ValueType.TIME -> CAST + "time)";
+                default -> "(? " + IN_C + ")";
             };
         }
     }
@@ -953,7 +982,7 @@ public final class FilterClause {
                         require(typed(literal, "DateTimeOffset"), reach);
                         Instant time = OffsetDateTime.parse(text).toInstant();
                         require(TimeRange.holds(time), reach);
-                        yield time.toString();
+                        yield instant(time);
                     }
                     case ValueType.TIME -> {
                         require(typed(literal, "TimeOfDay"), reach);
@@ -977,6 +1006,16 @@ public final class FilterClause {
                      | StringIndexOutOfBoundsException unreadable) {
                 throw invalid(reach);
             }
+        }
+
+        /**
+         * {@code time} in the stored form of a datetime without its {@code Z}
+         * ({@code YYYY-MM-DDTHH:MM:SS.sss}, UTC), and every further digit of
+         * its fraction beyond the millisecond, without trailing zeros.
+         */
+        private static String instant(Instant time) {
+            String finer = String.format("%06d", time.getNano() % NANOS_PER_MILLISECOND).replaceAll("0+$", "");
+            return STORED_INSTANT.format(time) + finer;
         }
 
         private static void require(boolean holds, ValueReach reach) {
