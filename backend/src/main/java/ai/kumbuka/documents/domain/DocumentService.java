@@ -1783,8 +1783,9 @@ public class DocumentService {
      * <p>Without {@code expand}, the statements of a page are fixed in number
      * for a selection, whatever its size and the number of predicates the
      * filter names: the
-     * page; the declared fields of the folder where the filter names one
-     * under {@code values/}, one statement; the tags of its heads where the selection chose {@code tags}; the
+     * page; the declared fields of the folder, one statement, where the
+     * filter names one under {@code values/} in a declared folder (none for
+     * {@code *} and {@code default}); the tags of its heads where the selection chose {@code tags}; the
      * input versions of their machine-maintained summaries where it chose
      * {@value SummaryState#MEMBER}; the sums over their sections, one
      * aggregate for the page grouped by document, where it chose
@@ -1893,9 +1894,10 @@ public class DocumentService {
      * filter of a relation as on a page of documents. Without {@code expand}, the
      * statements of a page are fixed in number for a selection, whatever its size, the
      * number of documents its sections belong to and the number of predicates
-     * the filter names: the page; the declared fields of the folder where the
-     * filter names one under {@code values/} or {@code document/values/}, one
-     * statement; the tags of its sections where the
+     * the filter names: the page; the declared fields of the folder, one
+     * statement, where the filter names one under {@code values/} or
+     * {@code document/values/} in a declared folder (none for {@code *} and
+     * {@code default}); the tags of its sections where the
      * selection chose {@code tags}; the input versions of their
      * machine-maintained summaries where it chose
      * {@value SummaryState#MEMBER}; and the count where asked. With

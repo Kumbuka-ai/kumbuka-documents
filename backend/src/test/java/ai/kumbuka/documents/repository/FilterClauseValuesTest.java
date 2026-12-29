@@ -208,6 +208,8 @@ class FilterClauseValuesTest {
         documents.put("values/labels/any(v: v eq null)", "filter.values.labels");
         documents.put("values/at gt 9999-12-31T23:59:59-01:00", "filter.values.at");
         documents.put("values/at lt 0001-01-01T00:00:00+01:00", "filter.values.at");
+        documents.put("values/day eq 0000-01-01", "filter.values.day");
+        documents.put("values/day lt 10000-01-01", "filter.values.day");
         documents.put("values/clock eq 12:00:00.1234567891", "filter.values.clock");
         documents.put("values/amount in (1, 'a')", "filter");
         documents.forEach((text, offender) -> assertThat(FilterClause.of(read(text, QueryModel.Target.DOCUMENT))

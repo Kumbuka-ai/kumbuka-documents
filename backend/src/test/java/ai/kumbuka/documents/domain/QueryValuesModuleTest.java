@@ -139,7 +139,7 @@ class QueryValuesModuleTest {
     }
 
     @Test
-    void a_field_the_read_filter_admits_is_read_with_its_value_in_the_statement_of_the_page() {
+    void a_field_the_read_filter_admits_is_read_with_its_subquery_and_its_value_bound_in_the_statement_of_the_page() {
         Filter sent = (Filter) QueryModel.parseQuery("values/note eq 'a'", QueryModel.Target.DOCUMENT);
         when(documents.page(any(), any(), any(), any())).thenReturn(List.of());
 
