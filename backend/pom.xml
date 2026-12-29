@@ -135,6 +135,13 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+            <!-- CVE-2026-9563: parsson 1.1.7 of the Quarkus BOM (via quarkus-oidc, quarkus-jsonp), fixed in 1.1.8.
+                 A direct entry here wins over the imported BOM. -->
+            <dependency>
+                <groupId>org.eclipse.parsson</groupId>
+                <artifactId>parsson</artifactId>
+                <version>1.1.8</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
