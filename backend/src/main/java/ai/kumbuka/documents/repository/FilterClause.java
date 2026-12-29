@@ -49,6 +49,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -178,7 +179,7 @@ public final class FilterClause {
     /** The characters of a stored datetime before its {@code Z}: {@code YYYY-MM-DDTHH:MM:SS.sss}. */
     private static final int STORED_INSTANT_WITHOUT_ZONE = 23;
     private static final DateTimeFormatter STORED_INSTANT = DateTimeFormatter.ofPattern(
-        "uuuu-MM-dd'T'HH:mm:ss.SSS").withZone(ZoneOffset.UTC);
+        "uuuu-MM-dd'T'HH:mm:ss.SSS", Locale.ROOT).withZone(ZoneOffset.UTC);
     private static final int NANOS_PER_MILLISECOND = 1_000_000;
 
     private static final FilterClause NONE = new FilterClause("", Map.of(), false, false, Optional.empty(), List.of());
@@ -1011,10 +1012,12 @@ public final class FilterClause {
         /**
          * {@code time} in the stored form of a datetime without its {@code Z}
          * ({@code YYYY-MM-DDTHH:MM:SS.sss}, UTC), and every further digit of
-         * its fraction beyond the millisecond, without trailing zeros.
+         * its fraction beyond the millisecond, without trailing zeros; in
+         * ASCII digits whatever the default locale of the JVM.
          */
         private static String instant(Instant time) {
-            StringBuilder finer = new StringBuilder(String.format("%06d", time.getNano() % NANOS_PER_MILLISECOND));
+            StringBuilder finer = new StringBuilder(String.format(Locale.ROOT, "%06d",
+                time.getNano() % NANOS_PER_MILLISECOND));
             while (!finer.isEmpty() && finer.charAt(finer.length() - 1) == '0') {
                 finer.setLength(finer.length() - 1);
             }

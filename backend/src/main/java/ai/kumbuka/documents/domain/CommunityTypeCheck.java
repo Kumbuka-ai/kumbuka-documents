@@ -21,6 +21,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -122,9 +123,9 @@ public class CommunityTypeCheck implements TypeCheck {
 
     private static final Instant EARLIEST = Instant.parse("0001-01-01T00:00:00Z");
     private static final Instant LATEST = Instant.parse("9999-12-31T23:59:59.999Z");
-    private static final DateTimeFormatter UTC = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'")
-        .withZone(ZoneOffset.UTC);
-    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss.SSS");
+    private static final DateTimeFormatter UTC = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'",
+        Locale.ROOT).withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.ROOT);
 
     private static final long SECOND = 1_000L;
     private static final long MINUTE = 60 * SECOND;
@@ -477,12 +478,16 @@ public class CommunityTypeCheck implements TypeCheck {
         }
     }
 
-    /** The fraction of a second of {@code millis} milliseconds: a point and its digits without trailing zeros. */
+    /**
+     * The fraction of a second of {@code millis} milliseconds: a point and its
+     * digits without trailing zeros, in ASCII digits whatever the default
+     * locale of the JVM.
+     */
     private static String fraction(long millis) {
         if (millis == 0) {
             return "";
         }
-        String digits = String.format("%03d", millis);
+        String digits = String.format(Locale.ROOT, "%03d", millis);
         int end = digits.length();
         while (digits.charAt(end - 1) == '0') {
             end--;
