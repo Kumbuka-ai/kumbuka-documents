@@ -1014,7 +1014,10 @@ public final class FilterClause {
          * its fraction beyond the millisecond, without trailing zeros.
          */
         private static String instant(Instant time) {
-            String finer = String.format("%06d", time.getNano() % NANOS_PER_MILLISECOND).replaceAll("0+$", "");
+            StringBuilder finer = new StringBuilder(String.format("%06d", time.getNano() % NANOS_PER_MILLISECOND));
+            while (!finer.isEmpty() && finer.charAt(finer.length() - 1) == '0') {
+                finer.setLength(finer.length() - 1);
+            }
             return STORED_INSTANT.format(time) + finer;
         }
 

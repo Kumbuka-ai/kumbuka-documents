@@ -504,7 +504,7 @@ restrictive policy for INSERT of the common shape.
 
 | Relation | Privilege | Call that needs it |
 |---|---|---|
-| all five | `SELECT` | folder_read, which shows the version in force with its fields; folder_declare, which compares the declaration with the version in force, holds the names a folder ever declared, the inverses of the scope and their target folders, and numbers the next version; query, whose filter names a field under `values/` in a declared folder: one statement reads every `field_definition` of the folder with `many` from the latest `schema_version` whose `schema_version_field` declares it, joined to the `folder` row, the scope bound in it and in its subquery (`repository.SchemaRepository#queryFields`) |
+| all five | `SELECT` | folder_read, which shows the version in force with its fields; folder_declare, which compares the declaration with the version in force, holds the names a folder ever declared, the inverses of the scope and their target folders, and numbers the next version; query, whose filter names a field under `values/` in a declared folder, reads three of them, `field_definition`, `schema_version_field` and `schema_version`, beside the `folder` row: one statement reads every `field_definition` of the folder with `many` from the latest `schema_version` whose `schema_version_field` declares it, the scope bound in it and in its subquery (`repository.SchemaRepository#queryFields`) |
 | all five | `INSERT` | folder_declare, which lays down a new version with a membership per field, its values and its target folders, and a definition for a name declared for the first time |
 | `field_definition` | `UPDATE` on `acyclic_from_version` alone | folder_declare, which adds `acyclic` to a field in a later version |
 
