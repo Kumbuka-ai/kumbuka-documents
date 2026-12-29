@@ -546,7 +546,7 @@ public class VerbSurface {
      * reads them from the folder of the scope and reads such a filter again
      * against them. The cursor is checked before the scope with the
      * fingerprint the form of the arguments computed, which for such a filter
-     * is that of its text as sent.
+     * is that of a fixed prefix and its text as sent.
      */
     public Listing query(Arguments arguments, Caller caller) {
         Arguments.Query listed = arguments.listed();

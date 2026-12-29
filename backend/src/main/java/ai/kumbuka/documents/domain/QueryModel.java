@@ -502,7 +502,7 @@ public final class QueryModel {
      * for the fields of the folder ({@link Filter#deferred}): its refusal is
      * not raised but the text read again where the fields are resolved
      * ({@link Filter#against}), and its fingerprint, which the cursor binds
-     * before the scope is looked at (C1.3, C9.1), is taken over the text as
+     * before the scope is looked at (C1.3, C9.1), is taken over a fixed prefix and the text as
      * sent, so that two such filters that differ in a field or a literal
      * have two, and none equals the fingerprint of a form the parser
      * delivered. Every other reading is that of the model without values: the

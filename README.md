@@ -1283,7 +1283,7 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     fingerprint of the filter as the parser read it, so that whitespace does
     not count; for a filter that names a field under `values/`, whose fields
     the folder defines and which the parser so reads only after the scope is
-    looked at, the SHA-256 of the text as sent, where whitespace counts, so
+    looked at, the SHA-256 of a fixed prefix (`sent<`) and the text as sent, where whitespace counts, so
     that two such filters on other fields or with other literals have two,
     and none equals the fingerprint of a filter the parser read --, checked
     on every page before the scope is looked at: a

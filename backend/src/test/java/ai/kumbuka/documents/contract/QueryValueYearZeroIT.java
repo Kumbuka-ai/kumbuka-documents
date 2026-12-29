@@ -179,6 +179,7 @@ class QueryValueYearZeroIT {
                     MoveCalls.Answer sections = QueryCalls.query(way, SCOPE, FOLDER, Map.of("target", "section",
                         "filter", sectionFilter));
                     assertThat(sections.refused()).as(way + ": " + sectionFilter + ": " + sections.raw()).isFalse();
+                    assertThat(sections.raw()).as(way + ": " + sectionFilter).doesNotContain("0000-");
                     assertThat(QueryCalls.sectionPaths(sections.body())).as(way + ": " + sectionFilter)
                         .containsExactly(FOLDER + "/" + slugs + "/mirror");
                 }

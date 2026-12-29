@@ -29,8 +29,8 @@ import java.util.Optional;
  * @param refusal     why the filter is refused where its fields are resolved; empty where the parser resolved it or
  *                    the filter waits for the fields of the folder
  * @param fingerprint the SHA-256 of the form the parser delivered, in hex, whatever whitespace the text held; for a
- *                    filter that waited for the fields of the folder, the SHA-256 of the text as sent, which it
- *                    keeps once read again
+ *                    filter that waited for the fields of the folder, the SHA-256 of a fixed prefix and
+ *                    the text as sent, which it keeps once read again
  * @param fields      the declared fields of the folder the expression was read against; empty where it was read
  *                    against the system fields alone
  * @param deferred    the text a filter waits to be read again with; empty for every other filter
