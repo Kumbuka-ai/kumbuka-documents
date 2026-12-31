@@ -17,7 +17,8 @@ import java.util.UUID;
 
 /**
  * The read filter of the community edition (DEC-0060 C11): it passes every
- * value as read. A default bean: an edition that filters brings its own
+ * value as read, and admits every declared field to the filter of
+ * {@code query} by the default of {@link ReadFilter#filterable}. A default bean: an edition that filters brings its own
  * {@link ReadFilter} and this one stands down.
  */
 @DefaultBean

@@ -15,6 +15,8 @@ import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
 import io.quarkus.test.security.TestSecurity;
+import io.quarkus.test.security.oidc.Claim;
+import io.quarkus.test.security.oidc.OidcSecurity;
 import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
 import jakarta.inject.Inject;
@@ -53,18 +55,30 @@ import static org.assertj.core.api.Assertions.assertThat;
  * ({@link StatementRecorder}), names the tags and the machine fields outside
  * the page statement only where the selection names them, also with a filter
  * on them, and the SQL of a query of sections reads the column of the body as
- * no value: only its size, counted by the store.
+ * no value: only its size, counted by the store. A filter on the values of
+ * declared fields is part of the page statement too: a page of a folder with
+ * one predicate on a value and with five -- {@code eq}, {@code ne null}, a
+ * lambda over a list, {@code not}, under {@code document/} for sections --
+ * takes the same number of statements, for page_size 1 and 50, with and
+ * without {@code count}: that of a page of the folder with one predicate on a
+ * system field, plus the one statement that reads the fields of the folder
+ * the filter is read against; a statement per row or per predicate would add
+ * more.
  * Against the running service and PostgreSQL under the real roles (C22.3).
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
 @TestProfile(WithoutRealm.class)
 @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+@OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
 class QueryStatementCountIT {
 
     private static final String SCOPE = "query-statements";
     private static final String ONE_DOCUMENT = "query-statements-one";
     private static final String MANY_DOCUMENTS = "query-statements-many";
+    private static final String VALUED = "query-statements-values";
+    private static final String LEDGER = "ledger";
+    private static boolean valued;
     private static final Pattern SIZE = Pattern.compile("octet_length\\(\\w+\\.body\\)");
     private static final Pattern BODY = Pattern.compile("\\bbody\\b");
     private static final List<String> TAGS = List.of("count:a", "count:b", "count:c", "count:d", "count:e");
@@ -247,6 +261,50 @@ class QueryStatementCountIT {
             + "with its body: " + read).anyMatch(sql -> BODY.matcher(SIZE.matcher(sql).replaceAll("")).find());
     }
 
+    /** Declares the folder of the values and lays down 60 documents, each with one section, with values. Once. */
+    private static synchronized void layDownTheValues() {
+        if (valued) {
+            return;
+        }
+        DatabaseResource.scope(VALUED);
+        ValueCalls.declared(VALUED, LEDGER, "{\"amount\":{\"type\":\"number\"},\"note\":{\"type\":\"text\"},"
+            + "\"labels\":{\"type\":\"text\",\"many\":true}}");
+        String values = "{\"amount\":7,\"note\":\"n\",\"labels\":[\"a\"]}";
+        for (int i = 0; i < 60; i++) {
+            String slug = String.format("valued-%02d", i);
+            ValueCalls.created(OutlineCalls.Surface.REST, VALUED, LEDGER, slug, values);
+            ValueCalls.written(OutlineCalls.Surface.REST, VALUED, LEDGER, slug, "part", null,
+                "{\"title\":\"S\",\"body\":\"B\"}", values);
+        }
+        valued = true;
+    }
+
+    @Test
+    void a_page_with_predicates_on_values_takes_the_statements_of_one_on_system_fields_and_one_for_the_fields() {
+        layDownTheValues();
+        Map<String, List<String>> filters = Map.of(
+            "document", List.of("values/amount eq 7", "values/amount eq 7 and values/note ne null and "
+                + "values/labels/any(v: v eq 'a') and not (values/note eq 'x') and values/amount gt 1"),
+            "section", List.of("document/values/amount eq 7", "values/amount eq 7 and document/values/note ne null "
+                + "and values/labels/any(v: v eq 'a') and not (document/values/note eq 'x') and values/amount gt 1"));
+        Map<String, String> system = Map.of("document", "version ge 1", "section", "version ge 1");
+        for (String target : List.of("document", "section")) {
+            for (boolean count : new boolean[] {false, true}) {
+                long plain = counted(target, VALUED, LEDGER, system.get(target), 1, count);
+                List<Long> measured = new ArrayList<>();
+                for (String filter : filters.get(target)) {
+                    for (int size : new int[] {1, 50}) {
+                        measured.add(counted(target, VALUED, LEDGER, filter, size, count));
+                    }
+                }
+                assertThat(measured).as(target + ", count " + count + ": one and five predicates on values, "
+                    + "page_size 1 and 50").containsOnly(measured.get(0));
+                assertThat(measured.get(0)).as(target + ", count " + count + ": the statements of a filter on a "
+                    + "system field and the one read of the fields of the folder").isEqualTo(plain + 1);
+            }
+        }
+    }
+
     /**
      * The statements the service prepares for one page of {@code target}
      * over every folder of {@code scope} with {@code select} -- none where it
@@ -296,6 +354,15 @@ class QueryStatementCountIT {
      * which must answer 200 with a full page.
      */
     private long counted(String target, String scope, String filter, int size, boolean count) {
+        return counted(target, scope, "*", filter, size, count);
+    }
+
+    /**
+     * The statements the service prepares for one page of {@code target} of
+     * {@code folder} of {@code scope}, of {@code filter} with {@code size},
+     * which must answer 200 with a full page.
+     */
+    private long counted(String target, String scope, String folder, String filter, int size, boolean count) {
         RequestSpecification call = given().queryParam("target", target).queryParam("filter", filter)
             .queryParam("page_size", size).queryParam("count", count);
         Statistics statistics = factory.getStatistics();
@@ -303,7 +370,7 @@ class QueryStatementCountIT {
         statistics.setStatisticsEnabled(true);
         statistics.clear();
         try {
-            Response answer = call.get("/api/" + scope + "/*");
+            Response answer = call.get("/api/" + scope + "/" + folder);
             assertThat(answer.statusCode()).as(answer.asString()).isEqualTo(200);
             assertThat(answer.jsonPath().getList("objects")).as("the page is full").hasSize(size);
             long prepared = statistics.getPrepareStatementCount();

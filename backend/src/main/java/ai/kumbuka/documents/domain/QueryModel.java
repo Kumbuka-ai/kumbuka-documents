@@ -8,9 +8,18 @@
 package ai.kumbuka.documents.domain;
 
 import org.apache.olingo.commons.api.edm.Edm;
+import org.apache.olingo.commons.api.edm.EdmComplexType;
+import org.apache.olingo.commons.api.edm.EdmElement;
+import org.apache.olingo.commons.api.edm.EdmEntityType;
+import org.apache.olingo.commons.api.edm.EdmPrimitiveType;
+import org.apache.olingo.commons.api.edm.EdmPrimitiveTypeException;
+import org.apache.olingo.commons.api.edm.EdmProperty;
+import org.apache.olingo.commons.api.edm.EdmType;
+import org.apache.olingo.commons.api.edm.constants.EdmTypeKind;
 import org.apache.olingo.commons.api.edm.EdmPrimitiveTypeKind;
 import org.apache.olingo.commons.api.edm.FullQualifiedName;
 import org.apache.olingo.commons.api.edm.provider.CsdlAbstractEdmProvider;
+import org.apache.olingo.commons.api.edm.provider.CsdlComplexType;
 import org.apache.olingo.commons.api.edm.provider.CsdlEntityContainer;
 import org.apache.olingo.commons.api.edm.provider.CsdlEntityContainerInfo;
 import org.apache.olingo.commons.api.edm.provider.CsdlEntitySet;
@@ -19,6 +28,9 @@ import org.apache.olingo.commons.api.edm.provider.CsdlNavigationProperty;
 import org.apache.olingo.commons.api.edm.provider.CsdlProperty;
 import org.apache.olingo.commons.api.edm.provider.CsdlPropertyRef;
 import org.apache.olingo.commons.api.edm.provider.CsdlSchema;
+import org.apache.olingo.commons.core.edm.EdmComplexTypeImpl;
+import org.apache.olingo.commons.core.edm.EdmEntityTypeImpl;
+import org.apache.olingo.commons.core.edm.EdmPropertyImpl;
 import org.apache.olingo.commons.core.edm.EdmProviderImpl;
 import org.apache.olingo.server.api.OData;
 import org.apache.olingo.server.api.ODataLibraryException;
@@ -57,7 +69,11 @@ import java.util.stream.Collectors;
  * model of the system fields of a document ({@link Field}) and of a section
  * ({@link SectionField}), each named as the member the caller reads it under
  * in an answer (C7.6), its kind, whether it may be absent, and whether it
- * names a person ({@link Property#actor}). The model of a section carries the
+ * names a person ({@link Property#actor}); and, for {@code query} alone, the
+ * member {@value #VALUES} of both types, which holds the declared fields of
+ * the folder queried ({@link QueryField}), each a property of the type it
+ * compares as ({@link #edmType}) and a collection where it is {@code many}
+ * (DEC-0060 C9). The model of a section carries the
  * navigation property {@code document}, of the type of the document, so that
  * a filter of the target {@code section} reaches every field of its document
  * as {@code document/<field>}; the type of the document is the one the target
@@ -73,7 +89,12 @@ import java.util.stream.Collectors;
  * -- a field the model does not know, a literal of the wrong type -- is kept in
  * the {@link Filter} as its refusal and raised only where the fields are
  * resolved, after the scope's visibility and the cursor (C1.3), because the
- * fields will depend on the folder once a folder declares its own (REA-0002).
+ * declared fields depend on the folder (REA-0002): the filter of
+ * {@code query} is read first without them ({@link #parseQuery}), and where
+ * it names one it is read again against the fields of the folder
+ * ({@link #parse(String, Target, List)}). The filter of a relation of
+ * {@code expand} and of the export is read against the system fields alone
+ * ({@link #parse(String, Target)}).
  * A type the parser refuses before it has read the whole text -- {@code
  * title eq} with nothing after it, which the parser reads as a member of the
  * wrong type -- is a grammar defect at the character it stopped at, and so is
@@ -146,9 +167,18 @@ public final class QueryModel {
      */
     public static final String DOCUMENT_NAVIGATION = "document";
 
+    /**
+     * The member under which the filter of {@code query} names the values of
+     * the declared fields of the folder ({@code values/<field>}), and the
+     * segment a refusal names such a field under: {@code filter.values.<field>},
+     * {@code filter.document.values.<field>}.
+     */
+    public static final String VALUES = "values";
+
     private static final String NAMESPACE = "documents";
     private static final FullQualifiedName DOCUMENT_TYPE = new FullQualifiedName(NAMESPACE, "Document");
     private static final FullQualifiedName SECTION_TYPE = new FullQualifiedName(NAMESPACE, "Section");
+    private static final FullQualifiedName VALUES_TYPE = new FullQualifiedName(NAMESPACE, "Values");
     private static final String SLUG_MEMBER = "slug";
     private static final String TITLE_MEMBER = "title";
     private static final String EXISTENCE_MEMBER = "existence";
@@ -161,6 +191,14 @@ public final class QueryModel {
     private static final String SECTIONS = "Sections";
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_]\\w{0,127}");
     private static final String UNRESOLVED = "unresolved";
+    /**
+     * The most readings of the grammar of one filter ({@link #grammar}): each
+     * adds a name or makes one a collection, and a filter within its bounds
+     * holds fewer names than this.
+     */
+    private static final int GRAMMAR_ROUNDS = 256;
+    /** What the fingerprint of a filter whose fields wait for the folder is taken over: never a form of the parser. */
+    private static final String SENT = "sent<";
     /** The character U+0000, which no text column of PostgreSQL holds and so no filter compares. */
     private static final char NUL = '\u0000';
 
@@ -451,7 +489,11 @@ public final class QueryModel {
     /**
      * The filter {@code text} spells, read by Olingo's expression parser
      * against the type of {@code target} -- the document, or the section with
-     * its document under {@code document} --; {@link Unreadable} where the
+     * its document under {@code document} -- with the system fields alone,
+     * the model of the filter of a relation of {@code expand} and of the
+     * export, which list objects of every folder and so know no declared
+     * field: a name under {@code values/} is a field the model does not know,
+     * as it was before the values were filtered. {@link Unreadable} where the
      * text is longer than {@value #TEXT_MAXIMUM} characters or holds more than
      * {@value #BRACKETS_MAXIMUM} brackets open at once -- both decided before
      * the parser runs --, holds the character U+0000, which the database
@@ -464,10 +506,218 @@ public final class QueryModel {
      * throws on, or exceeds a bound of the filter.
      */
     public static Reading parse(String text, Target target) {
+        return read(text, target, Optional.empty());
+    }
+
+    /**
+     * The filter of {@code query} {@code text} spells for {@code target},
+     * read before the scope is looked at and so before the folder is known:
+     * against the system fields of {@link #parse(String, Target)} and the
+     * member {@value #VALUES}, which holds no field yet. Where the parser
+     * stops first at a name under {@code values/} -- or, for the target
+     * {@code section}, under {@code document/values/} --, the whole text is
+     * read once more for its grammar alone ({@link #grammar}), which refuses
+     * here, with its position, every defect of the grammar wherever it stands
+     * and nothing a declaration of the folder would take; a text it takes
+     * waits for the fields of the folder ({@link Filter#deferred}): it is read
+     * again where the fields are resolved ({@link Filter#against}), and its fingerprint, which the cursor binds
+     * before the scope is looked at (C1.3, C9.1), is taken over a fixed prefix and the text as
+     * sent, so that two such filters that differ in a field or a literal
+     * have two, and none equals the fingerprint of a form the parser
+     * delivered. Every filter that names no value is decided here as before.
+     */
+    public static Reading parseQuery(String text, Target target) {
+        Reading reading = read(text, target, Optional.of(List.of()));
+        if (reading instanceof Filter filter && filter.refusal().filter(QueryModel::waitsForFields).isPresent()) {
+            Optional<Unreadable> grammar = grammar(text, target);
+            if (grammar.isPresent()) {
+                return grammar.get();
+            }
+            return Filter.deferred(text, target, fingerprint(SENT + text));
+        }
+        return reading;
+    }
+
+    /**
+     * The grammar of the whole of {@code text}, which names a field under
+     * {@code values/}, read before the scope is looked at and without the
+     * fields of any folder: {@link Unreadable} where the parser does not take
+     * the text whatever the folder declares, else empty. The parser reads it
+     * against the system fields and a member {@value #VALUES} that holds every
+     * name the text spells under {@code values/} or {@code document/values/},
+     * each of a type every comparison, function and list takes
+     * ({@link AnyType}); a name the parser meets unknown under
+     * {@code values/} is added, and one it meets followed by a slash -- a
+     * lambda or {@code $count} -- is made a collection, and the text read
+     * again, until the parser takes it or stops on what no declaration
+     * changes. So the reading refuses only what no declaration of the folder
+     * would take: a defect of the grammar anywhere in the text, a bound, and,
+     * before its end, a type the parser refuses on a system field or a name
+     * used both as a collection and as a single value, as a filter without
+     * values is refused; a type of a declared field, an operator it does not
+     * take and an unknown name are decided where the fields are resolved
+     * ({@link Filter#against}, {@code repository.FilterClause}). A system
+     * field the model does not know is added in the same way, so that the
+     * parser reads on past it; it is refused where the fields are resolved.
+     * The readings are at most {@value #GRAMMAR_ROUNDS}, more than a filter
+     * within its bounds needs; a text that needed more would wait for the
+     * fields unrefused here.
+     */
+    private static Optional<Unreadable> grammar(String text, Target target) {
+        Map<String, Boolean> names = new java.util.LinkedHashMap<>();
+        Map<String, Boolean> others = new java.util.LinkedHashMap<>();
+        Round round = Round.REREAD;
+        for (int count = 0; count < GRAMMAR_ROUNDS && round.again(); count++) {
+            round = grammarRound(text, target, names, others);
+        }
+        return round.unreadable();
+    }
+
+    /**
+     * One reading of the grammar ({@link #grammar}): read again where it
+     * added a name or made one a collection, else what it decided.
+     *
+     * @param again      whether the text is to be read again with the names as they now stand
+     * @param unreadable the refusal of the grammar, where the reading decided one
+     */
+    private record Round(boolean again, Optional<Unreadable> unreadable) {
+
+        static final Round REREAD = new Round(true, Optional.empty());
+        static final Round TAKEN = new Round(false, Optional.empty());
+
+        static Round refused(Unreadable unreadable) {
+            return new Round(false, Optional.of(unreadable));
+        }
+    }
+
+    private static Round grammarRound(String text, Target target, Map<String, Boolean> names,
+                                      Map<String, Boolean> others) {
+        Edm edm = new GrammarEdm(new Provider(Optional.of(List.of())), names, others);
+        Tracking tokenizer = new Tracking(text);
+        try {
+            Expression expression = new FilterParser(edm, OData.newInstance())
+                .parse(tokenizer, edm.getEntityType(type(target)), null, Map.of()).getExpression();
+            if (tokenizer.exceeded() || comparisons(expression) > COMPARISONS_MAXIMUM
+                    || nesting(expression) > NESTING_MAXIMUM || longestList(expression) > LIST_MAXIMUM) {
+                return Round.refused(new Unreadable(0));
+            }
+            return tokenizer.next(UriTokenizer.TokenKind.EOF) ? Round.TAKEN
+                : Round.refused(new Unreadable(tokenizer.stop()));
+        } catch (UriParserSemanticException unresolved) {
+            return unresolved(unresolved, tokenizer, target, names, others);
+        } catch (UriParserException | UriValidationException
+                 // The same three measured types as in read, for the same operands.
+                 | NullPointerException | IllegalArgumentException | ClassCastException unreadable) {
+            return untaken(tokenizer, names, others);
+        }
+    }
+
+    /**
+     * A reading of the grammar the parser stopped on a name or a type: a name
+     * unknown under {@code values/} or outside it is added; a type before the
+     * end of the text is refused, as on a filter without values; anything
+     * else waits for the fields.
+     */
+    private static Round unresolved(UriParserSemanticException unresolved, Tracking tokenizer, Target target,
+                                    Map<String, Boolean> names, Map<String, Boolean> others) {
+        if (tokenizer.exceeded()) {
+            return Round.refused(new Unreadable(0));
+        }
+        Filter.Refusal refusal = refusal(unresolved, tokenizer, target, true);
+        Optional<String> named = valueName(refusal);
+        Optional<String> other = otherName(refusal);
+        if (named.isPresent() && !names.containsKey(named.get())) {
+            names.put(named.get(), false);
+            return Round.REREAD;
+        }
+        if (named.isEmpty() && other.isPresent() && !others.containsKey(other.get())) {
+            others.put(other.get(), false);
+            return Round.REREAD;
+        }
+        if (refusal.reason() == DocumentsException.Reason.ARGUMENT_INVALID && !tokenizer.atEnd()) {
+            return Round.refused(new Unreadable(tokenizer.stop()));
+        }
+        return Round.TAKEN;
+    }
+
+    /**
+     * A reading of the grammar the parser did not take: a name it read as a
+     * single value right before a slash becomes a collection; a name the
+     * model does not know that does not take a slash as a collection either
+     * waits for the fields, which refuse it; else a defect of the grammar.
+     */
+    private static Round untaken(Tracking tokenizer, Map<String, Boolean> names, Map<String, Boolean> others) {
+        if (tokenizer.exceeded()) {
+            return Round.refused(new Unreadable(0));
+        }
+        Optional<String> listed = tokenizer.nameBeforeSlash();
+        Map<String, Boolean> owner = tokenizer.valueBeforeSlash().isPresent() ? names : others;
+        if (listed.isPresent() && Boolean.FALSE.equals(owner.get(listed.get()))) {
+            owner.put(listed.get(), true);
+            return Round.REREAD;
+        }
+        if (listed.isPresent() && owner == others && others.containsKey(listed.get())) {
+            return Round.TAKEN;
+        }
+        return Round.refused(new Unreadable(tokenizer.stop()));
+    }
+
+    /**
+     * The name {@code refusal} names as a field the model does not know,
+     * outside {@code values/}: {@code filter.<name>} or
+     * {@code filter.document.<name>}, where it names one.
+     */
+    private static Optional<String> otherName(Filter.Refusal refusal) {
+        if (refusal.reason() != DocumentsException.Reason.PREDICATE_UNKNOWN) {
+            return Optional.empty();
+        }
+        return refusal.offenders().stream().map(QueryModel::unknownName)
+            .filter(name -> IDENTIFIER.matcher(name).matches()).findFirst();
+    }
+
+    /** The name a path of a field the model does not know names: after {@code filter.document.} or {@code filter.}. */
+    private static String unknownName(String path) {
+        String navigated = ARGUMENT + "." + DOCUMENT_NAVIGATION + ".";
+        if (path.startsWith(navigated)) {
+            return path.substring(navigated.length());
+        }
+        return path.startsWith(ARGUMENT + ".") ? path.substring((ARGUMENT + ".").length()) : "";
+    }
+
+    /** The name {@code refusal} names under {@code values/} or {@code document/values/}, where it names one. */
+    private static Optional<String> valueName(Filter.Refusal refusal) {
+        if (refusal.reason() != DocumentsException.Reason.PREDICATE_UNKNOWN) {
+            return Optional.empty();
+        }
+        return refusal.offenders().stream().flatMap(path -> java.util.stream.Stream.of(
+                ARGUMENT + "." + VALUES + ".", ARGUMENT + "." + DOCUMENT_NAVIGATION + "." + VALUES + ".")
+            .filter(path::startsWith).map(prefix -> path.substring(prefix.length()))).findFirst();
+    }
+
+    /**
+     * The filter of {@code query} {@code text} spells for {@code target},
+     * read against the system fields and the declared fields {@code fields}
+     * of the folder listed, each under {@code values/<field>} and, for the
+     * target {@code section}, under {@code document/values/<field>} as well
+     * ({@link QueryField}); otherwise as {@link #parse(String, Target)}. A
+     * name under {@code values/} the folder does not define is
+     * {@code PREDICATE_UNKNOWN} naming {@code filter.values.<name>} or
+     * {@code filter.document.values.<name>}.
+     */
+    public static Reading parse(String text, Target target, List<QueryField> fields) {
+        return read(text, target, Optional.of(List.copyOf(fields)));
+    }
+
+    /**
+     * The reading of {@code text} for {@code target} against the system
+     * fields and, where {@code fields} is present, the member
+     * {@value #VALUES} with those fields.
+     */
+    private static Reading read(String text, Target target, Optional<List<QueryField>> fields) {
         if (text.length() > TEXT_MAXIMUM || text.indexOf(NUL) >= 0 || depth(text) > BRACKETS_MAXIMUM) {
             return new Unreadable(0);
         }
-        Edm edm = new EdmProviderImpl(new Provider());
+        Edm edm = new EdmProviderImpl(new Provider(fields));
         Tracking tokenizer = new Tracking(text);
         Expression expression;
         try {
@@ -483,7 +733,7 @@ public final class QueryModel {
             if (tokenizer.exceeded()) {
                 return new Unreadable(0);
             }
-            Filter.Refusal refusal = refusal(unresolved, tokenizer, target);
+            Filter.Refusal refusal = refusal(unresolved, tokenizer, target, fields.isPresent());
             if (refusal.reason() == DocumentsException.Reason.ARGUMENT_INVALID && !tokenizer.atEnd()) {
                 return new Unreadable(tokenizer.stop());
             }
@@ -501,7 +751,14 @@ public final class QueryModel {
                 || longestList(expression) > LIST_MAXIMUM) {
             return new Unreadable(0);
         }
-        return Filter.of(expression, fingerprint(canonical(expression)));
+        return Filter.of(expression, fingerprint(canonical(expression)), fields.orElse(List.of()));
+    }
+
+    /** Whether {@code refusal} names a field under {@code values/}, which only the folder can define. */
+    private static boolean waitsForFields(Filter.Refusal refusal) {
+        return refusal.reason() == DocumentsException.Reason.PREDICATE_UNKNOWN && refusal.offenders().stream()
+            .anyMatch(path -> path.startsWith(ARGUMENT + "." + VALUES + ".")
+                || path.startsWith(ARGUMENT + "." + DOCUMENT_NAVIGATION + "." + VALUES + "."));
     }
 
     /** The entity type a filter of {@code target} is read against. */
@@ -516,21 +773,35 @@ public final class QueryModel {
      * The refusal of a filter the parser read and could not resolve: a field
      * the model does not know is {@code PREDICATE_UNKNOWN}, naming it under
      * {@code filter.<name>} where the name is in the grammar of an OData
-     * identifier, and under {@code filter.document.<name>} where the target
+     * identifier, under {@code filter.document.<name>} where the target
      * is {@code section} and the parser read it right after
-     * {@code document/}; anything else -- a literal of the wrong type, a
+     * {@code document/}, and, where the model holds the member
+     * {@value #VALUES} ({@code values}), under {@code filter.values.<name>}
+     * or {@code filter.document.values.<name>} where the parser read it right
+     * after {@code values/} or, for the target {@code section},
+     * {@code document/values/}; anything else -- a literal of the wrong type, a
      * function the standard does not know -- is {@code ARGUMENT_INVALID}
      * naming {@code filter}. The name is the last token the parser read
      * before it stopped, which is the name it could not resolve.
      */
-    private static Filter.Refusal refusal(UriParserSemanticException unresolved, Tracking tokenizer, Target target) {
+    private static Filter.Refusal refusal(UriParserSemanticException unresolved, Tracking tokenizer, Target target,
+                                          boolean values) {
         ODataLibraryException.MessageKey key = unresolved.getMessageKey();
         boolean unknown = key == UriParserSemanticException.MessageKeys.EXPRESSION_PROPERTY_NOT_IN_TYPE
             || key == UriParserSemanticException.MessageKeys.PROPERTY_NOT_IN_TYPE;
         String name = tokenizer.getText();
         if (unknown && IDENTIFIER.matcher(name).matches()) {
-            String under = target == Target.SECTION && tokenizer.after(DOCUMENT_NAVIGATION + "/", name)
-                ? "." + DOCUMENT_NAVIGATION : "";
+            String navigated = DOCUMENT_NAVIGATION + "/";
+            String under;
+            if (values && target == Target.SECTION && tokenizer.after(navigated + VALUES + "/", name)) {
+                under = "." + DOCUMENT_NAVIGATION + "." + VALUES;
+            } else if (values && tokenizer.after(VALUES + "/", name)) {
+                under = "." + VALUES;
+            } else if (target == Target.SECTION && tokenizer.after(navigated, name)) {
+                under = "." + DOCUMENT_NAVIGATION;
+            } else {
+                under = "";
+            }
             return new Filter.Refusal(DocumentsException.Reason.PREDICATE_UNKNOWN,
                 List.of(ARGUMENT + under + "." + name));
         }
@@ -817,6 +1088,29 @@ public final class QueryModel {
                 start - prefix.length());
         }
 
+        /**
+         * The name the parser read right before the slash it took last, where
+         * that name follows {@code values/}: the field of a lambda or a
+         * {@code $count} the parser read as a single value.
+         */
+        Optional<String> valueBeforeSlash() {
+            String prefix = VALUES + "/";
+            return nameBeforeSlash().filter(name -> text.startsWith(prefix, position - 1 - name.length()
+                - prefix.length()));
+        }
+
+        /** The name the parser read right before the slash it took last, where it took one after a name. */
+        Optional<String> nameBeforeSlash() {
+            if (position < 2 || text.charAt(position - 1) != '/') {
+                return Optional.empty();
+            }
+            int start = position - 1;
+            while (start > 0 && (Character.isLetterOrDigit(text.charAt(start - 1)) || text.charAt(start - 1) == '_')) {
+                start--;
+            }
+            return start < position - 1 ? Optional.of(text.substring(start, position - 1)) : Optional.empty();
+        }
+
         /** Whether the parser took every character but blanks. */
         boolean atEnd() {
             return skipped() == text.length();
@@ -908,27 +1202,218 @@ public final class QueryModel {
     }
 
     /**
+     * The model of the reading of the grammar ({@link #grammar}): that of
+     * {@link Provider} without a declared field, but for the member
+     * {@value #VALUES}, whose type holds each name of {@code names}, a
+     * collection where its value is {@code true}, every one of the type
+     * {@link AnyType}. It serves that reading alone; no filter is read
+     * against it.
+     */
+    private static final class GrammarEdm extends EdmProviderImpl {
+
+        private final Provider provider;
+        private final Map<String, Boolean> names;
+        private final Map<String, Boolean> others;
+
+        GrammarEdm(Provider provider, Map<String, Boolean> names, Map<String, Boolean> others) {
+            super(provider);
+            this.provider = provider;
+            this.names = Map.copyOf(names);
+            this.others = Map.copyOf(others);
+        }
+
+        /**
+         * The type of the document or of the section, with each name of
+         * {@code others} -- a name the model does not know, which no folder
+         * declares and which is refused where the fields are resolved -- as a
+         * property of {@link AnyType}, so that the parser reads on past it.
+         */
+        @Override
+        public EdmEntityType createEntityType(FullQualifiedName name) {
+            CsdlEntityType declared = provider.getEntityType(name);
+            if (declared == null) {
+                return super.createEntityType(name);
+            }
+            Map<String, EdmProperty> extra = properties(others);
+            return new EdmEntityTypeImpl(this, name, declared) {
+                @Override
+                public @Nullable EdmElement getProperty(String field) {
+                    EdmElement known = super.getProperty(field);
+                    return known != null ? known : extra.get(field);
+                }
+
+                @Override
+                public @Nullable EdmProperty getStructuralProperty(String field) {
+                    EdmProperty known = super.getStructuralProperty(field);
+                    return known != null ? known : extra.get(field);
+                }
+            };
+        }
+
+        /** Each name of {@code declared} as a property of {@link AnyType}, a collection where it maps to true. */
+        private Map<String, EdmProperty> properties(Map<String, Boolean> declared) {
+            Map<String, EdmProperty> properties = new java.util.LinkedHashMap<>();
+            declared.forEach((field, many) -> properties.put(field, new EdmPropertyImpl(this, new CsdlProperty()
+                .setName(field).setType(EdmPrimitiveTypeKind.String.getFullQualifiedName()).setCollection(many)
+                .setNullable(true)) {
+                @Override
+                public EdmType getType() {
+                    return AnyType.INSTANCE;
+                }
+            }));
+            return properties;
+        }
+
+        @Override
+        public EdmComplexType createComplexType(FullQualifiedName name) {
+            if (!VALUES_TYPE.equals(name)) {
+                return super.createComplexType(name);
+            }
+            Map<String, EdmProperty> properties = properties(names);
+            return new EdmComplexTypeImpl(this, VALUES_TYPE, new CsdlComplexType().setName(VALUES_TYPE.getName())) {
+                @Override
+                public @Nullable EdmElement getProperty(String field) {
+                    return properties.get(field);
+                }
+
+                @Override
+                public @Nullable EdmProperty getStructuralProperty(String field) {
+                    return properties.get(field);
+                }
+
+                @Override
+                public List<String> getPropertyNames() {
+                    return List.copyOf(properties.keySet());
+                }
+            };
+        }
+    }
+
+    /**
+     * The type of a name under {@code values/} in the reading of the grammar:
+     * a primitive type the parser holds equal to and compatible with every
+     * primitive type, so that no comparison, function or list it checks
+     * refuses an operand of it, and only the grammar stops the parser. It
+     * converts no value; the reading of the grammar converts none.
+     */
+    private static final class AnyType implements EdmPrimitiveType {
+
+        static final AnyType INSTANCE = new AnyType();
+
+        @Override
+        public boolean isCompatible(EdmPrimitiveType primitiveType) {
+            return true;
+        }
+
+        @Override
+        public Class<?> getDefaultType() {
+            return String.class;
+        }
+
+        @Override
+        public boolean validate(String value, Boolean isNullable, Integer maxLength, Integer precision,
+                                Integer scale, Boolean isUnicode) {
+            return true;
+        }
+
+        @Override
+        public <T> T valueOfString(String value, Boolean isNullable, Integer maxLength, Integer precision,
+                                   Integer scale, Boolean isUnicode, Class<T> returnType)
+            throws EdmPrimitiveTypeException {
+            throw new EdmPrimitiveTypeException(AnyType.class.getSimpleName());
+        }
+
+        @Override
+        public String valueToString(Object value, Boolean isNullable, Integer maxLength, Integer precision,
+                                    Integer scale, Boolean isUnicode) throws EdmPrimitiveTypeException {
+            throw new EdmPrimitiveTypeException(AnyType.class.getSimpleName());
+        }
+
+        @Override
+        public String toUriLiteral(String literal) {
+            return literal;
+        }
+
+        @Override
+        public String fromUriLiteral(String literal) {
+            return literal;
+        }
+
+        @Override
+        public FullQualifiedName getFullQualifiedName() {
+            return EdmPrimitiveTypeKind.String.getFullQualifiedName();
+        }
+
+        @Override
+        public String getNamespace() {
+            return EDM_NAMESPACE;
+        }
+
+        @Override
+        public String getName() {
+            return EdmPrimitiveTypeKind.String.name();
+        }
+
+        @Override
+        public EdmTypeKind getKind() {
+            return EdmTypeKind.PRIMITIVE;
+        }
+
+        /** Equal to every primitive type, as the parser checks a type: {@code type.equals(kind)}. */
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof EdmPrimitiveType;
+        }
+
+        @Override
+        public int hashCode() {
+            return AnyType.class.hashCode();
+        }
+    }
+
+    /**
      * The model as Olingo reads it: the entity type of the system fields of a
      * document, and that of a section with the navigation property
-     * {@code document} to the type of the document, in one container. It
-     * serves the parser alone.
+     * {@code document} to the type of the document, in one container; where
+     * the fields of a folder are given, each type carries the member
+     * {@value #VALUES} of the complex type of those fields, one property per
+     * field, of the type that compares as its type does and a collection
+     * where the field is {@code many} ({@link #edmType(QueryField)}). It serves
+     * the parser alone.
      */
     private static final class Provider extends CsdlAbstractEdmProvider {
+
+        private final Optional<List<QueryField>> fields;
+
+        Provider(Optional<List<QueryField>> fields) {
+            this.fields = fields;
+        }
 
         @Override
         public @Nullable CsdlEntityType getEntityType(FullQualifiedName name) {
             if (DOCUMENT_TYPE.equals(name)) {
-                return new CsdlEntityType().setName(DOCUMENT_TYPE.getName()).setProperties(properties(Field.values()))
+                return new CsdlEntityType().setName(DOCUMENT_TYPE.getName())
+                    .setProperties(withValues(properties(Field.values())))
                     .setKey(List.of(new CsdlPropertyRef().setName(Field.SLUG.member())));
             }
             if (SECTION_TYPE.equals(name)) {
                 return new CsdlEntityType().setName(SECTION_TYPE.getName())
-                    .setProperties(properties(SectionField.values()))
+                    .setProperties(withValues(properties(SectionField.values())))
                     .setNavigationProperties(List.of(new CsdlNavigationProperty().setName(DOCUMENT_NAVIGATION)
                         .setType(DOCUMENT_TYPE).setNullable(false)))
                     .setKey(List.of(new CsdlPropertyRef().setName(SectionField.SLUG.member())));
             }
             return null;
+        }
+
+        @Override
+        public @Nullable CsdlComplexType getComplexType(FullQualifiedName name) {
+            if (!VALUES_TYPE.equals(name) || fields.isEmpty()) {
+                return null;
+            }
+            return new CsdlComplexType().setName(VALUES_TYPE.getName()).setProperties(fields.get().stream()
+                .map(field -> new CsdlProperty().setName(field.name()).setType(edmType(field).getFullQualifiedName())
+                    .setCollection(field.many()).setNullable(true)).toList());
         }
 
         @Override
@@ -948,10 +1433,22 @@ public final class QueryModel {
 
         @Override
         public List<CsdlSchema> getSchemas() {
-            return List.of(new CsdlSchema().setNamespace(NAMESPACE)
+            CsdlSchema schema = new CsdlSchema().setNamespace(NAMESPACE)
                 .setEntityTypes(List.of(java.util.Objects.requireNonNull(getEntityType(DOCUMENT_TYPE), "the document"),
                     java.util.Objects.requireNonNull(getEntityType(SECTION_TYPE), "the section")))
-                .setEntityContainer(getEntityContainer()));
+                .setEntityContainer(getEntityContainer());
+            CsdlComplexType values = getComplexType(VALUES_TYPE);
+            return List.of(values == null ? schema : schema.setComplexTypes(List.of(values)));
+        }
+
+        /** {@code system}, and the member {@value #VALUES} where the fields of a folder are given. */
+        private List<CsdlProperty> withValues(List<CsdlProperty> system) {
+            if (fields.isEmpty()) {
+                return system;
+            }
+            List<CsdlProperty> all = new java.util.ArrayList<>(system);
+            all.add(new CsdlProperty().setName(VALUES).setType(VALUES_TYPE).setNullable(false));
+            return all;
         }
 
         private static List<CsdlEntitySet> sets() {
@@ -973,5 +1470,26 @@ public final class QueryModel {
                 case WHOLE -> EdmPrimitiveTypeKind.Int64;
             };
         }
+    }
+
+    /**
+     * The type of the property a declared field is read as (DEC-0060 C1):
+     * boolean {@code Edm.Boolean}, number {@code Edm.Decimal}, date
+     * {@code Edm.Date}, datetime {@code Edm.DateTimeOffset}, time
+     * {@code Edm.TimeOfDay}, duration {@code Edm.Duration}, and text, choice,
+     * ref, secret_ref -- and a type this build does not carry, which takes
+     * {@code eq null} and {@code ne null} alone ({@code repository.FilterClause})
+     * -- {@code Edm.String}.
+     */
+    static EdmPrimitiveTypeKind edmType(QueryField field) {
+        return switch (field.type()) {
+            case ValueType.BOOLEAN -> EdmPrimitiveTypeKind.Boolean;
+            case ValueType.NUMBER -> EdmPrimitiveTypeKind.Decimal;
+            case ValueType.DATE -> EdmPrimitiveTypeKind.Date;
+            case ValueType.DATETIME -> EdmPrimitiveTypeKind.DateTimeOffset;
+            case ValueType.TIME -> EdmPrimitiveTypeKind.TimeOfDay;
+            case ValueType.DURATION -> EdmPrimitiveTypeKind.Duration;
+            default -> EdmPrimitiveTypeKind.String;
+        };
     }
 }

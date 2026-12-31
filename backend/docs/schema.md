@@ -504,7 +504,7 @@ restrictive policy for INSERT of the common shape.
 
 | Relation | Privilege | Call that needs it |
 |---|---|---|
-| all five | `SELECT` | folder_read, which shows the version in force with its fields; folder_declare, which compares the declaration with the version in force, holds the names a folder ever declared, the inverses of the scope and their target folders, and numbers the next version |
+| all five | `SELECT` | folder_read, which shows the version in force with its fields; folder_declare, which compares the declaration with the version in force, holds the names a folder ever declared, the inverses of the scope and their target folders, and numbers the next version; query, whose filter names a field under `values/` in a declared folder, reads three of them, `field_definition`, `schema_version_field` and `schema_version`, beside the `folder` row: one statement reads every `field_definition` of the folder with `many` from the latest `schema_version` whose `schema_version_field` declares it, the scope bound in it and in its subquery (`repository.SchemaRepository#queryFields`) |
 | all five | `INSERT` | folder_declare, which lays down a new version with a membership per field, its values and its target folders, and a definition for a name declared for the first time |
 | `field_definition` | `UPDATE` on `acyclic_from_version` alone | folder_declare, which adds `acyclic` to a field in a later version |
 
@@ -889,7 +889,7 @@ owner of the table.
 
 | Relation | Privilege | Call that needs it |
 |---|---|---|
-| both | `SELECT` | every answer that shows a document as a read with `include=meta` does, the read itself, its outline and its full document, the answers of create, edit, raise, remove, trash, restore, tag_attach, tag_detach and derive on a document, a repeated idempotency key and the document a `CONFLICT_TOKEN_STALE` carries; every answer that shows a section, the rows of an outline and a full document among them; edit, raise and write, which compare the values that stand with those they write, and raise, which checks the values of the document and of its sections against the version in force; the export, which writes them |
+| both | `SELECT` | every answer that shows a document as a read with `include=meta` does, the read itself, its outline and its full document, the answers of create, edit, raise, remove, trash, restore, tag_attach, tag_detach and derive on a document, a repeated idempotency key and the document a `CONFLICT_TOKEN_STALE` carries; every answer that shows a section, the rows of an outline and a full document among them; edit, raise and write, which compare the values that stand with those they write, and raise, which checks the values of the document and of its sections against the version in force; the export, which writes them; query, whose filter on `values/<field>` or `document/values/<field>` reads both in an `EXISTS` or a `NOT EXISTS` of the statement of the page and of `count`, bound to the scope, the owner and the field definition, the element compared by its type (`backend/src/main/java/ai/kumbuka/documents/repository/FilterClause.java`); the runtime role holds the privilege since V10, so the filter needs no new grant |
 | both | `INSERT` | create, edit, raise and write, which lay a value and its elements down |
 | `field_value` | `DELETE` | edit, raise and write, which delete the value that stands of a field they write anew or send as `null`, in a scope the subject sees; the elements go with their value by the cascade |
 

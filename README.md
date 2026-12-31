@@ -51,8 +51,9 @@ repository root for the full licence text.
 > carries the version in force then and takes values of its fields through
 > create and edit, each checked against its type; its sections take values of
 > the same fields through write, and `raise` moves a document to the schema
-> version in force of its folder. A filter or a sort of `query` by values does
-> not exist yet.
+> version in force of its folder. The filter of `query` finds documents and
+> sections by these values (`values/<field>`, on a section also
+> `document/values/<field>`); a sort of `query` by values does not exist yet.
 
 ## What it is
 
@@ -118,7 +119,7 @@ by it on every build.
 | **Fourteen calls, two surfaces** | `create`, `read`, `edit`, `query`, `write`, `remove`, `curate`, `protect`, `trash`, `tag_attach`, `tag_detach`, `digest`, `derive`, `raise`, over REST (`/api`) and MCP (`/mcp`, tools `documents_*`). |
 | **A catalogue of each scope** | `digest` answers what there is in a scope -- its folders, and its live documents with their title, purpose and tags, a page at a time, with the number that follows -- so that an assistant can look before it loads a text. |
 | **An administration surface for people** | `restore`, `unprotect` and `empty`, the calls of the attachments, of the export and of the folders under `/api/{scope}/admin`, on REST alone, no tool and no verb; restore, unprotect, empty, the query and the erasure of unreferenced attachments, the calls of the export, and the creation, the withdrawal, the restore and the declaration of a folder admit a call from the console without a delegated identity, and refuse every other. |
-| **Typed values of declared fields** | `create` and `edit` take `values`, the values of the fields the schema version of the document declares, and `write` the values of the same fields on a section, each checked against the type catalogue of the build before anything is written -- type, list or single value, required fields (on a document alone), the values of a choice, the bounds of times, durations and texts, the form of an address and of the name of a secret --; a number is read and answered as an exact decimal, never through a binary floating point value; `read` shows them with the number of the `schema_version`, on the document and on every section, and the export writes them. |
+| **Typed values of declared fields** | `create` and `edit` take `values`, the values of the fields the schema version of the document declares, and `write` the values of the same fields on a section, each checked against the type catalogue of the build before anything is written -- type, list or single value, required fields (on a document alone), the values of a choice, the bounds of times, durations and texts, the form of an address and of the name of a secret --; a number is read and answered as an exact decimal, never through a binary floating point value; `read` shows them with the number of the `schema_version`, on the document and on every section, and the export writes them; the filter of `query` finds documents and sections by them (`values/<field>`), each compared by its type in the statement of the page. |
 | **Raising a document to the version in force** | `raise` moves a document to the schema version in force of its folder under its conflict token, an explicit act under `documents.document.edit`: every value of the document and of its sections is checked against that version first, and the same call sets a field it newly requires and removes, with `null`, a field it withdrew; nothing is dropped unasked. A document of an earlier version keeps reading and writing its own version until then, a field a later version withdrew among its values. |
 | **Declared folders** | `POST /api/{scope}/admin/folders` creates a folder of a scope with its title and its purpose, `GET /api/{scope}/admin/folders/{folder}` reads it, `POST /api/{scope}/admin/{folder}:withdraw` and `:restore` withdraw and restore it, and `POST /api/{scope}/admin/{folder}:declare` declares its fields, its title, its purpose and, before its first document, its selector, each under its conflict token; the fields of a folder are schema versions numbered 1, 2, 3 per folder, checked against the type catalogue of the build and a versioned meta-schema, and never removed; a folder is never deleted, and a withdrawn one takes no new document while its documents stay readable and writable. |
 | **Attachments, delivered without bytes through the service** | An upload under `/api/{scope}/admin/attachments` puts an image or a file into the bucket of its scope, one object per kind and content; a delivery on `/attachments/...` answers without a body and hands the proxy an internal redirect to the store, with the cache and security headers. |
@@ -247,7 +248,7 @@ has not declared or has withdrawn, are shared codes.
 | trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | tag_attach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `VALUE_WITHDRAWN`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 | tag_detach | `ADDRESS_TRUNCATED` (a scope or folder address), `VALUE_UNDECLARED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
-| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and the model of the target does not hold, or the filter of a relation of `expand` names and neither model holds), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED`; `ARGUMENT_INVALID` names `target`, `filter`, `filter.<field>`, `filter.document.<field>`, `select`, `select.<name>`, `expand`, `expand.<name>`, `expand.<name>.select.<member>`, `expand.<name>.filter`, `expand.<name>.filter.<field>`, `expand.<name>.filter.document.<field>` or `count` (see query) |
+| query | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `PREDICATE_UNKNOWN` (a field the filter names and the model of the target does not hold -- under `values/` a field the folder does not define, `filter.values.<name>` or `filter.document.values.<name>` -- or the filter of a relation of `expand` names and neither model holds), `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED`, `SORT_UNDECLARED` (naming `sort`, or `sort.values.<name>` for a sort by a value); `ARGUMENT_INVALID` names `target`, `filter`, `filter.<field>`, `filter.document.<field>`, `filter.values.<field>`, `filter.document.values.<field>`, `select`, `select.<name>`, `expand`, `expand.<name>`, `expand.<name>.select.<member>`, `expand.<name>.filter`, `expand.<name>.filter.<field>`, `expand.<name>.filter.document.<field>` or `count` (see query) |
 | digest | `PAGE_SIZE_REJECTED`, `CURSOR_FOREIGN`, `CURSOR_MALFORMED` |
 | derive | `ADDRESS_TRUNCATED` (a scope or folder address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, any section of it, an archived or a protected section), `ADDRESS_MOVED` |
 
@@ -694,7 +695,12 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   default), `filter`, `select`, `expand`, `count`, `page_size` (1 to 200, default 50),
   `sort` (`slug`, the default, or `created_at`), `direction` (`asc`, the
   default, or `desc`) and `after`; both targets take every argument, on every
-  route. It answers one page `{objects, next_cursor}`, with `count` beside
+  route. No listing sorts by the value of a declared field: `sort` with
+  `values/<name>`, where `<name>` is in the grammar of the name of a field
+  (`[a-z][a-z0-9_]{0,62}`), is refused with `SORT_UNDECLARED` naming
+  `sort.values.<name>`, whether or not the folder defines the field and
+  whether or not it is `many` (DEC-0060 C9), and every other unknown value
+  with `SORT_UNDECLARED` naming `sort`, both before the scope is looked at. It answers one page `{objects, next_cursor}`, with `count` beside
   them where the call asks for it; `next_cursor` is absent on the last page.
   The page has this form whatever the selection. Every object carries
   `address`, `conflict_token` and `next` (the read) whatever the selection;
@@ -1054,7 +1060,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     its `$`, as every argument of the service is spelled. It is read by the
     URI and expression parser of [Apache Olingo](https://olingo.apache.org/)
     OData 4 (`odata-server-core`, Apache License 2.0) against a fixed model of
-    the system fields of the target, and only the parser is used: there is
+    the system fields of the target, with the declared fields of the folder
+    queried under `values` (below), and only the parser is used: there is
     no OData endpoint, no OData answer and no `$metadata`. The Apache
     Olingo project has been retired to the Apache Attic since December 2025
     (<https://attic.apache.org/projects/olingo.html>), so 5.0.0 receives no
@@ -1065,9 +1072,11 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     section carries the navigation property `document`, whose type is the
     model of the document itself. The tree the parser delivers is translated
     into the condition of the statement that reads the page; every value is
-    a bound parameter and every field name comes from the fixed table of the
-    model, so no text of the caller becomes part of a statement. The filter
-    is part of the statement, never a filtering after the read.
+    a bound parameter, every field name comes from the fixed table of the
+    model, and every declared field stands in the statement as the identity
+    of its field definition, bound as a parameter, so no text of the caller
+    becomes part of a statement. The filter is part of the statement, never a filtering after
+    the read.
   - **Fields of the target `document`**, each named as the member a caller
     reads it under: `slug`, `title`, `purpose`, `language`, `summary` (the
     summary an edit writes), `existence`, `trashed_by`, `creator`,
@@ -1090,6 +1099,58 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     `document/tags/any(t: t eq 'component:router')`,
     `document/derived_summary_state eq 'stale'`). The folder of a section is
     `document/folder`.
+  - **Values of declared fields** ([Values of declared fields](#values-of-declared-fields)):
+    with the target `document`, `values/<field>` names the value of the
+    declared field `<field>` on the document; with the target `section`,
+    `values/<field>` names the value on the section itself and
+    `document/values/<field>` that on its document -- a section inherits no
+    value. `<field>` is the name of a field definition of the folder queried,
+    of every definition it ever declared, a field the version in force
+    withdrew among them, whatever schema version a document carries; its
+    type is that of the definition, which never changes between versions, and
+    it is `many` as the latest schema version of the folder that declares it
+    has it. A document whose version does not hold the field, and an owner
+    that never wrote the value or removed it with `null`, has no value. The
+    folder `*` and `default` define no field for a query, so every name
+    under `values/` is `PREDICATE_UNKNOWN` there. The fields of the folder
+    are read from the scope after its visibility and the cursor, never from
+    the text of the call. Before the scope is looked at, the parser reads
+    the whole filter for its grammar alone: against the system fields and a
+    member `values` that holds every name the text spells under `values/` of
+    a type every comparison, function and list accepts, each a collection
+    where the text follows it with a lambda or `$count`. So a defect of the
+    grammar is refused there wherever it stands, and nothing a declaration of
+    the folder would take. After the scope's visibility and the cursor, the
+    domain service reads the text again against the fields of the folder.
+    The types and
+    their operators:
+
+    | Type | Compared as | Operators on a field that is not `many` |
+    |---|---|---|
+    | boolean | `true`, `false` | `eq`, `ne` |
+    | number | an exact decimal, numerically, the literal read exactly, never through a binary floating point value (`1.50 eq 1.5`, `10 gt 9`) | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
+    | date | a day (`2026-12-28`), in the order of time for every stored year 0000 to 9999 | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
+    | datetime | an instant, the offset taken into account (`2026-12-28T10:00:00+01:00` is `2026-12-28T09:00:00Z`), in the order of time for every stored year 0000 to 9999 | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
+    | time | a time of day (`12:00:00`), a literal finer than a millisecond right after the millisecond it begins with | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
+    | duration | its milliseconds, numerically (`duration'PT2H' gt duration'PT90M'`) | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
+    | text | as stored, upper and lower case apart | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in`, `contains`, `startswith`, `endswith` |
+    | choice, ref, secret_ref | as stored | `eq`, `ne`, `in` |
+
+    `eq null` and `ne null` hold on every type: `eq null` takes the objects
+    without a value, `ne null` those with one. A comparison on a value an
+    object lacks is false, and `ne` true. `contains`, `startswith` and
+    `endswith` escape `%`, `_` and the escape character as on the system
+    texts. A value of a choice is not held against the list of its choices,
+    so a choice a later version removed still finds the documents of the
+    earlier version that carry it; a literal at `ref` and `secret_ref` is
+    not read as an address or a name. A field that is `many` is compared only
+    through the lambdas `values/<field>/any(v: ...)` and
+    `values/<field>/all(v: ...)`, with `eq` and `in` on the variable, joined
+    by `and`, `or` and `not`, as on `tags` (DEC-0060 C9, containment):
+    `any` is false and `all` true on an empty list and on a field never
+    written. Such as `values/amount gt 1000 and values/status eq 'open'`,
+    `values/labels/any(v: v in ('red', 'blue'))`, or on sections
+    `document/values/due lt 2026-12-31 and values/reviewed eq true`.
   - **Operators**: `eq`, `ne`, `gt`, `ge`, `lt` and `le` on texts, numbers and
     times; `eq null` and `ne null` on the fields an object may lack
     (`summary`, `trashed_by`, `trashed_at`, `creator`, `contributor`,
@@ -1157,9 +1218,35 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     navigation compared on its own (`document eq null`), a count of a
     collection (`document/tags/$count gt 1`), a lambda without a predicate,
     a comparison of two fields, a path through `$it`, and `protected` or
-    `not protected` without a comparison. No refusal repeats a value the call
-    sent. The fields are resolved after the scope's visibility and the
-    cursor, so a scope the caller does not see answers `NOT_FOUND` first.
+    `not protected` without a comparison. On the values of declared fields:
+    a name under `values/` the folder does not define -- every name with the
+    folder `*` and with `default` -- is `PREDICATE_UNKNOWN` naming
+    `filter.values.<name>`, or `filter.document.values.<name>` under
+    `document/values/`; an operator the type does not take (`gt` at a
+    choice or a truth value, `in` at a truth value, `contains` at anything
+    but a text), a function, a comparison of a field that is `many` with a
+    single value, `$count`, `any()` without a predicate, an operator in a
+    lambda other than `eq` and `in`, a literal of the wrong type, and a
+    datetime or a date outside the years 1 to 9999 (in UTC) are
+    `ARGUMENT_INVALID` naming `filter.values.<field>` or
+    `filter.document.values.<field>`, or `filter` where the parser finds the
+    type before the field -- a text literal at a number, a number at a text,
+    a whole field that is `many` compared with a value, `contains` at a
+    number --, decided where the fields of the folder are read, after the
+    scope's visibility and without a position; a defect of the grammar
+    anywhere in the text, after a name under `values/` too
+    (`values/a eq 1 and (`), is `ARGUMENT_INVALID` naming `filter` with its
+    position before the scope is looked at, as for every filter.
+    Before the statement, the read filter of the edition is asked, for every
+    declared field the filter names, whether the caller may filter by it;
+    the community edition admits every field; an edition that does not admit
+    one refuses the call itself, and is to name the path of the field and no
+    value -- the service hands it the field and the path alone. The member
+    `values` compared on its own, which names no field (`values eq 1`), is
+    `ARGUMENT_INVALID` naming `filter`, as `document` compared on its own is.
+    No refusal repeats a value the call sent. The fields are resolved after
+    the scope's visibility and the cursor, so a scope the caller does not see
+    answers `NOT_FOUND` first.
   - **`count`**, a truth value, `false` by default: with `true` every page
     carries `count`, the number of objects of the target the folder and the
     filter select over all pages, counted by a statement of its own under
@@ -1201,7 +1288,12 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     listing that handed it out are its bindings -- the tenant, the scope,
     the folder or `*`, the target, the sort, the direction and a SHA-256
     fingerprint of the filter as the parser read it, so that whitespace does
-    not count --, checked on every page before the scope is looked at: a
+    not count; for a filter that names a field under `values/`, whose fields
+    the folder defines and which the parser so reads only after the scope is
+    looked at, the SHA-256 of a fixed prefix (`sent<`) and the text as sent, where whitespace counts, so
+    that two such filters on other fields or with other literals have two,
+    and none equals the fingerprint of a filter the parser read --, checked
+    on every page before the scope is looked at: a
     cursor bound to another listing, of the other target among them, is
     refused with `CURSOR_FOREIGN`, and a text that is not of its form, the
     cursor of a read or of a digest among them, with `CURSOR_MALFORMED`; so
@@ -1234,15 +1326,42 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     statement, whether or not the selection names the member. `tags/any` and
     `tags/all` are an `EXISTS` and a `NOT EXISTS` on the tag attachments, and
     `derived_summary_state` an `EXISTS` or a `NOT EXISTS` on the machine
-    fields, in the same statement; every statement and every subquery is
-    bound to the scope, the aggregate of the sums among them, a section is
-    joined to its document by the identity and the scope of the document,
-    and the tenant is bound by the ORM and the tenant policy.
-  - **What this step leaves out**: the reference fields a folder declares, the
-    search and every filter on the text of a section, so that `body` is no
-    field of the filter; the date functions and the further text functions
-    of the standard, which are refused; and a filter on the state of the tag
-    suggestions.
+    fields, in the same statement; so is every predicate on the value of a
+    declared field, an `EXISTS` or a `NOT EXISTS` on `field_value` and
+    `field_value_item`, bound to the scope, to its owner -- the document,
+    the section, or under `document/values/` the document of the section --
+    and to the identity of the field definition the service resolved, a
+    value that is not `many` read at position 0, the stored form compared by
+    its type (a number and a duration as `numeric`, through a cast that
+    stands under the field definition of the value; a date, a datetime and a
+    time of day never cast but compared in their stored form, which is of
+    fixed width -- with a four-digit year, in UTC for a datetime, and
+    `HH:MM:SS.sss` for a time --, in the collation `C`, so that the order of
+    the text is the order in time, for every year from 0000 to 9999 -- a
+    stored date of the year 0000, which the type check takes, or a datetime
+    of that year compares before every value of the year 1 and breaks no
+    statement --; a literal is written in the same form, a datetime and a
+    time with every digit of its fraction, so that one finer than the
+    millisecond the service stores orders right after the millisecond it
+    begins with and never equals it: `values/clock eq 12:00:00.000000001`
+    takes no stored `12:00:00.000`, `gt` takes it neither, and `lt` does), every
+    literal a bound parameter, in the page statement and in the statement of
+    `count`. A filter that names a value in a declared folder reads the
+    fields of that folder with one statement more, whatever the number of
+    its predicates and the size of the page. Every statement and every
+    subquery is bound to the scope, the aggregate of the sums among them, a
+    section is joined to its document by the identity and the scope of the
+    document, and the tenant is bound by the ORM and the tenant policy.
+  - **What this step leaves out**: the reference fields a folder declares as
+    edges, the search and every filter on the text of a section, so that
+    `body` is no field of the filter; the date functions and the further text
+    functions of the standard, which are refused; a filter on the state of
+    the tag suggestions; a sort by values; and a filter by values in the
+    filter of a relation of `expand` and of the export, which read objects of
+    every folder, where a declared field holds in one folder alone: there a
+    name under `values/` is a field the model does not know
+    (`PREDICATE_UNKNOWN` naming `filter.values`), as before. `select` names
+    no `values`; a read shows them.
 - **digest** is the catalogue of a scope: what there is in it, read before a
   text is loaded, and no search with an empty query. On REST it is
   `POST /api/{scope}:digest` with `{"page_size": <n>, "after": "<cursor>"}` in
@@ -1577,9 +1696,13 @@ named where a section owns the values, are parts an edition replaces at
 build time; the community edition checks its catalogue, passes every value
 and stores nothing beside the two relations.
 
-**Not yet.** A filter or a sort of `query` by values, the edges, the target
-restriction and the resolution of `ref` fields, and a way to write a field
-maintained by machine come with later steps.
+**Filtered by.** The filter of `query` takes the values of declared fields
+as `values/<field>` and, on a section, `document/values/<field>`, each by its
+type (see query); `expand` and the export do not filter by them.
+
+**Not yet.** A sort of `query` by values, the edges, the target restriction
+and the resolution of `ref` fields, and a way to write a field maintained by
+machine come with later steps.
 
 ## The administration surface
 
@@ -2256,7 +2379,10 @@ while the job of the first waits or runs it is refused with
   folder `*`: the same parser, the same fields, bounds and refusals --
   `ARGUMENT_INVALID` naming `filter` for a text the parser does not take or
   that is no text, `PREDICATE_UNKNOWN` for a field it does not know --, and no
-  second way. A field naming a person (`creator`, `contributor`,
+  second way. Over every folder no field is declared for all of them, so a
+  name under `values/` is a field the filter does not know
+  (`PREDICATE_UNKNOWN` naming `filter.values`), as before the filter of
+  `query` took values. A field naming a person (`creator`, `contributor`,
   `trashed_by`) is admitted as `query` admits it without `count`. The filter
   is resolved completely before the job is laid down, so no job is laid down
   with a filter that cannot be read, and it is stored in `selection` exactly as

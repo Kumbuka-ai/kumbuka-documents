@@ -135,6 +135,24 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+            <!-- CVE-2026-9563: parsson 1.1.7 of the Quarkus BOM (via quarkus-oidc, quarkus-jsonp), fixed in 1.1.8.
+                 A direct entry here wins over the imported BOM. -->
+            <dependency>
+                <groupId>org.eclipse.parsson</groupId>
+                <artifactId>parsson</artifactId>
+                <version>1.1.8</version>
+            </dependency>
+            <!-- GHSA-x524-jrqf-vwq6: brotli4j 1.23.0 of the Quarkus BOM (via quarkus-oidc, quarkus-vertx-http), fixed in 1.24.0. -->
+            <dependency>
+                <groupId>com.aayushatharva.brotli4j</groupId>
+                <artifactId>brotli4j</artifactId>
+                <version>1.24.0</version>
+            </dependency>
+            <dependency>
+                <groupId>com.aayushatharva.brotli4j</groupId>
+                <artifactId>native-linux-x86_64</artifactId>
+                <version>1.24.0</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
@@ -198,8 +216,10 @@
         </dependency>
         <!-- Apache Olingo OData 4 (Apache-2.0): its URI and expression parser
              reads the filter of query against the fixed entity model of the
-             system fields (domain.QueryModel). The parser alone is used: no
-             OData endpoint, no OData answer, no $metadata. -->
+             system fields and, under values, the declared fields of the
+             folder queried, read from the folder of the scope
+             (domain.QueryModel). The parser alone is used: no OData endpoint,
+             no OData answer, no $metadata. -->
         <dependency>
             <groupId>org.apache.olingo</groupId>
             <artifactId>odata-server-core</artifactId>

@@ -9,7 +9,14 @@ package ai.kumbuka.documents.architecture;
 
 import ai.kumbuka.documents.DatabaseResource;
 import ai.kumbuka.documents.WithoutRealm;
+import ai.kumbuka.documents.domain.Filter;
+import ai.kumbuka.documents.domain.PageRequest;
+import ai.kumbuka.documents.domain.QueryModel;
+import ai.kumbuka.documents.domain.SortKey;
 import ai.kumbuka.documents.platform.CallerPermissions;
+import ai.kumbuka.documents.repository.DocumentRepository;
+import ai.kumbuka.documents.repository.FilterClause;
+import ai.kumbuka.documents.repository.SchemaRepository;
 import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
@@ -18,12 +25,19 @@ import io.quarkus.test.security.oidc.Claim;
 import io.quarkus.test.security.oidc.OidcSecurity;
 import io.restassured.path.json.JsonPath;
 import io.restassured.response.Response;
+import jakarta.inject.Inject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 
 import static ai.kumbuka.documents.DatabaseResource.OTHER_ID;
 import static ai.kumbuka.documents.DatabaseResource.OTHER_MEMBER;
@@ -55,7 +69,19 @@ import static org.assertj.core.api.Assertions.assertThat;
  * security of the value, which keeps the value of a section of the other
  * tenant out of a session of the tenant; and the composite key of the section
  * and the trigger of the applicable schema, which keep a value of one scope
- * off the section of another.
+ * off the section of another. The filter of query by values holds the same
+ * separation: in a scope, {@code values/note} and, for the target
+ * {@code section}, {@code document/values/note} take no document and no
+ * section by a value of another scope or of another tenant with the same
+ * folder, field and value names. Each subquery of the filter binds the scope
+ * read, the owner and the field definition the service resolved
+ * (FilterClauseValuesTest holds the form); the binding to the scope is
+ * observed red here, on the page of documents: a value planted past the
+ * composite keys and the trigger -- of another scope, on a document of the
+ * scope read, under its field definition -- is taken by no page while that
+ * binding stands, and is taken by the page of the same filter whose
+ * statement has the binding to the scope taken out, read by the repository
+ * under the runtime role; then the plant is removed and the walls restored.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -68,6 +94,14 @@ class FieldValueSeparationGuardIT {
     private static final String B = "guard-values-b";
     private static final String C = "guard-values-c";
     private static final String D = "guard-values-d";
+    private static final String E = "guard-values-e";
+    private static final String F = "guard-values-f";
+
+    @Inject
+    DocumentRepository documents;
+
+    @Inject
+    SchemaRepository schemas;
 
     @AfterEach
     void clear() {
@@ -248,6 +282,109 @@ class FieldValueSeparationGuardIT {
         assertThat(raised.statusCode()).as("the raise in C reads the version in force of the folder of C, which "
             + "the document carries, and never version 2 of the folder of D: " + raised.asString()).isEqualTo(409);
         assertThat(raised.jsonPath().getString("reason")).isEqualTo("TRANSITION_REFUSED");
+    }
+
+    @Test
+    void the_filter_by_values_takes_nothing_of_another_scope_or_tenant_and_its_binding_to_the_scope_is_its_wall() {
+        String scopeE = DatabaseResource.scope(E);
+        String scopeF = DatabaseResource.scope(F);
+        declare(E, "{\"note\":{\"type\":\"text\"}}");
+        declare(F, "{\"note\":{\"type\":\"text\"}}");
+        seedOtherTenant();
+        seedOtherTenantSection();
+        assertThat(create(E, "{\"note\":\"of the other tenant\"}").statusCode()).isEqualTo(201);
+        assertThat(create(E, "s4", "{\"note\":\"of the other tenant\"}").statusCode()).isEqualTo(201);
+        assertThat(create(E, "bare", "{}").statusCode()).as("a document of e without a value").isEqualTo(201);
+        assertThat(create(F, "{\"note\":\"of scope f\"}").statusCode()).isEqualTo(201);
+        assertThat(write(E, null, "{\"note\":\"of scope e\"}").statusCode()).isEqualTo(201);
+
+        assertThat(slugs(E, "document", "values/note eq 'of scope f'")).as("no value of scope f").isEmpty();
+        assertThat(slugs(E, "document", "values/note eq 'of the other tenant'"))
+            .as("the documents of e by their own value, the same as that of the other tenant")
+            .containsExactly("q4", "s4");
+        assertThat(slugs(F, "document", "values/note eq 'of the other tenant'")).as("in f, none").isEmpty();
+        assertThat(slugs(E, "section", "values/note eq 'of the other tenant section'")).as("no section value of the "
+            + "other tenant").isEmpty();
+        assertThat(slugs(F, "section", "document/values/note eq 'of the other tenant'"))
+            .as("nor, under document/, a value of a document of e or of the other tenant").isEmpty();
+        assertThat(slugs(E, "section", "document/values/note eq 'of the other tenant'")).as("the section of e by "
+            + "the value of its own document").containsExactly("intro");
+
+        String documentE = "(SELECT id FROM documents.document WHERE scope_id = '" + scopeE + "' AND slug = 'bare')";
+        String noteE = "(SELECT d.id FROM documents.field_definition d JOIN documents.folder f ON f.id = d.folder_id "
+            + "WHERE f.scope_id = '" + scopeE + "' AND d.name = 'note')";
+        String planted = "(SELECT id FROM documents.field_value WHERE scope_id = '" + scopeF + "' AND document_id = "
+            + documentE + ")";
+        DatabaseResource.asMigrator("ALTER TABLE documents.field_value DROP CONSTRAINT fk_field_value_document_scope",
+            "ALTER TABLE documents.field_value DROP CONSTRAINT fk_field_value_field_definition_scope",
+            "DROP TRIGGER field_value_applicable ON documents.field_value");
+        try {
+            DatabaseResource.execute("INSERT INTO documents.field_value (id, tenant_id, scope_id, document_id, "
+                    + "section_id, field_definition_id) SELECT gen_random_uuid(), '" + TENANT + "', '" + scopeF + "', "
+                    + documentE + ", NULL, " + noteE,
+                "INSERT INTO documents.field_value_item (id, tenant_id, scope_id, field_value_id, position, value) "
+                    + "SELECT gen_random_uuid(), '" + TENANT + "', '" + scopeF + "', " + planted + ", 0, 'planted'");
+            assertThat(slugs(E, "document", "values/note eq 'planted'"))
+                .as("a value of f planted on the document of e under its field is taken by no page").isEmpty();
+            Filter filter = (Filter) QueryModel.parse("values/note eq 'planted'", QueryModel.Target.DOCUMENT,
+                schemas.queryFields(UUID.fromString(scopeE), "reports"));
+            FilterClause bound = FilterClause.of(filter);
+            assertThat(page(scopeE, bound)).as("read by the repository with the clause as built").isEmpty();
+            assertThat(page(scopeE, unbound(bound)))
+                .as("RED STATE: without the binding of the subquery to the scope the page takes the planted value")
+                .containsExactly("bare");
+            assertThat(page(scopeE, bound)).as("the binding back, none").isEmpty();
+        } finally {
+            DatabaseResource.execute("DELETE FROM documents.field_value WHERE scope_id = '" + scopeF
+                + "' AND document_id = " + documentE);
+            DatabaseResource.asMigrator("CREATE TRIGGER field_value_applicable AFTER INSERT ON documents.field_value "
+                    + "FOR EACH ROW EXECUTE FUNCTION documents.field_value_applicable()",
+                "ALTER TABLE documents.field_value ADD CONSTRAINT fk_field_value_field_definition_scope FOREIGN KEY "
+                    + "(field_definition_id, scope_id) REFERENCES documents.field_definition (id, scope_id)",
+                "ALTER TABLE documents.field_value ADD CONSTRAINT fk_field_value_document_scope FOREIGN KEY "
+                    + "(document_id, scope_id) REFERENCES documents.document (id, scope_id) ON DELETE CASCADE");
+        }
+    }
+
+    /** The slugs of the objects of {@code target} the filter takes in the folder reports of {@code scope}. */
+    private static List<String> slugs(String scope, String target, String filter) {
+        Response page = given().queryParam("target", target).queryParam("filter", filter)
+            .get("/api/" + scope + "/reports");
+        assertThat(page.statusCode()).as(filter + ": " + page.asString()).isEqualTo(200);
+        return page.jsonPath().<String>getList("objects.address").stream()
+            .map(address -> address.substring(address.lastIndexOf('/') + 1)).toList();
+    }
+
+    /** The slugs of the documents of the folder reports of {@code scopeId} the clause takes, read by the repository. */
+    private List<String> page(String scopeId, FilterClause clause) {
+        return documents.page(UUID.fromString(scopeId), Optional.of("reports"), new PageRequest(50, SortKey.SLUG,
+            false, Optional.empty()), clause).stream().map(ai.kumbuka.documents.domain.Document::slug).toList();
+    }
+
+    /**
+     * The clause {@code bound} with the binding of its subquery to the scope
+     * taken out, and nothing else changed: built through the constructor of
+     * the class, which the service never calls with such a condition.
+     */
+    @SuppressWarnings("unchecked")
+    private static FilterClause unbound(FilterClause bound) {
+        try {
+            Method condition = FilterClause.class.getDeclaredMethod("condition");
+            Method parameters = FilterClause.class.getDeclaredMethod("parameters");
+            condition.setAccessible(true);
+            parameters.setAccessible(true);
+            String held = (String) condition.invoke(bound);
+            String without = held.replace(" AND v0.scopeId = :scope AND i0.scopeId = :scope", "");
+            assertThat(without).as("the binding to the scope is taken out: " + held).isNotEqualTo(held)
+                .doesNotContain("v0.scopeId").doesNotContain("i0.scopeId");
+            Constructor<FilterClause> constructor = FilterClause.class.getDeclaredConstructor(String.class, Map.class,
+                boolean.class, boolean.class, Optional.class, List.class);
+            constructor.setAccessible(true);
+            return constructor.newInstance(without, parameters.invoke(bound), false, false, Optional.empty(),
+                List.of());
+        } catch (ReflectiveOperationException unreachable) {
+            throw new IllegalStateException(unreachable);
+        }
     }
 
     private static Response create(String scope, String slug, String values) {
