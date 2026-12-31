@@ -83,8 +83,12 @@ class QueryModelValuesTest {
         assertThat(waiting("values/a eq 1 and nope eq 1", QueryModel.Target.DOCUMENT).against(FIELDS).refusal())
             .as("a system field after a value is refused where the fields are resolved")
             .contains(new Filter.Refusal(DocumentsException.Reason.PREDICATE_UNKNOWN, List.of("filter.nope")));
-        assertThat(waiting("values/a eq 1 and (", QueryModel.Target.DOCUMENT).against(FIELDS).refusal())
-            .as("a grammar the parser reaches only after a value is refused there, naming the filter")
+        assertThat(QueryModel.parseQuery("values/a eq 1 and (", QueryModel.Target.DOCUMENT))
+            .as("a defect of the grammar after a value is refused before the scope, with its position")
+            .isEqualTo(new QueryModel.Unreadable(20));
+        assertThat(waiting("values/a eq 'x' and title eq 'a'", QueryModel.Target.DOCUMENT).against(FIELDS)
+            .refusal()).as("a literal of the wrong type of a declared field before the end waits for the fields "
+            + "and is refused there, naming the filter")
             .contains(new Filter.Refusal(DocumentsException.Reason.ARGUMENT_INVALID, List.of("filter")));
     }
 

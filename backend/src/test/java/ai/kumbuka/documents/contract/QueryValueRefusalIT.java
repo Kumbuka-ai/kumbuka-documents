@@ -202,6 +202,31 @@ class QueryValueRefusalIT {
     }
 
     @Test
+    void a_defect_of_the_grammar_after_a_value_is_refused_before_the_scope_and_a_type_after_it() {
+        ready();
+        for (Way way : Way.values()) {
+            for (String scope : List.of(DatabaseResource.PRIVATE, "no-such-scope", SCOPE)) {
+                MoveCalls.Answer grammar = QueryCalls.query(way, scope, FOLDER, Map.of("filter",
+                    "values/a eq 1 and ("));
+                refusedNaming(way, grammar, "ARGUMENT_INVALID", 400, "filter");
+                assertThat(grammar.body().getString("message")).as(way + " " + scope + ": the position")
+                    .contains("character 20");
+            }
+            for (String scope : List.of(DatabaseResource.PRIVATE, "no-such-scope")) {
+                for (String filter : List.of("values/a eq 1", "values/a eq '" + SENT + "' and title eq 'a'")) {
+                    MoveCalls.Answer hidden = QueryCalls.query(way, scope, FOLDER, Map.of("filter", filter));
+                    MoveCalls.refused(way == Way.MCP ? Surface.MCP : Surface.REST, hidden, "NOT_FOUND", 404);
+                    assertThat(hidden.raw()).as(way + ": " + filter).doesNotContain(SENT);
+                }
+            }
+            refusedNaming(way, QueryCalls.query(way, SCOPE, FOLDER, Map.of("filter", "values/nope eq 1")),
+                "PREDICATE_UNKNOWN", 422, "filter.values.nope");
+            refusedNaming(way, QueryCalls.query(way, SCOPE, FOLDER, Map.of("filter",
+                "values/a eq '" + SENT + "' and title eq 'a'")), "ARGUMENT_INVALID", 400, "filter");
+        }
+    }
+
+    @Test
     void a_scope_the_caller_does_not_see_answers_not_found_before_any_field_is_resolved() {
         ready();
         for (Way way : Way.values()) {

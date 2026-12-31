@@ -8,6 +8,14 @@
 package ai.kumbuka.documents.domain;
 
 import org.apache.olingo.commons.api.edm.Edm;
+import org.apache.olingo.commons.api.edm.EdmComplexType;
+import org.apache.olingo.commons.api.edm.EdmElement;
+import org.apache.olingo.commons.api.edm.EdmEntityType;
+import org.apache.olingo.commons.api.edm.EdmPrimitiveType;
+import org.apache.olingo.commons.api.edm.EdmPrimitiveTypeException;
+import org.apache.olingo.commons.api.edm.EdmProperty;
+import org.apache.olingo.commons.api.edm.EdmType;
+import org.apache.olingo.commons.api.edm.constants.EdmTypeKind;
 import org.apache.olingo.commons.api.edm.EdmPrimitiveTypeKind;
 import org.apache.olingo.commons.api.edm.FullQualifiedName;
 import org.apache.olingo.commons.api.edm.provider.CsdlAbstractEdmProvider;
@@ -20,6 +28,9 @@ import org.apache.olingo.commons.api.edm.provider.CsdlNavigationProperty;
 import org.apache.olingo.commons.api.edm.provider.CsdlProperty;
 import org.apache.olingo.commons.api.edm.provider.CsdlPropertyRef;
 import org.apache.olingo.commons.api.edm.provider.CsdlSchema;
+import org.apache.olingo.commons.core.edm.EdmComplexTypeImpl;
+import org.apache.olingo.commons.core.edm.EdmEntityTypeImpl;
+import org.apache.olingo.commons.core.edm.EdmPropertyImpl;
 import org.apache.olingo.commons.core.edm.EdmProviderImpl;
 import org.apache.olingo.server.api.OData;
 import org.apache.olingo.server.api.ODataLibraryException;
@@ -180,6 +191,12 @@ public final class QueryModel {
     private static final String SECTIONS = "Sections";
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_]\\w{0,127}");
     private static final String UNRESOLVED = "unresolved";
+    /**
+     * The most readings of the grammar of one filter ({@link #grammar}): each
+     * adds a name or makes one a collection, and a filter within its bounds
+     * holds fewer names than this.
+     */
+    private static final int GRAMMAR_ROUNDS = 256;
     /** What the fingerprint of a filter whose fields wait for the folder is taken over: never a form of the parser. */
     private static final String SENT = "sent<";
     /** The character U+0000, which no text column of PostgreSQL holds and so no filter compares. */
@@ -498,23 +515,129 @@ public final class QueryModel {
      * against the system fields of {@link #parse(String, Target)} and the
      * member {@value #VALUES}, which holds no field yet. Where the parser
      * stops first at a name under {@code values/} -- or, for the target
-     * {@code section}, under {@code document/values/} --, the filter waits
-     * for the fields of the folder ({@link Filter#deferred}): its refusal is
-     * not raised but the text read again where the fields are resolved
-     * ({@link Filter#against}), and its fingerprint, which the cursor binds
+     * {@code section}, under {@code document/values/} --, the whole text is
+     * read once more for its grammar alone ({@link #grammar}), which refuses
+     * here, with its position, every defect of the grammar wherever it stands
+     * and nothing a declaration of the folder would take; a text it takes
+     * waits for the fields of the folder ({@link Filter#deferred}): it is read
+     * again where the fields are resolved ({@link Filter#against}), and its fingerprint, which the cursor binds
      * before the scope is looked at (C1.3, C9.1), is taken over a fixed prefix and the text as
      * sent, so that two such filters that differ in a field or a literal
      * have two, and none equals the fingerprint of a form the parser
-     * delivered. Every other reading is that of the model without values: the
-     * grammar the parser reads before such a name, and every filter that
-     * names no value, are decided here as before.
+     * delivered. Every filter that names no value is decided here as before.
      */
     public static Reading parseQuery(String text, Target target) {
         Reading reading = read(text, target, Optional.of(List.of()));
         if (reading instanceof Filter filter && filter.refusal().filter(QueryModel::waitsForFields).isPresent()) {
+            Optional<Unreadable> grammar = grammar(text, target);
+            if (grammar.isPresent()) {
+                return grammar.get();
+            }
             return Filter.deferred(text, target, fingerprint(SENT + text));
         }
         return reading;
+    }
+
+    /**
+     * The grammar of the whole of {@code text}, which names a field under
+     * {@code values/}, read before the scope is looked at and without the
+     * fields of any folder: {@link Unreadable} where the parser does not take
+     * the text whatever the folder declares, else empty. The parser reads it
+     * against the system fields and a member {@value #VALUES} that holds every
+     * name the text spells under {@code values/} or {@code document/values/},
+     * each of a type every comparison, function and list takes
+     * ({@link AnyType}); a name the parser meets unknown under
+     * {@code values/} is added, and one it meets followed by a slash -- a
+     * lambda or {@code $count} -- is made a collection, and the text read
+     * again, until the parser takes it or stops on what no declaration
+     * changes. So the reading refuses only what no declaration of the folder
+     * would take: a defect of the grammar anywhere in the text, a bound, and,
+     * before its end, a type the parser refuses on a system field or a name
+     * used both as a collection and as a single value, as a filter without
+     * values is refused; a type of a declared field, an operator it does not
+     * take and an unknown name are decided where the fields are resolved
+     * ({@link Filter#against}, {@code repository.FilterClause}). Where the
+     * parser stops at a system field it does not know, the rest is not read,
+     * as for every filter.
+     */
+    private static Optional<Unreadable> grammar(String text, Target target) {
+        Map<String, Boolean> names = new java.util.LinkedHashMap<>();
+        Map<String, Boolean> others = new java.util.LinkedHashMap<>();
+        for (int round = 0; round < GRAMMAR_ROUNDS; round++) {
+            Edm edm = new GrammarEdm(new Provider(Optional.of(List.of())), names, others);
+            Tracking tokenizer = new Tracking(text);
+            try {
+                Expression expression = new FilterParser(edm, OData.newInstance())
+                    .parse(tokenizer, edm.getEntityType(type(target)), null, Map.of()).getExpression();
+                if (tokenizer.exceeded() || comparisons(expression) > COMPARISONS_MAXIMUM
+                        || nesting(expression) > NESTING_MAXIMUM || longestList(expression) > LIST_MAXIMUM) {
+                    return Optional.of(new Unreadable(0));
+                }
+                return tokenizer.next(UriTokenizer.TokenKind.EOF) ? Optional.empty()
+                    : Optional.of(new Unreadable(tokenizer.stop()));
+            } catch (UriParserSemanticException unresolved) {
+                if (tokenizer.exceeded()) {
+                    return Optional.of(new Unreadable(0));
+                }
+                Filter.Refusal refusal = refusal(unresolved, tokenizer, target, true);
+                Optional<String> named = valueName(refusal);
+                if (named.isPresent() && !names.containsKey(named.get())) {
+                    names.put(named.get(), false);
+                    continue;
+                }
+                Optional<String> other = otherName(refusal);
+                if (named.isEmpty() && other.isPresent() && !others.containsKey(other.get())) {
+                    others.put(other.get(), false);
+                    continue;
+                }
+                if (refusal.reason() == DocumentsException.Reason.ARGUMENT_INVALID && !tokenizer.atEnd()) {
+                    return Optional.of(new Unreadable(tokenizer.stop()));
+                }
+                return Optional.empty();
+            } catch (UriParserException | UriValidationException
+                     // The same three measured types as in read, for the same operands.
+                     | NullPointerException | IllegalArgumentException | ClassCastException unreadable) {
+                if (tokenizer.exceeded()) {
+                    return Optional.of(new Unreadable(0));
+                }
+                Optional<String> listed = tokenizer.nameBeforeSlash();
+                Map<String, Boolean> owner = tokenizer.valueBeforeSlash().isPresent() ? names : others;
+                if (listed.isPresent() && Boolean.FALSE.equals(owner.get(listed.get()))) {
+                    owner.put(listed.get(), true);
+                    continue;
+                }
+                if (listed.isPresent() && owner == others && others.containsKey(listed.get())) {
+                    return Optional.empty();
+                }
+                return Optional.of(new Unreadable(tokenizer.stop()));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * The name {@code refusal} names as a field the model does not know,
+     * outside {@code values/}: {@code filter.<name>} or
+     * {@code filter.document.<name>}, where it names one.
+     */
+    private static Optional<String> otherName(Filter.Refusal refusal) {
+        if (refusal.reason() != DocumentsException.Reason.PREDICATE_UNKNOWN) {
+            return Optional.empty();
+        }
+        return refusal.offenders().stream().map(path -> path.startsWith(ARGUMENT + "." + DOCUMENT_NAVIGATION + ".")
+                ? path.substring((ARGUMENT + "." + DOCUMENT_NAVIGATION + ".").length())
+                : path.startsWith(ARGUMENT + ".") ? path.substring((ARGUMENT + ".").length()) : "")
+            .filter(name -> IDENTIFIER.matcher(name).matches()).findFirst();
+    }
+
+    /** The name {@code refusal} names under {@code values/} or {@code document/values/}, where it names one. */
+    private static Optional<String> valueName(Filter.Refusal refusal) {
+        if (refusal.reason() != DocumentsException.Reason.PREDICATE_UNKNOWN) {
+            return Optional.empty();
+        }
+        return refusal.offenders().stream().flatMap(path -> java.util.stream.Stream.of(
+                ARGUMENT + "." + VALUES + ".", ARGUMENT + "." + DOCUMENT_NAVIGATION + "." + VALUES + ".")
+            .filter(path::startsWith).map(prefix -> path.substring(prefix.length()))).findFirst();
     }
 
     /**
@@ -911,6 +1034,29 @@ public final class QueryModel {
                 start - prefix.length());
         }
 
+        /**
+         * The name the parser read right before the slash it took last, where
+         * that name follows {@code values/}: the field of a lambda or a
+         * {@code $count} the parser read as a single value.
+         */
+        Optional<String> valueBeforeSlash() {
+            String prefix = VALUES + "/";
+            return nameBeforeSlash().filter(name -> text.startsWith(prefix, position - 1 - name.length()
+                - prefix.length()));
+        }
+
+        /** The name the parser read right before the slash it took last, where it took one after a name. */
+        Optional<String> nameBeforeSlash() {
+            if (position < 2 || text.charAt(position - 1) != '/') {
+                return Optional.empty();
+            }
+            int start = position - 1;
+            while (start > 0 && (Character.isLetterOrDigit(text.charAt(start - 1)) || text.charAt(start - 1) == '_')) {
+                start--;
+            }
+            return start < position - 1 ? Optional.of(text.substring(start, position - 1)) : Optional.empty();
+        }
+
         /** Whether the parser took every character but blanks. */
         boolean atEnd() {
             return skipped() == text.length();
@@ -998,6 +1144,176 @@ public final class QueryModel {
             int[] origin() {
                 return Arrays.copyOf(origin, text.length() + 1);
             }
+        }
+    }
+
+    /**
+     * The model of the reading of the grammar ({@link #grammar}): that of
+     * {@link Provider} without a declared field, but for the member
+     * {@value #VALUES}, whose type holds each name of {@code names}, a
+     * collection where its value is {@code true}, every one of the type
+     * {@link AnyType}. It serves that reading alone; no filter is read
+     * against it.
+     */
+    private static final class GrammarEdm extends EdmProviderImpl {
+
+        private final Provider provider;
+        private final Map<String, Boolean> names;
+        private final Map<String, Boolean> others;
+
+        GrammarEdm(Provider provider, Map<String, Boolean> names, Map<String, Boolean> others) {
+            super(provider);
+            this.provider = provider;
+            this.names = Map.copyOf(names);
+            this.others = Map.copyOf(others);
+        }
+
+        /**
+         * The type of the document or of the section, with each name of
+         * {@code others} -- a name the model does not know, which no folder
+         * declares and which is refused where the fields are resolved -- as a
+         * property of {@link AnyType}, so that the parser reads on past it.
+         */
+        @Override
+        public EdmEntityType createEntityType(FullQualifiedName name) {
+            CsdlEntityType declared = provider.getEntityType(name);
+            if (declared == null) {
+                return super.createEntityType(name);
+            }
+            Map<String, EdmProperty> extra = properties(others);
+            return new EdmEntityTypeImpl(this, name, declared) {
+                @Override
+                public @Nullable EdmElement getProperty(String field) {
+                    EdmElement known = super.getProperty(field);
+                    return known != null ? known : extra.get(field);
+                }
+
+                @Override
+                public @Nullable EdmProperty getStructuralProperty(String field) {
+                    EdmProperty known = super.getStructuralProperty(field);
+                    return known != null ? known : extra.get(field);
+                }
+            };
+        }
+
+        /** Each name of {@code declared} as a property of {@link AnyType}, a collection where it maps to true. */
+        private Map<String, EdmProperty> properties(Map<String, Boolean> declared) {
+            Map<String, EdmProperty> properties = new java.util.LinkedHashMap<>();
+            declared.forEach((field, many) -> properties.put(field, new EdmPropertyImpl(this, new CsdlProperty()
+                .setName(field).setType(EdmPrimitiveTypeKind.String.getFullQualifiedName()).setCollection(many)
+                .setNullable(true)) {
+                @Override
+                public EdmType getType() {
+                    return AnyType.INSTANCE;
+                }
+            }));
+            return properties;
+        }
+
+        @Override
+        public EdmComplexType createComplexType(FullQualifiedName name) {
+            if (!VALUES_TYPE.equals(name)) {
+                return super.createComplexType(name);
+            }
+            Map<String, EdmProperty> properties = properties(names);
+            return new EdmComplexTypeImpl(this, VALUES_TYPE, new CsdlComplexType().setName(VALUES_TYPE.getName())) {
+                @Override
+                public @Nullable EdmElement getProperty(String field) {
+                    return properties.get(field);
+                }
+
+                @Override
+                public @Nullable EdmProperty getStructuralProperty(String field) {
+                    return properties.get(field);
+                }
+
+                @Override
+                public List<String> getPropertyNames() {
+                    return List.copyOf(properties.keySet());
+                }
+            };
+        }
+    }
+
+    /**
+     * The type of a name under {@code values/} in the reading of the grammar:
+     * a primitive type the parser holds equal to and compatible with every
+     * primitive type, so that no comparison, function or list it checks
+     * refuses an operand of it, and only the grammar stops the parser. It
+     * converts no value; the reading of the grammar converts none.
+     */
+    private static final class AnyType implements EdmPrimitiveType {
+
+        static final AnyType INSTANCE = new AnyType();
+
+        @Override
+        public boolean isCompatible(EdmPrimitiveType primitiveType) {
+            return true;
+        }
+
+        @Override
+        public Class<?> getDefaultType() {
+            return String.class;
+        }
+
+        @Override
+        public boolean validate(String value, Boolean isNullable, Integer maxLength, Integer precision,
+                                Integer scale, Boolean isUnicode) {
+            return true;
+        }
+
+        @Override
+        public <T> T valueOfString(String value, Boolean isNullable, Integer maxLength, Integer precision,
+                                   Integer scale, Boolean isUnicode, Class<T> returnType)
+            throws EdmPrimitiveTypeException {
+            throw new EdmPrimitiveTypeException(AnyType.class.getSimpleName());
+        }
+
+        @Override
+        public String valueToString(Object value, Boolean isNullable, Integer maxLength, Integer precision,
+                                    Integer scale, Boolean isUnicode) throws EdmPrimitiveTypeException {
+            throw new EdmPrimitiveTypeException(AnyType.class.getSimpleName());
+        }
+
+        @Override
+        public String toUriLiteral(String literal) {
+            return literal;
+        }
+
+        @Override
+        public String fromUriLiteral(String literal) {
+            return literal;
+        }
+
+        @Override
+        public FullQualifiedName getFullQualifiedName() {
+            return EdmPrimitiveTypeKind.String.getFullQualifiedName();
+        }
+
+        @Override
+        public String getNamespace() {
+            return EDM_NAMESPACE;
+        }
+
+        @Override
+        public String getName() {
+            return EdmPrimitiveTypeKind.String.name();
+        }
+
+        @Override
+        public EdmTypeKind getKind() {
+            return EdmTypeKind.PRIMITIVE;
+        }
+
+        /** Equal to every primitive type, as the parser checks a type: {@code type.equals(kind)}. */
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof EdmPrimitiveType;
+        }
+
+        @Override
+        public int hashCode() {
+            return AnyType.class.hashCode();
         }
     }
 

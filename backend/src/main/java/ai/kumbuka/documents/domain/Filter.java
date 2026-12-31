@@ -96,13 +96,15 @@ public record Filter(Optional<Expression> expression, Optional<Refusal> refusal,
     /**
      * The filter as it reads against {@code fields}, the declared fields of
      * the folder listed ({@link QueryModel#parse(String, QueryModel.Target, List)}),
-     * where it waits for them, with the fingerprint it had; else itself. A
-     * text the parser does not take against them -- a literal of the wrong
-     * type before the end of the text, a grammar the parser did not reach
-     * before the first name under {@code values/} -- is refused with
-     * {@code ARGUMENT_INVALID} naming {@code filter}, without the position:
-     * the refusal is raised where the fields are resolved, after the scope's
-     * visibility, as every refusal of a field.
+     * where it waits for them, with the fingerprint it had; else itself. Its
+     * grammar is decided already, before the scope is looked at
+     * ({@link QueryModel#parseQuery}); a text the parser does not take against
+     * the fields alone -- a literal of the wrong type of a declared field
+     * before the end of the text, or a field that is {@code many} compared as
+     * a whole before it -- is refused with {@code ARGUMENT_INVALID} naming
+     * {@code filter}, without the position: the refusal depends on the fields
+     * and is raised where they are resolved, after the scope's visibility, as
+     * every refusal of a field.
      */
     public Filter against(List<QueryField> fields) {
         if (deferred.isEmpty()) {
