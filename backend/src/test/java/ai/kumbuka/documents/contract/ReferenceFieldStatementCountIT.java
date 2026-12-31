@@ -42,7 +42,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * running service and PostgreSQL under the real roles; and the SQL of the
  * check of a create, read as the ORM sends it ({@link StatementRecorder}) --
  * the documents and the sections at the addresses, the redirects, the
- * folders by their selectors and the target folders of the schema version --
+ * folders by their selectors, the target folders of the schema version and,
+ * at a field with {@code acyclic}, the version itself --
  * binds the tenant and the scope in every statement. The first document of
  * the folder is laid down before the measure, since that create alone also
  * records the time of the first document of its folder.
@@ -56,7 +57,7 @@ class ReferenceFieldStatementCountIT {
 
     private static final String SCOPE = "ref-statements";
     private static final String LINKS = "\"links\":{\"type\":\"ref\",\"many\":true,\"target\":[\"people\"],"
-        + "\"resolution\":true}";
+        + "\"resolution\":true,\"acyclic\":true}";
     private static final String FIELDS = "{" + LINKS + "}";
 
     @Inject
@@ -122,9 +123,9 @@ class ReferenceFieldStatementCountIT {
         List<String> reads = sent.stream().map(String::toLowerCase).filter(sql -> sql.startsWith("select")
             && ((sql.contains(" from document ") && sql.contains(".slug in ")) || sql.contains(" from section ")
             || sql.contains(" from redirect ") || (sql.contains(" from folder ") && sql.contains(".selector in "))
-            || sql.contains(" from schema_target_folder "))).toList();
+            || sql.contains(" from schema_target_folder ") || sql.contains(" from schema_version "))).toList();
         for (String table : List.of(" from document ", " from section ", " from redirect ", " from folder ",
-                " from schema_target_folder ")) {
+                " from schema_target_folder ", " from schema_version ")) {
             assertThat(reads).as("the check read" + table + ": " + sent).anyMatch(sql -> sql.contains(table));
         }
         assertThat(reads).as("each binds the scope in its own statement").allMatch(sql -> sql.contains("scope_id=?")

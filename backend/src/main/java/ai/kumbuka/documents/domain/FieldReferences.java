@@ -76,9 +76,8 @@ import java.util.UUID;
  *
  * <p><strong>The reads.</strong> The check reads only objects of the scope of
  * the owner, every statement bound to that scope and, by the ORM and the
- * tenant policy, to the tenant, with at most eight statements per call,
- * whatever the number of elements, never one per element, and none where
- * there is no element: what stands at the addresses
+ * tenant policy, to the tenant, never one statement per element, and none
+ * where there is no element: what stands at the addresses
  * ({@link DocumentRepository#occupancy}, at most two), the redirects of those
  * where none does ({@link DocumentRepository#redirects}, at most one), what
  * stands at their current addresses (at most two), and the folders of the

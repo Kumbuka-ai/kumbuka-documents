@@ -494,7 +494,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   digest, with `CURSOR_FOREIGN`. A cursor handed out before the field
   joined the key, which carries no field, is read on as the key of a line
   without a field -- the line of the prose it named, since no edge of a
-  field stood then -- and leads to the page it led to then.
+  field stood then -- and the walk goes on after that line in the order of
+  today.
 - **edit** takes `fields` (`title`, `purpose`, `summary`, `order`) and
   `values` in the body, at least one field or `values`, and the conflict
   token in `If-Match` (`conflict_token` on MCP), with an optional idempotency
@@ -1792,10 +1793,10 @@ The refusal names the path of the element under `offenders`,
 names it, and never the address sent, in the answer or in a log line;
 nothing is written. A value of the wrong form stays `ARGUMENT_INVALID`. The
 checks read objects of the scope of the owner alone, every statement bound
-to the tenant and the scope, with at most eight statements per call whatever
-the number of elements, never one per element, and none where the call
-writes no element of a field of type `ref`; a value of ten elements takes
-the statements a value of one does. The rows of the values and of the
+to the tenant and the scope, with statements whose number depends on what
+the elements name and never on how many they are, never one per element,
+and none where the call writes no element of a field of type `ref`; a value
+of ten elements takes the statements a value of one does. The rows of the values and of the
 edges are written in batches of at most 500 rows, none where a field is
 written as `null` or as the empty list. A raise applies them to every value
 of the document
