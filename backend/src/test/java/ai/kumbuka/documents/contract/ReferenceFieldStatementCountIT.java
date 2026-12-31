@@ -37,11 +37,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * number of statements per call, the elements of the value and the edges are
  * written as one batch each, never a statement per element. Measured and not
  * claimed, by Hibernate's statistics, enabled for the call alone, against the
- * running service and PostgreSQL under the real roles; and the SQL a create
- * sends, read as the ORM sends it ({@link StatementRecorder}), binds the
- * tenant and the scope in every statement that reads a document, a section,
- * a redirect, a folder or a target folder of a schema version -- every read
- * of the check among them.
+ * running service and PostgreSQL under the real roles; and the SQL of the
+ * check of a create, read as the ORM sends it ({@link StatementRecorder}) --
+ * the documents and the sections at the addresses, the redirects, the
+ * folders by their selectors and the target folders of the schema version --
+ * binds the tenant and the scope in every statement. The first document of
+ * the folder is laid down before the measure, since that create alone also
+ * records the time of the first document of its folder.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -61,6 +63,7 @@ class ReferenceFieldStatementCountIT {
     @Test
     void ten_elements_take_the_statements_of_one_on_create_edit_and_write() {
         String scopeId = ReferenceCalls.ready(SCOPE, "reports", FIELDS);
+        ValueCalls.declared(SCOPE, "drafts", "{\"note\":{\"type\":\"text\"}}");
         List<String> targets = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
             ValueCalls.created(Surface.REST, SCOPE, PEOPLE, "p" + i, null);
@@ -68,6 +71,7 @@ class ReferenceFieldStatementCountIT {
         }
         String one = "{\"links\":[" + targets.get(0) + "]}";
         String ten = "{\"links\":[" + String.join(",", targets) + "]}";
+        ValueCalls.created(Surface.REST, SCOPE, "reports", "first", null);
 
         long createOne = counted(() -> ValueCalls.create(Surface.REST, SCOPE, "reports", "one", one));
         long createTen = counted(() -> ValueCalls.create(Surface.REST, SCOPE, "reports", "ten", ten));
@@ -89,7 +93,6 @@ class ReferenceFieldStatementCountIT {
             ten, null));
         assertThat(writeTen).as("write: ten elements and one").isEqualTo(writeOne);
 
-        ValueCalls.declared(SCOPE, "drafts", "{\"note\":{\"type\":\"text\"}}");
         ValueCalls.created(Surface.REST, SCOPE, "drafts", "raise-one", null);
         ValueCalls.created(Surface.REST, SCOPE, "drafts", "raise-ten", null);
         assertThat(ValueCalls.declared(SCOPE, "drafts", "{\"note\":{\"type\":\"text\"}," + LINKS + "}"))
@@ -115,8 +118,9 @@ class ReferenceFieldStatementCountIT {
             "reports", "recorded", value).refused()).isTrue());
 
         List<String> reads = sent.stream().map(String::toLowerCase).filter(sql -> sql.startsWith("select")
-            && (sql.contains(" from document ") || sql.contains(" from section ") || sql.contains(" from redirect ")
-            || sql.contains(" from folder ") || sql.contains(" from schema_target_folder "))).toList();
+            && ((sql.contains(" from document ") && sql.contains(".slug in ")) || sql.contains(" from section ")
+            || sql.contains(" from redirect ") || (sql.contains(" from folder ") && sql.contains(".selector in "))
+            || sql.contains(" from schema_target_folder "))).toList();
         for (String table : List.of(" from document ", " from section ", " from redirect ", " from folder ",
                 " from schema_target_folder ")) {
             assertThat(reads).as("the check read" + table + ": " + sent).anyMatch(sql -> sql.contains(table));

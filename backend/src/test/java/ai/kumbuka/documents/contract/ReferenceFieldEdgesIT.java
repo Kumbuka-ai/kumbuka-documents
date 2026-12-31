@@ -164,8 +164,9 @@ class ReferenceFieldEdgesIT {
             List<String> onDocument = ReferenceCalls.identities(scopeId, REPORTS, "q3", null, "field");
             List<String> onSection = ReferenceCalls.identities(scopeId, REPORTS, "q3", "part", "field");
             ValueCalls.created(surface, scope, PEOPLE, "ada", null);
+            String standing = ValueCalls.token(ValueCalls.read(surface, scope, REPORTS, "q3"));
 
-            MoveCalls.Answer edited = ValueCalls.edit(surface, scope, REPORTS, "q3", ValueCalls.token(created), null,
+            MoveCalls.Answer edited = ValueCalls.edit(surface, scope, REPORTS, "q3", standing, null,
                 "{\"owner\":\"" + ada + "\"}");
             assertThat(edited.refused()).as(edited.raw()).isFalse();
             MoveCalls.Answer written = ValueCalls.written(surface, scope, REPORTS, "q3", "part",
@@ -178,7 +179,8 @@ class ReferenceFieldEdgesIT {
             assertThat(ReferenceCalls.stored(scopeId, REPORTS, "q3", null))
                 .as(surface + ": the state stored at the write stays, the read computes the state of now")
                 .containsExactly(ada + " field owner unresolved");
-            assertThat(ValueCalls.token(edited)).as(surface + ": nothing moved").isEqualTo(ValueCalls.token(created));
+            assertThat(ValueCalls.token(edited)).as(surface + ": nothing moved").isEqualTo(standing);
+            assertThat(created.refused()).isFalse();
             assertThat(ValueCalls.token(written)).isEqualTo(ValueCalls.token(laid));
         }
     }
