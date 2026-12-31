@@ -1114,10 +1114,15 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     folder `*` and `default` define no field for a query, so every name
     under `values/` is `PREDICATE_UNKNOWN` there. The fields of the folder
     are read from the scope after its visibility and the cursor, never from
-    the text of the call: the parser reads the filter first against the
-    system fields and an empty member `values`, before the scope is looked
-    at, and where it stops at a name under `values/`, the domain service
-    reads the text again against the fields of the folder. The types and
+    the text of the call. Before the scope is looked at, the parser reads
+    the whole filter for its grammar alone: against the system fields and a
+    member `values` that holds every name the text spells under `values/` of
+    a type every comparison, function and list accepts, each a collection
+    where the text follows it with a lambda or `$count`. So a defect of the
+    grammar is refused there wherever it stands, and nothing a declaration of
+    the folder would take. After the scope's visibility and the cursor, the
+    domain service reads the text again against the fields of the folder.
+    The types and
     their operators:
 
     | Type | Compared as | Operators on a field that is not `many` |
@@ -1126,7 +1131,7 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     | number | an exact decimal, numerically, the literal read exactly, never through a binary floating point value (`1.50 eq 1.5`, `10 gt 9`) | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
     | date | a day (`2026-12-28`), in the order of time for every stored year 0000 to 9999 | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
     | datetime | an instant, the offset taken into account (`2026-12-28T10:00:00+01:00` is `2026-12-28T09:00:00Z`), in the order of time for every stored year 0000 to 9999 | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
-    | time | a time of day (`12:00:00`) | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
+    | time | a time of day (`12:00:00`), a literal finer than a millisecond right after the millisecond it begins with | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
     | duration | its milliseconds, numerically (`duration'PT2H' gt duration'PT90M'`) | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in` |
     | text | as stored, upper and lower case apart | `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `in`, `contains`, `startswith`, `endswith` |
     | choice, ref, secret_ref | as stored | `eq`, `ne`, `in` |
@@ -1227,9 +1232,11 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     `filter.document.values.<field>`, or `filter` where the parser finds the
     type before the field -- a text literal at a number, a number at a text,
     a whole field that is `many` compared with a value, `contains` at a
-    number --; a text the parser reaches only after the first name under
-    `values/` and does not take is `ARGUMENT_INVALID` naming `filter`
-    without a position, decided where the fields of the folder are read.
+    number --, decided where the fields of the folder are read, after the
+    scope's visibility and without a position; a defect of the grammar
+    anywhere in the text, after a name under `values/` too
+    (`values/a eq 1 and (`), is `ARGUMENT_INVALID` naming `filter` with its
+    position before the scope is looked at, as for every filter.
     Before the statement, the read filter of the edition is asked, for every
     declared field the filter names, whether the caller may filter by it;
     the community edition admits every field; an edition that does not admit
@@ -1325,16 +1332,19 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     the section, or under `document/values/` the document of the section --
     and to the identity of the field definition the service resolved, a
     value that is not `many` read at position 0, the stored form compared by
-    its type (a number and a duration as `numeric` and a time as `time`,
-    through a cast that stands under the field definition of the value; a
-    date and a datetime never cast but compared in their stored form, which
-    is of fixed width with a four-digit year, in UTC for a datetime, in the
-    collation `C`, so that the order of the text is the order in time for
-    every year from 0000 to 9999 -- a stored date of the year 0000, which the
-    type check takes, or a datetime of that year compares before every value
-    of the year 1 and breaks no statement --; a literal is written in the
-    same form, a datetime with every digit of its fraction, so that one finer
-    than a millisecond orders after the millisecond it begins with), every
+    its type (a number and a duration as `numeric`, through a cast that
+    stands under the field definition of the value; a date, a datetime and a
+    time of day never cast but compared in their stored form, which is of
+    fixed width -- with a four-digit year, in UTC for a datetime, and
+    `HH:MM:SS.sss` for a time --, in the collation `C`, so that the order of
+    the text is the order in time, for every year from 0000 to 9999 -- a
+    stored date of the year 0000, which the type check takes, or a datetime
+    of that year compares before every value of the year 1 and breaks no
+    statement --; a literal is written in the same form, a datetime and a
+    time with every digit of its fraction, so that one finer than the
+    millisecond the service stores orders right after the millisecond it
+    begins with and never equals it: `values/clock eq 12:00:00.000000001`
+    takes no stored `12:00:00.000`, `gt` takes it neither, and `lt` does), every
     literal a bound parameter, in the page statement and in the statement of
     `count`. A filter that names a value in a declared folder reads the
     fields of that folder with one statement more, whatever the number of
