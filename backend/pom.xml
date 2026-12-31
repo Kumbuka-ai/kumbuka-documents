@@ -142,6 +142,17 @@
                 <artifactId>parsson</artifactId>
                 <version>1.1.8</version>
             </dependency>
+            <!-- GHSA-x524-jrqf-vwq6: brotli4j 1.23.0 of the Quarkus BOM (via quarkus-oidc, quarkus-vertx-http), fixed in 1.24.0. -->
+            <dependency>
+                <groupId>com.aayushatharva.brotli4j</groupId>
+                <artifactId>brotli4j</artifactId>
+                <version>1.24.0</version>
+            </dependency>
+            <dependency>
+                <groupId>com.aayushatharva.brotli4j</groupId>
+                <artifactId>native-linux-x86_64</artifactId>
+                <version>1.24.0</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
