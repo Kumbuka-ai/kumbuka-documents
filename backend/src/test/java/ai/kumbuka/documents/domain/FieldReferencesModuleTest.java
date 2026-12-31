@@ -101,8 +101,7 @@ class FieldReferencesModuleTest {
         DocumentPath current = new DocumentPath("targets", "page", Optional.empty());
         when(documents.occupancy(eq(SCOPE_ID), any())).thenAnswer(call -> {
             Collection<?> paths = call.getArgument(1);
-            return paths.contains(current) ? Map.of(current, Occupancy.LIVE)
-                : Map.of(outside, Occupancy.LIVE);
+            return Map.of(paths.contains(current) ? current : outside, Occupancy.LIVE);
         });
         when(documents.redirects(eq(SCOPE_ID), any())).thenReturn(Map.of("elsewhere/old", "targets/page"));
         when(folders.keys(eq(SCOPE_ID), any())).thenReturn(List.of(new FolderKey(TARGET_FOLDER, "targets", false),

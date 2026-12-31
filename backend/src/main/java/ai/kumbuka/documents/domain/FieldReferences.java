@@ -231,18 +231,28 @@ public class FieldReferences {
         }
         Map<String, UUID> folderIds = new HashMap<>();
         folders.keys(scopeId, selectors).forEach(key -> folderIds.put(key.selector(), key.id()));
+        Stood stood = new Stood(held, moved, there, folderIds);
         List<Target> targets = new ArrayList<>();
         for (int at = 0; at < elements.size(); at++) {
-            targets.add(target(scope, rule(rules, elements.get(at)), elements.get(at), read.get(at), held, moved,
-                there, folderIds));
+            targets.add(target(scope, rule(rules, elements.get(at)), elements.get(at), read.get(at), stood));
         }
         return targets;
     }
 
+    /**
+     * What the check read of the scope, once for every element: what stands
+     * at the addresses, the current address of each redirect found, what
+     * stands there, and the identities of the folders by their selectors.
+     */
+    private record Stood(Map<DocumentPath, Occupancy> held, Map<DocumentPath, DocumentPath> moved,
+                         Map<DocumentPath, Occupancy> there, Map<String, UUID> folderIds) {
+    }
+
     /** The target of one element, or the refusal of its breach, by (a) to (e) of the class. */
-    private static Target target(String scope, Rule rule, Element element, ProseReference reference,
-                                 Map<DocumentPath, Occupancy> held, Map<DocumentPath, DocumentPath> moved,
-                                 Map<DocumentPath, Occupancy> there, Map<String, UUID> folderIds) {
+    private static Target target(String scope, Rule rule, Element element, ProseReference reference, Stood stood) {
+        Map<DocumentPath, Occupancy> held = stood.held();
+        Map<DocumentPath, DocumentPath> moved = stood.moved();
+        Map<DocumentPath, Occupancy> there = stood.there();
         if (reference.path().isEmpty()) {
             if (rule.withinService()) {
                 throw unresolved(element);
@@ -251,7 +261,7 @@ public class FieldReferences {
         }
         DocumentPath path = reference.within(scope).orElseThrow(() -> unresolved(element));
         DocumentPath located = located(path, held, moved, there);
-        if (rule.restricted() && !admitted(rule, located.folder(), folderIds)) {
+        if (rule.restricted() && !admitted(rule, located.folder(), stood.folderIds())) {
             throw unresolved(element);
         }
         Optional<DocumentPath> current = Optional.ofNullable(moved.get(path));
