@@ -320,8 +320,9 @@ public class DocumentRepository {
      * section of one, a document in the trash or a live section of one, or
      * the document of a section address without a live section of that slug;
      * a path at which no document stands, live or in the trash, has no entry.
-     * Two statements whatever the number of paths, each bound to the scope and
-     * narrowed by the slugs.
+     * At most two statements whatever the number of paths, each bound to the
+     * scope and narrowed by the slugs: none where {@code paths} is empty, the
+     * second only where a section path names a document that stands.
      */
     @Transactional
     public Map<DocumentPath, Occupancy> occupancy(UUID scopeId, Collection<DocumentPath> paths) {

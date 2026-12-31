@@ -16,6 +16,7 @@ import ai.kumbuka.documents.surface.PlatformAddressForm;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -65,7 +66,8 @@ class FieldReferencesModuleTest {
 
     private final DocumentRepository documents = mock(DocumentRepository.class);
     private final FolderRepository folders = mock(FolderRepository.class);
-    private final FieldReferences references = new FieldReferences(mock(SchemaRepository.class), documents, folders,
+    private final SchemaRepository schemas = mock(SchemaRepository.class);
+    private final FieldReferences references = new FieldReferences(schemas, documents, folders,
         mock(EdgeRepository.class), new PlatformAddressForm());
 
     private static final FieldReferences.Rule PLAIN = new FieldReferences.Rule(false, false, false, Set.of(), false);
@@ -192,6 +194,37 @@ class FieldReferencesModuleTest {
         verify(documents, times(4)).occupancy(eq(SCOPE_ID), any());
         verify(documents, times(2)).redirects(eq(SCOPE_ID), any());
         verify(folders, times(2)).keys(eq(SCOPE_ID), any());
+    }
+
+    @Test
+    void acyclic_binds_an_owner_from_the_version_its_definition_records_and_not_before() {
+        UUID versionId = UUID.randomUUID();
+        FieldDefinition definition = mock(FieldDefinition.class);
+        when(definition.id()).thenReturn(DEFINITION);
+        when(definition.type()).thenReturn("ref");
+        when(definition.inverse()).thenReturn(Optional.empty());
+        when(definition.acyclicFrom()).thenReturn(Optional.of(2L));
+        SchemaVersionField member = mock(SchemaVersionField.class);
+        when(member.id()).thenReturn(UUID.randomUUID());
+        when(member.fieldDefinitionId()).thenReturn(DEFINITION);
+
+        for (long number : new long[] {1, 2, 3}) {
+            when(schemas.version(SCOPE_ID, versionId)).thenReturn(Optional.of(new SchemaVersion(versionId, SCOPE_ID,
+                UUID.randomUUID(), number, 1, Instant.EPOCH)));
+            FieldReferences.Rule rule = references.rules(SCOPE_ID, versionId, List.of(member),
+                Map.of(DEFINITION, definition)).get(DEFINITION);
+            assertThat(rule.acyclic()).as("acyclic from version 2, the owner at version " + number)
+                .isEqualTo(number >= 2);
+            if (number == 1) {
+                assertThat(references.checked(SCOPE, SCOPE_ID, Map.of(DEFINITION, rule), List.of(
+                    new FieldReferences.Element("values.link", OWNER, DEFINITION, OTHER_SERVICE))))
+                    .extracting(FieldReferences.Target::state).containsExactly("cross-service-unchecked");
+            } else {
+                refused(() -> references.checked(SCOPE, SCOPE_ID, Map.of(DEFINITION, rule), List.of(
+                    new FieldReferences.Element("values.link", OWNER, DEFINITION, OTHER_SERVICE))),
+                    "REFERENCE_UNRESOLVED", "values.link");
+            }
+        }
     }
 
     private List<FieldReferences.Target> checked(FieldReferences.Rule rule, DocumentPath owner, String address) {

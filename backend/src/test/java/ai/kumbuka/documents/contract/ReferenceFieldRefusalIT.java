@@ -53,7 +53,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * document or a sibling admitted; under the resolution obligation a target
  * never laid down, one in the trash and a removed section refused, without it
  * admitted {@code unresolved}; and a raise to a version that adds a target
- * restriction or the obligation a standing value breaks refused. Every
+ * restriction or the obligation a standing value breaks refused; a field
+ * that becomes {@code acyclic} with version 2 takes the address of another
+ * service on an owner at version 1 and refuses it on an owner at version 2,
+ * on a create, on a write and on the raise of a standing value. Every
  * refusal names the path of the element under {@code offenders} and writes
  * nothing; neither its answer nor a log line carries the address sent. The
  * codes, statuses, paths and states are the order's literals.
@@ -339,6 +342,47 @@ class ReferenceFieldRefusalIT {
                 .containsExactly(own("people/ada") + " field obliged resolved",
                     own("people/nobody") + " field acyclic unresolved",
                     OTHER_SERVICE + " field plain cross-service-unchecked");
+        }
+    }
+
+    @Test
+    void acyclic_binds_an_owner_from_the_version_that_adds_it_and_an_owner_of_an_earlier_version_not() {
+        String scope = "ref-acyclic-versions";
+        String acyclicScope = ReferenceCalls.ready(scope, "cyclic", "{\"part\":{\"type\":\"ref\"}}");
+        String value = "{\"part\":\"" + OTHER_SERVICE + "\"}";
+        for (Surface surface : Surface.values()) {
+            String s = surface.name().toLowerCase();
+            ValueCalls.created(surface, scope, "cyclic", "old-" + s, value);
+            ValueCalls.created(surface, scope, "cyclic", "kept-" + s, null);
+            ValueCalls.written(surface, scope, "cyclic", "kept-" + s, "part", null,
+                "{\"title\":\"Part\",\"body\":\"Text.\"}", null);
+        }
+        assertThat(ValueCalls.declared(scope, "cyclic", "{\"part\":{\"type\":\"ref\",\"acyclic\":true}}"))
+            .as("acyclic is added with version 2").isEqualTo(2);
+        for (Surface surface : Surface.values()) {
+            String s = surface.name().toLowerCase();
+            MoveCalls.Answer written = ValueCalls.write(surface, scope, "cyclic", "kept-" + s, "part",
+                ValueCalls.token(ValueCalls.readSection(surface, scope, "cyclic", "kept-" + s, "part")), null, value,
+                null);
+            assertThat(written.refused()).as(surface + ": a section of a document at version 1 takes the address of "
+                + "another service: " + written.raw()).isFalse();
+            assertThat(ReferenceCalls.stored(acyclicScope, "cyclic", "kept-" + s, "part")).as(surface.name())
+                .containsExactly(OTHER_SERVICE + " field part cross-service-unchecked");
+
+            ValueCalls.refused(surface, ValueCalls.create(surface, scope, "cyclic", "new-" + s, value),
+                UNRESOLVED, 422, List.of("values.part"));
+            MoveCalls.Answer laid = ValueCalls.created(surface, scope, "cyclic", "fresh-" + s, null);
+            assertThat(laid.refused()).isFalse();
+            ValueCalls.refused(surface, ValueCalls.write(surface, scope, "cyclic", "fresh-" + s, "part", null,
+                "{\"title\":\"Part\",\"body\":\"Text.\"}", value, null), UNRESOLVED, 422, List.of("values.part"));
+
+            String token = ValueCalls.token(ValueCalls.read(surface, scope, "cyclic", "old-" + s));
+            ValueCalls.refused(surface, ValueCalls.raise(surface, scope, "cyclic", "old-" + s, token, null, null),
+                UNRESOLVED, 422, List.of("values.part"));
+            assertThat(ValueCalls.token(ValueCalls.read(surface, scope, "cyclic", "old-" + s)))
+                .as(surface + ": the refused raise moved nothing").isEqualTo(token);
+            assertThat(ReferenceCalls.stored(acyclicScope, "cyclic", "old-" + s, null)).as(surface.name())
+                .containsExactly(OTHER_SERVICE + " field part cross-service-unchecked");
         }
     }
 

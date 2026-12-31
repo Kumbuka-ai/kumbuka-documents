@@ -48,7 +48,8 @@ import java.util.UUID;
  *   <li>(b) an address of another service is admitted only where the field
  *       binds no target to this service -- no target folder and no resolution
  *       obligation in the schema version of the owner, neither a pairing nor
- *       {@code acyclic} in the field definition --, else
+ *       {@code acyclic} in the field definition, {@code acyclic} counting
+ *       from the version the definition records it for --, else
  *       {@code REFERENCE_UNRESOLVED}; admitted, it is stored
  *       {@code cross-service-unchecked} and never resolved, and (c) to (e) do
  *       not concern it;</li>
@@ -75,13 +76,18 @@ import java.util.UUID;
  *
  * <p><strong>The reads.</strong> The check reads only objects of the scope of
  * the owner, every statement bound to that scope and, by the ORM and the
- * tenant policy, to the tenant, with a fixed number of statements per call,
- * never one per element: what stands at the addresses
- * ({@link DocumentRepository#occupancy}), the redirects of those where none
- * does ({@link DocumentRepository#redirects}), what stands at their current
- * addresses, and the folders of the targets by their selectors
- * ({@link FolderRepository#keys}), each only where an element needs it; the
- * target folders of the version are read once ({@link SchemaRepository#targetsOf}).
+ * tenant policy, to the tenant, with at most eight statements per call,
+ * whatever the number of elements, never one per element, and none where
+ * there is no element: what stands at the addresses
+ * ({@link DocumentRepository#occupancy}, at most two), the redirects of those
+ * where none does ({@link DocumentRepository#redirects}, at most one), what
+ * stands at their current addresses (at most two), and the folders of the
+ * targets by their selectors ({@link FolderRepository#keys}, at most one),
+ * each only where an element needs it; the target folders of the version are
+ * read once ({@link SchemaRepository#targetsOf}), and its number once where
+ * a field records the version from which {@code acyclic} holds
+ * ({@link SchemaRepository#version}). Which of these run depends
+ * on what the elements name, not on how many they are.
  * The cycle check of a field with {@code acyclic} beyond the self-reference
  * is no part of this step.
  */
@@ -128,7 +134,9 @@ public class FieldReferences {
      * definition fixes, which its elements are checked against.
      *
      * @param paired      whether the definition pairs the field with an inverse
-     * @param acyclic     whether the definition holds {@code acyclic}, from any version
+     * @param acyclic     whether {@code acyclic} binds the owner: the definition records the schema version from
+     *                    which it holds, and the version the owner is checked against is that one or a later one;
+     *                    under an earlier version the field is not acyclic
      * @param obligation  whether the version carries the resolution obligation for the field
      * @param targets     the folder rows the version names as target folders of the field
      * @param intoDefault whether the version names {@code default} as a target folder of the field
@@ -164,7 +172,11 @@ public class FieldReferences {
      * The rules of the fields of type {@code ref} of the schema version
      * {@code versionId}, by field definition, from its memberships and their
      * definitions, read before; its target folders with one statement, none
-     * where the version declares no field of type {@code ref}.
+     * where the version declares no field of type {@code ref}; and the number
+     * of the version with one statement more, only where a definition of a
+     * field of type {@code ref} records the version from which
+     * {@code acyclic} holds: {@code acyclic} binds where the number of the
+     * version is that one or greater ({@link FieldDefinition#acyclicFrom()}).
      */
     Map<UUID, Rule> rules(UUID scopeId, UUID versionId, List<SchemaVersionField> memberships,
                           Map<UUID, FieldDefinition> definitions) {
@@ -179,10 +191,15 @@ public class FieldReferences {
             target.folderId().ifPresentOrElse(folder -> targets.computeIfAbsent(target.schemaVersionFieldId(),
                 key -> new HashSet<>()).add(folder), () -> intoDefault.add(target.schemaVersionFieldId()));
         }
+        boolean versioned = referencing.stream().anyMatch(member -> defined(definitions, member).acyclicFrom()
+            .isPresent());
+        long number = versioned ? schemas.version(scopeId, versionId).map(SchemaVersion::number)
+            .orElseThrow(() -> new IllegalStateException("the schema version an owner carries stands")) : 0L;
         Map<UUID, Rule> rules = new HashMap<>();
         for (SchemaVersionField member : referencing) {
             FieldDefinition definition = defined(definitions, member);
-            rules.put(definition.id(), new Rule(definition.inverse().isPresent(), definition.acyclicFrom().isPresent(),
+            boolean acyclic = definition.acyclicFrom().filter(from -> number >= from).isPresent();
+            rules.put(definition.id(), new Rule(definition.inverse().isPresent(), acyclic,
                 member.resolutionObligation(), Set.copyOf(targets.getOrDefault(member.id(), Set.of())),
                 intoDefault.contains(member.id())));
         }

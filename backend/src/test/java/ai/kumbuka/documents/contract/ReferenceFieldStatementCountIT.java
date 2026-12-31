@@ -33,9 +33,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * A write of a field of type {@code ref} takes the same number of statements
  * for a value of ten elements as for a value of one, on {@code create},
- * {@code edit}, {@code write} and {@code raise}: the check reads the targets with a fixed
- * number of statements per call, the elements of the value and the edges are
- * written as one batch each, never a statement per element. Measured and not
+ * {@code edit}, {@code write} and {@code raise}: the check reads the targets
+ * with statements whose number depends on what the elements name, not on how
+ * many they are, and the elements of the value and the edges are written in
+ * JDBC batches of at most 500 rows, one batch each for one element and for
+ * ten, never a statement per element. Measured and not
  * claimed, by Hibernate's statistics, enabled for the call alone, against the
  * running service and PostgreSQL under the real roles; and the SQL of the
  * check of a create, read as the ORM sends it ({@link StatementRecorder}) --
@@ -61,7 +63,7 @@ class ReferenceFieldStatementCountIT {
     SessionFactory factory;
 
     @Test
-    void ten_elements_take_the_statements_of_one_on_create_edit_and_write() {
+    void ten_elements_take_the_statements_of_one_on_create_edit_write_and_raise() {
         String scopeId = ReferenceCalls.ready(SCOPE, "reports", FIELDS);
         ValueCalls.declared(SCOPE, "drafts", "{\"note\":{\"type\":\"text\"}}");
         List<String> targets = new ArrayList<>();

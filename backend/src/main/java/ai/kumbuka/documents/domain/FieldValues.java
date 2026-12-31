@@ -544,7 +544,8 @@ public class FieldValues {
      * The write of every caller: a field whose elements equal those that
      * stand is left as it is, its edges with it; every other field the write
      * names is deleted where it stands and laid down anew or left removed,
-     * the values written as one batch of statements, and the edges of those
+     * the values written in JDBC batches ({@link FieldValueRepository#save}),
+     * and the edges of those
      * of type {@code ref} replaced by the edges of their elements
      * ({@link FieldReferences#replace}).
      */

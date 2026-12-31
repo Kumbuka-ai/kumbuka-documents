@@ -38,7 +38,7 @@ import java.util.UUID;
  * in a transaction on every public method (C19.3). The runtime role holds
  * SELECT, INSERT and DELETE on both tables and no UPDATE (V4): the references
  * of the prose of a section are replaced as a set by deleting the old rows and
- * inserting the new ones in one batch ({@link #replace}), the edges of the
+ * inserting the new ones in JDBC batches ({@link #replace}), the edges of the
  * fields of a document or a section the same way, field by field
  * ({@link #replaceFields}), the one never deleting a row of the other; and the
  * state of an edge is computed on read, from {@link #standing}.
@@ -192,8 +192,8 @@ public class EdgeRepository {
      * the transaction of the write that changed its body: the old rows are
      * deleted -- of the edges those of origin {@code prose} alone, so that the
      * edges of the fields of the section stay as they stand --, the new ones
-     * inserted as one batch of statements, not row by row with a round trip
-     * each.
+     * inserted in JDBC batches of at most {@value #BATCH} rows each, not row
+     * by row with a round trip each, and no insert where there are none.
      */
     @Transactional
     public void replace(UUID sectionId, List<Edge> edges, List<AttachmentReference> references) {
@@ -209,10 +209,12 @@ public class EdgeRepository {
      * scope {@code scopeId} -- the document {@code documentId} or the section
      * {@code sectionId}, exactly one given -- by {@code edges}, in the
      * transaction of the write that changed the values of those fields: one
-     * statement deletes the edges of those fields of that owner and no other
-     * row, bound to the scope, the owner and the field definitions, an edge of
-     * the prose having none; the new ones are inserted as one batch. Two
-     * statements whatever the number of fields and elements, none where
+     * {@code DELETE} takes the edges of those fields of that owner and no
+     * other row, bound to the scope, the owner and the field definitions, an
+     * edge of the prose having none, whatever the number of fields; the new
+     * edges are then inserted in JDBC batches of at most {@value #BATCH} rows
+     * each, none where {@code edges} is empty (every field written as
+     * {@code null} or as the empty list). Nothing is read or written where
      * {@code definitions} is empty.
      */
     @Transactional
@@ -232,7 +234,10 @@ public class EdgeRepository {
         inserted(edges, List.of());
     }
 
-    /** Inserts {@code edges} and {@code references} as one batch of statements. */
+    /**
+     * Inserts {@code edges} and {@code references} in JDBC batches of at most
+     * {@value #BATCH} rows each; nothing where both are empty.
+     */
     private void inserted(List<Edge> edges, List<AttachmentReference> references) {
         if (edges.isEmpty() && references.isEmpty()) {
             return;
@@ -340,9 +345,10 @@ public class EdgeRepository {
 
     /**
      * Those of {@code paths} at which an object of the scope {@code scopeId}
-     * stands now: a live document, or a live section of a live document. Two
-     * statements whatever the number of paths, each bound to the scope and
-     * narrowed by the slugs.
+     * stands now: a live document, or a live section of a live document. At
+     * most two statements whatever the number of paths, each bound to the
+     * scope and narrowed by the slugs: none where {@code paths} is empty, the
+     * second only where a section path names a document that stands.
      */
     @Transactional
     public Set<DocumentPath> standing(UUID scopeId, Collection<DocumentPath> paths) {

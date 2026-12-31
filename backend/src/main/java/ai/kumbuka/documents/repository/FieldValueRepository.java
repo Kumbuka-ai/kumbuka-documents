@@ -29,9 +29,9 @@ import java.util.UUID;
  * every public method (C19.3). The runtime role holds SELECT and INSERT on
  * both tables, DELETE on field_value alone, and no UPDATE (V10): create, edit,
  * raise and write lay a value and its elements down ({@link #insert}) on a
- * document or a section, and write them as one batch of statements
- * ({@link #save}), so that a value of ten elements takes the statements a
- * value of one does; edit, raise and write delete the value that stands
+ * document or a section, and write them in JDBC batches of at most
+ * {@value #BATCH} rows each ({@link #save}), so that a value of ten elements
+ * takes the statements a value of one does; edit, raise and write delete the value that stands
  * of a field they write anew or remove, its elements with it by the cascade of
  * V10, and fail where the deletion does not take exactly that value
  * ({@link #delete}); a read reads the values of one document
@@ -186,8 +186,9 @@ public class FieldValueRepository {
 
     /**
      * Writes every row this transaction laid down, so that a refusal of the
-     * database falls here: the rows of one table as one batch of statements,
-     * not row by row with a round trip each.
+     * database falls here: the consecutive rows of one table in JDBC batches
+     * of at most {@value #BATCH} rows each, not row by row with a round trip
+     * each.
      */
     @Transactional
     public void save() {

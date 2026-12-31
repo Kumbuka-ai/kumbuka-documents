@@ -42,7 +42,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * no edge; two fields with one target are two lines; a write of the body of a
  * section leaves the edges of its fields as they stand, and a write of its
  * values the edges of its prose; a value written as it stands changes no
- * edge; the trash, the emptying of the trash and the removal of a section
+ * edge, nor does a raise to a version under which a value that stands stays
+ * valid; the trash, the emptying of the trash and the removal of a section
  * take the edges of the fields as they take those of the prose; and the
  * pages of {@code include=refs} over more than 200 lines of the prose and of
  * the fields to one target hand out every line once, a cursor of the form
@@ -182,6 +183,33 @@ class ReferenceFieldEdgesIT {
             assertThat(ValueCalls.token(edited)).as(surface + ": nothing moved").isEqualTo(standing);
             assertThat(created.refused()).isFalse();
             assertThat(ValueCalls.token(written)).isEqualTo(ValueCalls.token(laid));
+        }
+    }
+
+    @Test
+    void a_raise_under_which_a_standing_value_stays_valid_keeps_its_edge_row() {
+        for (Surface surface : Surface.values()) {
+            String scope = "ref-raise-keeps-" + surface.name().toLowerCase();
+            String scopeId = ReferenceCalls.ready(scope, REPORTS, "{\"owner\":{\"type\":\"ref\"}}");
+            String ada = ReferenceCalls.address(scope, "people/ada");
+            ValueCalls.created(surface, scope, PEOPLE, "ada", null);
+            ValueCalls.created(surface, scope, REPORTS, "q6", "{\"owner\":\"" + ada + "\"}");
+            List<String> before = ReferenceCalls.identities(scopeId, REPORTS, "q6", null, "field");
+            List<String> stored = ReferenceCalls.stored(scopeId, REPORTS, "q6", null);
+            assertThat(before).hasSize(1);
+            assertThat(ValueCalls.declared(scope, REPORTS, "{\"owner\":{\"type\":\"ref\",\"target\":[\"people\"],"
+                + "\"resolution\":true},\"note\":{\"type\":\"text\"}}")).isEqualTo(2);
+
+            MoveCalls.Answer raised = ValueCalls.raise(surface, scope, REPORTS, "q6",
+                ValueCalls.token(ValueCalls.read(surface, scope, REPORTS, "q6")), null, null);
+
+            assertThat(raised.refused()).as(surface + ": " + raised.raw()).isFalse();
+            assertThat(raised.body().getLong("fields.schema_version")).isEqualTo(2);
+            assertThat(ReferenceCalls.identities(scopeId, REPORTS, "q6", null, "field"))
+                .as(surface + ": the edge row keeps its identity and created_at").isEqualTo(before);
+            assertThat(ReferenceCalls.stored(scopeId, REPORTS, "q6", null))
+                .as(surface + ": its target, field and stored state").isEqualTo(stored)
+                .containsExactly(ada + " field owner resolved");
         }
     }
 

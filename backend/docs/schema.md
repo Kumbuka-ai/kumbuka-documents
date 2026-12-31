@@ -610,7 +610,10 @@ edge is then read as unresolved.
   reference into another scope of this service is stored `cross-service-unchecked`, as one into another
   service is; an element of a field of type `ref` into another scope of this service is refused before
   it is written (`REFERENCE_UNRESOLVED`), and one into another service is stored
-  `cross-service-unchecked`.
+  `cross-service-unchecked` only where the field takes it: where the schema version of the owner names
+  no target folder and no resolution obligation for the field and its definition holds no pairing and,
+  from the version it records it for, no `acyclic`; else it is refused before it is written
+  (`REFERENCE_UNRESOLVED`).
 - No check on the grammar or length of `target_address` or `target_scope`.
 - Indexes: `idx_edge_document`, `idx_edge_section`, `idx_edge_scope_target` (see Indexes). V11 adds
   none: `fk_edge_field_definition_scope` needs no index for a delete, and the statements that replace
@@ -620,7 +623,7 @@ edge is then read as unresolved.
 | Privilege | Verb that needs it |
 |---|---|
 | `SELECT` | read with `include=refs` and query with `expand`, which read the outgoing edges of a document or a section and the incoming ones of its scope, each edge of a field with the name of its field and of its inverse from `field_definition`; write, create, edit and raise, whose `DELETE` names the owner in its condition |
-| `INSERT` | write, where it lays a section down or changes its body: it lays down the edges the body names; create, edit, write and raise, where they write the value of a field of type `ref`: one edge per element; each one batch of statements, in the transaction of the owner |
+| `INSERT` | write, where it lays a section down or changes its body: it lays down the edges the body names; create, edit, write and raise, where they write the value of a field of type `ref`: one edge per element; each in JDBC batches of at most 500 rows, none where there is no edge, in the transaction of the owner |
 | `DELETE` | write, where it lays a section down or changes its body: it deletes the old edges of the prose of the section first (`origin = 'prose'`); create, edit, write and raise, where they write the value of a field of type `ref`: they delete the edges of exactly that field of exactly that owner first; a remove deletes the edges of its section by the cascade of `fk_edge_section_scope`, the emptying of the trash those of a document and its sections by the cascades |
 
 No `UPDATE`: the state of an edge whose target changes is computed on read.

@@ -1765,8 +1765,10 @@ fields deciding the call:
    the other scope is never read.
 2. **Another service**: an address of another service is admitted only at a
    field whose schema version names no target folder and no resolution
-   obligation and whose definition holds neither a pairing nor `acyclic`;
-   at any other it is `REFERENCE_UNRESOLVED`.
+   obligation and whose definition holds neither a pairing nor `acyclic`
+   (`acyclic` from the schema version its definition records it for: an
+   owner that carries an earlier version is not bound by it); at any other
+   it is `REFERENCE_UNRESOLVED`.
 3. **Target folders**: where the schema version of the owner names target
    folders for the field, the folder of the target must be one of them,
    compared by the identity of the folders with the selectors they carry
@@ -1790,11 +1792,17 @@ The refusal names the path of the element under `offenders`,
 names it, and never the address sent, in the answer or in a log line;
 nothing is written. A value of the wrong form stays `ARGUMENT_INVALID`. The
 checks read objects of the scope of the owner alone, every statement bound
-to the tenant and the scope, with a fixed number of statements per call,
-never one per element. A raise applies them to every value of the document
+to the tenant and the scope, with at most eight statements per call whatever
+the number of elements, never one per element, and none where the call
+writes no element of a field of type `ref`; a value of ten elements takes
+the statements a value of one does. The rows of the values and of the
+edges are written in batches of at most 500 rows, none where a field is
+written as `null` or as the empty list. A raise applies them to every value
+of the document
 and of its sections after the act, against the version in force. Target
 folders and the resolution obligation hold by the schema version of the
-owner, the pairing and `acyclic` by the field definition. A field with
+owner, the pairing and `acyclic` by the field definition, `acyclic` from the
+version it records: on an owner of that version or a later one. A field with
 `acyclic` lays its edges down without a check of cycles longer than the
 self-reference; that check comes with a later step.
 
