@@ -205,8 +205,10 @@
         </dependency>
         <!-- Apache Olingo OData 4 (Apache-2.0): its URI and expression parser
              reads the filter of query against the fixed entity model of the
-             system fields (domain.QueryModel). The parser alone is used: no
-             OData endpoint, no OData answer, no $metadata. -->
+             system fields and, under values, the declared fields of the
+             folder queried, read from the folder of the scope
+             (domain.QueryModel). The parser alone is used: no OData endpoint,
+             no OData answer, no $metadata. -->
         <dependency>
             <groupId>org.apache.olingo</groupId>
             <artifactId>odata-server-core</artifactId>
