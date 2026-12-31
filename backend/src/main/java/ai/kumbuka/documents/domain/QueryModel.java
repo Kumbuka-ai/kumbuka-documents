@@ -556,63 +556,110 @@ public final class QueryModel {
      * used both as a collection and as a single value, as a filter without
      * values is refused; a type of a declared field, an operator it does not
      * take and an unknown name are decided where the fields are resolved
-     * ({@link Filter#against}, {@code repository.FilterClause}). Where the
-     * parser stops at a system field it does not know, the rest is not read,
-     * as for every filter.
+     * ({@link Filter#against}, {@code repository.FilterClause}). A system
+     * field the model does not know is added in the same way, so that the
+     * parser reads on past it; it is refused where the fields are resolved.
+     * The readings are at most {@value #GRAMMAR_ROUNDS}, more than a filter
+     * within its bounds needs; a text that needed more would wait for the
+     * fields unrefused here.
      */
     private static Optional<Unreadable> grammar(String text, Target target) {
         Map<String, Boolean> names = new java.util.LinkedHashMap<>();
         Map<String, Boolean> others = new java.util.LinkedHashMap<>();
-        for (int round = 0; round < GRAMMAR_ROUNDS; round++) {
-            Edm edm = new GrammarEdm(new Provider(Optional.of(List.of())), names, others);
-            Tracking tokenizer = new Tracking(text);
-            try {
-                Expression expression = new FilterParser(edm, OData.newInstance())
-                    .parse(tokenizer, edm.getEntityType(type(target)), null, Map.of()).getExpression();
-                if (tokenizer.exceeded() || comparisons(expression) > COMPARISONS_MAXIMUM
-                        || nesting(expression) > NESTING_MAXIMUM || longestList(expression) > LIST_MAXIMUM) {
-                    return Optional.of(new Unreadable(0));
-                }
-                return tokenizer.next(UriTokenizer.TokenKind.EOF) ? Optional.empty()
-                    : Optional.of(new Unreadable(tokenizer.stop()));
-            } catch (UriParserSemanticException unresolved) {
-                if (tokenizer.exceeded()) {
-                    return Optional.of(new Unreadable(0));
-                }
-                Filter.Refusal refusal = refusal(unresolved, tokenizer, target, true);
-                Optional<String> named = valueName(refusal);
-                if (named.isPresent() && !names.containsKey(named.get())) {
-                    names.put(named.get(), false);
-                    continue;
-                }
-                Optional<String> other = otherName(refusal);
-                if (named.isEmpty() && other.isPresent() && !others.containsKey(other.get())) {
-                    others.put(other.get(), false);
-                    continue;
-                }
-                if (refusal.reason() == DocumentsException.Reason.ARGUMENT_INVALID && !tokenizer.atEnd()) {
-                    return Optional.of(new Unreadable(tokenizer.stop()));
-                }
-                return Optional.empty();
-            } catch (UriParserException | UriValidationException
-                     // The same three measured types as in read, for the same operands.
-                     | NullPointerException | IllegalArgumentException | ClassCastException unreadable) {
-                if (tokenizer.exceeded()) {
-                    return Optional.of(new Unreadable(0));
-                }
-                Optional<String> listed = tokenizer.nameBeforeSlash();
-                Map<String, Boolean> owner = tokenizer.valueBeforeSlash().isPresent() ? names : others;
-                if (listed.isPresent() && Boolean.FALSE.equals(owner.get(listed.get()))) {
-                    owner.put(listed.get(), true);
-                    continue;
-                }
-                if (listed.isPresent() && owner == others && others.containsKey(listed.get())) {
-                    return Optional.empty();
-                }
-                return Optional.of(new Unreadable(tokenizer.stop()));
-            }
+        Round round = Round.AGAIN;
+        for (int count = 0; count < GRAMMAR_ROUNDS && round.again(); count++) {
+            round = grammarRound(text, target, names, others);
         }
-        return Optional.empty();
+        return round.unreadable();
+    }
+
+    /**
+     * One reading of the grammar ({@link #grammar}): read again where it
+     * added a name or made one a collection, else what it decided.
+     *
+     * @param again      whether the text is to be read again with the names as they now stand
+     * @param unreadable the refusal of the grammar, where the reading decided one
+     */
+    private record Round(boolean again, Optional<Unreadable> unreadable) {
+
+        static final Round AGAIN = new Round(true, Optional.empty());
+        static final Round TAKEN = new Round(false, Optional.empty());
+
+        static Round refused(Unreadable unreadable) {
+            return new Round(false, Optional.of(unreadable));
+        }
+    }
+
+    private static Round grammarRound(String text, Target target, Map<String, Boolean> names,
+                                      Map<String, Boolean> others) {
+        Edm edm = new GrammarEdm(new Provider(Optional.of(List.of())), names, others);
+        Tracking tokenizer = new Tracking(text);
+        try {
+            Expression expression = new FilterParser(edm, OData.newInstance())
+                .parse(tokenizer, edm.getEntityType(type(target)), null, Map.of()).getExpression();
+            if (tokenizer.exceeded() || comparisons(expression) > COMPARISONS_MAXIMUM
+                    || nesting(expression) > NESTING_MAXIMUM || longestList(expression) > LIST_MAXIMUM) {
+                return Round.refused(new Unreadable(0));
+            }
+            return tokenizer.next(UriTokenizer.TokenKind.EOF) ? Round.TAKEN
+                : Round.refused(new Unreadable(tokenizer.stop()));
+        } catch (UriParserSemanticException unresolved) {
+            return unresolved(unresolved, tokenizer, target, names, others);
+        } catch (UriParserException | UriValidationException
+                 // The same three measured types as in read, for the same operands.
+                 | NullPointerException | IllegalArgumentException | ClassCastException unreadable) {
+            return untaken(tokenizer, names, others);
+        }
+    }
+
+    /**
+     * A reading of the grammar the parser stopped on a name or a type: a name
+     * unknown under {@code values/} or outside it is added; a type before the
+     * end of the text is refused, as on a filter without values; anything
+     * else waits for the fields.
+     */
+    private static Round unresolved(UriParserSemanticException unresolved, Tracking tokenizer, Target target,
+                                    Map<String, Boolean> names, Map<String, Boolean> others) {
+        if (tokenizer.exceeded()) {
+            return Round.refused(new Unreadable(0));
+        }
+        Filter.Refusal refusal = refusal(unresolved, tokenizer, target, true);
+        Optional<String> named = valueName(refusal);
+        Optional<String> other = otherName(refusal);
+        if (named.isPresent() && !names.containsKey(named.get())) {
+            names.put(named.get(), false);
+            return Round.AGAIN;
+        }
+        if (named.isEmpty() && other.isPresent() && !others.containsKey(other.get())) {
+            others.put(other.get(), false);
+            return Round.AGAIN;
+        }
+        if (refusal.reason() == DocumentsException.Reason.ARGUMENT_INVALID && !tokenizer.atEnd()) {
+            return Round.refused(new Unreadable(tokenizer.stop()));
+        }
+        return Round.TAKEN;
+    }
+
+    /**
+     * A reading of the grammar the parser did not take: a name it read as a
+     * single value right before a slash becomes a collection; a name the
+     * model does not know that does not take a slash as a collection either
+     * waits for the fields, which refuse it; else a defect of the grammar.
+     */
+    private static Round untaken(Tracking tokenizer, Map<String, Boolean> names, Map<String, Boolean> others) {
+        if (tokenizer.exceeded()) {
+            return Round.refused(new Unreadable(0));
+        }
+        Optional<String> listed = tokenizer.nameBeforeSlash();
+        Map<String, Boolean> owner = tokenizer.valueBeforeSlash().isPresent() ? names : others;
+        if (listed.isPresent() && Boolean.FALSE.equals(owner.get(listed.get()))) {
+            owner.put(listed.get(), true);
+            return Round.AGAIN;
+        }
+        if (listed.isPresent() && owner == others && others.containsKey(listed.get())) {
+            return Round.TAKEN;
+        }
+        return Round.refused(new Unreadable(tokenizer.stop()));
     }
 
     /**
@@ -624,10 +671,17 @@ public final class QueryModel {
         if (refusal.reason() != DocumentsException.Reason.PREDICATE_UNKNOWN) {
             return Optional.empty();
         }
-        return refusal.offenders().stream().map(path -> path.startsWith(ARGUMENT + "." + DOCUMENT_NAVIGATION + ".")
-                ? path.substring((ARGUMENT + "." + DOCUMENT_NAVIGATION + ".").length())
-                : path.startsWith(ARGUMENT + ".") ? path.substring((ARGUMENT + ".").length()) : "")
+        return refusal.offenders().stream().map(QueryModel::unknownName)
             .filter(name -> IDENTIFIER.matcher(name).matches()).findFirst();
+    }
+
+    /** The name a path of a field the model does not know names: after {@code filter.document.} or {@code filter.}. */
+    private static String unknownName(String path) {
+        String navigated = ARGUMENT + "." + DOCUMENT_NAVIGATION + ".";
+        if (path.startsWith(navigated)) {
+            return path.substring(navigated.length());
+        }
+        return path.startsWith(ARGUMENT + ".") ? path.substring((ARGUMENT + ".").length()) : "";
     }
 
     /** The name {@code refusal} names under {@code values/} or {@code document/values/}, where it names one. */
