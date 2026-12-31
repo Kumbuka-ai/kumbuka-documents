@@ -31,7 +31,8 @@ class FilterClauseLocaleTest {
 
     private static final List<QueryField> FIELDS = List.of(
         new QueryField(UUID.fromString("00000000-0000-4000-8000-0000000000d1"), "at", "datetime", false),
-        new QueryField(UUID.fromString("00000000-0000-4000-8000-0000000000d2"), "day", "date", false));
+        new QueryField(UUID.fromString("00000000-0000-4000-8000-0000000000d2"), "day", "date", false),
+        new QueryField(UUID.fromString("00000000-0000-4000-8000-0000000000d3"), "clock", "time", false));
 
     @Test
     void the_literal_of_a_datetime_and_a_date_is_ascii_under_a_locale_with_other_digits() {
@@ -46,6 +47,8 @@ class FilterClauseLocaleTest {
                 .isEqualTo("2026-12-20T09:18:00.1230456");
             assertThat(parameter("values/at eq 2026-12-20T09:18:00Z")).isEqualTo("2026-12-20T09:18:00.000");
             assertThat(parameter("values/day eq 2026-12-20")).isEqualTo("2026-12-20");
+            assertThat(parameter("values/clock eq 12:00:00.000000001")).isEqualTo("12:00:00.000000001");
+            assertThat(parameter("values/clock eq 12:00:00")).isEqualTo("12:00:00.000");
         } finally {
             Locale.setDefault(Locale.Category.FORMAT, format);
         }

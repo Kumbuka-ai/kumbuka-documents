@@ -119,8 +119,13 @@ class FilterClauseValuesTest {
             + typed(":f2", "(? COLLATE \"C\") IN ((? COLLATE \"C\"), (? COLLATE \"C\"))",
             "cast(:f0 as String), cast(:f1 as String)") + ")");
         assertThat(clause("values/clock le 12:00:00")).isEqualTo(first(":f1") + " AND "
-            + typed(":f1", "cast(? as time) <= cast(? as time)", "cast(:f0 as String)") + ")");
-        assertThat(parameters("values/clock le 12:00:00")).containsEntry("f0", "12:00");
+            + typed(":f1", "(? COLLATE \"C\") <= (? COLLATE \"C\")", "cast(:f0 as String)") + ")");
+        assertThat(parameters("values/clock le 12:00:00")).as("a time of day in its stored form")
+            .containsEntry("f0", "12:00:00.000");
+        assertThat(parameters("values/clock eq 12:00:00.000000001")).as("finer than the millisecond, every "
+            + "digit kept, so that it orders right after 12:00:00.000 and never equals it")
+            .containsEntry("f0", "12:00:00.000000001");
+        assertThat(parameters("values/clock gt 12:00:00.0005")).containsEntry("f0", "12:00:00.0005");
         assertThat(clause("values/span gt duration'PT90M'")).isEqualTo(first(":f1") + " AND "
             + typed(":f1", "cast(? as numeric) > cast(? as numeric)", "cast(:f0 as String)") + ")");
         assertThat(parameters("values/span gt duration'PT90M'")).as("a duration as its milliseconds")

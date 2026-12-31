@@ -132,14 +132,14 @@ import java.util.function.Function;
  * meets its predicate and {@code all(v: ...)} one without an element that
  * fails it, so the empty and the absent list are false for {@code any} and
  * true for {@code all}. A number and a duration are compared as
- * {@code numeric} and a time as {@code time}, both sides cast through the SQL
- * fragment of {@code sql()}, the cast of the element under a {@code CASE} on
- * the field definition of its value, which PostgreSQL evaluates only where
- * its condition holds (its documentation of {@code CASE}, an assumption of
- * this class, not a guard), so that an element of another field is not cast;
- * a date and a datetime are never cast but compared in their stored form of
- * fixed width in the collation {@code C}, whose order is their order in time
- * for every year 0000 to 9999 ({@link Element#compared}); text, choice, ref, secret_ref and boolean compare
+ * {@code numeric}, both sides cast through the SQL fragment of
+ * {@code sql()}, the cast of the element under a {@code CASE} on the field
+ * definition of its value, which PostgreSQL evaluates only where its
+ * condition holds (its documentation of {@code CASE}, an assumption of this
+ * class, not a guard), so that an element of another field is not cast; a
+ * date, a datetime and a time of day are never cast but compared in their
+ * stored form of fixed width in the collation {@code C}, whose order is their
+ * order in time ({@link Element#compared}); text, choice, ref, secret_ref and boolean compare
  * as stored. The operators each type takes, the literal forms and the
  * refusals naming {@code filter.values.<field>} or
  * {@code filter.document.values.<field>} are those of {@code stored} and the
@@ -181,6 +181,7 @@ public final class FilterClause {
     private static final DateTimeFormatter STORED_INSTANT = DateTimeFormatter.ofPattern(
         "uuuu-MM-dd'T'HH:mm:ss.SSS", Locale.ROOT).withZone(ZoneOffset.UTC);
     private static final int NANOS_PER_MILLISECOND = 1_000_000;
+    private static final DateTimeFormatter STORED_CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.ROOT);
 
     private static final FilterClause NONE = new FilterClause("", Map.of(), false, false, Optional.empty(), List.of());
 
@@ -397,19 +398,21 @@ public final class FilterClause {
          * type compares as text -- text, choice, ref, secret_ref, boolean --,
          * else through the SQL fragment of {@code sql()}, each side in the
          * form the type compares by, so that order and equality follow the
-         * type: a number and a duration cast to {@code numeric}, a time of day
-         * to {@code time} -- casts that take every form the type check
-         * stores --, and a date and a datetime compared as text in the
-         * collation {@code C}, never cast. The stored form of both is of fixed
-         * width with the year in four digits ({@code YYYY-MM-DD}, and
-         * {@code YYYY-MM-DDTHH:MM:SS.sssZ} in UTC), so its order as text in
-         * that collation is its order in time for every year 0000 to 9999,
-         * the year 0000 among them, which a cast to {@code date} or
-         * {@code timestamptz} refuses; the literal is written in the same
-         * form ({@link Translation#stored}), a datetime without its {@code Z}
-         * and with every further digit of its fraction, against the first 23
-         * characters of the element, so that a literal finer than a
-         * millisecond orders after the millisecond it begins with. A cast of
+         * type: a number and a duration cast to {@code numeric} -- a cast that
+         * takes every form the type check stores --, and a date, a datetime
+         * and a time of day compared as text in the collation {@code C},
+         * never cast. The stored form of each is of fixed width
+         * ({@code YYYY-MM-DD}, {@code YYYY-MM-DDTHH:MM:SS.sssZ} in UTC, and
+         * {@code HH:MM:SS.sss}), so its order as text in that collation is its
+         * order in time, for every year 0000 to 9999, the year 0000 among
+         * them, which a cast to {@code date} or {@code timestamptz} refuses;
+         * the literal is written in the same form ({@link Translation#stored}),
+         * a datetime without its {@code Z}, against the first 23 characters of
+         * the element, and a datetime and a time of day with every further
+         * digit of its fraction beyond the millisecond, so that a literal
+         * finer than the millisecond the service stores orders right after
+         * the millisecond it begins with and never equals it, where a cast to
+         * {@code time} would round it to the microsecond. A cast of
          * the element stands under a {@code CASE} on the field definition of
          * its value, a condition on two relations, which the planner cannot
          * evaluate on an element alone, and whose result PostgreSQL evaluates
@@ -452,8 +455,7 @@ public final class FilterClause {
         private Optional<String> elementForm() {
             return switch (type) {
                 case ValueType.NUMBER, ValueType.DURATION -> Optional.of(CAST + "numeric)");
-                case ValueType.TIME -> Optional.of(CAST + "time)");
-                case ValueType.DATE -> Optional.of("(? " + IN_C + ")");
+                case ValueType.DATE, ValueType.TIME -> Optional.of("(? " + IN_C + ")");
                 case ValueType.DATETIME -> Optional.of("(left(?, " + STORED_INSTANT_WITHOUT_ZONE + ") " + IN_C + ")");
                 default -> Optional.empty();
             };
@@ -463,7 +465,6 @@ public final class FilterClause {
         private String literalForm() {
             return switch (type) {
                 case ValueType.NUMBER, ValueType.DURATION -> CAST + "numeric)";
-                case ValueType.TIME -> CAST + "time)";
                 default -> "(? " + IN_C + ")";
             };
         }
@@ -987,7 +988,7 @@ public final class FilterClause {
                     }
                     case ValueType.TIME -> {
                         require(typed(literal, "TimeOfDay"), reach);
-                        yield LocalTime.parse(text).toString();
+                        yield clock(LocalTime.parse(text));
                     }
                     case ValueType.DURATION -> {
                         require(typed(literal, "Duration"), reach);
@@ -1016,12 +1017,27 @@ public final class FilterClause {
          * ASCII digits whatever the default locale of the JVM.
          */
         private static String instant(Instant time) {
+            return STORED_INSTANT.format(time) + finer(time.getNano());
+        }
+
+        /**
+         * {@code time} in the stored form of a time of day
+         * ({@code HH:MM:SS.sss}), and every further digit of its fraction
+         * beyond the millisecond, without trailing zeros; in ASCII digits
+         * whatever the default locale of the JVM.
+         */
+        private static String clock(LocalTime time) {
+            return STORED_CLOCK.format(time) + finer(time.getNano());
+        }
+
+        /** The digits of {@code nanos} beyond the millisecond, without trailing zeros; empty where there are none. */
+        private static String finer(int nanos) {
             StringBuilder finer = new StringBuilder(String.format(Locale.ROOT, "%06d",
-                time.getNano() % NANOS_PER_MILLISECOND));
+                nanos % NANOS_PER_MILLISECOND));
             while (!finer.isEmpty() && finer.charAt(finer.length() - 1) == '0') {
                 finer.setLength(finer.length() - 1);
             }
-            return STORED_INSTANT.format(time) + finer;
+            return finer.toString();
         }
 
         private static void require(boolean holds, ValueReach reach) {
