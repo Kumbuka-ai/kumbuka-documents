@@ -1,0 +1,209 @@
+/*
+ * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * This file is part of Kumbuka and is licensed under the GNU Affero
+ * General Public License v3.0 only. See the LICENSE file in the
+ * repository root for the full licence text.
+ */
+package ai.kumbuka.documents.domain;
+
+import ai.kumbuka.documents.repository.DocumentRepository;
+import ai.kumbuka.documents.repository.EdgeRepository;
+import ai.kumbuka.documents.repository.FolderRepository;
+import ai.kumbuka.documents.repository.SchemaRepository;
+import ai.kumbuka.documents.surface.AddressProduction;
+import ai.kumbuka.documents.surface.PlatformAddressForm;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * The check of the targets of a field of type {@code ref} before a write, as
+ * the order that builds the edges of the reference fields states it, in its
+ * order (a) to (e): an address of another scope refused from the address
+ * alone, nothing of that scope read; an address of another service admitted
+ * {@code cross-service-unchecked} at a field that binds no target to this
+ * service and refused at one with target folders, the resolution obligation,
+ * a pairing or {@code acyclic}; a target outside the target folders refused,
+ * the folder of the current address deciding where a redirect leads to an
+ * object; the owner itself refused with {@code RELATION_CYCLE}, directly and
+ * through a redirect, a document naming its section and a section naming its
+ * document or a sibling admitted; under the resolution obligation a target
+ * where no live object stands refused, without it admitted
+ * {@code unresolved}; the first breach in the order of the elements deciding,
+ * and the number of reads the same for one element and for ten. The codes,
+ * paths and states are the order's literals; the repositories are mocks, and
+ * the same rules against the real database are the contract tests'.
+ */
+class FieldReferencesModuleTest {
+
+    private static final String SCOPE = "probe";
+    private static final UUID SCOPE_ID = UUID.fromString("00000000-0000-4000-8000-000000000010");
+    private static final UUID DEFINITION = UUID.fromString("00000000-0000-4000-8000-0000000000f1");
+    private static final UUID TARGET_FOLDER = UUID.fromString("00000000-0000-4000-8000-0000000000c1");
+    private static final DocumentPath OWNER = new DocumentPath("ledger", "owner", Optional.empty());
+    private static final String OWN = "documents://probe/";
+    private static final String OTHER_SERVICE = AddressProduction.MEMORY + "://example/thing/1";
+
+    private final DocumentRepository documents = mock(DocumentRepository.class);
+    private final FolderRepository folders = mock(FolderRepository.class);
+    private final FieldReferences references = new FieldReferences(mock(SchemaRepository.class), documents, folders,
+        mock(EdgeRepository.class), new PlatformAddressForm());
+
+    private static final FieldReferences.Rule PLAIN = new FieldReferences.Rule(false, false, false, Set.of(), false);
+    private static final FieldReferences.Rule OBLIGED = new FieldReferences.Rule(false, false, true, Set.of(), false);
+    private static final FieldReferences.Rule RESTRICTED = new FieldReferences.Rule(false, false, false,
+        Set.of(TARGET_FOLDER), false);
+
+    @Test
+    void an_address_of_another_scope_is_refused_from_the_address_alone() {
+        refused(() -> checked(PLAIN, OWNER, "documents://elsewhere/ledger/other"), "REFERENCE_UNRESOLVED",
+            "values.link");
+
+        verify(documents, times(2)).occupancy(eq(SCOPE_ID), argThat(Collection::isEmpty));
+        verify(documents, never()).occupancy(any(), argThat(paths -> !paths.isEmpty()));
+    }
+
+    @Test
+    void an_address_of_another_service_is_admitted_unchecked_only_where_the_field_binds_no_target_here() {
+        assertThat(checked(PLAIN, OWNER, OTHER_SERVICE)).extracting(FieldReferences.Target::state)
+            .containsExactly("cross-service-unchecked");
+        for (FieldReferences.Rule rule : List.of(RESTRICTED, OBLIGED,
+                new FieldReferences.Rule(true, false, false, Set.of(TARGET_FOLDER), false),
+                new FieldReferences.Rule(false, true, false, Set.of(), false),
+                new FieldReferences.Rule(false, false, false, Set.of(), true))) {
+            refused(() -> checked(rule, OWNER, OTHER_SERVICE), "REFERENCE_UNRESOLVED", "values.link");
+        }
+    }
+
+    @Test
+    void a_target_outside_the_target_folders_is_refused_and_a_redirect_into_one_is_admitted() {
+        DocumentPath outside = new DocumentPath("elsewhere", "page", Optional.empty());
+        DocumentPath former = new DocumentPath("elsewhere", "old", Optional.empty());
+        DocumentPath current = new DocumentPath("targets", "page", Optional.empty());
+        when(documents.occupancy(eq(SCOPE_ID), any())).thenAnswer(call -> {
+            Collection<?> paths = call.getArgument(1);
+            return paths.contains(current) ? Map.of(current, Occupancy.LIVE)
+                : Map.of(outside, Occupancy.LIVE);
+        });
+        when(documents.redirects(eq(SCOPE_ID), any())).thenReturn(Map.of("elsewhere/old", "targets/page"));
+        when(folders.keys(eq(SCOPE_ID), any())).thenReturn(List.of(new FolderKey(TARGET_FOLDER, "targets", false),
+            new FolderKey(UUID.randomUUID(), "elsewhere", false)));
+
+        refused(() -> checked(RESTRICTED, OWNER, OWN + outside.text()), "REFERENCE_UNRESOLVED", "values.link");
+        assertThat(checked(RESTRICTED, OWNER, OWN + former.text())).extracting(FieldReferences.Target::state)
+            .as("the folder of the current address decides; the state is computed at the address as written")
+            .containsExactly("unresolved");
+        refused(() -> checked(new FieldReferences.Rule(false, false, false, Set.of(), true), OWNER,
+            OWN + outside.text()), "REFERENCE_UNRESOLVED", "values.link");
+    }
+
+    @Test
+    void the_owner_itself_is_a_cycle_directly_and_through_a_redirect_and_its_section_or_document_is_not() {
+        DocumentPath section = new DocumentPath("ledger", "owner", Optional.of("part"));
+        DocumentPath sibling = new DocumentPath("ledger", "owner", Optional.of("other"));
+        when(documents.occupancy(eq(SCOPE_ID), any())).thenReturn(Map.of(OWNER, Occupancy.LIVE, section,
+            Occupancy.LIVE, sibling, Occupancy.LIVE));
+        when(documents.redirects(eq(SCOPE_ID), any())).thenReturn(Map.of("ledger/before", "ledger/owner"));
+
+        refused(() -> checked(PLAIN, OWNER, OWN + "ledger/owner"), "RELATION_CYCLE", "values.link");
+        refused(() -> checked(PLAIN, OWNER, OWN + "ledger/before"), "RELATION_CYCLE", "values.link");
+        refused(() -> checked(PLAIN, section, OWN + "ledger/owner/part"), "RELATION_CYCLE", "values.link");
+        assertThat(checked(PLAIN, OWNER, OWN + "ledger/owner/part")).extracting(FieldReferences.Target::state)
+            .as("a document names its own section").containsExactly("resolved");
+        assertThat(checked(PLAIN, section, OWN + "ledger/owner")).extracting(FieldReferences.Target::state)
+            .as("a section names its document").containsExactly("resolved");
+        assertThat(checked(PLAIN, section, OWN + "ledger/owner/other")).extracting(FieldReferences.Target::state)
+            .as("a section names another section of its document").containsExactly("resolved");
+    }
+
+    @Test
+    void the_new_address_of_a_create_is_the_owner_where_nothing_stands_yet() {
+        DocumentPath laid = new DocumentPath("ledger", "new", Optional.empty());
+
+        refused(() -> checked(PLAIN, laid, OWN + "ledger/new"), "RELATION_CYCLE", "values.link");
+    }
+
+    @Test
+    void under_the_obligation_a_target_where_no_live_object_stands_is_refused_and_without_it_admitted() {
+        DocumentPath trashed = new DocumentPath("ledger", "binned", Optional.empty());
+        DocumentPath live = new DocumentPath("ledger", "live", Optional.empty());
+        DocumentPath moved = new DocumentPath("ledger", "live-now", Optional.empty());
+        when(documents.occupancy(eq(SCOPE_ID), any())).thenReturn(Map.of(trashed, Occupancy.TRASHED, live,
+            Occupancy.LIVE, moved, Occupancy.LIVE, new DocumentPath("ledger", "live", Optional.of("gone")),
+            Occupancy.DOCUMENT_ONLY));
+        when(documents.redirects(eq(SCOPE_ID), any())).thenReturn(Map.of("ledger/before", "ledger/live-now"));
+
+        for (String target : List.of("ledger/never", "ledger/binned", "ledger/live/gone")) {
+            refused(() -> checked(OBLIGED, OWNER, OWN + target), "REFERENCE_UNRESOLVED", "values.link");
+            assertThat(checked(PLAIN, OWNER, OWN + target)).extracting(FieldReferences.Target::state)
+                .as(target + " without the obligation").containsExactly("unresolved");
+        }
+        assertThat(checked(OBLIGED, OWNER, OWN + "ledger/live")).extracting(FieldReferences.Target::state)
+            .containsExactly("resolved");
+        assertThat(checked(OBLIGED, OWNER, OWN + "ledger/before")).extracting(FieldReferences.Target::state)
+            .as("a live object at the current address of a redirect").containsExactly("unresolved");
+    }
+
+    @Test
+    void the_first_breach_in_the_order_of_the_elements_decides_and_names_the_path_of_its_element() {
+        List<FieldReferences.Element> elements = List.of(
+            new FieldReferences.Element("values.links.0", OWNER, DEFINITION, OWN + "ledger/fine"),
+            new FieldReferences.Element("values.links.1", OWNER, DEFINITION, OWN + "ledger/owner"),
+            new FieldReferences.Element("values.links.2", OWNER, DEFINITION, "documents://elsewhere/ledger/x"));
+
+        refused(() -> references.checked(SCOPE, SCOPE_ID, Map.of(DEFINITION, PLAIN), elements), "RELATION_CYCLE",
+            "values.links.1");
+    }
+
+    @Test
+    void ten_elements_take_the_reads_one_element_takes() {
+        when(documents.occupancy(eq(SCOPE_ID), any())).thenReturn(Map.of());
+        when(documents.redirects(eq(SCOPE_ID), any())).thenReturn(Map.of());
+        when(folders.keys(eq(SCOPE_ID), any())).thenReturn(List.of(new FolderKey(TARGET_FOLDER, "targets", false)));
+        List<FieldReferences.Element> ten = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            ten.add(new FieldReferences.Element("values.links." + i, OWNER, DEFINITION, OWN + "targets/t" + i));
+        }
+
+        references.checked(SCOPE, SCOPE_ID, Map.of(DEFINITION, RESTRICTED), ten.subList(0, 1));
+        verify(documents, times(2)).occupancy(eq(SCOPE_ID), any());
+        verify(documents, times(1)).redirects(eq(SCOPE_ID), any());
+        verify(folders, times(1)).keys(eq(SCOPE_ID), any());
+
+        assertThat(references.checked(SCOPE, SCOPE_ID, Map.of(DEFINITION, RESTRICTED), ten)).hasSize(10);
+        verify(documents, times(4)).occupancy(eq(SCOPE_ID), any());
+        verify(documents, times(2)).redirects(eq(SCOPE_ID), any());
+        verify(folders, times(2)).keys(eq(SCOPE_ID), any());
+    }
+
+    private List<FieldReferences.Target> checked(FieldReferences.Rule rule, DocumentPath owner, String address) {
+        return references.checked(SCOPE, SCOPE_ID, Map.of(DEFINITION, rule),
+            List.of(new FieldReferences.Element("values.link", owner, DEFINITION, address)));
+    }
+
+    private static void refused(ThrowingCallable call, String code, String path) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(DocumentsException.class, refused -> {
+            assertThat(refused.reason().name()).isEqualTo(code);
+            assertThat(refused.offenders()).containsExactly(path);
+        });
+    }
+}

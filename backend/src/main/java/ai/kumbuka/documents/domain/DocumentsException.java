@@ -27,8 +27,10 @@ import java.util.Optional;
  * token was read from no longer stands. A
  * refusal of an argument that is decided against what stands -- the fields a
  * new section needs, an order that is no permutation of the sections, a token
- * the vocabulary of the scope does not admit ({@link DeclaredTag}) -- names the
- * arguments under {@code offenders}. The refusal of an erasure of an object of
+ * the vocabulary of the scope does not admit ({@link DeclaredTag}), a target a
+ * field of type {@code ref} does not take or that names the owner of the value
+ * itself ({@link FieldReferences}) -- names the arguments under
+ * {@code offenders}. The refusal of an erasure of an object of
  * the attachment store that sections still name carries the complete
  * addresses of those sections, which it names under {@code addresses}. The
  * refusal of a folder declaration that conflicts with what stands names the
@@ -64,7 +66,9 @@ public class DocumentsException extends RuntimeException {
         VALUE_WITHDRAWN,
         PREDICATE_UNKNOWN,
         EXPORT_RUNNING,
-        DECLARATION_CONFLICT
+        DECLARATION_CONFLICT,
+        REFERENCE_UNRESOLVED,
+        RELATION_CYCLE
     }
 
     private final Reason reason;

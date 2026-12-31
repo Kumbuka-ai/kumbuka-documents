@@ -16,9 +16,9 @@ import java.util.Optional;
  * of the documents, section 6, "The query surface"), the one table its check,
  * its order and its description read: the two directions of the edges of an
  * object, named as {@code include=refs} names them, and which edges belong to
- * an object is decided by the same rule (the sections concept, section 5). The
- * service carries edges from prose alone; the relations a folder declares come
- * with the declarations of the folders (REA-0002). The order of the constants
+ * an object is decided by the same rule (the sections concept, section 5):
+ * the edges of the prose and the edges of the fields of type {@code ref} a
+ * folder declares alike. The order of the constants
  * is the order of the members of {@code expanded} and of the budget.
  */
 public enum Relation {

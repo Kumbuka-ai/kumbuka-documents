@@ -81,6 +81,12 @@ public interface RefusalRemedies {
     String declarationConflict();
 
     @Message
+    String referenceUnresolved();
+
+    @Message
+    String relationCycle();
+
+    @Message
     String scopeReadOnly();
 
     @Message

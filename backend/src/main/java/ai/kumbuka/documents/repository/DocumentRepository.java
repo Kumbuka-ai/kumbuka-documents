@@ -320,7 +320,8 @@ public class DocumentRepository {
      * section of one, a document in the trash or a live section of one, or
      * the document of a section address without a live section of that slug;
      * a path at which no document stands, live or in the trash, has no entry.
-     * Two statements whatever the number of paths, each narrowed by the slugs.
+     * Two statements whatever the number of paths, each bound to the scope and
+     * narrowed by the slugs.
      */
     @Transactional
     public Map<DocumentPath, Occupancy> occupancy(UUID scopeId, Collection<DocumentPath> paths) {
@@ -350,9 +351,9 @@ public class DocumentRepository {
         }
         Set<String> live = new HashSet<>();
         if (!holders.isEmpty()) {
-            entities.createQuery("SELECT s.documentId, s.slug FROM Section s WHERE s.documentId IN :documents"
-                    + " AND s.slug IN :slugs AND s.existence = :live", Object[].class)
-                .setParameter("documents", holders).setParameter(SLUGS, sectionSlugs)
+            entities.createQuery("SELECT s.documentId, s.slug FROM Section s WHERE s.scopeId = :scope"
+                    + " AND s.documentId IN :documents AND s.slug IN :slugs AND s.existence = :live", Object[].class)
+                .setParameter(SCOPE, scopeId).setParameter("documents", holders).setParameter(SLUGS, sectionSlugs)
                 .setParameter("live", Document.LIVE).getResultList()
                 .forEach(row -> live.add(row[0] + "/" + row[1]));
         }

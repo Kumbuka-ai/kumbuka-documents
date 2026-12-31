@@ -71,7 +71,7 @@ class QueryValuesModuleTest {
         mock(IdempotencyRepository.class), mock(ScopeAccessRepository.class), mock(TagAttachmentRepository.class),
         mock(MachineFieldRepository.class), mock(FolderRepository.class), schemas,
         new FieldValues(schemas, mock(FieldValueRepository.class), new CommunityTypeCheck(new CommunityTypeCatalogue(),
-            text -> false), filter, new CommunityAdditionalStorage()), tenants, Clock.fixed(NOW, ZoneOffset.UTC));
+            text -> Optional.empty()), filter, new CommunityAdditionalStorage(), mock(FieldReferences.class)), tenants, Clock.fixed(NOW, ZoneOffset.UTC));
 
     /** A read filter that refuses the fields a test names and records every question. */
     private static final class Refusing implements ReadFilter {

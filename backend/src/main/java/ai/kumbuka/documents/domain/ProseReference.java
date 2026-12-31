@@ -13,7 +13,9 @@ import java.util.Optional;
  * An address a section body names, found and checked by the form check of the
  * write (REA-0001 S7): the address as written, after the punctuation that ends
  * a sentence is cut from it, the scope it names, and, for an address of this
- * service, the path of the document or section it names.
+ * service, the path of the document or section it names. An element of a
+ * value of a field of type {@code ref} is read into the same form
+ * ({@link AddressForm#read}), the address as sent.
  *
  * @param target the address as written
  * @param scope  the scope segment of the address

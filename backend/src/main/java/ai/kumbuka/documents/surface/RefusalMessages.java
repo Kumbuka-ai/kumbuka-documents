@@ -105,6 +105,12 @@ public interface RefusalMessages {
     String declarationConflict();
 
     @Message
+    String referenceUnresolved();
+
+    @Message
+    String relationCycle();
+
+    @Message
     String scopeReadOnly();
 
     @Message

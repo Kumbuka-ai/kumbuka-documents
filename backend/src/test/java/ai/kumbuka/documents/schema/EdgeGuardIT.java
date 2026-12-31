@@ -19,9 +19,12 @@ import static ai.kumbuka.documents.DatabaseResource.LOCKED_ID;
 import static ai.kumbuka.documents.DatabaseResource.TENANT;
 import static ai.kumbuka.documents.DatabaseResource.VISIBLE_ID;
 import static ai.kumbuka.documents.DatabaseResource.WRITER;
+import static ai.kumbuka.documents.schema.SchemaRows.definition;
 import static ai.kumbuka.documents.schema.SchemaRows.document;
 import static ai.kumbuka.documents.schema.SchemaRows.edge;
+import static ai.kumbuka.documents.schema.SchemaRows.folder;
 import static ai.kumbuka.documents.schema.SchemaRows.id;
+import static ai.kumbuka.documents.schema.SchemaRows.schemaVersion;
 import static ai.kumbuka.documents.schema.SchemaRows.section;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -32,8 +35,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * the concept of sections, declarations and edges, section 5; REA-0001 S3):
  * exactly one source, a document or a section, never none and never both; no
  * source in another scope than the edge; exactly one origin, a prose reference
- * without a field definition or a declared field with one; and the three
- * states of an edge.
+ * without a field definition or a declared field with one; no field
+ * definition of another scope than the edge (V11), and so none of another
+ * scope than the source of the edge; and the three states of an edge.
  *
  * <p>Every test lays any rows it needs down as the superuser, runs the
  * statement it judges under the runtime role and observes the database refuse
@@ -115,7 +119,7 @@ class EdgeGuardIT {
     void an_edge_has_exactly_one_origin() {
         String source = id();
         DatabaseResource.execute(document(source, TENANT, VISIBLE_ID));
-        String definition = "'" + id() + "'";
+        String definition = "'" + definitionIn(VISIBLE_ID, "schema-edge-origin") + "'";
         String proseWithField = edge(id(), TENANT, VISIBLE_ID, source, null, "'prose'", definition, "'resolved'",
             "prose-with-field");
         String fieldWithout = edge(id(), TENANT, VISIBLE_ID, source, null, "'field'", "NULL", "'resolved'",
@@ -150,6 +154,36 @@ class EdgeGuardIT {
     }
 
     @Test
+    void an_edge_whose_field_definition_belongs_to_another_scope_is_refused() {
+        String source = id();
+        DatabaseResource.execute(document(source, TENANT, VISIBLE_ID));
+        String own = definitionIn(VISIBLE_ID, "schema-edge-own");
+        String foreign = definitionIn(LOCKED_ID, "schema-edge-foreign");
+        assertThat(DatabaseResource.asRuntime(TENANT, WRITER, edge(id(), TENANT, VISIBLE_ID, source, null, "'field'",
+                "'" + own + "'", "'unresolved'", "field-of-own-scope")))
+            .as("an edge of a field of the scope of its source").isEqualTo(1);
+        String placed = edge(id(), TENANT, VISIBLE_ID, source, null, "'field'", "'" + foreign + "'", "'unresolved'",
+            "field-of-other-scope");
+
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, placed))
+            .as("an edge of the visible scope naming a field definition of the locked scope")
+            .hasMessageContaining("fk_edge_field_definition_scope");
+
+        DatabaseResource.asMigrator("ALTER TABLE " + TABLE + " DROP CONSTRAINT fk_edge_field_definition_scope");
+        try {
+            assertThat(DatabaseResource.asRuntime(TENANT, WRITER, placed))
+                .as("RED STATE: without fk_edge_field_definition_scope, the database lays down an edge whose field "
+                    + "definition lies in another scope").isEqualTo(1);
+            DatabaseResource.execute("DELETE FROM documents.edge WHERE field_definition_id = '" + foreign + "'");
+        } finally {
+            DatabaseResource.asMigrator("ALTER TABLE " + TABLE + " ADD CONSTRAINT fk_edge_field_definition_scope "
+                + "FOREIGN KEY (field_definition_id, scope_id) REFERENCES documents.field_definition (id, scope_id)");
+        }
+        assertThatThrownBy(() -> DatabaseResource.asRuntime(TENANT, WRITER, placed))
+            .as("the composite key is back in force").hasMessageContaining("fk_edge_field_definition_scope");
+    }
+
+    @Test
     void an_unknown_origin_is_refused() {
         String source = id();
         DatabaseResource.execute(document(source, TENANT, VISIBLE_ID));
@@ -173,6 +207,19 @@ class EdgeGuardIT {
 
         assertCheck(unknown, "ck_edge_state", "CHECK (state IN ('resolved', 'unresolved', "
             + "'cross-service-unchecked'))", "a state other than resolved, unresolved and cross-service-unchecked");
+    }
+
+    /**
+     * Lays down, as the superuser, a folder {@code selector} of the scope
+     * {@code scope} with its first schema version and one field definition of
+     * it; answers the identity of the definition.
+     */
+    private static String definitionIn(String scope, String selector) {
+        String folder = id();
+        String definition = id();
+        DatabaseResource.executeInOne(folder(folder, TENANT, scope, selector),
+            schemaVersion(id(), TENANT, scope, folder, 1), definition(definition, TENANT, scope, folder, "link"));
+        return definition;
     }
 
     /** {@code insert} is refused by the check {@code name}; red without it; refused again once it is back. */

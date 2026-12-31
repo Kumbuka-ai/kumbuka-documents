@@ -178,9 +178,9 @@ settings:
   # the conformance probe of the values of declared fields
   # (contract.ValueConformanceGuardIT, which holds the write path of a section
   # too), and the start guard of the meta-schema (surface.MetaSchemaGuardTest),
-  # each with its red state observed on every build (C22.4). Measured: 43.
+  # each with its red state observed on every build (C22.4). Measured: 44.
   RedStateAnnotationProbe:
-    minimumGates: 43
+    minimumGates: 44
   RefusalCoverageProbe:
     marked: contract/RefusalMarkIT.java
     marker: MARK

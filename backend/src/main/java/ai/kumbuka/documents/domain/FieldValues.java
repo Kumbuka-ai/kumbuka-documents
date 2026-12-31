@@ -12,7 +12,10 @@ import ai.kumbuka.documents.repository.FilterClause;
 import ai.kumbuka.documents.repository.SchemaRepository;
 import jakarta.enterprise.context.ApplicationScoped;
 
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +24,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
@@ -58,13 +62,19 @@ import java.util.stream.Collectors;
  * not declare the paths it declares under {@code accepts}, never the name that
  * arrived. A document without a schema version declares no field, nor do its
  * sections, so every field a call names is {@code ARGUMENT_UNKNOWN}, and the
- * empty object is no refusal.
+ * empty object is no refusal. Once the type check admits the call, every
+ * element of a field of type {@code ref} it writes is checked against the
+ * targets its field takes ({@link FieldReferences#checked}), the first breach
+ * refusing the call with {@code REFERENCE_UNRESOLVED} or
+ * {@code RELATION_CYCLE} naming the path of the element.
  *
  * <p><strong>The write</strong> ({@link #write}) takes each field a call
  * names as a whole (DEC-0060 C3): a field whose stored elements equal those
- * that stand is left as it is; any other is deleted where it stands and laid
- * down anew, a field sent as {@code null} on an edit or a write in place
- * deleted. It answers whether a value changed, which an edit counts as an
+ * that stand is left as it is, its edges with it; any other is deleted where
+ * it stands and laid down anew, a field sent as {@code null} on an edit or a
+ * write in place deleted, and the edges of each such field of type
+ * {@code ref} replaced by one edge per element ({@link FieldReferences#replace}).
+ * It answers whether a value changed, which an edit counts as an
  * effective change of the document and a write as one of the section.
  *
  * <p><strong>The raise</strong> ({@link #raised}, {@link #raise}) checks the
@@ -98,14 +108,16 @@ public class FieldValues {
     private final TypeCheck check;
     private final ReadFilter filter;
     private final AdditionalStorage storage;
+    private final FieldReferences references;
 
     public FieldValues(SchemaRepository schemas, FieldValueRepository values, TypeCheck check, ReadFilter filter,
-                       AdditionalStorage storage) {
+                       AdditionalStorage storage, FieldReferences references) {
         this.schemas = schemas;
         this.values = values;
         this.check = check;
         this.filter = filter;
         this.storage = storage;
+        this.references = references;
     }
 
     /**
@@ -137,9 +149,22 @@ public class FieldValues {
      * @param standing the values that stand on the owner, by field definition; empty for an owner the call lays
      *                 down
      * @param fields   what the call writes, by field: its stored elements, or empty where the call removes it
+     * @param targets  the targets of the elements of each field of type {@code ref} the call writes, by field
+     *                 definition, in the order of the elements, as {@link FieldReferences#checked} admitted them
      */
     record Write(List<Membership> members, Map<UUID, StoredValue> standing,
-                 Map<Membership, Optional<List<String>>> fields) {
+                 Map<Membership, Optional<List<String>>> fields, Map<UUID, List<FieldReferences.Target>> targets) {
+    }
+
+    /**
+     * The fields of a schema version as {@link #members} reads them, with the
+     * rows they were read from: its memberships and the definitions they
+     * name, which the rules of its fields of type {@code ref} are read from.
+     */
+    private record Declared(UUID versionId, List<Membership> members, List<SchemaVersionField> memberships,
+                            Map<UUID, FieldDefinition> definitions) {
+
+        static final Declared NONE = new Declared(new UUID(0, 0), List.of(), List.of(), Map.of());
     }
 
     /** The schema version in force of the folder of {@code row}, read in the transaction of the call. */
@@ -152,25 +177,29 @@ public class FieldValues {
      * {@code version}, the schema version in force of its folder, or none:
      * the write it makes once the document is laid down; refused as a whole,
      * where the call names a field the version does not declare or of another
-     * form, or leaves out a required field.
+     * form, or leaves out a required field, and, once its form is admitted,
+     * where an element of a field of type {@code ref} names a target the field
+     * does not take ({@link FieldReferences}), {@code owner} the document as
+     * it will stand at its address.
      */
-    Write prepared(UUID scopeId, Optional<SchemaVersion> version, SentValues sent) {
-        List<Membership> members = version.map(found -> members(scopeId, found.id())).orElse(List.of());
-        return prepared(members, Map.of(), sent, true, true);
+    Write prepared(FieldReferences.Owner owner, Optional<SchemaVersion> version, SentValues sent) {
+        Declared declared = version.map(found -> declared(owner.scopeId(), found.id())).orElse(Declared.NONE);
+        return prepared(owner, declared, Map.of(), sent, true, true);
     }
 
     /**
-     * The check of {@code sent} on an edit of {@code document}, against the
-     * schema version it carries -- not the version in force of its folder --
-     * and the values that stand; refused as a whole, as on a create, a
-     * required field judged at the state after the call.
+     * The check of {@code sent} on an edit of {@code document} of the scope
+     * {@code scope}, against the schema version it carries -- not the version
+     * in force of its folder -- and the values that stand; refused as a
+     * whole, as on a create, a required field judged at the state after the
+     * call.
      */
-    Write prepared(Document document, SentValues sent) {
-        List<Membership> members = document.schemaVersionId().map(id -> members(document.scopeId(), id))
-            .orElse(List.of());
+    Write prepared(String scope, Document document, SentValues sent) {
+        Declared declared = document.schemaVersionId().map(id -> declared(document.scopeId(), id))
+            .orElse(Declared.NONE);
         Map<UUID, StoredValue> standing = document.schemaVersionId().isEmpty() ? Map.of()
             : byDefinition(values.ofDocument(document.scopeId(), document.id()));
-        return prepared(members, standing, sent, false, true);
+        return prepared(owner(scope, document), declared, standing, sent, false, true);
     }
 
     /**
@@ -183,18 +212,29 @@ public class FieldValues {
      * section is laid down and written without the required fields of its
      * document, and {@code null} removes the value of any field of a section
      * that stands; on a section the write lays down, {@code null} is a field
-     * not sent, as on a create.
+     * not sent, as on a create. {@code slug} is the slug of the section, the
+     * owner of an element of a field of type {@code ref}, whether it stands or
+     * the write lays it down.
      */
-    Write prepared(Document document, Optional<Section> section, SentValues sent) {
-        List<Membership> members = document.schemaVersionId().map(id -> members(document.scopeId(), id).stream()
-            .map(Membership::ofSection).toList()).orElse(List.of());
+    Write prepared(String scope, Document document, String slug, Optional<Section> section, SentValues sent) {
+        Declared declared = document.schemaVersionId().map(id -> declared(document.scopeId(), id))
+            .orElse(Declared.NONE);
+        Declared asSection = new Declared(declared.versionId(), declared.members().stream()
+            .map(Membership::ofSection).toList(), declared.memberships(), declared.definitions());
         Map<UUID, StoredValue> standing = document.schemaVersionId().isEmpty() || section.isEmpty() ? Map.of()
             : byDefinition(values.ofSection(document.scopeId(), section.get().id()));
-        return prepared(members, standing, sent, section.isEmpty(), false);
+        return prepared(owner(scope, document).section(slug), asSection, standing, sent, section.isEmpty(), false);
     }
 
-    private Write prepared(List<Membership> members, Map<UUID, StoredValue> standing, SentValues sent,
-                           boolean creating, boolean requiring) {
+    /** {@code document} of the scope {@code scope} as the owner of its values. */
+    private static FieldReferences.Owner owner(String scope, Document document) {
+        return new FieldReferences.Owner(scope, document.scopeId(), new DocumentPath(document.folder(),
+            document.slug(), Optional.empty()));
+    }
+
+    private Write prepared(FieldReferences.Owner owner, Declared declared, Map<UUID, StoredValue> standing,
+                           SentValues sent, boolean creating, boolean requiring) {
+        List<Membership> members = declared.members();
         List<ValueRefusal> refusals = new ArrayList<>(check.check(members, sent));
         if (requiring) {
             refusals.addAll(check.missing(members, members.stream().filter(member -> heldAfter(member, standing,
@@ -213,7 +253,57 @@ public class FieldValues {
                 fields.put(member, tree.map(value -> check.stored(member, value)));
             }
         }
-        return new Write(members, standing, fields);
+        List<FieldReferences.Element> elements = new ArrayList<>();
+        fields.forEach((member, stored) -> stored.ifPresent(laid -> elements.addAll(elements(owner.path(), "",
+            member, laid))));
+        return new Write(members, standing, fields, targets(owner, declared, elements, element -> true));
+    }
+
+    /**
+     * The elements of the value {@code stored} of {@code member} on the owner
+     * at {@code path}, where {@code member} is of type {@code ref}: each with
+     * the path of the refusal that names it, {@code <prefix>values.<field>}
+     * for a field that is not many and {@code <prefix>values.<field>.<position>}
+     * for an element of a list, as the type check names them; none at every
+     * other type.
+     */
+    private static List<FieldReferences.Element> elements(DocumentPath path, String prefix, Membership member,
+                                                          List<String> stored) {
+        if (!FieldReferences.REF.equals(member.type())) {
+            return List.of();
+        }
+        List<FieldReferences.Element> elements = new ArrayList<>();
+        for (int position = 0; position < stored.size(); position++) {
+            elements.add(new FieldReferences.Element(prefix + member.path() + (member.many() ? "." + position : ""),
+                path, member.definition(), stored.get(position)));
+        }
+        return elements;
+    }
+
+    /**
+     * The targets of those of {@code elements} that {@code laid} admits, the
+     * elements a write lays down, by field definition, as
+     * {@link FieldReferences#checked} admits every one of {@code elements}
+     * against the rules of the fields of {@code declared}; nothing read where
+     * there is no element.
+     */
+    private Map<UUID, List<FieldReferences.Target>> targets(FieldReferences.Owner owner, Declared declared,
+                                                           List<FieldReferences.Element> elements,
+                                                           Predicate<FieldReferences.Element> laid) {
+        if (elements.isEmpty()) {
+            return Map.of();
+        }
+        List<FieldReferences.Target> checked = references.checked(owner.scope(), owner.scopeId(),
+            references.rules(owner.scopeId(), declared.versionId(), declared.memberships(), declared.definitions()),
+            elements);
+        Map<UUID, List<FieldReferences.Target>> targets = new LinkedHashMap<>();
+        for (int at = 0; at < elements.size(); at++) {
+            if (laid.test(elements.get(at))) {
+                targets.computeIfAbsent(elements.get(at).definition(), key -> new ArrayList<>())
+                    .add(checked.get(at));
+            }
+        }
+        return targets;
     }
 
     /** Whether {@code member} holds a value after a call that sends {@code sent} on {@code standing}. */
@@ -256,10 +346,21 @@ public class FieldValues {
      * section stand below {@code sections.<section>.}. The fields the call
      * sends are bounded as those of every call ({@link SentValues}); no
      * refusal names a value.
+     *
+     * <p>Once these admit the act, every element of a field of type
+     * {@code ref} after the act -- of the document, the values it sends and
+     * those that stand, in the order of the fields of {@code target}, then of
+     * each section in the order of the outline -- is checked against the
+     * target folders and the resolution obligation {@code target} declares
+     * and the definition of its field ({@link FieldReferences#checked}), each
+     * on its owner in the scope {@code scope}. The edges of the fields the
+     * call sends are laid down with their values; a value that stands keeps
+     * its edges.
      */
-    Write raised(Document document, SchemaVersion target, SentValues sent) {
+    Write raised(String scope, Document document, SchemaVersion target, SentValues sent) {
         UUID scopeId = document.scopeId();
-        List<Membership> members = members(scopeId, target.id());
+        Declared declared = declared(scopeId, target.id());
+        List<Membership> members = declared.members();
         List<Membership> carried = document.schemaVersionId().map(id -> members(scopeId, id)).orElse(List.of());
         Map<UUID, StoredValue> standing = carried.isEmpty() ? Map.of()
             : byDefinition(values.ofDocument(scopeId, document.id()));
@@ -280,18 +381,32 @@ public class FieldValues {
         refusals.addAll(check.check(members, kept(carried, members, standing, sent, undeclared)));
         refusals.addAll(check.missing(members, members.stream().filter(member -> heldAfter(member, standing, sent))
             .map(Membership::name).collect(Collectors.toSet())));
+        FieldReferences.Owner owner = owner(scope, document);
+        List<FieldReferences.Element> onSections = new ArrayList<>();
         if (!carried.isEmpty()) {
-            sectionsChecked(document, carried, members, refusals, undeclared);
+            sectionsChecked(document, carried, members, refusals, undeclared, onSections);
         }
         Optional<DocumentsException> refused = ValueRefusal.of(refusals,
             members.stream().map(Membership::path).toList(), undeclared);
         if (refused.isPresent()) {
             throw refused.get();
         }
-        members.stream().filter(member -> sent.fields().containsKey(member.name())).forEach(member -> fields
-            .put(member, sent.fields().getOrDefault(member.name(), Optional.empty())
-                .map(value -> check.stored(member, value))));
-        return new Write(members, standing, fields);
+        List<FieldReferences.Element> elements = new ArrayList<>();
+        Set<UUID> sentDefinitions = new HashSet<>();
+        for (Membership member : members) {
+            if (sent.fields().containsKey(member.name())) {
+                Optional<List<String>> stored = sent.fields().getOrDefault(member.name(), Optional.empty())
+                    .map(value -> check.stored(member, value));
+                fields.put(member, stored);
+                sentDefinitions.add(member.definition());
+                stored.ifPresent(laid -> elements.addAll(elements(owner.path(), "", member, laid)));
+            } else if (standing.containsKey(member.definition())) {
+                elements.addAll(elements(owner.path(), "", member, standing.get(member.definition()).elements()));
+            }
+        }
+        elements.addAll(onSections);
+        return new Write(members, standing, fields, targets(owner, declared, elements, element -> element.owner()
+            .equals(owner.path()) && sentDefinitions.contains(element.definition())));
     }
 
     /**
@@ -327,19 +442,26 @@ public class FieldValues {
      * stand on the sections of {@code document} meet against
      * {@code members}, the fields of the version a raise raises it to, as a
      * section carries them; {@code carried} are the fields of the version the
-     * document carries now, whose values the sections hold. One statement
-     * reads the values of every section.
+     * document carries now, whose values the sections hold. Adds to
+     * {@code elements} the elements of those values of a field of type
+     * {@code ref} that {@code members} declare, each on its section, its path
+     * below {@code sections.<section>.}. One statement reads the values of
+     * every section.
      */
     private void sectionsChecked(Document document, List<Membership> carried, List<Membership> members,
-                                 List<ValueRefusal> refusals, List<String> undeclared) {
+                                 List<ValueRefusal> refusals, List<String> undeclared,
+                                 List<FieldReferences.Element> elements) {
         Map<UUID, Membership> was = carried.stream()
             .collect(Collectors.toMap(Membership::definition, Function.identity()));
         Map<UUID, Membership> declared = members.stream().map(Membership::ofSection)
             .collect(Collectors.toMap(Membership::definition, Function.identity()));
         List<Membership> asSection = members.stream().map(Membership::ofSection).toList();
+        Comparator<FieldReferences.Element> byField = Comparator.comparingInt(element -> asSection.indexOf(
+            declared.get(element.definition())));
         values.ofSectionsOfDocument(document.scopeId(), document.id()).forEach((slug, stored) -> {
             String prefix = SECTIONS + slug + ".";
             Map<String, Optional<Object>> kept = new LinkedHashMap<>();
+            List<FieldReferences.Element> onSection = new ArrayList<>();
             for (StoredValue value : stored) {
                 Membership before = Objects.requireNonNull(was.get(value.definition()),
                     "a value of a section belongs to a member of the version its document carries");
@@ -348,8 +470,12 @@ public class FieldValues {
                     undeclared.add(prefix + before.path());
                 } else {
                     kept.put(now.name(), Optional.of(reshaped(before, now, value.elements())));
+                    onSection.addAll(elements(new DocumentPath(document.folder(), document.slug(),
+                        Optional.of(slug)), prefix, now, value.elements()));
                 }
             }
+            onSection.sort(byField);
+            elements.addAll(onSection);
             check.check(asSection, new SentValues(kept)).forEach(refusal -> refusals.add(refusal.under(prefix)));
         });
     }
@@ -376,12 +502,13 @@ public class FieldValues {
 
     /**
      * Writes {@code write} on {@code document}, which this transaction laid
-     * down or holds under its lock: each field it names as a whole; answers
-     * whether a value changed. Hands what it changed to the additional
-     * storage.
+     * down or holds under its lock, at {@code now}: each field it names as a
+     * whole, with the edges of each field of type {@code ref} it changes;
+     * answers whether a value changed. Hands what it changed to the
+     * additional storage.
      */
-    boolean write(Document document, Write write) {
-        return written(document, Optional.empty(), write, () -> {
+    boolean write(Document document, Write write, Instant now) {
+        return written(document, Optional.empty(), write, now, () -> {
             // the document carries the version the values were checked against
         });
     }
@@ -389,11 +516,12 @@ public class FieldValues {
     /**
      * Writes {@code write} on {@code section} of {@code document}, which this
      * transaction laid down or holds under its lock, after the lock of the
-     * document: each field it names as a whole; answers whether a value
+     * document, at {@code now}: each field it names as a whole, with the edges
+     * of each field of type {@code ref} it changes; answers whether a value
      * changed. Hands what it changed to the additional storage.
      */
-    boolean write(Document document, Section section, Write write) {
-        return written(document, Optional.of(section), write, () -> {
+    boolean write(Document document, Section section, Write write, Instant now) {
+        return written(document, Optional.of(section), write, now, () -> {
             // the document carries the version the values were checked against
         });
     }
@@ -404,16 +532,27 @@ public class FieldValues {
      * the call replaces or removes, then runs {@code raiseVersion}, which sets
      * the schema version of the document to the version {@code write} was
      * checked against and writes it, then lays down the values the call
-     * sends. Answers whether a value changed; hands what changed to the
+     * sends, with the edges of each field of type {@code ref} it sends, at
+     * {@code now}. Answers whether a value changed; hands what changed to the
      * additional storage.
      */
-    boolean raise(Document document, Write write, Runnable raiseVersion) {
-        return written(document, Optional.empty(), write, raiseVersion);
+    boolean raise(Document document, Write write, Instant now, Runnable raiseVersion) {
+        return written(document, Optional.empty(), write, now, raiseVersion);
     }
 
-    private boolean written(Document document, Optional<Section> section, Write write, Runnable between) {
+    /**
+     * The write of every caller: a field whose elements equal those that
+     * stand is left as it is, its edges with it; every other field the write
+     * names is deleted where it stands and laid down anew or left removed,
+     * the values written as one batch of statements, and the edges of those
+     * of type {@code ref} replaced by the edges of their elements
+     * ({@link FieldReferences#replace}).
+     */
+    private boolean written(Document document, Optional<Section> section, Write write, Instant now,
+                            Runnable between) {
         Map<Membership, List<String>> laid = new LinkedHashMap<>();
         Map<String, Optional<List<String>>> written = new LinkedHashMap<>();
+        List<UUID> referencing = new ArrayList<>();
         write.fields().forEach((member, elements) -> {
             Optional<StoredValue> stands = Optional.ofNullable(write.standing().get(member.definition()));
             if (stands.map(StoredValue::elements).equals(elements)) {
@@ -422,6 +561,9 @@ public class FieldValues {
             stands.ifPresent(value -> values.delete(document.scopeId(), value.id()));
             elements.ifPresent(elementsLaid -> laid.put(member, elementsLaid));
             written.put(member.name(), elements);
+            if (FieldReferences.REF.equals(member.type())) {
+                referencing.add(member.definition());
+            }
         });
         between.run();
         laid.forEach((member, elements) -> lay(section.map(owner -> new FieldValue(UUID.randomUUID(), owner,
@@ -431,6 +573,7 @@ public class FieldValues {
             return false;
         }
         values.save();
+        references.replace(document, section, referencing, write.targets(), now);
         storage.written(document.scopeId(), document.id(), section.map(Section::id), write.members(), written);
         return true;
     }
@@ -535,18 +678,24 @@ public class FieldValues {
      * three statements, whatever their number.
      */
     List<Membership> members(UUID scopeId, UUID versionId) {
+        return declared(scopeId, versionId).members();
+    }
+
+    /** The fields of the schema version {@code versionId} as {@link #members} reads them, with their rows. */
+    private Declared declared(UUID scopeId, UUID versionId) {
         Map<UUID, FieldDefinition> definitions = schemas.definitionsOf(scopeId, versionId).stream()
             .collect(Collectors.toMap(FieldDefinition::id, Function.identity()));
         Map<UUID, List<String>> choices = new LinkedHashMap<>();
         schemas.choicesOf(scopeId, versionId).forEach(choice -> choices
             .computeIfAbsent(choice.schemaVersionFieldId(), key -> new ArrayList<>()).add(choice.value().name()));
         List<Membership> members = new ArrayList<>();
-        for (SchemaVersionField member : schemas.members(scopeId, versionId)) {
+        List<SchemaVersionField> memberships = schemas.members(scopeId, versionId);
+        for (SchemaVersionField member : memberships) {
             FieldDefinition defined = Objects.requireNonNull(definitions.get(member.fieldDefinitionId()),
                 "the field definition a membership names");
             members.add(new Membership(defined.id(), defined.name(), defined.type(), member.many(), member.required(),
                 member.maintained(), choices.getOrDefault(member.id(), List.of())));
         }
-        return List.copyOf(members);
+        return new Declared(versionId, List.copyOf(members), List.copyOf(memberships), Map.copyOf(definitions));
     }
 }

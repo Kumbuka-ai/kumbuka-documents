@@ -53,9 +53,12 @@ import java.util.stream.Collectors;
  * <p>A call that changes a section or the outline locks the document first and
  * the section after it, so that two calls on one document take their locks in
  * one order. A write that lays a section down or changes its body replaces the
- * edges and the attachment references of the section in its own transaction,
- * from what the form check of the write found in the body (REA-0001 S7); a
- * remove takes them with the section by the cascades of V4.
+ * edges of the prose and the attachment references of the section in its own
+ * transaction, from what the form check of the write found in the body
+ * (REA-0001 S7); a create, an edit, a write and a raise that change the value
+ * of a field of type {@code ref} replace the edges of that field of its owner
+ * in theirs, the one never touching the other ({@link FieldReferences}); a
+ * remove takes them all with the section by the cascades of V4.
  *
  * <p>A curate, a protect and a trash change the lifecycle of a section or a
  * document and none of its content: their time and their token move, their
@@ -307,9 +310,12 @@ public class DocumentService {
      * transaction of the create; one in {@code default} or in a folder without
      * a schema version carries none (REA-0002 S4). The values of the call are
      * checked against that version as a whole once the address is found free
-     * and before anything is written, every required field among them
-     * ({@link FieldValues}); a refusal names the paths and lays nothing down.
-     * The answer shows the schema version and the values.
+     * and before anything is written, every required field among them, and
+     * every element of a field of type {@code ref} against the targets its
+     * field takes, the address of the new document its own
+     * ({@link FieldValues}, {@link FieldReferences}); a refusal names the
+     * paths and lays nothing down. The answer shows the schema version and
+     * the values.
      *
      * @param scope          the slug of the scope, as the call addresses it
      * @param caller         the acting subject, to whom an idempotency key belongs
@@ -341,10 +347,11 @@ public class DocumentService {
             throw DocumentsException.occupied(redirect.get());
         }
         Optional<SchemaVersion> version = folder.flatMap(row -> values.inForce(target.id(), row));
-        FieldValues.Write written = values.prepared(target.id(), version, draft.values());
+        FieldValues.Write written = values.prepared(new FieldReferences.Owner(scope, target.id(),
+            new DocumentPath(draft.folder(), draft.slug(), Optional.empty())), version, draft.values());
         Document document = documents.insert(new Document(UUID.randomUUID(), target.id(), draft, new Stamp(caller, now),
             version.map(SchemaVersion::id)));
-        values.write(document, written);
+        values.write(document, written, now);
         folder.ifPresent(row -> {
             row.firstDocument(now);
             folderRows.save(row);
@@ -548,7 +555,9 @@ public class DocumentService {
      * force of its folder, and against the values that stand: each field it
      * names is written as a whole, one sent as {@code null} loses its value,
      * the others stay, and a required field is judged at the state after the
-     * call (REA-0002 S4, DEC-0060 C3; {@link FieldValues}). A value that
+     * call (REA-0002 S4, DEC-0060 C3; {@link FieldValues}); every element of
+     * a field of type {@code ref} it writes is checked against the targets
+     * its field takes ({@link FieldReferences}). A value that
      * changes is an effective change of the document under the rule above;
      * values equal to those that stand change nothing. An edit never changes
      * the schema version a document carries; a raise does ({@link #raise}).
@@ -583,9 +592,9 @@ public class DocumentService {
             throw DocumentsException.stale(standing.withValues(values.shown(document)));
         }
         Optional<FieldValues.Write> written = edit.values().isEmpty() ? Optional.empty()
-            : Optional.of(values.prepared(document, edit.values()));
+            : Optional.of(values.prepared(scope, document, edit.values()));
         boolean reordered = edit.order().map(order -> placed(document, order)).orElse(false);
-        boolean revalued = written.map(write -> values.write(document, write)).orElse(false);
+        boolean revalued = written.map(write -> values.write(document, write, now)).orElse(false);
         if (document.change(edit, reordered || revalued, new Stamp(caller, after(standing.conflictToken(), now)))) {
             documents.save(document);
         }
@@ -626,7 +635,10 @@ public class DocumentService {
      * the document after the act, with its required fields, and the values
      * that stand on each of its sections, without them; a refusal names the
      * paths, {@code values.<field>} and {@code sections.<section>.values.<field>},
-     * and no value, and writes nothing. The act then deletes the values the
+     * and no value, and writes nothing; every element of a field of type
+     * {@code ref} after the act, on the document and on its sections, is
+     * checked against the targets its field takes under the version in force
+     * ({@link FieldReferences}). The act then deletes the values the
      * call replaces or removes, sets the schema version of the document, its
      * version raised by one and its time and token to
      * {@code max(now, token + 1 µs)} (C10.1), and lays down the values the
@@ -672,8 +684,8 @@ public class DocumentService {
             throw new DocumentsException(DocumentsException.Reason.TRANSITION_REFUSED);
         }
         Optional<Long> carried = values.number(document);
-        FieldValues.Write raised = values.raised(document, inForce.get(), sent);
-        values.raise(document, raised, () -> {
+        FieldValues.Write raised = values.raised(scope, document, inForce.get(), sent);
+        values.raise(document, raised, now, () -> {
             document.raise(inForce.get().id(), new Stamp(caller, after(standing.conflictToken(), now)));
             documents.raise(document);
         });
@@ -713,8 +725,11 @@ public class DocumentService {
      * whose target is its address or the address of one of its sections. An
      * incoming edge comes from the scope read alone: an edge from another scope
      * is stored there as one across services, whose back reference is the
-     * caller's to join (the sections concept, section 5). Edges equal in
-     * direction, source, target and origin are one line; the lines run in
+     * caller's to join (the sections concept, section 5). The edges of the
+     * prose and of the fields of type {@code ref} are read alike, an edge of a
+     * field with the name of its field and, coming in, the name of the
+     * inverse of a paired field. Edges equal in direction, source, target,
+     * origin and field are one line; the lines run in
      * {@link EdgeLine#ORDER}, at most {@link EdgePage#MAXIMUM_EDGES} a page,
      * after the key of the cursor where the call sends one.
      *
@@ -796,7 +811,9 @@ public class DocumentService {
      * field the call names is written as a whole, {@code null} removes the
      * value of a section that stands, and the others stay. A changed value of
      * a section that stands moves its version, its time and its token as a
-     * changed body does, and leaves its edges and the document untouched; a
+     * changed body does, and leaves the edges of its prose and the document
+     * untouched, while the edges of a changed field of type {@code ref} are
+     * replaced with it ({@link FieldValues}); a
      * section laid down with values moves its document as every section laid
      * down does.
      *
@@ -805,8 +822,9 @@ public class DocumentService {
      * section is gone, it is refused with {@code IDEMPOTENCY_KEY_REUSED} (C10.4).
      *
      * <p>A write that lays the section down or changes its body replaces the
-     * edges and the attachment references of the section, in this transaction,
-     * by those the form check found in the body (REA-0001 S7): one edge of
+     * edges of the prose and the attachment references of the section, in
+     * this transaction, by those the form check found in the body (REA-0001
+     * S7), the edges of its fields staying as they stand: one edge of
      * origin {@code prose} per address the body names, as written, its state
      * {@code cross-service-unchecked} for another service or another scope,
      * else {@code resolved} where a live document or a live section of a live
@@ -2091,11 +2109,11 @@ public class DocumentService {
             throw DocumentsException.offenders(DocumentsException.Reason.ARGUMENT_MISSING, missing);
         }
         Optional<FieldValues.Write> valued = write.values().isEmpty() ? Optional.empty()
-            : Optional.of(values.prepared(document, Optional.empty(), write.values()));
+            : Optional.of(values.prepared(scope, document, section, Optional.empty(), write.values()));
         Section laid = sections.insert(new Section(UUID.randomUUID(), document, section,
             sections.lastOrdinal(document.id()) + 1, write.title().orElseThrow(), write.body().orElseThrow(),
             new Stamp(caller, now)));
-        valued.ifPresent(checked -> values.write(document, laid, checked));
+        valued.ifPresent(checked -> values.write(document, laid, checked, now));
         index.derive(scope, laid, write.references(), now);
         document.touch(new Stamp(caller, after(DocumentView.conflictTokenOf(document), now)));
         documents.save(document);
@@ -2116,8 +2134,8 @@ public class DocumentService {
             .orElseThrow(() -> new DocumentsException(DocumentsException.Reason.CONFLICT_TOKEN_MISSING));
         SectionView current = current(scope, document, section, token, now);
         Optional<FieldValues.Write> valued = write.values().isEmpty() ? Optional.empty()
-            : Optional.of(values.prepared(document, Optional.of(section), write.values()));
-        boolean revalued = valued.map(checked -> values.write(document, section, checked)).orElse(false);
+            : Optional.of(values.prepared(scope, document, section.slug(), Optional.of(section), write.values()));
+        boolean revalued = valued.map(checked -> values.write(document, section, checked, now)).orElse(false);
         Section.Outcome outcome = section.change(write, revalued, new Stamp(caller,
             after(current.conflictToken(), now)));
         if (outcome != Section.Outcome.NOTHING) {

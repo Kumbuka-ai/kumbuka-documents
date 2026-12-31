@@ -8,7 +8,11 @@
 package ai.kumbuka.documents.surface;
 
 import ai.kumbuka.documents.domain.AddressForm;
+import ai.kumbuka.documents.domain.DocumentPath;
+import ai.kumbuka.documents.domain.ProseReference;
 import jakarta.enterprise.context.ApplicationScoped;
+
+import java.util.Optional;
 
 /**
  * The form of a platform address, for the value of a field of type
@@ -19,8 +23,9 @@ import jakarta.enterprise.context.ApplicationScoped;
  * ({@link AddressParser#parse}), for another known service
  * {@code <scope>/<selector>/<id>[/<id>...]} ({@link AddressProduction#accepts});
  * at most {@value #MAXIMUM} characters after the scheme, the bound of a run
- * of a reference in a body. Its form alone: nothing is resolved, and no edge
- * arises.
+ * of a reference in a body. Its form alone: nothing is resolved here. An
+ * address in the form is read into its parts ({@link #read}) as a reference
+ * in a body is: its scope segment, and for this service its path.
  */
 @ApplicationScoped
 public class PlatformAddressForm implements AddressForm {
@@ -31,17 +36,22 @@ public class PlatformAddressForm implements AddressForm {
     private static final String SEPARATOR = "://";
 
     @Override
-    public boolean accepts(String text) {
+    public Optional<ProseReference> read(String text) {
         for (String scheme : AddressProduction.KNOWN_SCHEMES) {
             if (text.startsWith(scheme + SEPARATOR)) {
                 String rest = text.substring(scheme.length() + SEPARATOR.length());
                 if (rest.length() > MAXIMUM) {
-                    return false;
+                    return Optional.empty();
                 }
-                return SurfaceDeclaration.SERVICE.equals(scheme) ? AddressParser.parse(text).isPresent()
-                    : AddressProduction.accepts(rest);
+                if (SurfaceDeclaration.SERVICE.equals(scheme)) {
+                    return AddressParser.parse(text).map(address -> new ProseReference(text, address.scope(),
+                        Optional.of(new DocumentPath(address.folder(), address.slug(), address.section()))));
+                }
+                return AddressProduction.accepts(rest)
+                    ? Optional.of(new ProseReference(text, rest.substring(0, rest.indexOf('/')), Optional.empty()))
+                    : Optional.empty();
             }
         }
-        return false;
+        return Optional.empty();
     }
 }

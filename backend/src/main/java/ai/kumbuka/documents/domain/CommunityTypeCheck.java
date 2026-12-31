@@ -89,8 +89,9 @@ import java.util.stream.Collectors;
  *   <li>choice: a JSON string, a name of the values of the choice the
  *       membership declares; as sent; as stored.</li>
  *   <li>ref: a JSON string in the form of a platform address
- *       ({@link AddressForm}), its form alone: no resolution and no edge;
- *       as sent; as stored.</li>
+ *       ({@link AddressForm}), its form alone; as sent; as stored. Which
+ *       targets its field takes, and the edge each element becomes, are
+ *       decided after this check ({@link FieldReferences}).</li>
  *   <li>secret_ref: a JSON string of 1 to 255 ASCII letters, digits and
  *       {@code . _ / : -} (C8), a name, never resolved; as sent; as stored.</li>
  * </ul>
