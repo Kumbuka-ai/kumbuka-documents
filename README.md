@@ -1796,9 +1796,12 @@ checks read objects of the scope of the owner alone, every statement bound
 to the tenant and the scope, with statements whose number depends on what
 the elements name and never on how many they are, never one per element,
 and none where the call writes no element of a field of type `ref`; a value
-of ten elements takes the statements a value of one does. The rows of the values and of the
-edges are written in batches of at most 500 rows, none where a field is
-written as `null` or as the empty list. A raise applies them to every value
+of ten elements takes the statements a value of one does. The rows of the
+values, of their elements and of the edges are written in JDBC batches of
+at most 500 rows: a field written as `null` lays down no value row, no
+element row and no edge; a field written as the empty list lays down one
+value row without element rows, the empty list being a value of its own,
+and no edge. A raise applies them to every value
 of the document
 and of its sections after the act, against the version in force. Target
 folders and the resolution obligation hold by the schema version of the
