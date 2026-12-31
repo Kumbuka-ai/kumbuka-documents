@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import java.util.TreeSet;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,9 +27,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * that no other cursor of the service reads as and that reads as none of them,
  * bound to the tenant, the scope, the folder, the document's address and the
  * section or its absence, and refused as unreadable for every text that is not
- * of its form, version e1. The order puts every outgoing edge before every
- * incoming one and compares source, target and origin by their code points,
- * the bytes of UTF-8.
+ * of its form, version e2, or of the form before the field joined the key,
+ * version e1, which reads on as the key of a line without a field and is
+ * handed on as e2. The order puts every outgoing edge before every incoming
+ * one and compares source, target, origin and field by their code points, the
+ * bytes of UTF-8, the field last: of one source and target the lines of the
+ * fields before the line of the prose, and two fields two lines.
  */
 class EdgeCursorTest {
 
@@ -136,14 +140,52 @@ class EdgeCursorTest {
 
     @Test
     void a_cursor_valid_before_the_check_of_u0000_reads_as_before_byte_for_byte() {
-        String today = encoded("e1|00000000-0000-4000-8000-000000000001|probe-documents|default|guide|"
+        String today = encoded("e2|00000000-0000-4000-8000-000000000001|probe-documents|default|guide|"
             + "00000000-0000-4000-8000-0000000000d1|intro|outgoing|default/guide/intro|"
-            + "documents://probe-documents/default/other|prose");
+            + "documents://probe-documents/default/other|field|links");
 
         assertThat(EdgeCursor.read(today)).isEqualTo(new EdgeCursor(TENANT, "probe-documents", "default", "guide",
             DOCUMENT, Optional.of("intro"), new EdgeKey(EdgeLine.OUTGOING, "default/guide/intro",
-            "documents://probe-documents/default/other", "prose")));
+            "documents://probe-documents/default/other", "field", "links")));
         assertThat(EdgeCursor.read(today).write()).isEqualTo(today);
+        assertThatThrownBy(() -> EdgeCursor.read(encoded("e2|00000000-0000-4000-8000-000000000001|probe-documents|"
+            + "default|guide|00000000-0000-4000-8000-0000000000d1|intro|outgoing|default/guide/intro|"
+            + "documents://probe-documents/default/other|field|li\u0000nks"))).as("a field that holds U+0000")
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void a_cursor_of_the_form_before_the_field_reads_on_as_a_line_without_a_field() {
+        String before = encoded("e1|00000000-0000-4000-8000-000000000001|probe-documents|default|guide|"
+            + "00000000-0000-4000-8000-0000000000d1|intro|outgoing|default/guide/intro|"
+            + "documents://probe-documents/default/other|prose");
+
+        EdgeCursor read = EdgeCursor.read(before);
+
+        assertThat(read).isEqualTo(new EdgeCursor(TENANT, "probe-documents", "default", "guide", DOCUMENT,
+            Optional.of("intro"), new EdgeKey(EdgeLine.OUTGOING, "default/guide/intro",
+            "documents://probe-documents/default/other", "prose", "")));
+        assertThat(read.write()).as("handed on in the form of today, the field empty").isEqualTo(encoded(
+            "e2|00000000-0000-4000-8000-000000000001|probe-documents|default|guide|"
+            + "00000000-0000-4000-8000-0000000000d1|intro|outgoing|default/guide/intro|"
+            + "documents://probe-documents/default/other|prose|"));
+        assertThatThrownBy(() -> EdgeCursor.read(encoded("e1|00000000-0000-4000-8000-000000000001|probe-documents|"
+            + "default|guide|00000000-0000-4000-8000-0000000000d1|intro|outgoing|default/guide/intro|"
+            + "documents://probe-documents/default/other|prose|links")))
+            .as("the form before the field has eleven parts").isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void the_field_orders_last_after_the_origin_and_two_fields_with_one_target_are_two_keys() {
+        EdgeKey prose = new EdgeKey(EdgeLine.OUTGOING, "a/b", "documents://s/x/y", "prose");
+        EdgeKey links = new EdgeKey(EdgeLine.OUTGOING, "a/b", "documents://s/x/y", "field", "links");
+        EdgeKey parent = new EdgeKey(EdgeLine.OUTGOING, "a/b", "documents://s/x/y", "field", "parent");
+        EdgeKey later = new EdgeKey(EdgeLine.OUTGOING, "a/b", "documents://s/x/z", "field", "aaa");
+
+        assertThat(new TreeSet<>(List.of(later, prose, parent, links))).as("source and target before origin, "
+            + "origin before field: field before prose by their bytes").containsExactly(links, parent, prose, later);
+        assertThat(links).as("two fields with one target are two keys").isNotEqualTo(parent);
+        assertThat(prose.field()).as("a line of the prose carries the empty field").isEmpty();
     }
 
     private static String encoded(String text) {

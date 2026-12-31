@@ -30,7 +30,8 @@ to `document` with its foreign key, the check `ck_document_schema_version_not_de
 `document_schema_version_held`, the two relations of the values of declared fields (`field_value`,
 `field_value_item`) with the trigger `field_value_applicable`, and gives the runtime role `SELECT`
 and `INSERT` on both, `DELETE` on `field_value` alone and the column grant `UPDATE (schema_version_id)`
-on `document`. The
+on `document`, and `V11__reference_field_edges.sql`, which adds the composite foreign key
+`fk_edge_field_definition_scope` of `edge` to `field_definition` and no grant. The
 migrations are the source; this file describes them and names, for each
 invariant the database holds, the test that proves it against PostgreSQL:
 under the runtime role, except where the section "Invariants and the tests that
@@ -564,10 +565,11 @@ trash.
 | `INSERT` | tag_attach |
 | `DELETE` | tag_detach |
 
-### `edge` (V4)
+### `edge` (V4, V11)
 
 A reference from a source in this service to a target address: a prose
-reference in a text or a declared reference field. The table holds outgoing
+reference in a text or an element of a value of a declared reference field
+(a field of type `ref`). The table holds outgoing
 edges only. The source is exactly one document or section, and the scope of an
 edge is the scope of its source. The target is the address as written, never
 stored resolved, and is referenced by no key: a target may vanish, and the
@@ -589,26 +591,40 @@ edge is then read as unresolved.
 
 - Form: one table with an exclusive check for the source, as `tag_attachment`, and the origin as a
   field of the edge.
-- Keys: `edge_pkey` (`id`). No uniqueness: the edges of a source are replaced as a set by every write
-  that lays its section down or changes its body; a write that changes nothing of the body leaves them.
+- Keys: `edge_pkey` (`id`). No uniqueness: the edges of the prose of a section are replaced as a set by
+  every write that lays the section down or changes its body, and a write that changes nothing of the
+  body leaves them; the edges of a field of type `ref` of a document or a section are replaced as a set,
+  field by field, by every create, edit, write and raise that writes the value of that field (`null` and
+  the empty list included), and a value written as it stands leaves them. Neither replacement deletes a
+  row of the other origin.
 - Foreign keys: `fk_edge_document_scope` (`document_id, scope_id`) references `document (id, scope_id)`
   and `fk_edge_section_scope` (`section_id, scope_id`) references `section (id, scope_id)`, both
   `ON DELETE CASCADE`. A null source column is not checked by its key, so only the source that is set is
-  checked. No key on `target_address` or `field_definition_id`.
+  checked. `fk_edge_field_definition_scope` (`field_definition_id, scope_id`) references
+  `field_definition (id, scope_id)` (V11), no action on delete, since a field definition is never
+  deleted: the database refuses an edge whose field definition belongs to another scope than its source.
+  A null `field_definition_id`, the edge of the prose, is not checked by it. No key on `target_address`.
 - Checks: `ck_edge_one_source`, `num_nonnulls(document_id, section_id) = 1`; `ck_edge_origin`,
   `origin IN ('prose', 'field')`; `ck_edge_one_origin`, `(origin = 'field') = (field_definition_id IS NOT
   NULL)`; `ck_edge_state`, `state IN ('resolved', 'unresolved', 'cross-service-unchecked')`. A prose
   reference into another scope of this service is stored `cross-service-unchecked`, as one into another
-  service is.
+  service is; an element of a field of type `ref` into another scope of this service is refused before
+  it is written (`REFERENCE_UNRESOLVED`), and one into another service is stored
+  `cross-service-unchecked` only where the field takes it: where the schema version of the owner names
+  no target folder and no resolution obligation for the field and its definition holds no pairing and,
+  from the version it records it for, no `acyclic`; else it is refused before it is written
+  (`REFERENCE_UNRESOLVED`).
 - No check on the grammar or length of `target_address` or `target_scope`.
-- Indexes: `idx_edge_document`, `idx_edge_section`, `idx_edge_scope_target` (see Indexes).
+- Indexes: `idx_edge_document`, `idx_edge_section`, `idx_edge_scope_target` (see Indexes). V11 adds
+  none: `fk_edge_field_definition_scope` needs no index for a delete, and the statements that replace
+  the edges of a field find them by their source, through `idx_edge_document` and `idx_edge_section`.
 - Policies: `edge_tenant_isolation`, `edge_scope_visible`.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | read with `include=refs`, which reads the outgoing edges of a document or a section and the incoming ones of its scope; write, whose `DELETE` names the section in its condition |
-| `INSERT` | write, where it lays a section down or changes its body: it lays down the edges the body names, one batch of statements, in the transaction of the section |
-| `DELETE` | write, where it lays a section down or changes its body: it deletes the old edges of the section first; a remove deletes the edges of its section by the cascade of `fk_edge_section_scope` |
+| `SELECT` | read with `include=refs` and query with `expand`, which read the outgoing edges of a document or a section and the incoming ones of its scope, each edge of a field with the name of its field and of its inverse from `field_definition`; write, create, edit and raise, whose `DELETE` names the owner in its condition |
+| `INSERT` | write, where it lays a section down or changes its body: it lays down the edges the body names; create, edit, write and raise, where they write the value of a field of type `ref`: one edge per element; each in JDBC batches of at most 500 rows, none where there is no edge, in the transaction of the owner |
+| `DELETE` | write, where it lays a section down or changes its body: it deletes the old edges of the prose of the section first (`origin = 'prose'`); create, edit, write and raise, where they write the value of a field of type `ref`: they delete the edges of exactly that field of exactly that owner first; a remove deletes the edges of its section by the cascade of `fk_edge_section_scope`, the emptying of the trash those of a document and its sections by the cascades |
 
 No `UPDATE`: the state of an edge whose target changes is computed on read.
 
@@ -1237,6 +1253,7 @@ state refused keeps to that form. The tests below depart from it as stated:
 | Exactly one source of an edge | `ck_edge_one_source` | `schema/EdgeGuardIT.an_edge_has_exactly_one_source` |
 | No edge from a source of another scope | `fk_edge_document_scope`, `fk_edge_section_scope` | `schema/EdgeGuardIT.an_edge_from_a_document_of_another_scope_is_refused`, `..._from_a_section_of_another_scope_is_refused` |
 | Exactly one origin of an edge | `ck_edge_one_origin` | `schema/EdgeGuardIT.an_edge_has_exactly_one_origin` |
+| No edge of a field definition of another scope | `fk_edge_field_definition_scope` (V11) | `schema/EdgeGuardIT.an_edge_whose_field_definition_belongs_to_another_scope_is_refused`; through create, `include=refs` and `expand`, `architecture/ReferenceFieldSeparationGuardIT.an_edge_of_a_field_of_another_scope_or_tenant_never_comes_in_and_the_key_refuses_its_definition` |
 | An edge originates in prose or a field | `ck_edge_origin` | `schema/EdgeGuardIT.an_unknown_origin_is_refused` |
 | The three states of an edge | `ck_edge_state` | `schema/EdgeGuardIT.an_unknown_edge_state_is_refused` |
 | No attachment reference from a section of another scope | `fk_attachment_reference_section_scope` | `schema/AttachmentReferenceGuardIT.a_reference_from_a_section_of_another_scope_is_refused` |
@@ -1301,12 +1318,13 @@ seventeen relations of the service.
 |---|---|
 | The current address of a redirect is no former address itself: a redirect needs one hop | the verb move, which is to collapse a chain onto the new current address; it is not built yet |
 | A former address is never given to a new object | the verbs create and move, which are to refuse an address held as a former address; move is not built yet |
-| `edge.field_definition_id` names a field definition of the scope | nothing yet: the relation of field definitions stands since V9, and the composite foreign key to it is added additively with the step of the reference fields, which writes the first edge with origin `field`. Until it stands, no verb writes an edge with origin `field` |
+| `edge.field_definition_id` names a field definition of the folder of the source, of type `ref` | create, edit, write and raise (`domain.FieldValues`, `domain.FieldReferences`), which name the definition of the field whose value they write; the database holds the scope of the definition alone (`fk_edge_field_definition_scope`, V11) |
+| A target of a field of type `ref` is one its field takes -- the scope of the source, this service where the field binds it, the target folders, the resolution obligation, and never the owner itself | create, edit, write and raise, through `domain.FieldReferences` before anything is written; the target is an address as written and references no row |
 | The name of an inverse is free in its target folders, and a field name keeps its type, its pairing and `acyclic` once added | folder_declare (`domain.FolderSchemas`), under the lock of the folder row and the lock of the declarations of the scope; `uq_field_definition_folder_name` makes the type and the pairing a property of the one definition of a name |
 | The type of a field is one the build carries, and its modifiers are compatible | folder_declare, against the type catalogue of the build and `meta-schema.json`; no check names a type or a compatibility rule, and the one check on the value of a modifier, `ck_schema_version_field_maintained`, holds the two values of `maintained`. Stage (f) maps the invariant properties of the meta-schema (`type`, `inverse`, `acyclic`) to the columns of a field definition in code, so an invariant on another property needs a change of the service |
 | The target of an edge exists | nobody: a target may vanish, and the edge is then read as unresolved |
 | The form of a value of a declared field -- its type, its bounds, one element for a field that is not many, the values of a choice, no repetition in the list of a choice or a reference -- and the required fields | create, edit, write and raise, through the type check of the build (`domain.TypeCheck`, the community default `domain.CommunityTypeCheck`) before anything is written; no check of V10 names a type |
-| A `ref` value names a target that exists | nobody in this step: a `ref` value is checked in its form alone and lays down no edge; the target restriction, the resolution obligation and the edges come with the step of the reference fields |
+| A `ref` value names a target that exists | create, edit, write and raise where the schema version of the owner carries the resolution obligation for the field, at the moment of the write; nobody afterwards: a target may vanish, and the edge is then read as unresolved |
 | The row of an export job goes only after every object of its archive | export_delete, which deletes every object under `export/<job>/` first and the row last, and leaves the row where the store fails: the order of the steps is held by `surface.AdministrationSurface.delete`, which runs `domain.ExportService.forget` only once `purge` answered that every object is deleted |
 | A waiting or running export job is never deleted | export_delete, whose `DELETE` is conditional on a state of `done` or `failed` (`repository.ExportJobRepository.delete`) |
 
@@ -1327,9 +1345,10 @@ folder](#the-schema-versions-of-a-folder-v9)).
   since V9, the schema version a document carries and the values of its declared fields since V10.
   raise and the values of sections stand since the step after V10 and need no migration of their own:
   `field_value` admitted a section as an owner, and `document_schema_version_held` and the column grant
-  of V10 hold the `UPDATE` of raise. Open, each in a later step: the filter and the sort by values; the edges of the reference fields, with the
-  composite foreign key of `edge.field_definition_id` (`ck_edge_one_origin` already admits an edge
-  with origin `field`), the query of the inverses and the check of cycles; the number circle, added as
+  of V10 hold the `UPDATE` of raise. The edges of the reference fields stand since V11, which adds the
+  composite foreign key of `edge.field_definition_id`; the inverse is a read of the edge table and
+  needs no column. Open, each in a later step: the sort by values; the check of cycles of a field
+  with `acyclic`; the number circle, added as
   a new nullable column or a new relation; the digest extended by the schema; the settings of a scope;
   moving and copying. `document.folder` stays text, and the folder row keeps its checks.
 - **The verbs on sections, tags, edges, redirects and exports.** Write with the derivation of edges and

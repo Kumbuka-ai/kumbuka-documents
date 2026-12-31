@@ -25,7 +25,8 @@ import java.util.UUID;
  * The edges and the attachment references of the sections, for the domain
  * service, which decides the permission, the object and the transaction of
  * every call before it reaches here (REA-0001 S7, S8): what a body names is
- * laid down for its section ({@link #derive}), and the edges of a document or
+ * laid down for its section ({@link #derive}), the edges of the fields being
+ * laid down by {@link FieldReferences}, and the edges of a document or
  * a section are read a page at a time ({@link #page}), each line in the state
  * its target has now; the expansion of a query computes the states of the
  * edges it reads by the same computation ({@link #computed}). It holds no
@@ -42,11 +43,12 @@ final class EdgeIndex {
     }
 
     /**
-     * Replaces the edges and the attachment references of {@code section}, whose
-     * body this transaction laid down or changed, by those its body names
-     * (REA-0001 S7). An address of this service in {@code scope}, the
-     * section's own, is resolved against what stands now; every other address
-     * is stored {@code cross-service-unchecked} and never resolved.
+     * Replaces the edges of the prose and the attachment references of
+     * {@code section}, whose body this transaction laid down or changed, by
+     * those its body names (REA-0001 S7); the edges of its fields stay. An
+     * address of this service in {@code scope}, the section's own, is
+     * resolved against what stands now; every other address is stored
+     * {@code cross-service-unchecked} and never resolved.
      */
     void derive(String scope, Section section, BodyReferences references, Instant now) {
         Set<DocumentPath> standing = edges.standing(section.scopeId(), references.addresses().stream()

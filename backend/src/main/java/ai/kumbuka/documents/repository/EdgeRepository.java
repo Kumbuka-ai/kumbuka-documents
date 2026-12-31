@@ -37,9 +37,16 @@ import java.util.UUID;
  * The access API lives here and nowhere else (C17.1), bound to the tenant and
  * in a transaction on every public method (C19.3). The runtime role holds
  * SELECT, INSERT and DELETE on both tables and no UPDATE (V4): the references
- * of a section are replaced as a set by deleting the old rows and inserting
- * the new ones in one batch ({@link #replace}), and the state of an edge is
- * computed on read, from {@link #standing}.
+ * of the prose of a section are replaced as a set by deleting the old rows and
+ * inserting the new ones in JDBC batches ({@link #replace}), the edges of the
+ * fields of a document or a section the same way, field by field
+ * ({@link #replaceFields}), the one never deleting a row of the other; and the
+ * state of an edge is computed on read, from {@link #standing}.
+ *
+ * <p>Every read of the edges names, for an edge of a field, the name of its
+ * field and the name of its inverse, read from the field definition the edge
+ * names, joined by identity and scope ({@code FieldDefinition}); an edge of
+ * the prose names none. The inverse is answered on an incoming line alone.
  *
  * <p>The attachment references are read here by the query of the
  * unreferenced objects and by the erasure ({@link #referenced},
@@ -91,13 +98,24 @@ public class EdgeRepository {
     private static final String SECTION = "section";
     private static final String SCOPE = "scope";
 
-    /** The columns of an edge out of a section: the path of the section and the edge. */
-    private static final String FROM_SECTION = "SELECT d.folder, d.slug, s.slug, e.targetAddress, e.origin, e.state"
-        + " FROM Edge e JOIN Section s ON s.id = e.sectionId JOIN Document d ON d.id = s.documentId";
+    /** The field definition of an edge of a field, joined by identity and scope; none for an edge of the prose. */
+    private static final String DEFINED = " LEFT JOIN FieldDefinition f ON f.id = e.fieldDefinitionId"
+        + " AND f.scopeId = e.scopeId";
 
-    /** The columns of an edge out of a document: the path of the document and the edge. */
-    private static final String FROM_DOCUMENT = "SELECT d.folder, d.slug, '', e.targetAddress, e.origin, e.state"
-        + " FROM Edge e JOIN Document d ON d.id = e.documentId";
+    /**
+     * The columns of an edge out of a section: the path of the section, the
+     * edge, and the name of its field and of its inverse.
+     */
+    private static final String FROM_SECTION = "SELECT d.folder, d.slug, s.slug, e.targetAddress, e.origin, e.state,"
+        + " f.name, f.inverse FROM Edge e JOIN Section s ON s.id = e.sectionId JOIN Document d ON d.id = s.documentId"
+        + DEFINED;
+
+    /**
+     * The columns of an edge out of a document: the path of the document, the
+     * edge, and the name of its field and of its inverse.
+     */
+    private static final String FROM_DOCUMENT = "SELECT d.folder, d.slug, '', e.targetAddress, e.origin, e.state,"
+        + " f.name, f.inverse FROM Edge e JOIN Document d ON d.id = e.documentId" + DEFINED;
 
     /**
      * The edges of an expansion with their source and its document, each in
@@ -107,23 +125,32 @@ public class EdgeRepository {
     private static final String HELD = " FROM Edge e"
         + " LEFT JOIN Section s ON s.id = e.sectionId AND s.scopeId = e.scopeId"
         + " JOIN Document d ON d.id = coalesce(s.documentId, e.documentId) AND d.scopeId = e.scopeId"
-        + " WHERE e.scopeId = :scope AND ";
+        + DEFINED + " WHERE e.scopeId = :scope AND ";
 
     /** The path of the source of an edge in the scope, {@code <folder>/<document>[/<section>]}. */
     private static final String SOURCE = "concat(d.folder, '/', d.slug, CASE WHEN s.slug IS NULL THEN ''"
         + " ELSE concat('/', s.slug) END)";
 
-    /** One line of the edges, the key {@code include=refs} merges equal edges by: source, origin, target. */
-    private static final String LINE = "concat(" + SOURCE + ", ' ', e.origin, ' ', e.targetAddress)";
+    /** The name of the field of an edge, the empty text for an edge of the prose. */
+    private static final String FIELD = "coalesce(f.name, '')";
+
+    /**
+     * One line of the edges, the key {@code include=refs} merges equal edges
+     * by: source, origin, target, field. No part holds a space but the target,
+     * which is last but one; the field is a name without one.
+     */
+    private static final String LINE = "concat(" + SOURCE + ", ' ', e.origin, ' ', e.targetAddress, ' ', " + FIELD
+        + ")";
 
     /** The columns of a line read, after its owner, and how equal edges are merged into one line. */
     private static final String COLUMNS = ", d.folder, d.slug, coalesce(s.slug, ''), e.targetAddress, e.origin,"
-        + " min(e.state)";
-    private static final String GROUPED = " GROUP BY d.folder, d.slug, s.slug, e.targetAddress, e.origin";
+        + " min(e.state), f.name, f.inverse";
+    private static final String GROUPED = " GROUP BY d.folder, d.slug, s.slug, e.targetAddress, e.origin, f.name,"
+        + " f.inverse";
 
     /** The order of the lines of one object in a relation, {@link EdgeLine#ORDER}, by code point. */
     private static final String IN_BYTES = "collate(" + SOURCE + " as ucs_basic), collate(e.targetAddress as"
-        + " ucs_basic), collate(e.origin as ucs_basic)";
+        + " ucs_basic), collate(e.origin as ucs_basic), collate(" + FIELD + " as ucs_basic)";
 
     private static final String SELECT = "SELECT ";
     private static final String CASE = "CASE WHEN ";
@@ -160,18 +187,58 @@ public class EdgeRepository {
     }
 
     /**
-     * Replaces the edges and the attachment references of the section
-     * {@code sectionId} by {@code edges} and {@code references}, in the
-     * transaction of the write that changed its body: the old rows are deleted,
-     * the new ones inserted as one batch of statements, not row by row with a
-     * round trip each.
+     * Replaces the edges of the prose and the attachment references of the
+     * section {@code sectionId} by {@code edges} and {@code references}, in
+     * the transaction of the write that changed its body: the old rows are
+     * deleted -- of the edges those of origin {@code prose} alone, so that the
+     * edges of the fields of the section stay as they stand --, the new ones
+     * inserted in JDBC batches of at most {@value #BATCH} rows each, not row
+     * by row with a round trip each, and no insert where there are none.
      */
     @Transactional
     public void replace(UUID sectionId, List<Edge> edges, List<AttachmentReference> references) {
-        entities.createQuery("DELETE FROM Edge e WHERE e.sectionId = :section")
-            .setParameter(SECTION, sectionId).executeUpdate();
+        entities.createQuery("DELETE FROM Edge e WHERE e.sectionId = :section AND e.origin = :prose")
+            .setParameter(SECTION, sectionId).setParameter("prose", Edge.PROSE).executeUpdate();
         entities.createQuery("DELETE FROM AttachmentReference r WHERE r.sectionId = :section")
             .setParameter(SECTION, sectionId).executeUpdate();
+        inserted(edges, references);
+    }
+
+    /**
+     * Replaces the edges of the fields {@code definitions} of one owner of the
+     * scope {@code scopeId} -- the document {@code documentId} or the section
+     * {@code sectionId}, exactly one given -- by {@code edges}, in the
+     * transaction of the write that changed the values of those fields: one
+     * {@code DELETE} takes the edges of those fields of that owner and no
+     * other row, bound to the scope, the owner and the field definitions, an
+     * edge of the prose having none, whatever the number of fields; the new
+     * edges are then inserted in JDBC batches of at most {@value #BATCH} rows
+     * each, none where {@code edges} is empty (every field written as
+     * {@code null} or as the empty list). Nothing is read or written where
+     * {@code definitions} is empty.
+     */
+    @Transactional
+    public void replaceFields(UUID scopeId, Optional<UUID> documentId, Optional<UUID> sectionId,
+                              Collection<UUID> definitions, List<Edge> edges) {
+        if (documentId.isPresent() == sectionId.isPresent()) {
+            throw new IllegalArgumentException("the edges of a field belong to a document or a section");
+        }
+        if (definitions.isEmpty()) {
+            return;
+        }
+        String owner = documentId.isPresent() ? "e.documentId" : "e.sectionId";
+        entities.createQuery("DELETE FROM Edge e WHERE e.scopeId = :scope AND " + owner + " = :owner"
+                + " AND e.fieldDefinitionId IN :definitions")
+            .setParameter(SCOPE, scopeId).setParameter("owner", documentId.or(() -> sectionId).orElseThrow())
+            .setParameter("definitions", Set.copyOf(definitions)).executeUpdate();
+        inserted(edges, List.of());
+    }
+
+    /**
+     * Inserts {@code edges} and {@code references} in JDBC batches of at most
+     * {@value #BATCH} rows each; nothing where both are empty.
+     */
+    private void inserted(List<Edge> edges, List<AttachmentReference> references) {
         if (edges.isEmpty() && references.isEmpty()) {
             return;
         }
@@ -278,8 +345,10 @@ public class EdgeRepository {
 
     /**
      * Those of {@code paths} at which an object of the scope {@code scopeId}
-     * stands now: a live document, or a live section of a live document. Two
-     * statements whatever the number of paths, each narrowed by the slugs.
+     * stands now: a live document, or a live section of a live document. At
+     * most two statements whatever the number of paths, each bound to the
+     * scope and narrowed by the slugs: none where {@code paths} is empty, the
+     * second only where a section path names a document that stands.
      */
     @Transactional
     public Set<DocumentPath> standing(UUID scopeId, Collection<DocumentPath> paths) {
@@ -310,9 +379,9 @@ public class EdgeRepository {
             return standing;
         }
         Set<String> found = new HashSet<>();
-        entities.createQuery("SELECT s.documentId, s.slug FROM Section s WHERE s.documentId IN :documents"
-                + " AND s.slug IN :slugs AND s.existence = :live", Object[].class)
-            .setParameter("documents", holders).setParameter("slugs", sectionSlugs)
+        entities.createQuery("SELECT s.documentId, s.slug FROM Section s WHERE s.scopeId = :scope"
+                + " AND s.documentId IN :documents AND s.slug IN :slugs AND s.existence = :live", Object[].class)
+            .setParameter(SCOPE, scopeId).setParameter("documents", holders).setParameter("slugs", sectionSlugs)
             .setParameter("live", Document.LIVE).getResultList()
             .forEach(row -> found.add(row[0] + "/" + row[1]));
         for (DocumentPath path : paths) {
@@ -428,14 +497,26 @@ public class EdgeRepository {
     }
 
     private static List<OwnedEdge> owned(String direction, TypedQuery<Object[]> query) {
-        return query.getResultList().stream().map(row -> new OwnedEdge(row[0].toString(), new EdgeLine(direction,
-            new DocumentPath((String) row[1], (String) row[2], ((String) row[3]).isEmpty() ? Optional.empty()
-                : Optional.of((String) row[3])), (String) row[4], (String) row[5], (String) row[6]))).toList();
+        return query.getResultList().stream().map(row -> new OwnedEdge(row[0].toString(), line(direction, row, 1)))
+            .toList();
     }
 
     private static List<EdgeLine> lines(String direction, TypedQuery<Object[]> query) {
-        return query.getResultList().stream().map(row -> new EdgeLine(direction, new DocumentPath((String) row[0],
-            (String) row[1], ((String) row[2]).isEmpty() ? Optional.empty() : Optional.of((String) row[2])),
-            (String) row[3], (String) row[4], (String) row[5])).toList();
+        return query.getResultList().stream().map(row -> line(direction, row, 0)).toList();
+    }
+
+    /**
+     * The line of the columns of {@code row} from {@code at} on: folder, slug,
+     * section slug or the empty text, target, origin, state, the name of the
+     * field and of its inverse, each of the last two null where the edge has
+     * none; the inverse kept on an incoming line alone.
+     */
+    private static EdgeLine line(String direction, Object[] row, int at) {
+        String section = (String) row[at + 2];
+        Optional<String> inverse = EdgeLine.INCOMING.equals(direction) ? Optional.ofNullable((String) row[at + 7])
+            : Optional.empty();
+        return new EdgeLine(direction, new DocumentPath((String) row[at], (String) row[at + 1], section.isEmpty()
+            ? Optional.empty() : Optional.of(section)), (String) row[at + 3], (String) row[at + 4],
+            (String) row[at + 5], Optional.ofNullable((String) row[at + 6]), inverse);
     }
 }

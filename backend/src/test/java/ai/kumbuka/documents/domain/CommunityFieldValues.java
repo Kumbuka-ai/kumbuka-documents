@@ -10,6 +10,8 @@ package ai.kumbuka.documents.domain;
 import ai.kumbuka.documents.repository.FieldValueRepository;
 import ai.kumbuka.documents.repository.SchemaRepository;
 
+import java.util.Optional;
+
 import static org.mockito.Mockito.mock;
 
 /**
@@ -32,7 +34,8 @@ public final class CommunityFieldValues {
 
     /** The values over {@code schemas} and {@code values}, the community parts, and no platform address. */
     public static FieldValues of(SchemaRepository schemas, FieldValueRepository values) {
-        return new FieldValues(schemas, values, new CommunityTypeCheck(new CommunityTypeCatalogue(), text -> false),
-            new CommunityReadFilter(), new CommunityAdditionalStorage());
+        return new FieldValues(schemas, values, new CommunityTypeCheck(new CommunityTypeCatalogue(), text -> Optional.empty()),
+            new CommunityReadFilter(), new CommunityAdditionalStorage(),
+            mock(FieldReferences.class));
     }
 }

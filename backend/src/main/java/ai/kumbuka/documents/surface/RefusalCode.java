@@ -12,7 +12,7 @@ import ai.kumbuka.documents.domain.DocumentsException;
 /**
  * The catalogue of the codes the service answers with, each with its HTTP
  * status (C8.5): the rows of the shared table of C8.7 whose condition the
- * service has, and the eight codes of its own beside the table, declared by the
+ * service has, and the ten codes of its own beside the table, declared by the
  * service (C8.7): {@code BODY_OVERSIZE}, {@code BODY_MALFORMED} and
  * {@code REFERENCE_MALFORMED}, the refusals of a section body,
  * {@code ADDRESS_MOVED}, the refusal of a change on a former address
@@ -27,7 +27,14 @@ import ai.kumbuka.documents.domain.DocumentsException;
  * refusal of a folder declaration that changes a property a schema version
  * fixed, names an inverse whose name is occupied, or renames a folder after
  * its first document, 409, to which the caller answers with a field of
- * another name (REA-0002 S1, S2, S7). {@code VALUE_UNDECLARED} is the row of
+ * another name (REA-0002 S1, S2, S7), and the two refusals of a target of a
+ * field of type {@code ref}, to which the caller answers by choosing another
+ * target: {@code REFERENCE_UNRESOLVED}, 422, a target the field does not take
+ * -- an address of another scope of this service, an address of another
+ * service at a field that binds its targets to this one, a target outside the
+ * target folders, a target where no live object stands under the resolution
+ * obligation --, and {@code RELATION_CYCLE}, 409, a target that is the owner
+ * of the value itself, a cycle of length one. {@code VALUE_UNDECLARED} is the row of
  * the shared table a token the scope does not declare, a target folder a
  * declaration names that the scope has not declared, and a name outside the
  * values of a choice a value of a declared field names (REA-0002 S3), answer.
@@ -63,6 +70,8 @@ public enum RefusalCode {
     ATTACHMENT_REFERENCED,
     EXPORT_RUNNING,
     DECLARATION_CONFLICT,
+    REFERENCE_UNRESOLVED,
+    RELATION_CYCLE,
     SCOPE_READ_ONLY,
     ACTOR_DELEGATED,
     SCOPE_LOCKED,
@@ -88,10 +97,10 @@ public enum RefusalCode {
             case SCOPE_READ_ONLY, ACTOR_DELEGATED -> 403;
             case NOT_FOUND -> 404;
             case SELECTOR_UNDECLARED, SELECTOR_WITHDRAWN, VALUE_UNDECLARED, VALUE_WITHDRAWN,
-                PREDICATE_UNKNOWN -> 422;
+                PREDICATE_UNKNOWN, REFERENCE_UNRESOLVED -> 422;
             case ADDRESS_TRUNCATED, VERB_NOT_CARRIED -> 405;
             case ADDRESS_OCCUPIED, ADDRESS_MOVED, IDEMPOTENCY_KEY_REUSED, TRANSITION_REFUSED, ATTACHMENT_REFERENCED,
-                EXPORT_RUNNING, DECLARATION_CONFLICT, SCOPE_LOCKED -> 409;
+                EXPORT_RUNNING, DECLARATION_CONFLICT, RELATION_CYCLE, SCOPE_LOCKED -> 409;
             case CONFLICT_TOKEN_STALE -> 412;
             case CONFLICT_TOKEN_MISSING -> 428;
             case UNEXPECTED_FAILURE -> 500;
@@ -123,6 +132,8 @@ public enum RefusalCode {
             case PREDICATE_UNKNOWN -> PREDICATE_UNKNOWN;
             case EXPORT_RUNNING -> EXPORT_RUNNING;
             case DECLARATION_CONFLICT -> DECLARATION_CONFLICT;
+            case REFERENCE_UNRESOLVED -> REFERENCE_UNRESOLVED;
+            case RELATION_CYCLE -> RELATION_CYCLE;
         };
     }
 }

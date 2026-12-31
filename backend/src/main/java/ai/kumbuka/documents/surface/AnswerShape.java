@@ -81,8 +81,9 @@ public class AnswerShape {
      * The answer about a document or a section read with its edges
      * ({@code include=refs}, REA-0001 S8): the answer about the object, its
      * fields the edges of the page -- each with its direction, its source as a
-     * complete address, its target as written, its origin, its state, and the
-     * complete current address of its target where the read followed a
+     * complete address, its target as written, its origin, the name of its
+     * field and of the inverse of that field where it has them, its state, and
+     * the complete current address of its target where the read followed a
      * redirect --, how many follow, and the cursor of the next page where any
      * follow (C7.2). Reading it is the call open from it.
      */
@@ -178,8 +179,10 @@ public class AnswerShape {
     /**
      * One edge as {@code include=refs} and {@code expanded} show it: its
      * direction, its source as a complete address, its target as written, its
-     * origin, its state, and the complete current address of its target where
-     * the read followed a redirect (C7.2).
+     * origin, its state, the complete current address of its target where
+     * the read followed a redirect (C7.2), the name of its field where its
+     * origin is {@code field}, and the name of the inverse of that field where
+     * the edge comes in and its field is paired.
      */
     private static Map<String, Object> edge(String scope, EdgeLine line) {
         Map<String, Object> edge = new LinkedHashMap<>();
@@ -187,6 +190,8 @@ public class AnswerShape {
         edge.put("source", render(scope, line.source()));
         edge.put("target", line.target());
         edge.put("origin", line.origin());
+        line.field().ifPresent(field -> edge.put("field", field));
+        line.inverse().ifPresent(inverse -> edge.put("inverse", inverse));
         edge.put("state", line.state());
         line.current().ifPresent(current -> edge.put("current", render(scope, current)));
         return edge;

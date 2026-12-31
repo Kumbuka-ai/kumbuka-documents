@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,12 +48,15 @@ import static org.mockito.Mockito.when;
  */
 class SectionValuesModuleTest {
 
+    private static final String SLUG = "probe";
+
     private final SchemaRepository schemas = mock(SchemaRepository.class);
     private final FieldValueRepository rows = mock(FieldValueRepository.class);
     private final ReadFilter filter = mock(ReadFilter.class);
     private final AdditionalStorage storage = mock(AdditionalStorage.class);
     private final FieldValues values = new FieldValues(schemas, rows,
-        new CommunityTypeCheck(new CommunityTypeCatalogue(), text -> false), filter, storage);
+        new CommunityTypeCheck(new CommunityTypeCatalogue(), text -> Optional.empty()), filter, storage,
+        mock(FieldReferences.class));
     private TwoVersions versions;
     private Document document;
     private Section section;
@@ -83,9 +87,9 @@ class SectionValuesModuleTest {
 
     @Test
     void a_section_is_laid_down_without_the_required_field_of_its_document() {
-        FieldValues.Write write = values.prepared(document, Optional.empty(), sent("note", "a note"));
+        FieldValues.Write write = values.prepared(SLUG, document, "laid", Optional.empty(), sent("note", "a note"));
 
-        assertThat(values.write(document, section, write)).isTrue();
+        assertThat(values.write(document, section, write, Instant.EPOCH)).isTrue();
         ArgumentCaptor<Object> inserted = ArgumentCaptor.forClass(Object.class);
         verify(rows, times(2)).insert(inserted.capture());
         assertThat(inserted.getAllValues().get(0)).isInstanceOfSatisfying(FieldValue.class, value -> {
@@ -99,22 +103,22 @@ class SectionValuesModuleTest {
 
     @Test
     void null_on_a_section_the_write_lays_down_is_a_field_not_sent() {
-        FieldValues.Write write = values.prepared(document, Optional.empty(), sent("note", null, "old", null));
+        FieldValues.Write write = values.prepared(SLUG, document, "laid", Optional.empty(), sent("note", null, "old", null));
 
         assertThat(write.fields()).isEmpty();
-        assertThat(values.write(document, section, write)).isFalse();
+        assertThat(values.write(document, section, write, Instant.EPOCH)).isFalse();
         verify(rows, never()).insert(any());
         verifyNoInteractions(storage);
     }
 
     @Test
     void a_required_field_that_is_many_takes_the_empty_list_on_a_section_and_null_removes_a_required_value() {
-        assertThat(values.prepared(document, Optional.empty(), sent("labels", List.of())).fields()).hasSize(1);
+        assertThat(values.prepared(SLUG, document, "laid", Optional.empty(), sent("labels", List.of())).fields()).hasSize(1);
 
         StoredValue standing = stored(versions.status, "open");
         when(rows.ofSection(SCOPE, section.id())).thenReturn(List.of(standing));
-        FieldValues.Write removal = values.prepared(document, Optional.of(section), sent("status", null));
-        assertThat(values.write(document, section, removal)).isTrue();
+        FieldValues.Write removal = values.prepared(SLUG, document, section.slug(), Optional.of(section), sent("status", null));
+        assertThat(values.write(document, section, removal, Instant.EPOCH)).isTrue();
         verify(rows).delete(SCOPE, standing.id());
         verify(rows, never()).insert(any());
         verify(storage).written(eq(SCOPE), eq(document.id()), eq(Optional.of(section.id())), anyList(),
@@ -125,8 +129,8 @@ class SectionValuesModuleTest {
     void a_value_that_stands_is_left_as_it_is_and_answers_no_change() {
         when(rows.ofSection(SCOPE, section.id())).thenReturn(List.of(stored(versions.note, "same")));
 
-        assertThat(values.write(document, section, values.prepared(document, Optional.of(section),
-            sent("note", "same")))).isFalse();
+        assertThat(values.write(document, section, values.prepared(SLUG, document, section.slug(), Optional.of(section),
+            sent("note", "same")), Instant.EPOCH)).isFalse();
         verify(rows, never()).delete(any(), any());
         verify(rows, never()).insert(any());
         verifyNoInteractions(storage);
@@ -134,15 +138,15 @@ class SectionValuesModuleTest {
 
     @Test
     void every_refusal_of_the_type_check_of_a_document_holds_on_a_section_and_names_no_value() {
-        refused(() -> values.prepared(document, Optional.empty(), sent("status", "closed")),
+        refused(() -> values.prepared(SLUG, document, "laid", Optional.empty(), sent("status", "closed")),
             DocumentsException.Reason.VALUE_UNDECLARED, List.of("values.status"));
-        refused(() -> values.prepared(document, Optional.empty(), sent("note", 5)),
+        refused(() -> values.prepared(SLUG, document, "laid", Optional.empty(), sent("note", 5)),
             DocumentsException.Reason.ARGUMENT_INVALID, List.of("values.note"));
-        refused(() -> values.prepared(document, Optional.empty(), sent("auto", "by hand")),
+        refused(() -> values.prepared(SLUG, document, "laid", Optional.empty(), sent("auto", "by hand")),
             DocumentsException.Reason.ARGUMENT_INVALID, List.of("values.auto"));
-        refused(() -> values.prepared(document, Optional.empty(), sent("labels", List.of("a", 1))),
+        refused(() -> values.prepared(SLUG, document, "laid", Optional.empty(), sent("labels", List.of("a", 1))),
             DocumentsException.Reason.ARGUMENT_INVALID, List.of("values.labels.1"));
-        assertThatThrownBy(() -> values.prepared(document, Optional.empty(), sent("secretive", "x")))
+        assertThatThrownBy(() -> values.prepared(SLUG, document, "laid", Optional.empty(), sent("secretive", "x")))
             .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_UNKNOWN);
                 assertThat(refused.offenders()).isEmpty();
@@ -158,12 +162,12 @@ class SectionValuesModuleTest {
         Section plain = new Section(UUID.randomUUID(), bare, "intro", 1, "Intro", "Body",
             new Stamp("probe-writer", TwoVersions.AT));
 
-        assertThatThrownBy(() -> values.prepared(bare, Optional.of(plain), sent("note", "x")))
+        assertThatThrownBy(() -> values.prepared(SLUG, bare, plain.slug(), Optional.of(plain), sent("note", "x")))
             .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_UNKNOWN);
                 assertThat(refused.accepts()).contains(List.of());
             });
-        assertThat(values.prepared(bare, Optional.of(plain), SentValues.NONE).fields()).isEmpty();
+        assertThat(values.prepared(SLUG, bare, plain.slug(), Optional.of(plain), SentValues.NONE).fields()).isEmpty();
         assertThat(values.shown(bare, plain)).isEmpty();
         verifyNoInteractions(rows, filter);
     }

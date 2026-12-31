@@ -23,13 +23,18 @@ import java.util.UUID;
  * An edge, the reference from a source of this service to a target address
  * (the data model, class Edge; the concept of sections, declarations and
  * edges, section 5; V4). The table holds outgoing edges only, and the scope of
- * an edge is the scope of its source. This step writes the edges a write
- * derives from the prose of a section body: source the section, origin
- * {@code prose}, no field definition, the target as written, and the state it
- * had when the write stored it. No row is ever changed: the edges of a section
- * are replaced as a set by the write that changes its body, and the state is
- * computed again on every read (REA-0001 S8), save {@code cross-service-unchecked},
- * which no read resolves.
+ * an edge is the scope of its source. Two origins lie in it. An edge of the
+ * prose is derived by a write from a section body: source the section, origin
+ * {@code prose}, no field definition. An edge of a field is one element of a
+ * value of a declared field of type {@code ref}: source the document or the
+ * section that carries the value, origin {@code field}, the field definition
+ * of the field (V11). Both carry the target as written and the state it had
+ * when the write stored it. No row is ever changed: the edges of the prose of
+ * a section are replaced as a set by the write that changes its body, the
+ * edges of a field of an owner by the write that changes the value of that
+ * field, neither touching the other; and the state is computed again on every
+ * read (REA-0001 S8), save {@code cross-service-unchecked}, which no read
+ * resolves.
  */
 @Entity
 @Table(name = "edge")
@@ -37,6 +42,9 @@ public class Edge {
 
     /** The origin of an edge the prose of a body yields. */
     public static final String PROSE = "prose";
+
+    /** The origin of an edge an element of a value of a field of type {@code ref} yields. */
+    public static final String FIELD = "field";
 
     /** The state of an edge whose target stands now. */
     public static final String RESOLVED = "resolved";
@@ -59,8 +67,9 @@ public class Edge {
     public static final String MOVED = "moved";
 
     /**
-     * The state of an edge to another service or to another scope of this one:
-     * its form is checked, it is never resolved (the concept, section 5).
+     * The state of an edge to another service, or of an edge of the prose to
+     * another scope of this one: its form is checked, it is never resolved
+     * (the concept, section 5). A field takes no target in another scope.
      */
     public static final String CROSS_SERVICE_UNCHECKED = "cross-service-unchecked";
 
@@ -121,6 +130,35 @@ public class Edge {
         this.scopeId = section.scopeId();
         this.sectionId = section.id();
         this.origin = PROSE;
+        this.targetAddress = reference.target();
+        this.targetScope = reference.scope();
+        this.state = state;
+        this.createdAt = now;
+    }
+
+    /**
+     * An edge of the field {@code definition} from {@code document} to
+     * {@code reference}, in the state {@code state}, stored at {@code now}.
+     */
+    Edge(Document document, UUID definition, ProseReference reference, String state, Instant now) {
+        this(document.scopeId(), definition, reference, state, now);
+        this.documentId = document.id();
+    }
+
+    /**
+     * An edge of the field {@code definition} from {@code section} to
+     * {@code reference}, in the state {@code state}, stored at {@code now}.
+     */
+    Edge(Section section, UUID definition, ProseReference reference, String state, Instant now) {
+        this(section.scopeId(), definition, reference, state, now);
+        this.sectionId = section.id();
+    }
+
+    private Edge(UUID scopeId, UUID definition, ProseReference reference, String state, Instant now) {
+        this.id = UUID.randomUUID();
+        this.scopeId = scopeId;
+        this.origin = FIELD;
+        this.fieldDefinitionId = definition;
         this.targetAddress = reference.target();
         this.targetScope = reference.scope();
         this.state = state;

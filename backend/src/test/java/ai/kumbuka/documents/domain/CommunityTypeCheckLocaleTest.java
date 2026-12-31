@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class CommunityTypeCheckLocaleTest {
 
-    private final CommunityTypeCheck check = new CommunityTypeCheck(new CommunityTypeCatalogue(), text -> false);
+    private final CommunityTypeCheck check = new CommunityTypeCheck(new CommunityTypeCatalogue(), text -> Optional.empty());
 
     @Test
     void the_stored_and_the_answer_forms_are_ascii_under_a_locale_with_other_digits() {

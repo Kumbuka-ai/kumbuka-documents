@@ -49,6 +49,9 @@ import static org.mockito.Mockito.when;
 class FieldValuesModuleTest {
 
     private static final UUID SCOPE = UUID.fromString("00000000-0000-4000-8000-000000000010");
+    private static final String SLUG = "probe";
+    private static final FieldReferences.Owner OWNER = new FieldReferences.Owner(SLUG, SCOPE,
+        new DocumentPath("ledger", "laid", Optional.empty()));
     private static final UUID FOLDER = UUID.fromString("00000000-0000-4000-8000-0000000000f1");
     private static final Instant AT = Instant.parse("2026-12-28T06:00:00Z");
 
@@ -57,7 +60,8 @@ class FieldValuesModuleTest {
     private final ReadFilter filter = mock(ReadFilter.class);
     private final AdditionalStorage storage = mock(AdditionalStorage.class);
     private final FieldValues values = new FieldValues(schemas, rows,
-        new CommunityTypeCheck(new CommunityTypeCatalogue(), text -> false), filter, storage);
+        new CommunityTypeCheck(new CommunityTypeCatalogue(), text -> Optional.empty()), filter, storage,
+        mock(FieldReferences.class));
 
     private final SchemaVersion version = new SchemaVersion(UUID.randomUUID(), SCOPE, FOLDER, 2, 1, AT);
     private FieldDefinition status;
@@ -112,9 +116,9 @@ class FieldValuesModuleTest {
 
     @Test
     void a_create_without_a_required_field_is_refused_naming_it_and_writes_nothing() {
-        refused(() -> values.prepared(SCOPE, Optional.of(version), sent("amount", new BigDecimal("1"))),
+        refused(() -> values.prepared(OWNER, Optional.of(version), sent("amount", new BigDecimal("1"))),
             DocumentsException.Reason.ARGUMENT_MISSING, List.of("values.status"));
-        refused(() -> values.prepared(SCOPE, Optional.of(version), sent("status", null)),
+        refused(() -> values.prepared(OWNER, Optional.of(version), sent("status", null)),
             DocumentsException.Reason.ARGUMENT_MISSING, List.of("values.status"));
         verifyNoInteractions(rows);
     }
@@ -122,10 +126,10 @@ class FieldValuesModuleTest {
     @Test
     void a_create_lays_down_each_field_with_its_elements_and_the_empty_list_as_a_value_without_one() {
         Document laid = document(Optional.of(version.id()));
-        FieldValues.Write write = values.prepared(SCOPE, Optional.of(version), sent("status", "open", "labels",
+        FieldValues.Write write = values.prepared(OWNER, Optional.of(version), sent("status", "open", "labels",
             List.of(), "amount", new BigDecimal("1.50")));
 
-        assertThat(values.write(laid, write)).isTrue();
+        assertThat(values.write(laid, write, AT)).isTrue();
 
         ArgumentCaptor<Object> inserted = ArgumentCaptor.forClass(Object.class);
         verify(rows, times(5)).insert(inserted.capture());
@@ -142,8 +146,8 @@ class FieldValuesModuleTest {
     @Test
     void a_document_without_a_schema_version_takes_the_empty_object_and_refuses_every_field_as_unknown() {
         Document plain = document(Optional.empty());
-        assertThat(values.write(plain, values.prepared(plain, SentValues.NONE))).isFalse();
-        assertThatThrownBy(() -> values.prepared(plain, sent("status", "open")))
+        assertThat(values.write(plain, values.prepared(SLUG, plain, SentValues.NONE), AT)).isFalse();
+        assertThatThrownBy(() -> values.prepared(SLUG, plain, sent("status", "open")))
             .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_UNKNOWN);
                 assertThat(refused.offenders()).as("the name that arrived is named nowhere").isEmpty();
@@ -157,24 +161,24 @@ class FieldValuesModuleTest {
     @Test
     void an_unknown_field_is_answered_with_what_the_version_declares_and_decides_before_an_invalid_value() {
         Document carried = document(Optional.of(version.id()));
-        assertThatThrownBy(() -> values.prepared(carried, sent("status", "medium", "colour", "red", "amount", "1")))
+        assertThatThrownBy(() -> values.prepared(SLUG, carried, sent("status", "medium", "colour", "red", "amount", "1")))
             .isInstanceOfSatisfying(DocumentsException.class, refused -> {
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_UNKNOWN);
                 assertThat(refused.offenders()).as("the name that arrived is named nowhere").isEmpty();
                 assertThat(refused.accepts()).contains(List.of("values.status", "values.labels", "values.amount"));
             });
-        refused(() -> values.prepared(carried, sent("status", "medium", "amount", "1")),
+        refused(() -> values.prepared(SLUG, carried, sent("status", "medium", "amount", "1")),
             DocumentsException.Reason.ARGUMENT_INVALID, List.of("values.amount"));
-        refused(() -> values.prepared(carried, sent("status", "medium")),
+        refused(() -> values.prepared(SLUG, carried, sent("status", "medium")),
             DocumentsException.Reason.VALUE_UNDECLARED, List.of("values.status"));
     }
 
     @Test
     void a_missing_field_decides_after_an_unknown_one_and_before_an_invalid_one() {
-        assertThatThrownBy(() -> values.prepared(SCOPE, Optional.of(version), sent("colour", "red", "amount", "1")))
+        assertThatThrownBy(() -> values.prepared(OWNER, Optional.of(version), sent("colour", "red", "amount", "1")))
             .as("unknown and missing").isInstanceOfSatisfying(DocumentsException.class, refused ->
                 assertThat(refused.reason()).isEqualTo(DocumentsException.Reason.ARGUMENT_UNKNOWN));
-        refused(() -> values.prepared(SCOPE, Optional.of(version), sent("amount", "1")),
+        refused(() -> values.prepared(OWNER, Optional.of(version), sent("amount", "1")),
             DocumentsException.Reason.ARGUMENT_MISSING, List.of("values.status"));
     }
 
@@ -183,7 +187,7 @@ class FieldValuesModuleTest {
         Document carried = document(Optional.of(version.id()));
         when(rows.ofDocument(SCOPE, carried.id())).thenReturn(List.of(stored(status, "open")));
 
-        values.prepared(carried, sent("amount", new BigDecimal("3")));
+        values.prepared(SLUG, carried, sent("amount", new BigDecimal("3")));
 
         verify(schemas).members(SCOPE, version.id());
         verify(schemas, never()).inForce(any(), any());
@@ -195,8 +199,8 @@ class FieldValuesModuleTest {
         when(rows.ofDocument(SCOPE, carried.id())).thenReturn(List.of(stored(status, "open"),
             stored(labels, "a", "b")));
 
-        assertThat(values.write(carried, values.prepared(carried, sent("status", "open", "labels",
-            List.of("a", "b"))))).isFalse();
+        assertThat(values.write(carried, values.prepared(SLUG, carried, sent("status", "open", "labels",
+            List.of("a", "b"))), AT)).isFalse();
 
         verify(rows, never()).delete(any(), any());
         verify(rows, never()).insert(any());
@@ -209,7 +213,7 @@ class FieldValuesModuleTest {
         StoredValue standing = stored(labels, "a", "b");
         when(rows.ofDocument(SCOPE, carried.id())).thenReturn(List.of(stored(status, "open"), standing));
 
-        assertThat(values.write(carried, values.prepared(carried, sent("labels", List.of("b"))))).isTrue();
+        assertThat(values.write(carried, values.prepared(SLUG, carried, sent("labels", List.of("b"))), AT)).isTrue();
 
         verify(rows).delete(SCOPE, standing.id());
         ArgumentCaptor<Object> inserted = ArgumentCaptor.forClass(Object.class);
@@ -226,11 +230,11 @@ class FieldValuesModuleTest {
         StoredValue standing = stored(amount, "1.50");
         when(rows.ofDocument(SCOPE, carried.id())).thenReturn(List.of(stored(status, "open"), standing));
 
-        assertThat(values.write(carried, values.prepared(carried, sent("amount", null)))).isTrue();
+        assertThat(values.write(carried, values.prepared(SLUG, carried, sent("amount", null)), AT)).isTrue();
         verify(rows).delete(SCOPE, standing.id());
         verify(rows, never()).insert(any());
 
-        refused(() -> values.prepared(carried, sent("status", null)), DocumentsException.Reason.ARGUMENT_MISSING,
+        refused(() -> values.prepared(SLUG, carried, sent("status", null)), DocumentsException.Reason.ARGUMENT_MISSING,
             List.of("values.status"));
     }
 

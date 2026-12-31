@@ -117,7 +117,22 @@ class TrashListingIT {
         SectionCalls.document(kept);
         SectionCalls.laid(trashed, "t", "T", "To " + OWN + target + " and " + OWN + target + "/s.");
         SectionCalls.laid(kept, "k", "K", "To " + OWN + target + " and " + OWN + target + "/s.");
-        fieldEdge(trashed, OWN + target);
+        String definition = fieldEdge(trashed, OWN + target, "refs-trash-" + name(surface));
+        try {
+            walked(surface, target, trashed, kept);
+        } finally {
+            DatabaseResource.execute("DELETE FROM documents.edge WHERE field_definition_id = '" + definition + "'",
+                "DELETE FROM documents.field_definition WHERE id = '" + definition + "'",
+                "DELETE FROM documents.schema_version WHERE folder_id IN (SELECT id FROM documents.folder WHERE "
+                    + "scope_id = '" + DatabaseResource.VISIBLE_ID + "' AND selector = 'refs-trash-" + name(surface)
+                    + "')",
+                "DELETE FROM documents.folder WHERE scope_id = '" + DatabaseResource.VISIBLE_ID + "' AND selector = "
+                    + "'refs-trash-" + name(surface) + "'");
+        }
+    }
+
+    /** The walk of the edges around the trash of {@code trashed}, whose edge of a field stands. */
+    private static void walked(Surface surface, String target, String trashed, String kept) {
         String token = SectionCalls.head(trashed).getString("conflict_token");
         String fromTrashed = OWN + trashed;
         List<String> outgoing = List.of(
@@ -150,16 +165,36 @@ class TrashListingIT {
 
     /**
      * Lays down, as the superuser, an edge of origin field out of the document
-     * {@code document} itself to {@code target}, since no verb writes one yet.
+     * {@code document} itself to {@code target}, past the checks of a write: a
+     * folder {@code selector} of the scope with a first schema version and a
+     * field definition, which the composite key of the edge asks for (V11),
+     * and the edge naming that definition; answers the identity of the
+     * definition.
      */
-    private static void fieldEdge(String document, String target) {
+    private static String fieldEdge(String document, String target, String selector) {
+        String folder = "(SELECT id FROM documents.folder WHERE scope_id = '" + DatabaseResource.VISIBLE_ID
+            + "' AND selector = '" + selector + "')";
+        DatabaseResource.executeInOne("INSERT INTO documents.folder (id, tenant_id, scope_id, selector, title, "
+                + "purpose, withdrawn, conflict_token, created_at, updated_at) VALUES (gen_random_uuid(), '"
+                + DatabaseResource.TENANT + "', '" + DatabaseResource.VISIBLE_ID + "', '" + selector + "', 't', 'p', "
+                + "false, now(), now(), now())",
+            "INSERT INTO documents.schema_version (id, tenant_id, scope_id, folder_id, number, meta_schema_version, "
+                + "created_at) SELECT gen_random_uuid(), '" + DatabaseResource.TENANT + "', '"
+                + DatabaseResource.VISIBLE_ID + "', " + folder + ", 1, 1, now()",
+            "INSERT INTO documents.field_definition (id, tenant_id, scope_id, folder_id, name, type, inverse, "
+                + "created_in, acyclic_from_version) SELECT gen_random_uuid(), '" + DatabaseResource.TENANT + "', '"
+                + DatabaseResource.VISIBLE_ID + "', " + folder + ", 'link', 'ref', NULL, 1, NULL");
+        String definition = DatabaseResource.textAsRuntime(DatabaseResource.TENANT, DatabaseResource.WRITER,
+            "SELECT id::text FROM field_definition WHERE folder_id = (SELECT id "
+            + "FROM folder WHERE scope_id = '" + DatabaseResource.VISIBLE_ID + "' AND selector = '" + selector + "')");
         DatabaseResource.execute("INSERT INTO documents.edge (id, tenant_id, scope_id, document_id, origin, "
             + "field_definition_id, target_address, target_scope, state, created_at) SELECT gen_random_uuid(), "
-            + "d.tenant_id, d.scope_id, d.id, 'field', gen_random_uuid(), '" + target + "', '" + SectionCalls.SCOPE
+            + "d.tenant_id, d.scope_id, d.id, 'field', '" + definition + "', '" + target + "', '" + SectionCalls.SCOPE
             + "', 'resolved', d.created_at FROM documents.document d WHERE d.slug = '" + document
             + "' AND d.folder = 'default'");
         assertThat(SectionCalls.count("SELECT count(*) FROM edge e JOIN document d ON d.id = e.document_id WHERE "
             + "d.slug = '" + document + "'")).as("the edge out of " + document).isEqualTo(1);
+        return definition;
     }
 
     /**

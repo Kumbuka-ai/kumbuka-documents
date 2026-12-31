@@ -159,7 +159,8 @@ public class SurfaceDeclaration {
                 field("language", true, arguments.language())),
                 codes(common, RefusalCode.SELECTOR_UNDECLARED, RefusalCode.SELECTOR_WITHDRAWN,
                     RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED, RefusalCode.ADDRESS_OCCUPIED,
-                    RefusalCode.IDEMPOTENCY_KEY_REUSED, RefusalCode.VALUE_UNDECLARED)),
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED, RefusalCode.VALUE_UNDECLARED,
+                    RefusalCode.REFERENCE_UNRESOLVED, RefusalCode.RELATION_CYCLE)),
             call(Verb.READ, tools.read(), ANSWER_OBJECT, List.of(
                 argument(ArgumentNames.ADDRESS, true, arguments.readAddress()),
                 include(),
@@ -178,7 +179,8 @@ public class SurfaceDeclaration {
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.VERB_NOT_CARRIED, RefusalCode.SCOPE_READ_ONLY,
                     RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED,
                     RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
-                    RefusalCode.IDEMPOTENCY_KEY_REUSED, RefusalCode.VALUE_UNDECLARED)),
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED, RefusalCode.VALUE_UNDECLARED,
+                    RefusalCode.REFERENCE_UNRESOLVED, RefusalCode.RELATION_CYCLE)),
             call(Verb.QUERY, tools.query(), ANSWER_PAGE, List.of(
                 argument(ArgumentNames.SCOPE, true, arguments.scope()),
                 argument("folder", true, arguments.listedFolder()),
@@ -213,7 +215,8 @@ public class SurfaceDeclaration {
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.BODY_OVERSIZE, RefusalCode.BODY_MALFORMED,
                     RefusalCode.REFERENCE_MALFORMED, RefusalCode.SCOPE_READ_ONLY, RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED,
                     RefusalCode.ADDRESS_MOVED, RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
-                    RefusalCode.IDEMPOTENCY_KEY_REUSED, RefusalCode.VALUE_UNDECLARED)),
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED, RefusalCode.VALUE_UNDECLARED,
+                    RefusalCode.REFERENCE_UNRESOLVED, RefusalCode.RELATION_CYCLE)),
             call(Verb.REMOVE, tools.remove(), ANSWER_OBJECT, List.of(
                 argument(ArgumentNames.ADDRESS, true, arguments.sectionAddress()),
                 argument(ArgumentNames.CONFLICT_TOKEN, false, arguments.sectionConflictToken()),
@@ -274,7 +277,8 @@ public class SurfaceDeclaration {
                 codes(common, RefusalCode.ADDRESS_TRUNCATED, RefusalCode.VERB_NOT_CARRIED, RefusalCode.SCOPE_READ_ONLY,
                     RefusalCode.SCOPE_LOCKED, RefusalCode.TRANSITION_REFUSED, RefusalCode.ADDRESS_MOVED,
                     RefusalCode.CONFLICT_TOKEN_MISSING, RefusalCode.CONFLICT_TOKEN_STALE,
-                    RefusalCode.IDEMPOTENCY_KEY_REUSED, RefusalCode.VALUE_UNDECLARED))));
+                    RefusalCode.IDEMPOTENCY_KEY_REUSED, RefusalCode.VALUE_UNDECLARED,
+                    RefusalCode.REFERENCE_UNRESOLVED, RefusalCode.RELATION_CYCLE))));
         List<Map<String, Object>> reasons = new ArrayList<>();
         for (RefusalCode code : RefusalCode.values()) {
             Map<String, Object> reason = new LinkedHashMap<>();

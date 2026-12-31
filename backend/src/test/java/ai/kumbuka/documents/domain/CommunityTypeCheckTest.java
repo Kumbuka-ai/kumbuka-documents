@@ -38,7 +38,8 @@ class CommunityTypeCheckTest {
 
     private static final String ADDRESS = "documents://probe/default/target";
 
-    private final TypeCheck check = new CommunityTypeCheck(new CommunityTypeCatalogue(), ADDRESS::equals);
+    private final TypeCheck check = new CommunityTypeCheck(new CommunityTypeCatalogue(), text -> Optional
+        .of(text).filter(ADDRESS::equals).map(found -> new ProseReference(found, "probe", Optional.empty())));
 
     private static Membership field(String name, String type, boolean many) {
         return new Membership(UUID.randomUUID(), name, type, many, false, FieldDeclaration.CALLER, List.of());

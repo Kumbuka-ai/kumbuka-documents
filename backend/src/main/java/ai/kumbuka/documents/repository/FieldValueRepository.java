@@ -14,6 +14,7 @@ import ai.kumbuka.documents.tenancy.TenantBound;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
 import jakarta.transaction.Transactional;
+import org.hibernate.Session;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -28,7 +29,9 @@ import java.util.UUID;
  * every public method (C19.3). The runtime role holds SELECT and INSERT on
  * both tables, DELETE on field_value alone, and no UPDATE (V10): create, edit,
  * raise and write lay a value and its elements down ({@link #insert}) on a
- * document or a section; edit, raise and write delete the value that stands
+ * document or a section, and write them in JDBC batches of at most
+ * {@value #BATCH} rows each ({@link #save}), so that a value of ten elements
+ * takes the statements a value of one does; edit, raise and write delete the value that stands
  * of a field they write anew or remove, its elements with it by the cascade of
  * V10, and fail where the deletion does not take exactly that value
  * ({@link #delete}); a read reads the values of one document
@@ -50,6 +53,9 @@ import java.util.UUID;
 public class FieldValueRepository {
 
     private static final String SCOPE = "scope";
+
+    /** How many rows one statement of a batch carries, as for the edges. */
+    private static final int BATCH = 500;
 
     private final EntityManager entities;
 
@@ -147,7 +153,7 @@ public class FieldValueRepository {
     private record Held(UUID definition, List<String> elements) {
     }
 
-    /** Lays down a value or an element of one. */
+    /** Lays down a value or an element of one; {@link #save} writes it. */
     @Transactional
     public void insert(Object row) {
         if (!(row instanceof FieldValue) && !(row instanceof FieldValueItem)) {
@@ -178,9 +184,21 @@ public class FieldValueRepository {
         }
     }
 
-    /** Writes every row this transaction laid down, so that a refusal of the database falls here. */
+    /**
+     * Writes every row this transaction laid down, so that a refusal of the
+     * database falls here: the consecutive rows of one table in JDBC batches
+     * of at most {@value #BATCH} rows each, not row by row with a round trip
+     * each.
+     */
     @Transactional
     public void save() {
-        entities.flush();
+        Session session = entities.unwrap(Session.class);
+        Integer before = session.getJdbcBatchSize();
+        session.setJdbcBatchSize(BATCH);
+        try {
+            entities.flush();
+        } finally {
+            session.setJdbcBatchSize(before);
+        }
     }
 }

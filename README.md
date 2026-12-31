@@ -218,7 +218,7 @@ first, as described above.
 | raise | `POST /api/{scope}/{folder}/{document}:raise` | `documents_raise` | `documents.document.edit` |
 
 The refusals each call declares are listed in the declaration
-(`GET /api/declaration`). Beside the shared codes, the service declares eight
+(`GET /api/declaration`). Beside the shared codes, the service declares ten
 of its own: `BODY_OVERSIZE`, `BODY_MALFORMED` and `REFERENCE_MALFORMED` (400)
 on a write, `ADDRESS_MOVED` (409) on an edit, a raise, a write, a remove, a
 curate, a protect, a trash, a tag_attach, a tag_detach and a derive on a former
@@ -230,7 +230,13 @@ export while a job of the scope waits or runs and on the fetch and the
 deletion of a job that waits or runs, naming the read of that job, and
 `DECLARATION_CONFLICT` (409) on a folder_declare that changes what an earlier
 schema version fixed, names an inverse whose name is taken, or renames a
-folder that has held a document ([Folders](#folders)).
+folder that has held a document ([Folders](#folders)), and the two refusals
+of a target of a field of type `ref` on a create, an edit, a write and a
+raise ([Values of declared fields](#values-of-declared-fields)):
+`REFERENCE_UNRESOLVED` (422), a target the field does not take, and
+`RELATION_CYCLE` (409), a target that is the document or the section that
+carries the value itself; each names the path of the element under
+`offenders` and carries no other member but `attempted`.
 `VALUE_UNDECLARED` (422), a token the scope does not declare or a value
 outside the choices of a declared field,
 `PREDICATE_UNKNOWN` (422), a filter of query on a field it does not take,
@@ -239,10 +245,10 @@ has not declared or has withdrawn, are shared codes.
 
 | Call | Refusals besides the shared form and lookup codes |
 |---|---|
-| create | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `SELECTOR_WITHDRAWN` (a folder the scope has withdrawn), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `ADDRESS_OCCUPIED`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field) |
-| edit | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field) |
-| raise | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, in `default`, in a folder without a schema version, or carrying the version in force already), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value of the document or of a section outside the choices of the version in force); `ARGUMENT_UNKNOWN` (a stored value of a field the version in force withdrew, named under `offenders`), `ARGUMENT_MISSING` (a required field of that version without a value) and `ARGUMENT_INVALID` (every other value that does not hold under it) name `values.<field>` or `sections.<section>.values.<field>` |
-| write | `ADDRESS_TRUNCATED` (a document, scope or folder address), `BODY_OVERSIZE`, `BODY_MALFORMED`, `REFERENCE_MALFORMED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, an archived or a protected section), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field) |
+| create | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `SELECTOR_WITHDRAWN` (a folder the scope has withdrawn), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `ADDRESS_OCCUPIED`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field), `REFERENCE_UNRESOLVED` (a target the field of type `ref` does not take), `RELATION_CYCLE` (a target that is the owner of the value itself) |
+| edit | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field), `REFERENCE_UNRESOLVED` (a target the field of type `ref` does not take), `RELATION_CYCLE` (a target that is the owner of the value itself) |
+| raise | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, in `default`, in a folder without a schema version, or carrying the version in force already), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value of the document or of a section outside the choices of the version in force), `REFERENCE_UNRESOLVED` and `RELATION_CYCLE` (a target of a field of type `ref`, sent or standing on the document or a section, that the version in force does not take, naming `values.<field>` or `sections.<section>.values.<field>`); `ARGUMENT_UNKNOWN` (a stored value of a field the version in force withdrew, named under `offenders`), `ARGUMENT_MISSING` (a required field of that version without a value) and `ARGUMENT_INVALID` (every other value that does not hold under it) name `values.<field>` or `sections.<section>.values.<field>` |
+| write | `ADDRESS_TRUNCATED` (a document, scope or folder address), `BODY_OVERSIZE`, `BODY_MALFORMED`, `REFERENCE_MALFORMED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, an archived or a protected section), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field), `REFERENCE_UNRESOLVED` (a target the field of type `ref` does not take), `RELATION_CYCLE` (a target that is the owner of the value itself) |
 | curate | `ADDRESS_TRUNCATED` (a document address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a protected section, a section of a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | protect | `ADDRESS_TRUNCATED` (a document address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a section of a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
@@ -429,7 +435,14 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   and `conflict_token`, with `fields` holding one page of its edges: `edges`,
   each with `direction` (`outgoing` or `incoming`), `source` (the complete
   address of the section, or the document, it goes out from), `target` (the
-  address as the body wrote it), `origin` (`prose`) and `state`;
+  address as the body wrote it, or as the value of a field sent it),
+  `origin` (`prose` for an address the body of a section names, `field` for
+  an element of a value of a field of type `ref` of the document or the
+  section), `field` on an edge of origin `field` alone (the name of its
+  field), `inverse` on an incoming edge of a paired field alone (the name of
+  the inverse its field definition declares; nothing is stored at the
+  target, whose version, `updated_at` and conflict token the write of the
+  source does not move) and `state`;
   `remaining`, the number of edges after this page; and `next_cursor` where
   `remaining` is above 0. A section reads the edges that go out from it and
   those whose target is its address. A document reads the edges that go out
@@ -442,9 +455,16 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   to join. An edge whose source -- a document, or a section of one -- lies
   in the trash is not among the incoming edges of its target; it stays
   stored and stays among the outgoing edges of its source, which the
-  document in the trash still reads in its own `refs`. Edges equal in direction, source, target and origin are one line.
+  document in the trash still reads in its own `refs`. Edges equal in
+  direction, source, target, origin and field are one line: two fields of one
+  source with the same target are two lines, and so are a reference of the
+  prose and a field with the same target.
   The lines run with every outgoing edge before every incoming one, each by
-  source, target and origin in the order of their bytes (collation C). The
+  source, target, origin and field in the order of their bytes (collation C):
+  the field is the last part of the key, so of one source and one target the
+  lines of the fields (origin `field`) go before the line of the prose
+  (origin `prose`), and among lines of one origin a line without a field
+  goes before every line with one. The
   state is computed on the read, for the whole page at once: an address of
   this scope is `resolved` where a live document, or a live section of a
   live document, stands at it now; `trashed`, the marker of the trash, where
@@ -455,21 +475,27 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   complete current address; and `unresolved` otherwise -- a removed section,
   a section of a document in the trash that does not stand, an address never
   laid down, or a redirect to an address where nothing stands. `current` is
-  absent on every other line. An address of another service or another
-  scope of this one is `cross-service-unchecked`, never resolved. The state
-  the write stored is not changed by a read, and neither the state nor
-  `current` is part of the order or of the cursor. A page
+  absent on every other line. An address of another service, or an address
+  the prose names of another scope of this one, is
+  `cross-service-unchecked`, never resolved; a field takes no address of
+  another scope. The state the write stored is not changed by a read, and
+  neither the state, nor `current`, nor `inverse` is part of the order or of
+  the cursor. A page
   holds at most 200 edges, and the caller chooses no page size. The next page
   is read with `after` set to `next_cursor`, with `include=refs` on the same
-  address. That cursor is a keyset over the direction, source, target and
-  origin of the last edge handed out; it is bound to the tenant, the scope,
+  address. That cursor is a keyset over the direction, source, target,
+  origin and field of the last edge handed out; it is bound to the tenant, the scope,
   the folder, the document and its identity, and the section or its absence,
   and not to a conflict token: incoming edges change with writes on other
   objects. So no edge comes twice and none that stands throughout the walk is
   missed. A text that is not of its form, or one of whose parts holds
   U+0000, is refused with `CURSOR_MALFORMED` naming `after`; a cursor of
   another object, of the outline, the full document, a query or a
-  digest, with `CURSOR_FOREIGN`.
+  digest, with `CURSOR_FOREIGN`. A cursor handed out before the field
+  joined the key, which carries no field, is read on as the key of a line
+  without a field -- the line of the prose it named, since no edge of a
+  field stood then -- and the walk goes on after that line in the order of
+  today.
 - **edit** takes `fields` (`title`, `purpose`, `summary`, `order`) and
   `values` in the body, at least one field or `values`, and the conflict
   token in `If-Match` (`conflict_token` on MCP), with an optional idempotency
@@ -551,7 +577,11 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   written; each object of the attachment store it names becomes one
   attachment reference. An address whose target does not stand is no refusal:
   the write goes through, and the edge reads `unresolved`, or the marker
-  where the address is a former one (see read with `refs`).
+  where the address is a former one (see read with `refs`). A write that
+  changes the body replaces the edges of the prose of the section alone;
+  the edges of its fields of type `ref` stay as they stand, and a write of
+  `values` replaces the edges of the fields it changes alone
+  ([Values of declared fields](#values-of-declared-fields)).
 - **remove** takes the section's conflict token, which is required, and an
   optional idempotency key. It deletes the section at once: in this edition
   its content is gone and cannot be brought back, and its tag attachments,
@@ -838,9 +868,11 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     its address or begins with its address and a slash, the address of one
     of its sections; of a section its own
     and those whose target is its address; an incoming edge from the scope
-    read alone and from a live source. The service carries the edges of the
-    prose alone; the edges of the reference fields a folder declares come
-    with a later step of the folder declarations. `expand` is no part of the bindings of the cursor and
+    read alone and from a live source. Both kinds of edges belong to a
+    relation alike: the references the prose of a section names and the
+    elements of the values of the fields of type `ref` a folder declares,
+    each edge of a field with its `field` and, coming in, the `inverse` of
+    a paired field. `expand` is no part of the bindings of the cursor and
     changes neither the page, nor its order, nor `count`, nor the budget;
     the `select` of the call chooses the members of the objects of the page
     alone, and the selection of a relation those of the objects shown under
@@ -851,7 +883,8 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     `edges` and `remaining`. `edges` is the list of the edges of the object
     in the relation, in the order of `include=refs`, each with exactly the
     members of an edge of that read (`direction`, `source`, `target`,
-    `origin`, `state`, `current` where it has one) and, where there is one to
+    `origin`, `field` and `inverse` where it has them, `state`, `current`
+    where it has one) and, where there is one to
     show, `object`, the object at its other end: of an outgoing edge the
     live object at its `target`, or at its `current` address where it is
     `moved`; of an incoming edge its source. An outgoing edge `trashed`,
@@ -1352,8 +1385,11 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     subquery is bound to the scope, the aggregate of the sums among them, a
     section is joined to its document by the identity and the scope of the
     document, and the tenant is bound by the ORM and the tenant policy.
-  - **What this step leaves out**: the reference fields a folder declares as
-    edges, the search and every filter on the text of a section, so that
+  - **What this step leaves out**: the check of the cycles of a field of
+    type `ref` with `acyclic` and the read that reports a ring instead of
+    following it, which come with a later step; a filter by the edges or by
+    the inverse of a paired field; the search and every filter on the text
+    of a section, so that
     `body` is no field of the filter; the date functions and the further text
     functions of the standard, which are refused; a filter on the state of
     the tag suggestions; a sort by values; and a filter by values in the
@@ -1568,7 +1604,7 @@ C7, C12, C13):
 | `duration` | `P[nD][T[nH][nM][n[.f]S]]`, at least one component, whole days, hours and minutes, at most three digits of a fraction on the seconds alone, no sign, no year, month or week; a day is 24 hours; each component at most 19 digits once its leading zeros are left out; at most 9223372036854775807 milliseconds | its normal form: days, then hours below 24, minutes below 60 and seconds below 60, a fraction only where it is not zero and without trailing zeros, every component of zero left out, `PT0S` for zero: `PT90M` as `PT1H30M`, `PT0.500S` as `PT0.5S` |
 | `text` | a JSON string of at most 4096 characters, without U+0000 | as sent, never normalised |
 | `choice` | a JSON string, a name of the values of the choice the schema version declares | the same |
-| `ref` | a JSON string in the form of a platform address, the form a reference in a section body is held to: its form alone, nothing resolved and no edge laid down | the same |
+| `ref` | a JSON string in the form of a platform address, the form a reference in a section body is held to; each element is an edge (origin `field`, see below) and is checked against the targets its field takes | the same, the address as sent |
 | `secret_ref` | the name of a secret, 1 to 255 ASCII letters, digits and `. _ / : -`, never resolved | the same |
 
 A field marked `many` takes a JSON array of values of its type and answers
@@ -1700,9 +1736,83 @@ and stores nothing beside the two relations.
 as `values/<field>` and, on a section, `document/values/<field>`, each by its
 type (see query); `expand` and the export do not filter by them.
 
-**Not yet.** A sort of `query` by values, the edges, the target restriction
-and the resolution of `ref` fields, and a way to write a field maintained by
-machine come with later steps.
+**The edges of `ref` fields.** Every element of a value of a field of type
+`ref` -- of a field marked `many`, every element of the list -- is an edge
+of the edge table, beside the edges of the prose: origin `field`, the field
+definition of its field, source the document or the section that carries the
+value, the scope of the source, the target as sent, and the state computed
+as for an edge of the prose -- `resolved` where a live object stands at the
+address now, `unresolved` where none does, `cross-service-unchecked` for an
+address of another service, which is never resolved. A create, an edit, a
+write and a raise that write the value of a field of type `ref`, `null` and
+the empty list included, replace the edges of exactly that field of exactly
+that owner as a set, in the transaction of the value; a value written as it
+stands changes no edge. A write of the body of a section replaces the edges
+of its prose alone, and a write of a value the edges of its field alone. A
+raise lays no edge down for a value that stands. The trash, its emptying and
+the removal of a section take the edges of the fields as they take those of
+the prose. `include=refs` and `expand` read them with `field` and, on an
+incoming edge of a paired field, `inverse` (see read with `refs`); the
+inverse is a name of the read, nothing is written at the target, and no
+member of the inverse stands under the `values` of the target.
+
+Before anything is written, and after the type check, each element is
+checked in this order, the first breach in the order of the elements and
+fields deciding the call:
+
+1. **Scope**: an address of another scope of this service is
+   `REFERENCE_UNRESOLVED`, decided from the address alone, whether or not
+   something stands there and whether or not the caller sees that scope;
+   the other scope is never read.
+2. **Another service**: an address of another service is admitted only at a
+   field whose schema version names no target folder and no resolution
+   obligation and whose definition holds neither a pairing nor `acyclic`
+   (`acyclic` from the schema version its definition records it for: an
+   owner that carries an earlier version is not bound by it); at any other
+   it is `REFERENCE_UNRESOLVED`.
+3. **Target folders**: where the schema version of the owner names target
+   folders for the field, the folder of the target must be one of them,
+   compared by the identity of the folders with the selectors they carry
+   now; where a redirect at the address leads to an object, the folder of
+   its current address counts. Else `REFERENCE_UNRESOLVED`.
+4. **Self-reference**: an address that names the owner itself, directly or
+   through a redirect (one hop), is `RELATION_CYCLE` (409), at every field
+   of type `ref`, with `acyclic` or without; on a create, the address of the
+   new document is the owner's. A document that names one of its sections,
+   and a section that names its document or another section of it, is no
+   self-reference.
+5. **Resolution obligation**: where the schema version of the owner carries
+   it for the field, a live document, or a live section of a live document,
+   must stand at the address or at the current address of its redirect,
+   else `REFERENCE_UNRESOLVED`; without it, a target where nothing stands is
+   taken and stored `unresolved`.
+
+The refusal names the path of the element under `offenders`,
+`values.<field>`, or `values.<field>.<position>` for an element of a list
+(on a raise also `sections.<section>.values.<field>...`), as the type check
+names it, and never the address sent, in the answer or in a log line;
+nothing is written. A value of the wrong form stays `ARGUMENT_INVALID`. The
+checks read objects of the scope of the owner alone, every statement bound
+to the tenant and the scope, with statements whose number depends on what
+the elements name and never on how many they are, never one per element,
+and none where the call writes no element of a field of type `ref`; a value
+of ten elements takes the statements a value of one does. The rows of the
+values, of their elements and of the edges are written in JDBC batches of
+at most 500 rows: a field written as `null` lays down no value row, no
+element row and no edge; a field written as the empty list lays down one
+value row without element rows, the empty list being a value of its own,
+and no edge. A raise applies them to every value
+of the document
+and of its sections after the act, against the version in force. Target
+folders and the resolution obligation hold by the schema version of the
+owner, the pairing and `acyclic` by the field definition, `acyclic` from the
+version it records: on an owner of that version or a later one. A field with
+`acyclic` lays its edges down without a check of cycles longer than the
+self-reference; that check comes with a later step.
+
+**Not yet.** A sort of `query` by values, the check of the cycles of a
+field with `acyclic`, and a way to write a field maintained by machine come
+with later steps.
 
 ## The administration surface
 
@@ -1881,7 +1991,15 @@ that version, with no look at the documents; it is never removed, also not by
 leaving the field out and declaring it again under its name). What changes
 freely from version to version: `required`, `many`, the description,
 `maintained`, the values of a choice, the target folders and the resolution
-obligation. A field the declaration leaves out is withdrawn in the new
+obligation. What the modifiers do when a value is written: each element of
+a `ref` field is an edge; the target folders and the resolution obligation
+of the schema version the document carries decide which targets the field
+takes, a pairing or `acyclic` binds its targets to this service, a pairing
+names the inverse that `include=refs` and `expand` show on the incoming
+edge, and no target may be the owner of the value itself; the check of
+longer cycles under `acyclic` comes with a later step ([Values of declared
+fields](#values-of-declared-fields), "The edges of `ref` fields"). A field
+the declaration leaves out is withdrawn in the new
 version; its definition and earlier memberships stay, and declaring its name
 again with its type takes the same definition again. To change what a name
 keeps, leave the field out and declare a successor under another name, in
@@ -2038,7 +2156,9 @@ a version is closed once it has committed
   restriction, `versioned_ref` needs the resolution obligation, `acyclic`, a
   pairing and the resolution obligation need targets within this service (a
   target restriction names folders of the own scope alone and satisfies it;
-  `acyclic` and the resolution obligation without one are admitted),
+  `acyclic` and the resolution obligation without one are admitted, and
+  whether a target lies outside this service is decided when a value is
+  written),
   `maintained: machine` is excluded at `ref` and `versioned_ref` and excludes
   `required`, and no field takes the name of a field the service sets
   (`title`, `purpose`, `language`, `summary`, `order`, `existence`,

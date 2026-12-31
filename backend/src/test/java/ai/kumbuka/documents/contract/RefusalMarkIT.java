@@ -67,7 +67,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * job, whose path does not carry the value. The declaration of a folder from
  * the console whose inverse takes the name of a platform field raises
  * {@code DECLARATION_CONFLICT} with the marked value in its title, its
- * purpose, a description and a header it does not read.
+ * purpose, a description and a header it does not read. A create whose
+ * field of type {@code ref} names an address of another scope raises
+ * {@code REFERENCE_UNRESOLVED}, and one whose field names the address of the
+ * document it lays down raises {@code RELATION_CYCLE}, each with the marked
+ * value in the address sent and in the title.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -266,6 +270,22 @@ class RefusalMarkIT {
             .header("Idempotency-Key", MARK).body("{\"title\":\"" + MARK + "\",\"purpose\":\"" + MARK + "\","
                 + "\"fields\":{\"link\":{\"type\":\"ref\",\"description\":\"" + MARK + "\",\"target\":"
                 + "[\"reports\"],\"inverse\":\"title\"}}}").post("/api/" + scope + "/admin/reports:declare"));
+    }
+
+    @Test
+    @TestSecurity(user = DatabaseResource.WRITER, roles = DatabaseResource.OWNER, augmentors = CallerPermissions.class)
+    @OidcSecurity(claims = @Claim(key = "azp", value = WithoutRealm.CONSOLE))
+    void no_refusal_of_a_target_of_a_reference_field_gives_the_marked_value_back() {
+        String scope = "mark-refs";
+        DatabaseResource.scope(scope);
+        ValueCalls.declared(scope, "reports", "{\"link\":{\"type\":\"ref\"}}");
+
+        refused(RefusalCode.REFERENCE_UNRESOLVED, json().body("{\"slug\":\"mark-elsewhere\",\"fields\":{\"title\":\""
+            + MARK + "\",\"purpose\":\"p\",\"language\":\"en\"},\"values\":{\"link\":\"documents://" + MARK
+            + "-scope/reports/other\"}}").post("/api/" + scope + "/reports"));
+        refused(RefusalCode.RELATION_CYCLE, mcp("documents_create", "{\"scope\":\"" + scope + "\",\"folder\":"
+            + "\"reports\",\"slug\":\"" + MARK + "\",\"fields\":{\"title\":\"" + MARK + "\",\"purpose\":\"p\","
+            + "\"language\":\"en\"},\"values\":{\"link\":\"documents://" + scope + "/reports/" + MARK + "\"}}"));
     }
 
     /** Lays down a document as the caller, and answers its REST path. */
