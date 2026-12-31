@@ -5,13 +5,14 @@
 -- repository root for the full licence text.
 
 -- The eleventh migration of the documents service: the edges of the declared
--- reference fields. create, edit and write lay down one edge with origin
--- 'field' per element of a value of a field of type ref, naming the field
--- definition of that field; the edge table of V4 holds them beside the edges of
--- the prose. Additive and N-1 compatible (C18.2): one foreign key, which every
--- existing row satisfies, since no image before this one writes an edge with a
--- field definition (V4: until the key stands, no verb writes an edge with
--- origin 'field'), so field_definition_id is empty in every row; no table,
+-- reference fields. create, edit, write and raise lay down one edge with
+-- origin 'field' per element of a value of a field of type ref they write,
+-- naming the field definition of that field; the edge table of V4 holds them
+-- beside the edges of the prose. Additive and N-1 compatible (C18.2): one
+-- foreign key, which every existing row satisfies, since no image before this
+-- one writes an edge with a field definition (V4: until the key stands, no
+-- verb writes an edge with origin 'field'), so field_definition_id is empty
+-- in every row; no table,
 -- column, constraint, index, policy or grant of V1 to V10 is dropped, renamed
 -- or narrowed, so the image before it reads and writes what it did.
 --

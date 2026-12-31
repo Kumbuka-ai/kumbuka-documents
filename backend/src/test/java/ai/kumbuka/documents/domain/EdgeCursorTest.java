@@ -31,7 +31,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * version e1, which reads on as the key of a line without a field and is
  * handed on as e2. The order puts every outgoing edge before every incoming
  * one and compares source, target, origin and field by their code points, the
- * bytes of UTF-8, a line without a field before every field.
+ * bytes of UTF-8, the field last: of one source and target the lines of the
+ * fields before the line of the prose, and two fields two lines.
  */
 class EdgeCursorTest {
 
@@ -175,15 +176,16 @@ class EdgeCursorTest {
     }
 
     @Test
-    void the_field_orders_last_and_no_field_goes_before_every_field() {
-        EdgeKey prose = new EdgeKey(EdgeLine.OUTGOING, "a/b", "documents://s/x/y", "prose", "");
+    void the_field_orders_last_after_the_origin_and_two_fields_with_one_target_are_two_keys() {
+        EdgeKey prose = new EdgeKey(EdgeLine.OUTGOING, "a/b", "documents://s/x/y", "prose");
         EdgeKey links = new EdgeKey(EdgeLine.OUTGOING, "a/b", "documents://s/x/y", "field", "links");
         EdgeKey parent = new EdgeKey(EdgeLine.OUTGOING, "a/b", "documents://s/x/y", "field", "parent");
-        EdgeKey none = new EdgeKey(EdgeLine.OUTGOING, "a/b", "documents://s/x/y", "field", "");
+        EdgeKey later = new EdgeKey(EdgeLine.OUTGOING, "a/b", "documents://s/x/z", "field", "aaa");
 
-        assertThat(new TreeSet<>(List.of(prose, parent, links, none))).containsExactly(none, links, parent,
-            prose);
+        assertThat(new TreeSet<>(List.of(later, prose, parent, links))).as("source and target before origin, "
+            + "origin before field: field before prose by their bytes").containsExactly(links, parent, prose, later);
         assertThat(links).as("two fields with one target are two keys").isNotEqualTo(parent);
+        assertThat(prose.field()).as("a line of the prose carries the empty field").isEmpty();
     }
 
     private static String encoded(String text) {

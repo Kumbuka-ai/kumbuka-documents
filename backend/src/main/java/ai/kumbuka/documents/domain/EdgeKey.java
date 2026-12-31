@@ -16,8 +16,10 @@ import java.util.Comparator;
  * origin and the name of the field of an edge of origin {@code field}, each
  * compared by the code points of its text, which is the order of the bytes of
  * UTF-8 (collation C). An edge of the prose has no field, written as the empty
- * text, which goes before every name of a field; two fields of one source
- * with the same target are two keys. The scope of every source is the scope
+ * text; the field is compared last, so of one source and one target the keys
+ * of the fields (origin {@code field}) go before the key of the prose (origin
+ * {@code prose}), and two fields of one source with the same target are two
+ * keys. The scope of every source is the scope
  * of the object read, so the order of the paths is the order of the complete
  * source addresses.
  *

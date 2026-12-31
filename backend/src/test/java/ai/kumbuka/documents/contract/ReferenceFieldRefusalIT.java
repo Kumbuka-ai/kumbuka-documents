@@ -71,11 +71,13 @@ class ReferenceFieldRefusalIT {
     private static final String CYCLE = "RELATION_CYCLE";
     private static final String FIELDS = "\"plain\":{\"type\":\"ref\"},\"links\":{\"type\":\"ref\",\"many\":true},"
         + "\"placed\":{\"type\":\"ref\",\"target\":[\"people\"]},"
-        + "\"paired\":{\"type\":\"ref\",\"target\":[\"people\"],\"inverse\":\"cited\"},"
+        + "\"paired\":{\"type\":\"ref\",\"target\":[\"people\"],\"inverse\":\"%s\"},"
         + "\"acyclic\":{\"type\":\"ref\",\"acyclic\":true},\"obliged\":{\"type\":\"ref\",\"resolution\":true}";
+    private static final String REPORTS = "{" + FIELDS.formatted("cited") + "}";
     private static final String DRAFTS_1 = "{\"link\":{\"type\":\"ref\"},\"needs\":{\"type\":\"ref\"}}";
+    /** Version 2 of drafts; its pairing takes an inverse of its own, since an inverse name is taken once per target folder. */
     private static final String DRAFTS_2 = "{\"link\":{\"type\":\"ref\",\"target\":[\"people\"]},\"needs\":{\"type\":"
-        + "\"ref\",\"resolution\":true}," + FIELDS + "}";
+        + "\"ref\",\"resolution\":true}," + FIELDS.formatted("drafted") + "}";
     private static final String OTHER_SERVICE = AddressProduction.MEMORY + "://example/thing/1";
 
     private static boolean ready;
@@ -138,7 +140,7 @@ class ReferenceFieldRefusalIT {
         DatabaseResource.scope(SEEN);
         FolderCalls.declared(SEEN, PEOPLE);
         ValueCalls.created(Surface.REST, SEEN, PEOPLE, "ada", null);
-        scopeId = ReferenceCalls.ready(SCOPE, "reports", "{" + FIELDS + "}");
+        scopeId = ReferenceCalls.ready(SCOPE, "reports", REPORTS);
         FolderCalls.declared(SCOPE, "elsewhere");
         ValueCalls.created(Surface.REST, SCOPE, "elsewhere", "page", null);
         ValueCalls.created(Surface.REST, SCOPE, PEOPLE, "ada", null);
@@ -294,21 +296,23 @@ class ReferenceFieldRefusalIT {
 
             MoveCalls.Answer edited = ValueCalls.edit(surface, SCOPE, "reports", "edited-" + s, token(surface,
                 Call.EDIT), null, "{\"plain\":\"" + own("reports/edited-" + s + "/part") + "\",\"obliged\":\""
-                + own("people/ada") + "\"}");
+                + own("people/ada") + "\",\"links\":[\"" + OTHER_SERVICE + "\"]}");
             assertThat(edited.refused()).as(surface + ": a document names its own section: " + edited.raw())
                 .isFalse();
             assertThat(ReferenceCalls.stored(scopeId, "reports", "edited-" + s, null)).as(surface + ": edit")
                 .containsExactly(own("people/ada") + " field obliged resolved",
-                    own("reports/edited-" + s + "/part") + " field plain resolved");
+                    own("reports/edited-" + s + "/part") + " field plain resolved",
+                    OTHER_SERVICE + " field links cross-service-unchecked");
 
             MoveCalls.Answer written = ValueCalls.write(surface, SCOPE, "reports", "written-" + s, "part",
                 token(surface, Call.WRITE), null, "{\"plain\":\"" + own("reports/written-" + s) + "\",\"links\":[\""
-                + own("reports/written-" + s + "/sibling") + "\"]}", null);
+                + own("reports/written-" + s + "/sibling") + "\",\"" + OTHER_SERVICE + "\"]}", null);
             assertThat(written.refused()).as(surface + ": a section names its document and a sibling: "
                 + written.raw()).isFalse();
             assertThat(ReferenceCalls.stored(scopeId, "reports", "written-" + s, "part")).as(surface + ": write")
                 .containsExactly(own("reports/written-" + s) + " field plain resolved",
-                    own("reports/written-" + s + "/sibling") + " field links resolved");
+                    own("reports/written-" + s + "/sibling") + " field links resolved",
+                    OTHER_SERVICE + " field links cross-service-unchecked");
         }
     }
 
@@ -328,10 +332,13 @@ class ReferenceFieldRefusalIT {
 
             MoveCalls.Answer raised = ValueCalls.raise(surface, SCOPE, "drafts", "raised-ok-" + s,
                 ValueCalls.token(ValueCalls.read(surface, SCOPE, "drafts", "raised-ok-" + s)),
-                "{\"obliged\":\"" + own("people/ada") + "\"}", null);
+                "{\"obliged\":\"" + own("people/ada") + "\",\"plain\":\"" + OTHER_SERVICE + "\",\"acyclic\":\""
+                + own("people/nobody") + "\"}", null);
             assertThat(raised.refused()).as(surface + ": " + raised.raw()).isFalse();
             assertThat(ReferenceCalls.stored(scopeId, "drafts", "raised-ok-" + s, null)).as(surface + ": raise")
-                .containsExactly(own("people/ada") + " field obliged resolved");
+                .containsExactly(own("people/ada") + " field obliged resolved",
+                    own("people/nobody") + " field acyclic unresolved",
+                    OTHER_SERVICE + " field plain cross-service-unchecked");
         }
     }
 

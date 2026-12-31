@@ -33,14 +33,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * A write of a field of type {@code ref} takes the same number of statements
  * for a value of ten elements as for a value of one, on {@code create},
- * {@code edit} and {@code write}: the check reads the targets with a fixed
+ * {@code edit}, {@code write} and {@code raise}: the check reads the targets with a fixed
  * number of statements per call, the elements of the value and the edges are
  * written as one batch each, never a statement per element. Measured and not
  * claimed, by Hibernate's statistics, enabled for the call alone, against the
- * running service and PostgreSQL under the real roles; and the SQL the check
+ * running service and PostgreSQL under the real roles; and the SQL a create
  * sends, read as the ORM sends it ({@link StatementRecorder}), binds the
- * scope in every statement that reads a document, a section, a redirect or a
- * folder.
+ * tenant and the scope in every statement that reads a document, a section,
+ * a redirect, a folder or a target folder of a schema version -- every read
+ * of the check among them.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -50,8 +51,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ReferenceFieldStatementCountIT {
 
     private static final String SCOPE = "ref-statements";
-    private static final String FIELDS = "{\"links\":{\"type\":\"ref\",\"many\":true,\"target\":[\"people\"],"
-        + "\"resolution\":true}}";
+    private static final String LINKS = "\"links\":{\"type\":\"ref\",\"many\":true,\"target\":[\"people\"],"
+        + "\"resolution\":true}";
+    private static final String FIELDS = "{" + LINKS + "}";
 
     @Inject
     SessionFactory factory;
@@ -86,6 +88,19 @@ class ReferenceFieldStatementCountIT {
         long writeTen = counted(() -> ValueCalls.write(Surface.REST, SCOPE, "reports", "edit-ten", "part", null, body,
             ten, null));
         assertThat(writeTen).as("write: ten elements and one").isEqualTo(writeOne);
+
+        ValueCalls.declared(SCOPE, "drafts", "{\"note\":{\"type\":\"text\"}}");
+        ValueCalls.created(Surface.REST, SCOPE, "drafts", "raise-one", null);
+        ValueCalls.created(Surface.REST, SCOPE, "drafts", "raise-ten", null);
+        assertThat(ValueCalls.declared(SCOPE, "drafts", "{\"note\":{\"type\":\"text\"}," + LINKS + "}"))
+            .isEqualTo(2);
+        String raiseOne = ValueCalls.token(ValueCalls.read(Surface.REST, SCOPE, "drafts", "raise-one"));
+        String raiseTen = ValueCalls.token(ValueCalls.read(Surface.REST, SCOPE, "drafts", "raise-ten"));
+        long raisedOne = counted(() -> ValueCalls.raise(Surface.REST, SCOPE, "drafts", "raise-one", raiseOne, one,
+            null));
+        long raisedTen = counted(() -> ValueCalls.raise(Surface.REST, SCOPE, "drafts", "raise-ten", raiseTen, ten,
+            null));
+        assertThat(raisedTen).as("raise: ten elements and one").isEqualTo(raisedOne);
     }
 
     @Test
@@ -101,10 +116,15 @@ class ReferenceFieldStatementCountIT {
 
         List<String> reads = sent.stream().map(String::toLowerCase).filter(sql -> sql.startsWith("select")
             && (sql.contains(" from document ") || sql.contains(" from section ") || sql.contains(" from redirect ")
-            || sql.contains(" from folder "))).toList();
-        assertThat(reads).as("the check read documents, sections, redirects and folders: " + sent).isNotEmpty();
+            || sql.contains(" from folder ") || sql.contains(" from schema_target_folder "))).toList();
+        for (String table : List.of(" from document ", " from section ", " from redirect ", " from folder ",
+                " from schema_target_folder ")) {
+            assertThat(reads).as("the check read" + table + ": " + sent).anyMatch(sql -> sql.contains(table));
+        }
         assertThat(reads).as("each binds the scope in its own statement").allMatch(sql -> sql.contains("scope_id=?")
             || sql.contains("scope_id = ?"));
+        assertThat(reads).as("and the tenant").allMatch(sql -> sql.contains("tenant_id=?")
+            || sql.contains("tenant_id = ?"));
     }
 
     /** The statements the service prepares for {@code call}, which must not be refused. */

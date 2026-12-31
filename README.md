@@ -460,8 +460,11 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
   source with the same target are two lines, and so are a reference of the
   prose and a field with the same target.
   The lines run with every outgoing edge before every incoming one, each by
-  source, target, origin and field in the order of their bytes (collation C),
-  a line without a field before every line of a field. The
+  source, target, origin and field in the order of their bytes (collation C):
+  the field is the last part of the key, so of one source and one target the
+  lines of the fields (origin `field`) go before the line of the prose
+  (origin `prose`), and among lines of one origin a line without a field
+  goes before every line with one. The
   state is computed on the read, for the whole page at once: an address of
   this scope is `resolved` where a live document, or a live section of a
   live document, stands at it now; `trashed`, the marker of the trash, where
