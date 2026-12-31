@@ -566,7 +566,7 @@ public final class QueryModel {
     private static Optional<Unreadable> grammar(String text, Target target) {
         Map<String, Boolean> names = new java.util.LinkedHashMap<>();
         Map<String, Boolean> others = new java.util.LinkedHashMap<>();
-        Round round = Round.AGAIN;
+        Round round = Round.REREAD;
         for (int count = 0; count < GRAMMAR_ROUNDS && round.again(); count++) {
             round = grammarRound(text, target, names, others);
         }
@@ -582,7 +582,7 @@ public final class QueryModel {
      */
     private record Round(boolean again, Optional<Unreadable> unreadable) {
 
-        static final Round AGAIN = new Round(true, Optional.empty());
+        static final Round REREAD = new Round(true, Optional.empty());
         static final Round TAKEN = new Round(false, Optional.empty());
 
         static Round refused(Unreadable unreadable) {
@@ -628,11 +628,11 @@ public final class QueryModel {
         Optional<String> other = otherName(refusal);
         if (named.isPresent() && !names.containsKey(named.get())) {
             names.put(named.get(), false);
-            return Round.AGAIN;
+            return Round.REREAD;
         }
         if (named.isEmpty() && other.isPresent() && !others.containsKey(other.get())) {
             others.put(other.get(), false);
-            return Round.AGAIN;
+            return Round.REREAD;
         }
         if (refusal.reason() == DocumentsException.Reason.ARGUMENT_INVALID && !tokenizer.atEnd()) {
             return Round.refused(new Unreadable(tokenizer.stop()));
@@ -654,7 +654,7 @@ public final class QueryModel {
         Map<String, Boolean> owner = tokenizer.valueBeforeSlash().isPresent() ? names : others;
         if (listed.isPresent() && Boolean.FALSE.equals(owner.get(listed.get()))) {
             owner.put(listed.get(), true);
-            return Round.AGAIN;
+            return Round.REREAD;
         }
         if (listed.isPresent() && owner == others && others.containsKey(listed.get())) {
             return Round.TAKEN;
