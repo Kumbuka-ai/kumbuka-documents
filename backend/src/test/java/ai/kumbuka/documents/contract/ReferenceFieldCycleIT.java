@@ -156,8 +156,8 @@ class ReferenceFieldCycleIT {
         ValueCalls.refused(surface, answer, CYCLE, 409, List.of(offender));
         assertThat(answer.body().<String>getList("data.addresses")).as(surface + ": " + answer.raw())
             .containsExactlyElementsOf(ring);
-        assertThat(answer.body().getString("message")).as("the message names no address")
-            .doesNotContain("documents://");
+        assertThat(answer.body().getString("message")).as("the message names no address and no path")
+            .doesNotContain("://").doesNotContain("/");
     }
 
     /** That {@code answer} is no refusal. */
@@ -436,25 +436,30 @@ class ReferenceFieldCycleIT {
     }
 
     @Test
-    void no_log_line_of_a_refused_ring_carries_an_address() {
+    void no_log_line_of_a_refused_ring_carries_an_address_or_a_path_on_create_edit_and_write() {
         ready();
         Logger service = Logger.getLogger("ai.kumbuka.documents");
         Level before = service.getLevel();
         service.setLevel(Level.ALL);
         catcher.setLevel(Level.ALL);
         Logger.getLogger("").addHandler(catcher);
-        List<String> sent = new ArrayList<>();
+        List<String> paths = new ArrayList<>();
         try {
             for (Surface surface : Surface.values()) {
                 String s = surface.name().toLowerCase();
                 String a = "logged-a-" + s;
                 String b = "logged-b-" + s;
+                String fresh = "logged-fresh-" + s;
                 documents(a, b);
-                CycleCalls.edited(SCOPE, NODES, a, values("next", node(b)));
+                CycleCalls.section(SCOPE, NODES, b, "part", null);
+                CycleCalls.edited(SCOPE, NODES, a, values("next", node(b), node(fresh), node(b + "/part")));
                 ring(surface, CycleCalls.edit(surface, SCOPE, NODES, b, values("next", node(a))), "values.next.0",
                     List.of(node(b), node(a)));
-                sent.add(node(a));
-                sent.add(node(b));
+                ring(surface, CycleCalls.write(surface, SCOPE, NODES, b, "part", values("next", node(a))),
+                    "values.next.0", List.of(node(b + "/part"), node(a)));
+                ring(surface, ValueCalls.create(surface, SCOPE, NODES, fresh, values("next", node(a))),
+                    "values.next.0", List.of(node(fresh), node(a)));
+                paths.addAll(List.of(NODES + "/" + a, NODES + "/" + b, NODES + "/" + fresh));
             }
         } finally {
             Logger.getLogger("").removeHandler(catcher);
@@ -462,8 +467,8 @@ class ReferenceFieldCycleIT {
         }
         assertThat(lines).as("the log lines of the refused calls were caught")
             .anyMatch(line -> line.contains("refused: " + CYCLE));
-        for (String address : sent) {
-            assertThat(lines).as("no log line carries an address").noneMatch(line -> line.contains(address));
+        for (String path : paths) {
+            assertThat(lines).as("no log line carries an address or a path").noneMatch(line -> line.contains(path));
         }
     }
 

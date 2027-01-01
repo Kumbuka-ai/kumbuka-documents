@@ -75,7 +75,9 @@ import java.util.UUID;
  * cycle ends, a ring in the stock on a field with {@code acyclic} as well --
  * two writes at the same moment can close one the check of neither sees
  * ({@link FieldReferences}) --, which the answer shows so: the edge that
- * closes it stands without {@code object}. An outgoing edge {@code resolved} or {@code moved} without
+ * closes it stands without {@code object}. The expansion is the one read of
+ * the service that follows edges over more than one level; {@link EdgeIndex}
+ * reads one. An outgoing edge {@code resolved} or {@code moved} without
  * {@code object}, like an incoming edge without {@code object}, names an
  * object the answer holds already. The two relations are not held against
  * each other. An object that a statement of the call finds and a later one no

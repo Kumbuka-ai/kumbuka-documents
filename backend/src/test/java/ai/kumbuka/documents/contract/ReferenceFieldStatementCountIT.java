@@ -24,7 +24,9 @@ import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -142,18 +144,23 @@ class ReferenceFieldStatementCountIT {
             || sql.contains("tenant_id = ?"));
         List<String> searched = reads.stream().filter(sql -> sql.startsWith("with recursive")).toList();
         assertThat(searched).as("the search of the cycle check: " + sent).hasSize(1);
-        Matcher tables = Pattern.compile("(?:from|join) (edge|section|document|redirect|folder) ([a-z]+)")
-            .matcher(searched.get(0));
-        int bound = 0;
+        String search = searched.get(0);
+        Matcher tables = Pattern.compile("(?:from|join) (edge|section|document|redirect|folder) ([a-z]+)\\b")
+            .matcher(search);
+        Map<String, Integer> read = new LinkedHashMap<>();
         while (tables.find()) {
-            String alias = tables.group(2);
-            assertThat(searched.get(0)).as("the search binds " + tables.group(1) + " " + alias + " to the scope")
-                .contains(alias + ".scope_id = ?");
-            assertThat(searched.get(0)).as("and to the tenant").contains(alias + ".tenant_id = ?");
-            bound++;
+            read.merge(tables.group(1) + " " + tables.group(2), 1, Integer::sum);
         }
-        assertThat(bound).as("every table the search reads: edge, section and document of the edges, the "
-            + "documents and sections that stand, twice the redirects").isEqualTo(13);
+        assertThat(read).as("every table the search reads: edge, section and document of the edges, the "
+            + "documents and sections that stand, each four times, and the redirects of a target and of its "
+            + "document").isEqualTo(Map.of("edge e", 1, "section s", 1, "document d", 1, "document sd", 4,
+            "section ss", 4, "redirect r", 1, "redirect rd", 1));
+        read.forEach((table, times) -> {
+            String alias = table.substring(table.indexOf(' ') + 1);
+            assertThat(occurrences(search, alias + ".scope_id = ?")).as("the search binds " + table
+                + " to the scope at each reference").isEqualTo((long) times);
+            assertThat(occurrences(search, alias + ".tenant_id = ?")).as("and to the tenant").isEqualTo((long) times);
+        });
     }
 
     @Test
@@ -190,6 +197,11 @@ class ReferenceFieldStatementCountIT {
         assertThat(refused[1]).as("a ring of twenty-one objects and of three, refused").isEqualTo(refused[0]);
         assertThat(ReferenceCalls.stored(scopeId, "chains", "owner-20", null)).as("the refused ring wrote nothing")
             .containsExactly(ReferenceCalls.address(scope, "chains/aside-20") + " field chain resolved");
+    }
+
+    /** How often {@code binding} stands in {@code sql} after a character that is no letter, digit or underscore. */
+    private static long occurrences(String sql, String binding) {
+        return Pattern.compile("(?<![a-z0-9_])" + Pattern.quote(binding)).matcher(sql).results().count();
     }
 
     /** The statements the service prepares for {@code call}, which must not be refused. */

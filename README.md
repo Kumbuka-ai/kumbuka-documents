@@ -984,7 +984,9 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     that two writes at the same moment closed, each unseen by the check of
     the other ([Values of declared fields](#values-of-declared-fields)),
     shows each of its objects once and the edge that closes it without
-    `object`, and no call follows it further. An
+    `object`, and the expansion follows it no further; `expand` is the one
+    read that follows edges over more than one level, `include=refs` reads
+    one. An
     outgoing edge `resolved` or `moved` without `object`, like an incoming
     edge without `object` in any state, always means: this object stands in
     this answer already. The two relations are not held against each other.
