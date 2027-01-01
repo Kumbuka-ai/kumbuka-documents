@@ -1830,7 +1830,10 @@ each object in the order of the paths they lead to. The message names no
 address. Whether an element closes a ring is decided for all elements of a
 call from the strongly connected components of the graph of each field,
 computed once in time linear in the objects and edges read; the shortest
-ring is searched for the first element in breach alone. The search marks
+ring is searched for the first element in breach alone. Objects are found by
+the hash of their path: the work is linear where a lookup costs a constant,
+and at most a factor logarithmic in the number of objects higher where the
+hashes of many paths collide. The search marks
 each object it meets once, so that it ends on every stock, and a ring that
 does not lead to the owner refuses nothing.
 The service checks at the write and refuses a ring a write would close; it

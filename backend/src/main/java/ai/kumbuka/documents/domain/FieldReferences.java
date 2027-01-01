@@ -118,8 +118,10 @@ import java.util.UUID;
  * is decided for every element from the strongly connected components of
  * the graph of its field, computed once per field in time and memory linear
  * in the objects and edges read ({@link Components}): the edge closes a ring
- * exactly where its start and its owner lie in one component. The elements
- * are taken in the order of their positions, (a) to (e) before (f) for each,
+ * exactly where its start and its owner lie in one component. Objects are
+ * found by the hash of their path: the work is linear where a lookup costs a
+ * constant, and at most a factor logarithmic in the number of objects higher
+ * where the hashes of many paths collide. The elements are taken in the order of their positions, (a) to (e) before (f) for each,
  * and the first breach ends the check; the shortest ring and its addresses
  * are searched for that one element alone. The check holds the graph it
  * read, its input, at most one entry per element, and at most one ring.
@@ -371,7 +373,10 @@ public class FieldReferences {
      * linear in the nodes and edges read ({@link #components}), and searches
      * the shortest ring ({@link #ringFrom}) of the first element in breach
      * alone; the check holds the graph read, its input, one element per
-     * position at most, and one ring at most.
+     * position at most, and one ring at most. Objects are found by the hash
+     * of their path: the work is linear where a lookup costs a constant, and
+     * at most a factor logarithmic in the number of objects higher where the
+     * hashes of many paths collide.
      */
     private Search search(Owner owner, Map<UUID, Rule> rules, List<Element> elements, List<ProseReference> read,
                           List<Verdict> verdicts, Stood stood) {
@@ -440,7 +445,10 @@ public class FieldReferences {
      * the graph searched holds the edge of every element it concerns. Computed by the algorithm of Tarjan without recursion, with
      * an explicit stack, so that a way of any length takes no frame of the
      * call stack: every object is entered once and every edge followed once,
-     * time and memory linear in the objects and the edges.
+     * time and memory linear in the objects and the edges. Objects are found
+     * by the hash of their path: the work is linear where a lookup costs a
+     * constant, and at most a factor logarithmic in the number of objects
+     * higher where the hashes of many paths collide.
      */
     static final class Components {
 
@@ -458,7 +466,10 @@ public class FieldReferences {
             return first != null && first.equals(component.get(other));
         }
 
-        /** How many objects were entered and edges followed: the work, at most the objects and edges together. */
+        /**
+         * How many objects the walk entered and edges it followed, at most the objects and edges together; the
+         * lookups of paths are not counted.
+         */
         long steps() {
             return steps;
         }
@@ -594,7 +605,10 @@ public class FieldReferences {
      * object it meets and takes the edges of an object in the order of the
      * paths they lead to, so that of several rings of the fewest steps the
      * one it meets first is the answer, the same for the same stock; the way
-     * is laid out in time linear in its length. Empty where no edge leads
+     * is laid out in time linear in its length. Objects are found by the hash
+     * of their path: the work is linear where a lookup costs a constant, and
+     * at most a factor logarithmic in the number of objects higher where the
+     * hashes of many paths collide. Empty where no edge leads
      * back to {@code goal}.
      */
     static Optional<List<String>> ring(Map<String, List<String>> out, String goal, String start) {
