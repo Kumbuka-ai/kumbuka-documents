@@ -29,6 +29,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -273,13 +274,15 @@ class FieldReferencesModuleTest {
             }
         };
 
-        assertThatThrownBy(() -> counting.checked(OWNER_OF_CALL, Map.of(DEFINITION, ACYCLIC), elements))
-            .isInstanceOfSatisfying(DocumentsException.class, refused -> {
-                assertThat(refused.reason().name()).isEqualTo("RELATION_CYCLE");
-                assertThat(refused.offenders()).containsExactly("values.next.0");
-                assertThat(refused.addresses()).as("the ring of the first element, the owner first")
-                    .hasSize(sections + 1).containsExactlyElementsOf(expected);
-            });
+        Throwable thrown = catchThrowable(() -> counting.checked(OWNER_OF_CALL, Map.of(DEFINITION, ACYCLIC),
+            elements));
+
+        assertThat(thrown).isInstanceOf(DocumentsException.class);
+        DocumentsException refused = (DocumentsException) thrown;
+        assertThat(refused.reason().name()).isEqualTo("RELATION_CYCLE");
+        assertThat(refused.offenders()).containsExactly("values.next.0");
+        assertThat(refused.addresses()).as("the ring of the first element, the owner first")
+            .hasSize(sections + 1).containsExactlyElementsOf(expected);
         assertThat(searched[0]).as("one ring searched, for the first element in breach, of " + elements.size())
             .isEqualTo(1);
         verify(edges, times(1)).reaching(any(), any(), any(), any(), any());

@@ -488,10 +488,10 @@ public class FieldReferences {
 
         /** Gives {@code name} the next number where it has none. */
         private static void numbered(Map<String, Integer> ids, List<String> names, String name) {
-            if (!ids.containsKey(name)) {
-                ids.put(name, names.size());
+            ids.computeIfAbsent(name, any -> {
                 names.add(name);
-            }
+                return names.size() - 1;
+            });
         }
 
         /**
