@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -49,8 +49,13 @@ import static org.mockito.Mockito.when;
  * through a redirect, a document naming its section and a section naming its
  * document or a sibling admitted; under the resolution obligation a target
  * where no live object stands refused, without it admitted
- * {@code unresolved}; the first breach in the order of the elements deciding,
- * and the number of reads the same for one element and for ten. The codes,
+ * {@code unresolved}; at a field with {@code acyclic}, a target whose edges
+ * of the field lead back to the owner refused with {@code RELATION_CYCLE}
+ * naming the ring under {@code addresses}, the shortest ring and of those the
+ * first in the order of the paths, and no search where {@code acyclic} does
+ * not bind or nothing stands at the target; the first breach in the order of
+ * the elements deciding, and the number of reads the same for one element
+ * and for ten. The codes,
  * paths and states are the order's literals; the repositories are mocks, and
  * the same rules against the real database are the contract tests'.
  */
@@ -61,19 +66,23 @@ class FieldReferencesModuleTest {
     private static final UUID DEFINITION = UUID.fromString("00000000-0000-4000-8000-0000000000f1");
     private static final UUID TARGET_FOLDER = UUID.fromString("00000000-0000-4000-8000-0000000000c1");
     private static final DocumentPath OWNER = new DocumentPath("ledger", "owner", Optional.empty());
+    private static final FieldReferences.Owner OWNER_OF_CALL = new FieldReferences.Owner(SCOPE, SCOPE_ID, OWNER);
     private static final String OWN = "documents://probe/";
     private static final String OTHER_SERVICE = AddressProduction.MEMORY + "://example/thing/1";
 
     private final DocumentRepository documents = mock(DocumentRepository.class);
     private final FolderRepository folders = mock(FolderRepository.class);
     private final SchemaRepository schemas = mock(SchemaRepository.class);
-    private final FieldReferences references = new FieldReferences(schemas, documents, folders,
-        mock(EdgeRepository.class), new PlatformAddressForm());
+    private final EdgeRepository edges = mock(EdgeRepository.class);
+    private final FieldReferences references = new FieldReferences(schemas, documents, folders, edges,
+        new PlatformAddressForm());
 
     private static final FieldReferences.Rule PLAIN = new FieldReferences.Rule(false, false, false, Set.of(), false);
     private static final FieldReferences.Rule OBLIGED = new FieldReferences.Rule(false, false, true, Set.of(), false);
     private static final FieldReferences.Rule RESTRICTED = new FieldReferences.Rule(false, false, false,
         Set.of(TARGET_FOLDER), false);
+    private static final FieldReferences.Rule ACYCLIC = new FieldReferences.Rule(false, true, false, Set.of(),
+        false);
 
     @Test
     void an_address_of_another_scope_is_refused_from_the_address_alone() {
@@ -171,7 +180,7 @@ class FieldReferencesModuleTest {
             new FieldReferences.Element("values.links.1", OWNER, DEFINITION, OWN + "ledger/owner"),
             new FieldReferences.Element("values.links.2", OWNER, DEFINITION, "documents://elsewhere/ledger/x"));
 
-        refused(() -> references.checked(SCOPE, SCOPE_ID, Map.of(DEFINITION, PLAIN), elements), "RELATION_CYCLE",
+        refused(() -> references.checked(OWNER_OF_CALL, Map.of(DEFINITION, PLAIN), elements), "RELATION_CYCLE",
             "values.links.1");
     }
 
@@ -185,15 +194,65 @@ class FieldReferencesModuleTest {
             ten.add(new FieldReferences.Element("values.links." + i, OWNER, DEFINITION, OWN + "targets/t" + i));
         }
 
-        references.checked(SCOPE, SCOPE_ID, Map.of(DEFINITION, RESTRICTED), ten.subList(0, 1));
+        references.checked(OWNER_OF_CALL, Map.of(DEFINITION, RESTRICTED), ten.subList(0, 1));
         verify(documents, times(2)).occupancy(eq(SCOPE_ID), any());
         verify(documents, times(1)).redirects(eq(SCOPE_ID), any());
         verify(folders, times(1)).keys(eq(SCOPE_ID), any());
 
-        assertThat(references.checked(SCOPE, SCOPE_ID, Map.of(DEFINITION, RESTRICTED), ten)).hasSize(10);
+        assertThat(references.checked(OWNER_OF_CALL, Map.of(DEFINITION, RESTRICTED), ten)).hasSize(10);
         verify(documents, times(4)).occupancy(eq(SCOPE_ID), any());
         verify(documents, times(2)).redirects(eq(SCOPE_ID), any());
         verify(folders, times(2)).keys(eq(SCOPE_ID), any());
+    }
+
+    @Test
+    void an_element_of_a_field_with_acyclic_whose_target_leads_back_to_the_owner_is_refused_naming_the_ring() {
+        DocumentPath first = new DocumentPath("ledger", "first", Optional.empty());
+        DocumentPath second = new DocumentPath("ledger", "second", Optional.empty());
+        when(documents.occupancy(eq(SCOPE_ID), any())).thenReturn(Map.of(first, Occupancy.LIVE, second,
+            Occupancy.TRASHED));
+        when(edges.reaching(eq(SCOPE_ID), eq(OWN), any(), any(), any())).thenReturn(List.of(
+            new FieldLink(DEFINITION, "ledger/first", "ledger/second"),
+            new FieldLink(DEFINITION, "ledger/second", "ledger/owner")));
+
+        assertThatThrownBy(() -> checked(ACYCLIC, OWNER, OWN + "ledger/first"))
+            .isInstanceOfSatisfying(DocumentsException.class, refused -> {
+                assertThat(refused.reason().name()).isEqualTo("RELATION_CYCLE");
+                assertThat(refused.offenders()).containsExactly("values.link");
+                assertThat(refused.addresses()).containsExactly(OWN + "ledger/owner", OWN + "ledger/first",
+                    OWN + "ledger/second");
+            });
+        verify(edges, times(1)).reaching(SCOPE_ID, OWN, Set.of(DEFINITION), Set.of("ledger/owner"),
+            List.of(new FieldLink(DEFINITION, "ledger/owner", "ledger/first")));
+    }
+
+    @Test
+    void no_search_runs_where_acyclic_does_not_bind_or_nothing_stands_at_the_target() {
+        DocumentPath first = new DocumentPath("ledger", "first", Optional.empty());
+        when(documents.occupancy(eq(SCOPE_ID), any())).thenReturn(Map.of(first, Occupancy.LIVE));
+        when(documents.redirects(eq(SCOPE_ID), any())).thenReturn(Map.of());
+
+        assertThat(checked(PLAIN, OWNER, OWN + "ledger/first")).extracting(FieldReferences.Target::state)
+            .containsExactly("resolved");
+        assertThat(checked(ACYCLIC, OWNER, OWN + "ledger/nothing")).extracting(FieldReferences.Target::state)
+            .containsExactly("unresolved");
+        verify(edges, never()).reaching(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void of_several_rings_the_shortest_is_named_and_of_those_the_first_in_the_order_of_the_paths() {
+        Map<String, List<String>> out = Map.of(
+            "t", List.of("u", "v", "w"),
+            "u", List.of("o"),
+            "v", List.of("o"),
+            "w", List.of("x"),
+            "x", List.of("o"));
+
+        assertThat(FieldReferences.ring(out, "o", "t")).contains(List.of("o", "t", "u"));
+        assertThat(FieldReferences.ring(Map.of("t", List.of("w"), "w", List.of("x", "t"), "x", List.of("o")), "o",
+            "t")).as("a ring that does not touch the owner is passed once").contains(List.of("o", "t", "w", "x"));
+        assertThat(FieldReferences.ring(Map.of("t", List.of("u"), "u", List.of("t")), "o", "t"))
+            .as("a ring that never leads back to the owner ends").isEmpty();
     }
 
     @Test
@@ -216,11 +275,11 @@ class FieldReferencesModuleTest {
             assertThat(rule.acyclic()).as("acyclic from version 2, the owner at version " + number)
                 .isEqualTo(number >= 2);
             if (number == 1) {
-                assertThat(references.checked(SCOPE, SCOPE_ID, Map.of(DEFINITION, rule), List.of(
+                assertThat(references.checked(OWNER_OF_CALL, Map.of(DEFINITION, rule), List.of(
                     new FieldReferences.Element("values.link", OWNER, DEFINITION, OTHER_SERVICE))))
                     .extracting(FieldReferences.Target::state).containsExactly("cross-service-unchecked");
             } else {
-                refused(() -> references.checked(SCOPE, SCOPE_ID, Map.of(DEFINITION, rule), List.of(
+                refused(() -> references.checked(OWNER_OF_CALL, Map.of(DEFINITION, rule), List.of(
                     new FieldReferences.Element("values.link", OWNER, DEFINITION, OTHER_SERVICE))),
                     "REFERENCE_UNRESOLVED", "values.link");
             }
@@ -228,7 +287,7 @@ class FieldReferencesModuleTest {
     }
 
     private List<FieldReferences.Target> checked(FieldReferences.Rule rule, DocumentPath owner, String address) {
-        return references.checked(SCOPE, SCOPE_ID, Map.of(DEFINITION, rule),
+        return references.checked(new FieldReferences.Owner(SCOPE, SCOPE_ID, owner), Map.of(DEFINITION, rule),
             List.of(new FieldReferences.Element("values.link", owner, DEFINITION, address)));
     }
 

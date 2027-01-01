@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -66,7 +66,8 @@ import java.util.stream.Collectors;
  * element of a field of type {@code ref} it writes is checked against the
  * targets its field takes ({@link FieldReferences#checked}), the first breach
  * refusing the call with {@code REFERENCE_UNRESOLVED} or
- * {@code RELATION_CYCLE} naming the path of the element.
+ * {@code RELATION_CYCLE} naming the path of the element, and for a ring a
+ * field with {@code acyclic} would close the addresses of its objects.
  *
  * <p><strong>The write</strong> ({@link #write}) takes each field a call
  * names as a whole (DEC-0060 C3): a field whose stored elements equal those
@@ -293,7 +294,7 @@ public class FieldValues {
         if (elements.isEmpty()) {
             return Map.of();
         }
-        List<FieldReferences.Target> checked = references.checked(owner.scope(), owner.scopeId(),
+        List<FieldReferences.Target> checked = references.checked(owner,
             references.rules(owner.scopeId(), declared.versionId(), declared.memberships(), declared.definitions()),
             elements);
         Map<UUID, List<FieldReferences.Target>> targets = new LinkedHashMap<>();

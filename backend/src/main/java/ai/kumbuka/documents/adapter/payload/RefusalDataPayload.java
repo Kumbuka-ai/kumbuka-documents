@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -28,7 +28,9 @@ import java.util.Optional;
  * @param next          the calls open on the document at an occupied address, or on the document of a stale
  *                      conflict token; absent otherwise
  * @param addresses     the complete addresses of the sections that name an object of the attachment store whose
- *                      erasure was refused ({@code ATTACHMENT_REFERENCED}); absent otherwise
+ *                      erasure was refused ({@code ATTACHMENT_REFERENCED}), or of the objects of the ring an
+ *                      element of a field with {@code acyclic} closes, the owner first
+ *                      ({@code RELATION_CYCLE}); absent otherwise
  * @param reference     the reference of an unexpected failure; absent otherwise
  */
 public record RefusalDataPayload(@JsonProperty("attempted") Optional<String> attempted,

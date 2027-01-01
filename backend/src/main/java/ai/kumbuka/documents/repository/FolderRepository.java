@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -10,6 +10,7 @@ package ai.kumbuka.documents.repository;
 import ai.kumbuka.documents.domain.Folder;
 import ai.kumbuka.documents.domain.FolderKey;
 import ai.kumbuka.documents.tenancy.TenantBound;
+import ai.kumbuka.documents.tenancy.TenantContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -19,6 +20,7 @@ import jakarta.transaction.Transactional;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -58,9 +60,11 @@ public class FolderRepository {
     private static final String SELECTOR = "selector";
 
     private final EntityManager entities;
+    private final TenantContext tenants;
 
-    public FolderRepository(EntityManager entities) {
+    public FolderRepository(EntityManager entities, TenantContext tenants) {
         this.entities = entities;
+        this.tenants = tenants;
     }
 
     /** The rows of every folder of the scope {@code scopeId}, withdrawn or not, in no particular order. */
@@ -147,15 +151,23 @@ public class FolderRepository {
      * read as values at the moment of the read -- after the locks of the
      * declaration are held --, never from a folder this transaction holds
      * from earlier, so that a rename that committed before the locks is seen.
+     * One native statement, bound to the scope and, by a parameter, to the
+     * tenant the ORM binds, beside the tenant policy; the selectors are one
+     * array parameter, so that the number of its parameters is the same for
+     * every number of selectors.
      */
     @Transactional
     public List<FolderKey> keys(UUID scopeId, Collection<String> selectors) {
         if (selectors.isEmpty()) {
             return List.of();
         }
-        return entities.createQuery("SELECT new ai.kumbuka.documents.domain.FolderKey(f.id, f.selector, f.withdrawn) "
-                + "FROM Folder f WHERE f.scopeId = :scope AND f.selector IN :selectors", FolderKey.class)
-            .setParameter(SCOPE, scopeId).setParameter("selectors", selectors).getResultList();
+        List<?> rows = entities.createNativeQuery("SELECT f.id, f.selector, f.withdrawn FROM folder f"
+                + " WHERE f.tenant_id = :tenant AND f.scope_id = :scope"
+                + " AND f.selector = ANY(CAST(:selectors AS text[]))")
+            .setParameter("tenant", tenants.current()).setParameter(SCOPE, scopeId)
+            .setParameter("selectors", Set.copyOf(selectors).toArray(String[]::new)).getResultList();
+        return rows.stream().map(row -> (Object[]) row).map(row -> new FolderKey((UUID) row[0], (String) row[1],
+            (Boolean) row[2])).toList();
     }
 
     /** Lays down the row of a folder. */
@@ -175,7 +187,7 @@ public class FolderRepository {
         entities.flush();
     }
 
-    /** Takes the transaction-bound advisory lock over {@code text}, the one native statement of this class. */
+    /** Takes the transaction-bound advisory lock over {@code text}, one of the two native statements of this class. */
     private void advisory(String text) {
         entities.createNativeQuery("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended("
                 + "CAST(:lock AS text), 0))) AS held")

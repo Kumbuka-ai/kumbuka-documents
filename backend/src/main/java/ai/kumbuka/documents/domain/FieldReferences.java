@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -15,10 +15,13 @@ import jakarta.enterprise.context.ApplicationScoped;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -68,27 +71,69 @@ import java.util.UUID;
  *       section of a live document -- must stand at the address, or at the
  *       current address of its redirect, one hop; else
  *       {@code REFERENCE_UNRESOLVED}. Without it, a target where none stands
- *       is admitted.</li>
+ *       is admitted;</li>
+ *   <li>(f) where {@code acyclic} binds the owner, of an element whose
+ *       target is an address of the scope at which an object stands, directly
+ *       or at the current address of its redirect, one hop, live or in the
+ *       trash: where that object reaches the owner over the forward edges of
+ *       the same field in the scope, the element closes a ring and is
+ *       {@code RELATION_CYCLE}, which names under {@code addresses} the
+ *       complete addresses of the objects of the ring
+ *       ({@link DocumentsException#cycle}).</li>
  * </ol>
  * The state an edge is stored in is computed as for an edge of the prose:
  * {@code resolved} where a live object stands at the address now,
  * {@code unresolved} where none does.
  *
+ * <p><strong>The cycle check</strong> (f) follows a graph of one field in one
+ * scope ({@link EdgeRepository#reaching}): the edges of origin {@code field}
+ * of its field definition, forward only -- the inverse is a query, not an
+ * edge --, of every source, whatever the schema version it stands under and
+ * whether it lies in the trash, since a restore from the trash writes no value
+ * and is not checked; edges of the prose, of other fields and of other scopes
+ * never belong to it. The edges the call lays down for an owner take the
+ * place of the edges of that field that stand on it, for each owner the call
+ * writes -- the document and its sections on a raise --, so that a ring
+ * between two owners of one call is found. The target of an edge is resolved
+ * at the check, not from its stored state: the object that stands at its
+ * address now, or at the current address of its redirect, one hop, live or
+ * in the trash; an owner stands where the call lays it down, so that for a
+ * document a create lays down every edge to its new address reaches it; an
+ * edge at whose address nothing stands leads nowhere. A document and its
+ * section are two objects, and a ring of two between them is a ring. The
+ * ring named runs from the owner, through the target of the element and each
+ * object the next edge leads to, up to the last, whose edge leads to the
+ * owner, each object once with its address now ({@link #ring}): of the rings
+ * with the fewest steps the one a search in breadth meets first, which takes
+ * the edges of each object in the order of the paths they lead to. The
+ * search marks every object it meets once, so that it ends on every stock,
+ * a ring that does not touch the owner included -- two writes on the same
+ * field at the same moment can close a ring neither sees, since the check
+ * takes no lock and serialises nothing, and the read path then shows it
+ * ({@link EdgeExpansion}) --; such a ring refuses no write. {@code raise}
+ * checks the values that stand on the document and on its sections against
+ * the version it raises to: where that version adds {@code acyclic}, a ring
+ * among the values of this one document is refused, and no other value of
+ * the stock is read as a starting point.
+ *
  * <p><strong>The reads.</strong> The check reads only objects of the scope of
- * the owner, every statement bound to that scope and, by the ORM and the
- * tenant policy, to the tenant, never one statement per element, and none
- * where there is no element: what stands at the addresses
- * ({@link DocumentRepository#occupancy}, at most two), the redirects of those
- * where none does ({@link DocumentRepository#redirects}, at most one), what
- * stands at their current addresses (at most two), and the folders of the
- * targets by their selectors ({@link FolderRepository#keys}, at most one),
- * each only where an element needs it; the target folders of the version are
- * read once ({@link SchemaRepository#targetsOf}), and its number once where
- * a field records the version from which {@code acyclic} holds
- * ({@link SchemaRepository#version}). Which of these run depends
- * on what the elements name, not on how many they are.
- * The cycle check of a field with {@code acyclic} beyond the self-reference
- * is no part of this step.
+ * the owner, every statement bound to that scope and to the tenant, by the
+ * ORM or by a parameter of the bound tenant, and by the tenant policy, never
+ * one statement per element, and none where there is no element: what
+ * stands at the addresses ({@link DocumentRepository#occupancy}, at most
+ * two), the redirects of those where none does
+ * ({@link DocumentRepository#redirects}, at most one), what stands at their
+ * current addresses (at most two), the folders of the targets by their
+ * selectors ({@link FolderRepository#keys}, at most one), and the edges of
+ * the search of (f) ({@link EdgeRepository#reaching}, at most one), each
+ * only where an element needs it; the target folders of the version are read
+ * once ({@link SchemaRepository#targetsOf}), and its number once where a
+ * field records the version from which {@code acyclic} holds
+ * ({@link SchemaRepository#version}). Which of these run depends on what the
+ * elements name, not on how many they are, how many owners the call writes
+ * or how long a way of the search is; each binds its sets as array
+ * parameters, so that the number of its parameters is the same for every
+ * number of elements, targets and redirects.
  */
 @ApplicationScoped
 public class FieldReferences {
@@ -213,18 +258,21 @@ public class FieldReferences {
 
     /**
      * The check of {@code elements}, values of fields of type {@code ref} of
-     * owners in the scope {@code scope}, against {@code rules}, as the class
-     * describes it: the target of each element in the order of
-     * {@code elements}, or the refusal of the first breach. Reads nothing
-     * where there is no element.
+     * the owners a call writes in the scope of {@code owner}, the owner the
+     * call addresses, against {@code rules}, as the class describes it: the
+     * target of each element in the order of {@code elements}, or the
+     * refusal of the first breach, (a) to (f) of each element in their order.
+     * Reads nothing where there is no element.
      *
      * @throws DocumentsException {@code REFERENCE_UNRESOLVED} or {@code RELATION_CYCLE} naming the path of the
-     *                            first element in breach
+     *                            first element in breach, and for a ring the addresses of its objects
      */
-    List<Target> checked(String scope, UUID scopeId, Map<UUID, Rule> rules, List<Element> elements) {
+    List<Target> checked(Owner owner, Map<UUID, Rule> rules, List<Element> elements) {
         if (elements.isEmpty()) {
             return List.of();
         }
+        String scope = owner.scope();
+        UUID scopeId = owner.scopeId();
         List<ProseReference> read = elements.stream().map(element -> addresses.read(element.address())
             .orElseThrow(() -> new IllegalStateException("a value of a field of type ref the type check admitted "
                 + "is an address in its form"))).toList();
@@ -248,11 +296,136 @@ public class FieldReferences {
         Map<String, UUID> folderIds = new HashMap<>();
         folders.keys(scopeId, selectors).forEach(key -> folderIds.put(key.selector(), key.id()));
         Stood stood = new Stood(held, moved, there, folderIds);
+        List<Verdict> verdicts = new ArrayList<>();
+        for (int at = 0; at < elements.size(); at++) {
+            verdicts.add(target(scope, rule(rules, elements.get(at)), elements.get(at), read.get(at), stood));
+        }
+        Map<Integer, List<String>> rings = rings(owner, rules, elements, read, verdicts, stood);
         List<Target> targets = new ArrayList<>();
         for (int at = 0; at < elements.size(); at++) {
-            targets.add(target(scope, rule(rules, elements.get(at)), elements.get(at), read.get(at), stood));
+            Verdict verdict = verdicts.get(at);
+            if (verdict.refusal() != null) {
+                throw verdict.refusal();
+            }
+            List<String> ring = rings.get(at);
+            if (ring != null) {
+                throw DocumentsException.cycle(elements.get(at).path(), ring);
+            }
+            targets.add(Objects.requireNonNull(verdict.target(), "an element without a refusal has its target"));
         }
         return targets;
+    }
+
+    /**
+     * What (a) to (e) decide for one element: its target, or the refusal of
+     * its breach, exactly one of the two.
+     */
+    private record Verdict(@Nullable Target target, @Nullable DocumentsException refusal) {
+    }
+
+    /**
+     * The check (f) of the class: of each element that (a) to (e) admit, of
+     * a field {@code acyclic} binds, whose target is a path of the scope at
+     * which an object stands, directly or through one redirect, the ring its
+     * edge closes, by the position of the element, the addresses of its
+     * objects from the owner of the element on; none where its edge closes
+     * none. One read for every element ({@link EdgeRepository#reaching}),
+     * none where no element is of that kind. The owners of the call are the
+     * owner it addresses and the owner of every element, whose edges of the
+     * fields searched the edges the call lays down replace.
+     */
+    private Map<Integer, List<String>> rings(Owner owner, Map<UUID, Rule> rules, List<Element> elements,
+                                            List<ProseReference> read, List<Verdict> verdicts, Stood stood) {
+        Map<Integer, DocumentPath> starts = new LinkedHashMap<>();
+        Set<UUID> fields = new LinkedHashSet<>();
+        Set<String> owners = new LinkedHashSet<>();
+        owners.add(owner.path().text());
+        for (int at = 0; at < elements.size(); at++) {
+            Element element = elements.get(at);
+            owners.add(element.owner().text());
+            Optional<DocumentPath> path = read.get(at).within(owner.scope());
+            if (verdicts.get(at).refusal() == null && rule(rules, element).acyclic() && path.isPresent()
+                    && stands(path.get(), stood)) {
+                starts.put(at, located(path.get(), stood.held(), stood.moved(), stood.there()));
+                fields.add(element.definition());
+            }
+        }
+        if (starts.isEmpty()) {
+            return Map.of();
+        }
+        List<FieldLink> laid = new ArrayList<>();
+        for (int at = 0; at < elements.size(); at++) {
+            Element element = elements.get(at);
+            Optional<DocumentPath> path = read.get(at).within(owner.scope());
+            if (verdicts.get(at).refusal() == null && fields.contains(element.definition()) && path.isPresent()) {
+                laid.add(new FieldLink(element.definition(), element.owner().text(), path.get().text()));
+            }
+        }
+        String prefix = prefix(read.get(starts.keySet().iterator().next()));
+        Map<UUID, Map<String, List<String>>> graph = new HashMap<>();
+        for (FieldLink link : edges.reaching(owner.scopeId(), prefix, fields, owners, laid)) {
+            graph.computeIfAbsent(link.field(), any -> new HashMap<>())
+                .computeIfAbsent(link.source(), any -> new ArrayList<>()).add(link.target());
+        }
+        graph.values().forEach(out -> out.values().forEach(targets -> targets.sort(Comparator.naturalOrder())));
+        Map<Integer, List<String>> rings = new HashMap<>();
+        starts.forEach((at, start) -> ring(graph.getOrDefault(elements.get(at).definition(), Map.of()),
+            elements.get(at).owner().text(), start.text()).ifPresent(ring -> rings.put(at, ring.stream()
+            .map(path -> prefix + path).toList())));
+        return rings;
+    }
+
+    /**
+     * The shortest ring the edge from {@code goal} to {@code start} closes
+     * over {@code out}, the edges of one field by the path of their source,
+     * each list in the order of its paths: the paths of its objects, the
+     * owner {@code goal} first, then {@code start}, then each object the next
+     * edge leads to, up to the last, whose edge leads to {@code goal}; each
+     * object once. A search in breadth from {@code start}, which marks every
+     * object it meets and takes the edges of an object in the order of the
+     * paths they lead to, so that of several rings of the fewest steps the
+     * one it meets first is the answer, the same for the same stock. Empty
+     * where no edge leads back to {@code goal}.
+     */
+    static Optional<List<String>> ring(Map<String, List<String>> out, String goal, String start) {
+        Map<String, String> before = new HashMap<>();
+        Set<String> met = new HashSet<>(List.of(start));
+        ArrayDeque<String> next = new ArrayDeque<>(List.of(start));
+        while (!next.isEmpty()) {
+            String at = next.poll();
+            for (String target : out.getOrDefault(at, List.of())) {
+                if (target.equals(goal)) {
+                    List<String> way = new ArrayList<>();
+                    for (String step = at; step != null; step = before.get(step)) {
+                        way.add(0, step);
+                    }
+                    way.add(0, goal);
+                    return Optional.of(way);
+                }
+                if (met.add(target)) {
+                    before.put(target, at);
+                    next.add(target);
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * The address of the scope an address of this service in it begins with,
+     * {@code <scheme>://<scope>/}: {@code reference} without the path it
+     * names, whose complete address it is in the form the type check admits.
+     */
+    private static String prefix(ProseReference reference) {
+        DocumentPath path = reference.path().orElseThrow(() -> new IllegalStateException("an address of this "
+            + "service names a path"));
+        return reference.target().substring(0, reference.target().length() - path.text().length());
+    }
+
+    /** Whether an object stands at {@code path}, live or in the trash, or at the current address of its redirect. */
+    private static boolean stands(DocumentPath path, Stood stood) {
+        DocumentPath current = stood.moved().get(path);
+        return standing(stood.held().get(path)) || (current != null && standing(stood.there().get(current)));
     }
 
     /**
@@ -265,33 +438,41 @@ public class FieldReferences {
     }
 
     /** The target of one element, or the refusal of its breach, by (a) to (e) of the class. */
-    private static Target target(String scope, Rule rule, Element element, ProseReference reference, Stood stood) {
+    private static Verdict target(String scope, Rule rule, Element element, ProseReference reference, Stood stood) {
         Map<DocumentPath, Occupancy> held = stood.held();
         Map<DocumentPath, DocumentPath> moved = stood.moved();
         Map<DocumentPath, Occupancy> there = stood.there();
         if (reference.path().isEmpty()) {
-            if (rule.withinService()) {
-                throw unresolved(element);
-            }
-            return new Target(reference, Edge.CROSS_SERVICE_UNCHECKED);
+            return rule.withinService() ? refused(unresolved(element))
+                : new Verdict(new Target(reference, Edge.CROSS_SERVICE_UNCHECKED), null);
         }
-        DocumentPath path = reference.within(scope).orElseThrow(() -> unresolved(element));
+        Optional<DocumentPath> within = reference.within(scope);
+        if (within.isEmpty()) {
+            return refused(unresolved(element));
+        }
+        DocumentPath path = within.get();
         DocumentPath located = located(path, held, moved, there);
         if (rule.restricted() && !admitted(rule, located.folder(), stood.folderIds())) {
-            throw unresolved(element);
+            return refused(unresolved(element));
         }
         Optional<DocumentPath> current = Optional.ofNullable(moved.get(path));
         if (path.equals(element.owner()) || current.filter(element.owner()::equals).isPresent()) {
-            throw DocumentsException.offenders(DocumentsException.Reason.RELATION_CYCLE, List.of(element.path()));
+            return refused(DocumentsException.offenders(DocumentsException.Reason.RELATION_CYCLE,
+                List.of(element.path())));
         }
         Occupancy at = held.get(path);
         boolean live = at == Occupancy.LIVE || (!standing(at) && current.map(there::get).orElse(null)
             == Occupancy.LIVE);
         if (rule.obligation() && !live) {
-            throw unresolved(element);
+            return refused(unresolved(element));
         }
-        return new Target(reference, at == Occupancy.LIVE ? Edge.RESOLVED : Edge.UNRESOLVED);
+        return new Verdict(new Target(reference, at == Occupancy.LIVE ? Edge.RESOLVED : Edge.UNRESOLVED), null);
     }
+
+    private static Verdict refused(DocumentsException refusal) {
+        return new Verdict(null, refusal);
+    }
+
 
     /**
      * Where {@code path} leads: the current address of its redirect where no

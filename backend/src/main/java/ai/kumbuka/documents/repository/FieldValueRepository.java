@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -30,8 +30,10 @@ import java.util.UUID;
  * both tables, DELETE on field_value alone, and no UPDATE (V10): create, edit,
  * raise and write lay a value and its elements down ({@link #insert}) on a
  * document or a section, and write them in JDBC batches of at most
- * {@value #BATCH} rows each ({@link #save}), so that a value of ten elements
- * takes the statements a value of one does; edit, raise and write delete the value that stands
+ * {@value #BATCH} rows each ({@link #save}), so that the rows of a table up
+ * to {@value #BATCH} take one batch, and every further {@value #BATCH} one
+ * batch more -- a value of ten elements takes the statements a value of one
+ * does, as the test of the statement count measures --; edit, raise and write delete the value that stands
  * of a field they write anew or remove, its elements with it by the cascade of
  * V10, and fail where the deletion does not take exactly that value
  * ({@link #delete}); a read reads the values of one document

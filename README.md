@@ -1,5 +1,5 @@
 <!--
-Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
 SPDX-License-Identifier: AGPL-3.0-only
 This file is part of Kumbuka and is licensed under the GNU Affero
 General Public License v3.0 only. See the LICENSE file in the
@@ -235,8 +235,11 @@ of a target of a field of type `ref` on a create, an edit, a write and a
 raise ([Values of declared fields](#values-of-declared-fields)):
 `REFERENCE_UNRESOLVED` (422), a target the field does not take, and
 `RELATION_CYCLE` (409), a target that is the document or the section that
-carries the value itself; each names the path of the element under
-`offenders` and carries no other member but `attempted`.
+carries the value itself, or, at a field with `acyclic`, a target whose
+edges of that field lead back to it; each names the path of the element
+under `offenders`, and the refusal of such a ring carries the complete
+addresses of its objects under `addresses`, the self-reference no other
+member but `attempted`.
 `VALUE_UNDECLARED` (422), a token the scope does not declare or a value
 outside the choices of a declared field,
 `PREDICATE_UNKNOWN` (422), a filter of query on a field it does not take,
@@ -245,10 +248,10 @@ has not declared or has withdrawn, are shared codes.
 
 | Call | Refusals besides the shared form and lookup codes |
 |---|---|
-| create | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `SELECTOR_WITHDRAWN` (a folder the scope has withdrawn), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `ADDRESS_OCCUPIED`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field), `REFERENCE_UNRESOLVED` (a target the field of type `ref` does not take), `RELATION_CYCLE` (a target that is the owner of the value itself) |
-| edit | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field), `REFERENCE_UNRESOLVED` (a target the field of type `ref` does not take), `RELATION_CYCLE` (a target that is the owner of the value itself) |
-| raise | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, in `default`, in a folder without a schema version, or carrying the version in force already), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value of the document or of a section outside the choices of the version in force), `REFERENCE_UNRESOLVED` and `RELATION_CYCLE` (a target of a field of type `ref`, sent or standing on the document or a section, that the version in force does not take, naming `values.<field>` or `sections.<section>.values.<field>`); `ARGUMENT_UNKNOWN` (a stored value of a field the version in force withdrew, named under `offenders`), `ARGUMENT_MISSING` (a required field of that version without a value) and `ARGUMENT_INVALID` (every other value that does not hold under it) name `values.<field>` or `sections.<section>.values.<field>` |
-| write | `ADDRESS_TRUNCATED` (a document, scope or folder address), `BODY_OVERSIZE`, `BODY_MALFORMED`, `REFERENCE_MALFORMED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, an archived or a protected section), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field), `REFERENCE_UNRESOLVED` (a target the field of type `ref` does not take), `RELATION_CYCLE` (a target that is the owner of the value itself) |
+| create | `SELECTOR_UNDECLARED` (a folder the scope has not declared), `SELECTOR_WITHDRAWN` (a folder the scope has withdrawn), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `ADDRESS_OCCUPIED`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field), `REFERENCE_UNRESOLVED` (a target the field of type `ref` does not take), `RELATION_CYCLE` (a target that is the owner of the value itself, or at a field with `acyclic` leads back to it over the edges of that field, naming the ring under `addresses`) |
+| edit | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field), `REFERENCE_UNRESOLVED` (a target the field of type `ref` does not take), `RELATION_CYCLE` (a target that is the owner of the value itself, or at a field with `acyclic` leads back to it over the edges of that field, naming the ring under `addresses`) |
+| raise | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, in `default`, in a folder without a schema version, or carrying the version in force already), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value of the document or of a section outside the choices of the version in force), `REFERENCE_UNRESOLVED` and `RELATION_CYCLE` (a target of a field of type `ref`, sent or standing on the document or a section, that the version in force does not take, naming `values.<field>` or `sections.<section>.values.<field>`, a ring of a field with `acyclic` under `addresses` as well); `ARGUMENT_UNKNOWN` (a stored value of a field the version in force withdrew, named under `offenders`), `ARGUMENT_MISSING` (a required field of that version without a value) and `ARGUMENT_INVALID` (every other value that does not hold under it) name `values.<field>` or `sections.<section>.values.<field>` |
+| write | `ADDRESS_TRUNCATED` (a document, scope or folder address), `BODY_OVERSIZE`, `BODY_MALFORMED`, `REFERENCE_MALFORMED`, `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document in the trash, an archived or a protected section), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED`, `VALUE_UNDECLARED` (a value outside the choices of a declared field), `REFERENCE_UNRESOLVED` (a target the field of type `ref` does not take), `RELATION_CYCLE` (a target that is the owner of the value itself, or at a field with `acyclic` leads back to it over the edges of that field, naming the ring under `addresses`) |
 | curate | `ADDRESS_TRUNCATED` (a document address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a protected section, a section of a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | protect | `ADDRESS_TRUNCATED` (a document address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a section of a document in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
 | trash | `ADDRESS_TRUNCATED` (a scope or folder address), `VERB_NOT_CARRIED` (a section address), `SCOPE_READ_ONLY`, `SCOPE_LOCKED`, `TRANSITION_REFUSED` (a document already in the trash), `ADDRESS_MOVED`, `CONFLICT_TOKEN_MISSING`, `CONFLICT_TOKEN_STALE`, `IDEMPOTENCY_KEY_REUSED` |
@@ -976,7 +979,12 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     level by level, every edge of the objects of one level before those of
     the next. An object that stands on the page, or that an earlier edge of
     the same relation showed already, is not shown again: its edge stands
-    with its state and without `object`. So every cycle ends, and an
+    with its state and without `object`. So every cycle ends, and the rule
+    shows a ring in the stock as well: a ring of a field with `acyclic`
+    that two writes at the same moment closed, each unseen by the check of
+    the other ([Values of declared fields](#values-of-declared-fields)),
+    shows each of its objects once and the edge that closes it without
+    `object`, and no call follows it further. An
     outgoing edge `resolved` or `moved` without `object`, like an incoming
     edge without `object` in any state, always means: this object stands in
     this answer already. The two relations are not held against each other.
@@ -1385,9 +1393,7 @@ The shared form and lookup codes of every call are `ARGUMENT_UNKNOWN`,
     subquery is bound to the scope, the aggregate of the sums among them, a
     section is joined to its document by the identity and the scope of the
     document, and the tenant is bound by the ORM and the tenant policy.
-  - **What this step leaves out**: the check of the cycles of a field of
-    type `ref` with `acyclic` and the read that reports a ring instead of
-    following it, which come with a later step; a filter by the edges or by
+  - **What this step leaves out**: a filter by the edges or by
     the inverse of a paired field; the search and every filter on the text
     of a section, so that
     `body` is no field of the filter; the date functions and the further text
@@ -1604,7 +1610,7 @@ C7, C12, C13):
 | `duration` | `P[nD][T[nH][nM][n[.f]S]]`, at least one component, whole days, hours and minutes, at most three digits of a fraction on the seconds alone, no sign, no year, month or week; a day is 24 hours; each component at most 19 digits once its leading zeros are left out; at most 9223372036854775807 milliseconds | its normal form: days, then hours below 24, minutes below 60 and seconds below 60, a fraction only where it is not zero and without trailing zeros, every component of zero left out, `PT0S` for zero: `PT90M` as `PT1H30M`, `PT0.500S` as `PT0.5S` |
 | `text` | a JSON string of at most 4096 characters, without U+0000 | as sent, never normalised |
 | `choice` | a JSON string, a name of the values of the choice the schema version declares | the same |
-| `ref` | a JSON string in the form of a platform address, the form a reference in a section body is held to; each element is an edge (origin `field`, see below) and is checked against the targets its field takes | the same, the address as sent |
+| `ref` | a JSON string in the form of a platform address, the form a reference in a section body is held to; each element is an edge (origin `field`, see below) and is checked against the targets its field takes, and under `acyclic` against a ring over the edges of its field | the same, the address as sent |
 | `secret_ref` | the name of a secret, 1 to 255 ASCII letters, digits and `. _ / : -`, never resolved | the same |
 
 A field marked `many` takes a JSON array of values of its type and answers
@@ -1786,19 +1792,63 @@ fields deciding the call:
    must stand at the address or at the current address of its redirect,
    else `REFERENCE_UNRESOLVED`; without it, a target where nothing stands is
    taken and stored `unresolved`.
+6. **Cycle**: where `acyclic` binds the owner, an element whose target is an
+   address of the scope at which an object stands, directly or at the
+   current address of its redirect, live or in the trash, is
+   `RELATION_CYCLE` (409) where that object leads back to the owner over
+   the edges of the same field: the element would close a ring.
+
+The cycle check follows one graph: the edges of origin `field` of one field
+definition in the scope of the owner, forward only (the inverse is a query,
+not an edge); the edges of the prose, of other fields and of other scopes
+never belong to it. It holds the edges of every source of the field, under
+whatever schema version its document stands and in the trash as well, since
+a restore from the trash writes no value and is not checked; only the
+emptying of the trash and the removal of a section take edges away. The
+target of an edge is resolved at the check, not from its stored state: the
+object that stands at its address now, or at the current address of its
+redirect (one hop), live or in the trash; an edge at whose address nothing
+stands leads nowhere, and on a create every edge to the new address leads
+to the new document. The edges a call lays down for an owner take the place
+of the edges of that field that stand on it, for every owner the call
+writes, so that a ring between a document and its section -- two objects, a
+ring of two -- is found on a raise too. A raise applies the check to the
+values that stand on the document and on its sections against the version
+in force: where that version adds `acyclic`, a ring among the values of this
+one document is refused; no other document is read as a starting point. The
+refusal names the path of the element under `offenders` and, under
+`addresses`, the complete addresses of the objects of the ring in the order
+of the way: the owner, the target of the element, then each object the next
+edge leads to, up to the last, whose edge leads to the owner, each once and
+with its address now. Of several rings it names one with the fewest steps,
+and of those the first a search in breadth meets, which takes the edges of
+each object in the order of the paths they lead to. The message names no
+address. The search marks each object it meets once, so that it ends on
+every stock, and a ring that does not lead to the owner refuses nothing.
+The service checks at the write and refuses a ring a write would close; it
+does not guarantee that the edges of a field hold no ring: the check takes no lock and serialises
+nothing, so two writes on the same field at the same moment can close a
+ring that neither sees, which the read path then shows (see query,
+`expand`, each object once per relation).
 
 The refusal names the path of the element under `offenders`,
 `values.<field>`, or `values.<field>.<position>` for an element of a list
 (on a raise also `sections.<section>.values.<field>...`), as the type check
-names it, and never the address sent, in the answer or in a log line;
-nothing is written. A value of the wrong form stays `ARGUMENT_INVALID`. The
-checks read objects of the scope of the owner alone, every statement bound
-to the tenant and the scope, with statements whose number depends on what
-the elements name and never on how many they are, never one per element,
-and none where the call writes no element of a field of type `ref`; a value
-of ten elements takes the statements a value of one does. The rows of the
-values, of their elements and of the edges are written in JDBC batches of
-at most 500 rows: a field written as `null` lays down no value row, no
+names it, and never the address sent, in a log line, nor, but for the
+objects of a ring under `addresses`, in the answer; nothing is written. A
+value of the wrong form stays `ARGUMENT_INVALID`. The checks read objects of
+the scope of the owner alone, every statement bound to the tenant and the
+scope, with statements whose number depends on what the elements name and
+not on how many they are, how many owners the call writes or how long a way
+of the cycle check runs, never one per element or per step, and none where
+the call writes no element of a field of type `ref`; each statement binds
+its sets of addresses as array parameters, so that a call within the bounds
+of the service never names more parameters than PostgreSQL binds in one
+statement. The rows of the values, of their elements and of the edges are
+written in JDBC batches of at most 500 rows, so that up to 500 rows of a
+table take one batch and every further 500 one batch more; a value of ten
+elements takes the statements a value of one does, as measured. A field
+written as `null` lays down no value row, no
 element row and no edge; a field written as the empty list lays down one
 value row without element rows, the empty list being a value of its own,
 and no edge. A raise applies them to every value
@@ -1806,13 +1856,10 @@ of the document
 and of its sections after the act, against the version in force. Target
 folders and the resolution obligation hold by the schema version of the
 owner, the pairing and `acyclic` by the field definition, `acyclic` from the
-version it records: on an owner of that version or a later one. A field with
-`acyclic` lays its edges down without a check of cycles longer than the
-self-reference; that check comes with a later step.
+version it records: on an owner of that version or a later one.
 
-**Not yet.** A sort of `query` by values, the check of the cycles of a
-field with `acyclic`, and a way to write a field maintained by machine come
-with later steps.
+**Not yet.** A sort of `query` by values and a way to write a field
+maintained by machine come with later steps.
 
 ## The administration surface
 
@@ -1996,8 +2043,9 @@ a `ref` field is an edge; the target folders and the resolution obligation
 of the schema version the document carries decide which targets the field
 takes, a pairing or `acyclic` binds its targets to this service, a pairing
 names the inverse that `include=refs` and `expand` show on the incoming
-edge, and no target may be the owner of the value itself; the check of
-longer cycles under `acyclic` comes with a later step ([Values of declared
+edge, no target may be the owner of the value itself, and under `acyclic`
+no target may lead back to the owner over the edges of the field, which the
+service checks at the write ([Values of declared
 fields](#values-of-declared-fields), "The edges of `ref` fields"). A field
 the declaration leaves out is withdrawn in the new
 version; its definition and earlier memberships stay, and declaring its name
@@ -2448,8 +2496,10 @@ one `HEAD`), the references, then `DeleteObject`.
 - **`ATTACHMENT_REFERENCED`** (409) refuses the erasure of an object that a
   section of the scope names, a section of a document in the trash among
   them. `data.addresses` lists the complete address of every such section,
-  each once, in the order of their code points, without a cut; no other
-  refusal carries `addresses`. The message names no address and says that
+  each once, in the order of their code points, without a cut; besides it
+  only `RELATION_CYCLE` carries `addresses`, for the objects of a ring of a
+  field with `acyclic` ([Values of declared
+  fields](#values-of-declared-fields)). The message names no address and says that
   the references are removed first: remove them from the sections, then
   erase the object.
 - **Concurrency.** The references are read right before the object is

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -13,8 +13,10 @@ import ai.kumbuka.documents.domain.Document;
 import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.Edge;
 import ai.kumbuka.documents.domain.EdgeLine;
+import ai.kumbuka.documents.domain.FieldLink;
 import ai.kumbuka.documents.domain.OwnedEdge;
 import ai.kumbuka.documents.tenancy.TenantBound;
+import ai.kumbuka.documents.tenancy.TenantContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
@@ -87,6 +89,12 @@ import java.util.UUID;
  * subquery of it bound to the scope read as well, so that the count and the
  * cut run over the edges the filter lets through alone; without a filter they
  * carry no condition and read as before.
+ *
+ * <p>The cycle check of the fields with {@code acyclic} reads the edges of
+ * those fields that lead to the owners of a write ({@link #reaching}): one
+ * native statement, a recursive search in the database, since JPQL binds a
+ * set as one parameter per element and the statement binds its sets as one
+ * array each, whatever their size.
  */
 @ApplicationScoped
 @TenantBound
@@ -180,10 +188,56 @@ public class EdgeRepository {
     private static final String IN_OWNERS = " IN :" + OWNERS;
     private static final String CUT = "cut";
 
-    private final EntityManager entities;
+    /** Whether an object stands at the path {@code %1$s} of the scope, for the search of {@link #reaching}. */
+    private static final String STANDS = "(%1$s IN (SELECT o.path FROM owners o) OR EXISTS (SELECT 1 FROM document sd"
+        + " WHERE sd.tenant_id = :tenant AND sd.scope_id = :scope AND sd.folder = split_part(%1$s, '/', 1)"
+        + " AND sd.slug = split_part(%1$s, '/', 2) AND split_part(%1$s, '/', 4) = ''"
+        + " AND sd.existence IN ('live', 'trashed') AND (split_part(%1$s, '/', 3) = '' OR EXISTS (SELECT 1"
+        + " FROM section ss WHERE ss.tenant_id = :tenant AND ss.scope_id = :scope AND ss.document_id = sd.id"
+        + " AND ss.slug = split_part(%1$s, '/', 3) AND ss.existence = 'live'))))";
 
-    public EdgeRepository(EntityManager entities) {
+    /**
+     * The search of {@link #reaching}, backwards from the owners over the
+     * edges of the fields, each object once per field ({@code UNION}).
+     */
+    private static final String REACHING = "WITH RECURSIVE"
+        + " owners(path) AS (SELECT DISTINCT o FROM unnest(CAST(:owners AS text[])) AS o),"
+        + " stored(field, source, target) AS (SELECT e.field_definition_id, d.folder || '/' || d.slug"
+        + " || CASE WHEN s.slug IS NULL THEN '' ELSE '/' || s.slug END, substr(e.target_address, length(:prefix) + 1)"
+        + " FROM edge e LEFT JOIN section s ON s.id = e.section_id AND s.scope_id = :scope"
+        + " AND s.tenant_id = :tenant JOIN document d ON d.id = coalesce(s.document_id, e.document_id)"
+        + " AND d.scope_id = :scope AND d.tenant_id = :tenant WHERE e.tenant_id = :tenant"
+        + " AND e.scope_id = :scope AND e.origin = 'field' AND e.field_definition_id = ANY(CAST(:fields AS uuid[]))"
+        + " AND starts_with(e.target_address, :prefix)),"
+        + " edges(field, source, target) AS (SELECT t.field, t.source, t.target FROM stored t"
+        + " WHERE t.source NOT IN (SELECT o.path FROM owners o) UNION ALL SELECT l.field, l.source, l.target"
+        + " FROM unnest(CAST(:laidFields AS uuid[]), CAST(:laidSources AS text[]), CAST(:laidTargets AS text[]))"
+        + " AS l(field, source, target)),"
+        + " named(target, document, section) AS (SELECT DISTINCT e.target, split_part(e.target, '/', 1) || '/'"
+        + " || split_part(e.target, '/', 2), split_part(e.target, '/', 3) FROM edges e),"
+        + " resolved(target, node) AS (SELECT n.target, CASE WHEN " + STANDS.formatted("n.target") + " THEN n.target"
+        + " WHEN r.current_address IS NOT NULL THEN CASE WHEN " + STANDS.formatted("r.current_address")
+        + " THEN r.current_address END"
+        + " WHEN n.section <> '' AND NOT " + STANDS.formatted("n.document") + " AND rd.current_address IS NOT NULL"
+        + " THEN CASE WHEN " + STANDS.formatted("(rd.current_address || '/' || n.section)")
+        + " THEN rd.current_address || '/' || n.section END END FROM named n"
+        + " LEFT JOIN redirect r ON r.tenant_id = :tenant AND r.scope_id = :scope AND r.former_address = n.target"
+        + " LEFT JOIN redirect rd ON rd.tenant_id = :tenant AND rd.scope_id = :scope"
+        + " AND rd.former_address = n.document),"
+        + " graph(field, source, target) AS (SELECT e.field, e.source, r.node FROM edges e"
+        + " JOIN resolved r ON r.target = e.target WHERE r.node IS NOT NULL),"
+        + " reach(field, node) AS (SELECT f.field, o.path FROM unnest(CAST(:fields AS uuid[])) AS f(field)"
+        + " CROSS JOIN owners o UNION SELECT g.field, g.source FROM graph g"
+        + " JOIN reach r ON r.field = g.field AND r.node = g.target)"
+        + " SELECT DISTINCT g.field, g.source, g.target FROM graph g"
+        + " JOIN reach r ON r.field = g.field AND r.node = g.target";
+
+    private final EntityManager entities;
+    private final TenantContext tenants;
+
+    public EdgeRepository(EntityManager entities, TenantContext tenants) {
         this.entities = entities;
+        this.tenants = tenants;
     }
 
     /**
@@ -488,6 +542,56 @@ public class EdgeRepository {
         cut.ifPresent(one -> query.setParameter(CUT, one));
         part.bind(query);
         return owned(EdgeLine.INCOMING, query);
+    }
+
+    /**
+     * The edges of the fields {@code fields} of the scope {@code scopeId} that
+     * lead to one of {@code owners}, directly or over further edges of the
+     * same field: the graph the cycle check of a field with {@code acyclic}
+     * searches (the concept of sections, declarations and edges, section 5).
+     * One statement, whatever the number of fields, owners, edges and steps.
+     *
+     * <p>The graph of a field is its edges of origin {@code field} in the
+     * scope, forward only, of every source, whatever the schema version of its
+     * document and whether it lies in the trash, with a target in the scope,
+     * {@code prefix} its address; the edges of the owners, which the write
+     * replaces, give way to {@code laid}, the edges the write lays down. The
+     * target of an edge leads to the object that stands at its path now, live
+     * or in the trash, an owner counting as standing; else, by the rule of
+     * resolution ({@code domain.Moved}), one hop, to the object at the current
+     * address of its redirect; else nowhere. The search runs backwards from
+     * every owner over the edges that lead to an object found, and marks each
+     * object once per field, so that it ends on every stock, a ring that does
+     * not lead to an owner included.
+     *
+     * <p>Every table the statement reads is bound to the scope and, by a
+     * parameter, to the tenant the ORM binds, beside the tenant policy; each
+     * set is one array parameter, so that the number of parameters is the
+     * same for every input. Without a field or an owner, nothing is read.
+     *
+     * @param scopeId the scope
+     * @param prefix  the address of the scope, {@code <scheme>://<scope>/}
+     * @param fields  the field definitions searched
+     * @param owners  the paths of the owners the write writes
+     * @param laid    the edges the write lays down, each with the path its target names in the scope
+     * @return the edges of the graph whose target leads to an object that reaches an owner, or to an owner, each
+     *         with the path of that object, each once
+     */
+    @Transactional
+    public List<FieldLink> reaching(UUID scopeId, String prefix, Collection<UUID> fields, Collection<String> owners,
+                                    List<FieldLink> laid) {
+        if (fields.isEmpty() || owners.isEmpty()) {
+            return List.of();
+        }
+        List<?> rows = entities.createNativeQuery(REACHING)
+            .setParameter("tenant", tenants.current()).setParameter(SCOPE, scopeId).setParameter("prefix", prefix)
+            .setParameter("fields", fields.toArray(UUID[]::new)).setParameter(OWNERS, owners.toArray(String[]::new))
+            .setParameter("laidFields", laid.stream().map(FieldLink::field).toArray(UUID[]::new))
+            .setParameter("laidSources", laid.stream().map(FieldLink::source).toArray(String[]::new))
+            .setParameter("laidTargets", laid.stream().map(FieldLink::target).toArray(String[]::new))
+            .getResultList();
+        return rows.stream().map(row -> (Object[]) row).map(row -> new FieldLink((UUID) row[0], (String) row[1],
+            (String) row[2])).toList();
     }
 
     private static Map<String, Long> counted(TypedQuery<Object[]> query) {

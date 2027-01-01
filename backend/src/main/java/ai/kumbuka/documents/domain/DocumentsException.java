@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -32,7 +32,11 @@ import java.util.Optional;
  * itself ({@link FieldReferences}) -- names the arguments under
  * {@code offenders}. The refusal of an erasure of an object of
  * the attachment store that sections still name carries the complete
- * addresses of those sections, which it names under {@code addresses}. The
+ * addresses of those sections, which it names under {@code addresses}; the
+ * refusal of an element of a field with {@code acyclic} that closes a ring
+ * longer than the self-reference names the path of the element under
+ * {@code offenders} and the complete addresses of the objects of the ring
+ * under {@code addresses} ({@link #cycle}). The
  * refusal of a folder declaration that conflicts with what stands names the
  * paths of the declaration under {@code offenders} and carries the folder and
  * the schema version that fixed it ({@link #fixedBy}).
@@ -271,6 +275,16 @@ public class DocumentsException extends RuntimeException {
     }
 
     /**
+     * The refusal {@code RELATION_CYCLE} of the element at {@code offender}
+     * of a field with {@code acyclic} whose edge closes a ring
+     * ({@link FieldReferences}), carrying the complete addresses of the
+     * objects of the ring in the order of the way, the owner first.
+     */
+    public static DocumentsException cycle(String offender, List<String> ring) {
+        return new DocumentsException(Reason.RELATION_CYCLE, null, null, List.of(offender), null, ring);
+    }
+
+    /**
      * The refusal of the start of an export in a scope where a job waits or
      * runs (REA-0001 S13), carrying that job, which the refusal names the
      * read of.
@@ -355,7 +369,12 @@ public class DocumentsException extends RuntimeException {
         return reason == Reason.DECLARATION_CONFLICT ? Optional.ofNullable(fixedBy) : Optional.empty();
     }
 
-    /** The complete addresses of the sections that name an object whose erasure was refused; empty otherwise. */
+    /**
+     * The complete addresses of the further objects the refusal concerns: of
+     * the sections that name an object whose erasure was refused, or of the
+     * objects of the ring an element of a field with {@code acyclic} closes;
+     * empty otherwise.
+     */
     public List<String> addresses() {
         return addresses;
     }

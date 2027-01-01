@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -72,7 +72,10 @@ import java.util.UUID;
  * <p><strong>Each object once per relation.</strong> An object that stands on
  * the page, or that an earlier edge of the same relation showed, is not shown
  * again: its edge stands with its state and without {@code object}. So every
- * cycle ends, and an outgoing edge {@code resolved} or {@code moved} without
+ * cycle ends, a ring in the stock on a field with {@code acyclic} as well --
+ * two writes at the same moment can close one the check of neither sees
+ * ({@link FieldReferences}) --, which the answer shows so: the edge that
+ * closes it stands without {@code object}. An outgoing edge {@code resolved} or {@code moved} without
  * {@code object}, like an incoming edge without {@code object}, names an
  * object the answer holds already. The two relations are not held against
  * each other. An object that a statement of the call finds and a later one no

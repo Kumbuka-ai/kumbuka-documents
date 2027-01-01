@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -26,6 +26,8 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static ai.kumbuka.documents.contract.ReferenceCalls.PEOPLE;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,20 +35,25 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * A write of a field of type {@code ref} takes the same number of statements
  * for a value of ten elements as for a value of one, on {@code create},
- * {@code edit}, {@code write} and {@code raise}: the check reads the targets
- * with statements whose number depends on what the elements name, not on how
- * many they are, and the elements of the value and the edges are written in
- * JDBC batches of at most 500 rows, one batch each for one element and for
- * ten, never a statement per element. Measured and not
- * claimed, by Hibernate's statistics, enabled for the call alone, against the
- * running service and PostgreSQL under the real roles; and the SQL of the
- * check of a create, read as the ORM sends it ({@link StatementRecorder}) --
- * the documents and the sections at the addresses, the redirects, the
- * folders by their selectors, the target folders of the schema version and,
- * at a field with {@code acyclic}, the version itself --
- * binds the tenant and the scope in every statement. The first document of
- * the folder is laid down before the measure, since that create alone also
- * records the time of the first document of its folder.
+ * {@code edit}, {@code write} and {@code raise}, at a field with
+ * {@code acyclic} whose targets stand, so that the cycle check searches: the
+ * check reads the targets with statements whose number depends on what the
+ * elements name, not on how many they are, and the elements of the value and
+ * the edges are written in JDBC batches of at most 500 rows, one batch each
+ * for one element and for ten, never a statement per element; and the cycle
+ * check takes the same number for a way back to the owner of twenty steps as
+ * for one of two, admitted, and for a ring of twenty-one objects as for one
+ * of three, refused. Measured and not claimed, by Hibernate's statistics,
+ * enabled for the call alone, against the running service and PostgreSQL
+ * under the real roles; and the SQL of the check of a create, read as the
+ * ORM sends it ({@link StatementRecorder}) -- the documents and the sections
+ * at the addresses, the redirects, the folders by their selectors, the
+ * target folders of the schema version, at a field with {@code acyclic} the
+ * version itself and the search of the cycle check --, binds the tenant and
+ * the scope in every statement, and the search binds both at every table it
+ * reads. The first document of the folder is laid down before the measure,
+ * since that create alone also records the time of the first document of
+ * its folder.
  */
 @QuarkusTest
 @WithTestResource(DatabaseResource.class)
@@ -120,29 +127,85 @@ class ReferenceFieldStatementCountIT {
         List<String> sent = StatementRecorder.during(() -> assertThat(ValueCalls.create(Surface.REST, SCOPE,
             "reports", "recorded", value).refused()).isTrue());
 
-        List<String> reads = sent.stream().map(String::toLowerCase).filter(sql -> sql.startsWith("select")
-            && ((sql.contains(" from document ") && sql.contains(".slug in ")) || sql.contains(" from section ")
-            || sql.contains(" from redirect ") || (sql.contains(" from folder ") && sql.contains(".selector in "))
-            || sql.contains(" from schema_target_folder ") || sql.contains(" from schema_version "))).toList();
+        List<String> reads = sent.stream().map(String::toLowerCase).filter(sql -> (sql.startsWith("select")
+            && ((sql.contains(" from document ") && sql.contains(" unnest(")) || sql.contains(" from section ")
+            || sql.contains(" from redirect ") || (sql.contains(" from folder ") && sql.contains(".selector = any("))
+            || sql.contains(" from schema_target_folder ") || sql.contains(" from schema_version ")))
+            || sql.startsWith("with recursive")).toList();
         for (String table : List.of(" from document ", " from section ", " from redirect ", " from folder ",
-                " from schema_target_folder ", " from schema_version ")) {
+                " from schema_target_folder ", " from schema_version ", " from edge ")) {
             assertThat(reads).as("the check read" + table + ": " + sent).anyMatch(sql -> sql.contains(table));
         }
         assertThat(reads).as("each binds the scope in its own statement").allMatch(sql -> sql.contains("scope_id=?")
             || sql.contains("scope_id = ?"));
         assertThat(reads).as("and the tenant").allMatch(sql -> sql.contains("tenant_id=?")
             || sql.contains("tenant_id = ?"));
+        List<String> searched = reads.stream().filter(sql -> sql.startsWith("with recursive")).toList();
+        assertThat(searched).as("the search of the cycle check: " + sent).hasSize(1);
+        Matcher tables = Pattern.compile("(?:from|join) (edge|section|document|redirect|folder) ([a-z]+)")
+            .matcher(searched.get(0));
+        int bound = 0;
+        while (tables.find()) {
+            String alias = tables.group(2);
+            assertThat(searched.get(0)).as("the search binds " + tables.group(1) + " " + alias + " to the scope")
+                .contains(alias + ".scope_id = ?");
+            assertThat(searched.get(0)).as("and to the tenant").contains(alias + ".tenant_id = ?");
+            bound++;
+        }
+        assertThat(bound).as("every table the search reads: edge, section and document of the edges, the "
+            + "documents and sections that stand, twice the redirects").isEqualTo(13);
+    }
+
+    @Test
+    void a_path_of_twenty_steps_takes_the_statements_of_a_path_of_two_admitted_and_refused() {
+        String scopeId = ReferenceCalls.ready(SCOPE + "-paths", "chains", "{\"chain\":{\"type\":\"ref\","
+            + "\"many\":true,\"acyclic\":true}}");
+        String scope = SCOPE + "-paths";
+        ValueCalls.created(Surface.REST, scope, "chains", "first", null);
+        long[] admitted = new long[2];
+        long[] refused = new long[2];
+        int[] lengths = {2, 20};
+        for (int at = 0; at < lengths.length; at++) {
+            String owner = "owner-" + lengths[at];
+            ValueCalls.created(Surface.REST, scope, "chains", owner, null);
+            ValueCalls.created(Surface.REST, scope, "chains", "aside-" + lengths[at], null);
+            for (int step = 0; step < lengths[at]; step++) {
+                ValueCalls.created(Surface.REST, scope, "chains", "step-" + lengths[at] + "-" + step, null);
+            }
+            for (int step = 0; step < lengths[at]; step++) {
+                String next = step + 1 < lengths[at] ? "step-" + lengths[at] + "-" + (step + 1) : owner;
+                CycleCalls.edited(scope, "chains", "step-" + lengths[at] + "-" + step, "{\"chain\":[\""
+                    + ReferenceCalls.address(scope, "chains/" + next) + "\"]}");
+            }
+            String aside = "{\"chain\":[\"" + ReferenceCalls.address(scope, "chains/aside-" + lengths[at]) + "\"]}";
+            String closing = "{\"chain\":[\"" + ReferenceCalls.address(scope, "chains/step-" + lengths[at] + "-0")
+                + "\"]}";
+            String token = ValueCalls.token(ValueCalls.read(Surface.REST, scope, "chains", owner));
+            admitted[at] = counted(() -> ValueCalls.edit(Surface.REST, scope, "chains", owner, token, null, aside));
+            String after = ValueCalls.token(ValueCalls.read(Surface.REST, scope, "chains", owner));
+            refused[at] = prepared(() -> ValueCalls.edit(Surface.REST, scope, "chains", owner, after, null, closing),
+                true);
+        }
+        assertThat(admitted[1]).as("a search back over twenty steps and over two, admitted").isEqualTo(admitted[0]);
+        assertThat(refused[1]).as("a ring of twenty-one objects and of three, refused").isEqualTo(refused[0]);
+        assertThat(ReferenceCalls.stored(scopeId, "chains", "owner-20", null)).as("the refused ring wrote nothing")
+            .containsExactly(ReferenceCalls.address(scope, "chains/aside-20") + " field chain resolved");
     }
 
     /** The statements the service prepares for {@code call}, which must not be refused. */
     private long counted(Supplier<MoveCalls.Answer> call) {
+        return prepared(call, false);
+    }
+
+    /** The statements the service prepares for {@code call}, which is refused exactly where {@code refusal}. */
+    private long prepared(Supplier<MoveCalls.Answer> call, boolean refusal) {
         Statistics statistics = factory.getStatistics();
         boolean enabled = statistics.isStatisticsEnabled();
         statistics.setStatisticsEnabled(true);
         statistics.clear();
         try {
             MoveCalls.Answer answer = call.get();
-            assertThat(answer.refused()).as(answer.raw()).isFalse();
+            assertThat(answer.refused()).as(answer.raw()).isEqualTo(refusal);
             long prepared = statistics.getPrepareStatementCount();
             assertThat(prepared).as("the statistics measured the call; zero would mean they did not").isPositive();
             return prepared;
