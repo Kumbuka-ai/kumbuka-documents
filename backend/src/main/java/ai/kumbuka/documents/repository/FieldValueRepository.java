@@ -31,8 +31,8 @@ import java.util.UUID;
  * raise and write lay a value and its elements down ({@link #insert}) on a
  * document or a section, and write them in JDBC batches of at most
  * {@value #BATCH} rows each ({@link #save}), so that the rows of a table up
- * to {@value #BATCH} take one batch, and every further {@value #BATCH} one
- * batch more -- a value of ten elements takes the statements a value of one
+ * to {@value #BATCH} take one batch and more rows more than one -- a value
+ * of ten elements takes the statements a value of one
  * does, as the test of the statement count measures --; edit, raise and write delete the value that stands
  * of a field they write anew or remove, its elements with it by the cascade of
  * V10, and fail where the deletion does not take exactly that value

@@ -23,8 +23,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * written through the service under the token it stands with, the field
  * definition of a field read from the store, and an edge of a field planted
  * directly in the database, under the runtime role with an INSERT on
- * {@code edge}, past the write and its check. Every helper fails loudly where
- * its call is refused or plants other than one row; it holds no test.
+ * {@code edge}, past the write and its check. {@link #edit} and
+ * {@link #write} answer what the service answers, a refusal included; every
+ * other helper fails loudly where its call is refused or plants other than
+ * one row; it holds no test.
  */
 final class CycleCalls {
 

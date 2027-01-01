@@ -1848,9 +1848,9 @@ the call writes no element of a field of type `ref`; each statement binds
 its sets of addresses as array parameters, so that a call within the bounds
 of the service never names more parameters than PostgreSQL binds in one
 statement. The rows of the values, of their elements and of the edges are
-written in JDBC batches of at most 500 rows, so that up to 500 rows of a
-table take one batch and every further 500 one batch more; a value of ten
-elements takes the statements a value of one does, as measured. A field
+written in JDBC batches of at most 500 rows each, so that up to 500 rows of
+a table take one batch and more rows more than one; a value of ten elements
+takes the statements a value of one does, as measured. A field
 written as `null` lays down no value row, no
 element row and no edge; a field written as the empty list lays down one
 value row without element rows, the empty list being a value of its own,

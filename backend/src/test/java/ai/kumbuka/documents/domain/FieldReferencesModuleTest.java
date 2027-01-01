@@ -313,6 +313,9 @@ class FieldReferencesModuleTest {
             "x", List.of("o"));
 
         assertThat(FieldReferences.ring(out, "o", "t")).contains(List.of("o", "t", "u"));
+        assertThat(FieldReferences.ring(Map.of("t", List.of("a", "b"), "a", List.of("c"), "c", List.of("o"),
+            "b", List.of("o")), "o", "t")).as("a longer ring first in the order of the paths yields to a shorter")
+            .contains(List.of("o", "t", "b"));
         assertThat(FieldReferences.ring(Map.of("t", List.of("w"), "w", List.of("x", "t"), "x", List.of("o")), "o",
             "t")).as("a ring that does not touch the owner is passed once").contains(List.of("o", "t", "w", "x"));
         assertThat(FieldReferences.ring(Map.of("t", List.of("u"), "u", List.of("t")), "o", "t"))
