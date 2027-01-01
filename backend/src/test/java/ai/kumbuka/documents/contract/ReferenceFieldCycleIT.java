@@ -48,7 +48,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code RELATION_CYCLE} (409), the path of the element under
  * {@code offenders} and the complete addresses of the objects of the ring
  * under {@code addresses}, the owner first, then the target of the element,
- * then each object the next edge leads to; nothing is written.
+ * then each object the next edge leads to; nothing is written. A chain of
+ * three sections closed by a write is refused as a chain of documents is.
  *
  * <p>The graph is one field in one scope: the same ring on a field without
  * {@code acyclic}, over two fields with {@code acyclic}, over an edge of the
@@ -230,6 +231,33 @@ class ReferenceFieldCycleIT {
                 values("next", node(holder + "/part"))));
             ring(surface, CycleCalls.write(surface, SCOPE, NODES, holder, "part", values("next", node(holder))),
                 "values.next.0", List.of(node(holder + "/part"), node(holder)));
+        }
+    }
+
+    @Test
+    void a_chain_of_three_sections_closed_by_a_write_is_refused_naming_the_ring_and_writing_nothing() {
+        ready();
+        for (Surface surface : Surface.values()) {
+            String s = surface.name().toLowerCase();
+            String holder = "sections-" + s;
+            documents(holder);
+            for (String section : List.of("a", "b", "c")) {
+                CycleCalls.section(SCOPE, NODES, holder, section, null);
+            }
+            admitted("a -> b", CycleCalls.write(surface, SCOPE, NODES, holder, "a", values("next",
+                node(holder + "/b"))));
+            admitted("b -> c", CycleCalls.write(surface, SCOPE, NODES, holder, "b", values("next",
+                node(holder + "/c"))));
+            String before = ValueCalls.token(ValueCalls.readSection(surface, SCOPE, NODES, holder, "c"));
+
+            ring(surface, CycleCalls.write(surface, SCOPE, NODES, holder, "c", values("next", node(holder + "/a"))),
+                "values.next.0", List.of(node(holder + "/c"), node(holder + "/a"), node(holder + "/b")));
+            assertThat(ReferenceCalls.stored(scopeId, NODES, holder, "c")).as(surface + ": no edge of c written")
+                .isEmpty();
+            assertThat(ValueCalls.sectionRows(scopeId, NODES, holder, "c", "field_value"))
+                .as(surface + ": no value of c written").isZero();
+            assertThat(ValueCalls.token(ValueCalls.readSection(surface, SCOPE, NODES, holder, "c")))
+                .as(surface + ": c did not move").isEqualTo(before);
         }
     }
 

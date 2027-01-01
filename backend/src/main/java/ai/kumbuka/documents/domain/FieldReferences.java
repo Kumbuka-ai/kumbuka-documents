@@ -21,7 +21,6 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -114,7 +113,10 @@ import java.util.UUID;
  * checks the values that stand on the document and on its sections against
  * the version it raises to: where that version adds {@code acyclic}, a ring
  * among the values of this one document is refused, and no other value of
- * the stock is read as a starting point.
+ * the stock is read as a starting point. The rings are searched one element
+ * after the other, in the order of the elements, and the search stops at the
+ * first breach, of (a) to (e) or a ring: the check holds the graph it read
+ * and one ring at most, never a ring for each element.
  *
  * <p><strong>The reads.</strong> The check reads only objects of the scope of
  * the owner, every statement bound to that scope and to the tenant, by the
@@ -300,20 +302,38 @@ public class FieldReferences {
         for (int at = 0; at < elements.size(); at++) {
             verdicts.add(target(scope, rule(rules, elements.get(at)), elements.get(at), read.get(at), stood));
         }
-        Map<Integer, List<String>> rings = rings(owner, rules, elements, read, verdicts, stood);
+        Search search = search(owner, rules, elements, read, verdicts, stood);
         List<Target> targets = new ArrayList<>();
         for (int at = 0; at < elements.size(); at++) {
             Verdict verdict = verdicts.get(at);
             if (verdict.refusal() != null) {
                 throw verdict.refusal();
             }
-            List<String> ring = rings.get(at);
-            if (ring != null) {
-                throw DocumentsException.cycle(elements.get(at).path(), ring);
+            DocumentPath start = search.starts().get(at);
+            if (start != null) {
+                Element element = elements.get(at);
+                Optional<List<String>> ring = ringFrom(search.graph().getOrDefault(element.definition(), Map.of()),
+                    element.owner().text(), start.text());
+                if (ring.isPresent()) {
+                    throw DocumentsException.cycle(element.path(), ring.get().stream()
+                        .map(path -> search.prefix() + path).toList());
+                }
             }
             targets.add(Objects.requireNonNull(verdict.target(), "an element without a refusal has its target"));
         }
         return targets;
+    }
+
+    /**
+     * What the check (f) read, once for every element: the target each
+     * element it concerns starts its search at, by position; the edges of
+     * each field searched by the path of their source, each list in the
+     * order of its paths; and the address of the scope.
+     */
+    private record Search(Map<Integer, DocumentPath> starts, Map<UUID, Map<String, List<String>>> graph,
+                          String prefix) {
+
+        static final Search NONE = new Search(Map.of(), Map.of(), "");
     }
 
     /**
@@ -324,22 +344,26 @@ public class FieldReferences {
     }
 
     /**
-     * The check (f) of the class: of each element that (a) to (e) admit, of
-     * a field {@code acyclic} binds, whose target is a path of the scope at
-     * which an object stands, directly or through one redirect, the ring its
-     * edge closes, by the position of the element, the addresses of its
-     * objects from the owner of the element on; none where its edge closes
-     * none. One read for every element ({@link EdgeRepository#reaching}),
+     * The read of the check (f) of the class: of each element that (a) to (e)
+     * admit, of a field {@code acyclic} binds, whose target is a path of the
+     * scope at which an object stands, directly or through one redirect, the
+     * object its search starts at, and the edges of those fields that lead
+     * back to an owner of the call. One read for the whole call
+     * ({@link EdgeRepository#reaching}), whatever the number of elements, and
      * none where no element is of that kind. The owners of the call are the
      * owner it addresses and the owner of every element, whose edges of the
-     * fields searched the edges the call lays down replace.
+     * fields searched the edges the call lays down replace. No ring is
+     * searched here: {@link #checked} searches the ring of one element after
+     * the other, in the order of the elements, and stops at the first breach,
+     * so that the check holds the graph read and one ring at most.
      */
-    private Map<Integer, List<String>> rings(Owner owner, Map<UUID, Rule> rules, List<Element> elements,
-                                            List<ProseReference> read, List<Verdict> verdicts, Stood stood) {
-        Map<Integer, DocumentPath> starts = new LinkedHashMap<>();
+    private Search search(Owner owner, Map<UUID, Rule> rules, List<Element> elements, List<ProseReference> read,
+                          List<Verdict> verdicts, Stood stood) {
+        Map<Integer, DocumentPath> starts = new HashMap<>();
         Set<UUID> fields = new LinkedHashSet<>();
         Set<String> owners = new LinkedHashSet<>();
         owners.add(owner.path().text());
+        int first = -1;
         for (int at = 0; at < elements.size(); at++) {
             Element element = elements.get(at);
             owners.add(element.owner().text());
@@ -348,10 +372,11 @@ public class FieldReferences {
                     && stands(path.get(), stood)) {
                 starts.put(at, located(path.get(), stood.held(), stood.moved(), stood.there()));
                 fields.add(element.definition());
+                first = first < 0 ? at : first;
             }
         }
         if (starts.isEmpty()) {
-            return Map.of();
+            return Search.NONE;
         }
         List<FieldLink> laid = new ArrayList<>();
         for (int at = 0; at < elements.size(); at++) {
@@ -361,18 +386,23 @@ public class FieldReferences {
                 laid.add(new FieldLink(element.definition(), element.owner().text(), path.get().text()));
             }
         }
-        String prefix = prefix(read.get(starts.keySet().iterator().next()));
+        String prefix = prefix(read.get(first));
         Map<UUID, Map<String, List<String>>> graph = new HashMap<>();
         for (FieldLink link : edges.reaching(owner.scopeId(), prefix, fields, owners, laid)) {
             graph.computeIfAbsent(link.field(), any -> new HashMap<>())
                 .computeIfAbsent(link.source(), any -> new ArrayList<>()).add(link.target());
         }
         graph.values().forEach(out -> out.values().forEach(targets -> targets.sort(Comparator.naturalOrder())));
-        Map<Integer, List<String>> rings = new HashMap<>();
-        starts.forEach((at, start) -> ring(graph.getOrDefault(elements.get(at).definition(), Map.of()),
-            elements.get(at).owner().text(), start.text()).ifPresent(ring -> rings.put(at, ring.stream()
-            .map(path -> prefix + path).toList())));
-        return rings;
+        return new Search(starts, graph, prefix);
+    }
+
+    /**
+     * The ring of one element, as {@link #ring} searches it: the seam at which
+     * {@link #checked} searches, once for each element up to the first breach
+     * at most.
+     */
+    Optional<List<String>> ringFrom(Map<String, List<String>> out, String goal, String start) {
+        return ring(out, goal, start);
     }
 
     /**
@@ -384,8 +414,9 @@ public class FieldReferences {
      * object once. A search in breadth from {@code start}, which marks every
      * object it meets and takes the edges of an object in the order of the
      * paths they lead to, so that of several rings of the fewest steps the
-     * one it meets first is the answer, the same for the same stock. Empty
-     * where no edge leads back to {@code goal}.
+     * one it meets first is the answer, the same for the same stock; the way
+     * is laid out in time linear in its length. Empty where no edge leads
+     * back to {@code goal}.
      */
     static Optional<List<String>> ring(Map<String, List<String>> out, String goal, String start) {
         Map<String, String> before = new HashMap<>();
@@ -395,12 +426,12 @@ public class FieldReferences {
             String at = next.poll();
             for (String target : out.getOrDefault(at, List.of())) {
                 if (target.equals(goal)) {
-                    List<String> way = new ArrayList<>();
+                    ArrayDeque<String> way = new ArrayDeque<>();
                     for (String step = at; step != null; step = before.get(step)) {
-                        way.add(0, step);
+                        way.addFirst(step);
                     }
-                    way.add(0, goal);
-                    return Optional.of(way);
+                    way.addFirst(goal);
+                    return Optional.of(List.copyOf(way));
                 }
                 if (met.add(target)) {
                     before.put(target, at);

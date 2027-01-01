@@ -16,9 +16,11 @@ import ai.kumbuka.documents.surface.PlatformAddressForm;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,6 +29,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -237,6 +240,67 @@ class FieldReferencesModuleTest {
         assertThat(checked(ACYCLIC, OWNER, OWN + "ledger/nothing")).extracting(FieldReferences.Target::state)
             .containsExactly("unresolved");
         verify(edges, never()).reaching(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void a_ring_through_two_thousand_sections_is_searched_once_for_the_first_element_in_breach_alone() {
+        int sections = 2000;
+        List<FieldReferences.Element> elements = new ArrayList<>();
+        List<FieldLink> ring = new ArrayList<>();
+        List<String> expected = new ArrayList<>(List.of(OWN + "ledger/owner"));
+        elements.add(new FieldReferences.Element("values.next.0", OWNER, DEFINITION, OWN + "ledger/owner/s0"));
+        ring.add(new FieldLink(DEFINITION, "ledger/owner", "ledger/owner/s0"));
+        for (int at = 0; at < sections; at++) {
+            String next = at + 1 < sections ? "ledger/owner/s" + (at + 1) : "ledger/owner";
+            elements.add(new FieldReferences.Element("sections.s" + at + ".values.next.0", new DocumentPath("ledger",
+                "owner", Optional.of("s" + at)), DEFINITION, OWN + next));
+            ring.add(new FieldLink(DEFINITION, "ledger/owner/s" + at, next));
+            expected.add(OWN + "ledger/owner/s" + at);
+        }
+        when(documents.occupancy(eq(SCOPE_ID), any())).thenAnswer(call -> {
+            Map<DocumentPath, Occupancy> held = new HashMap<>();
+            Collection<DocumentPath> paths = call.getArgument(1);
+            paths.forEach(path -> held.put(path, Occupancy.LIVE));
+            return held;
+        });
+        when(edges.reaching(eq(SCOPE_ID), eq(OWN), any(), any(), any())).thenReturn(ring);
+        int[] searched = {0};
+        FieldReferences counting = new FieldReferences(schemas, documents, folders, edges, new PlatformAddressForm()) {
+            @Override
+            Optional<List<String>> ringFrom(Map<String, List<String>> out, String goal, String start) {
+                searched[0]++;
+                return super.ringFrom(out, goal, start);
+            }
+        };
+
+        assertThatThrownBy(() -> counting.checked(OWNER_OF_CALL, Map.of(DEFINITION, ACYCLIC), elements))
+            .isInstanceOfSatisfying(DocumentsException.class, refused -> {
+                assertThat(refused.reason().name()).isEqualTo("RELATION_CYCLE");
+                assertThat(refused.offenders()).containsExactly("values.next.0");
+                assertThat(refused.addresses()).as("the ring of the first element, the owner first")
+                    .hasSize(sections + 1).containsExactlyElementsOf(expected);
+            });
+        assertThat(searched[0]).as("one ring searched, for the first element in breach, of " + elements.size())
+            .isEqualTo(1);
+        verify(edges, times(1)).reaching(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void the_way_of_a_long_ring_is_laid_out_in_time_linear_in_its_length() {
+        int length = 1_000_000;
+        Map<String, List<String>> out = new HashMap<>();
+        for (int at = 0; at < length; at++) {
+            out.put("n" + at, List.of(at + 1 < length ? "n" + (at + 1) : "o"));
+        }
+
+        Optional<List<String>> ring = assertTimeoutPreemptively(Duration.ofSeconds(10),
+            () -> FieldReferences.ring(out, "o", "n0"));
+
+        assertThat(ring).hasValueSatisfying(way -> {
+            assertThat(way).hasSize(length + 1);
+            assertThat(way.subList(0, 3)).containsExactly("o", "n0", "n1");
+            assertThat(way.get(length)).isEqualTo("n" + (length - 1));
+        });
     }
 
     @Test
