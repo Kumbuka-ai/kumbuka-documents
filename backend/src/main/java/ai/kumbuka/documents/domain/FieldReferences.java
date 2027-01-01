@@ -468,81 +468,119 @@ public class FieldReferences {
             Map<String, Integer> ids = new HashMap<>();
             List<String> names = new ArrayList<>();
             out.forEach((source, targets) -> {
-                ids.computeIfAbsent(source, name -> {
-                    names.add(name);
-                    return names.size() - 1;
-                });
-                targets.forEach(target -> ids.computeIfAbsent(target, name -> {
-                    names.add(name);
-                    return names.size() - 1;
-                }));
+                numbered(ids, names, source);
+                targets.forEach(target -> numbered(ids, names, target));
             });
-            int size = names.size();
-            int[][] next = new int[size][];
-            for (int node = 0; node < size; node++) {
+            int[][] next = new int[names.size()][];
+            for (int node = 0; node < names.size(); node++) {
                 next[node] = out.getOrDefault(names.get(node), List.of()).stream().mapToInt(ids::get).toArray();
             }
-            int[] index = new int[size];
-            int[] low = new int[size];
-            int[] edge = new int[size];
-            int[] part = new int[size];
-            boolean[] held = new boolean[size];
-            Arrays.fill(index, -1);
-            int[] stack = new int[size];
-            int[] call = new int[size];
-            int top = 0;
-            int depth = 0;
-            int counter = 0;
-            int parts = 0;
-            long steps = 0;
-            for (int root = 0; root < size; root++) {
+            Tarjan walk = new Tarjan(next);
+            for (int root = 0; root < next.length; root++) {
+                walk.from(root);
+            }
+            Map<String, Integer> component = new HashMap<>();
+            for (int node = 0; node < names.size(); node++) {
+                component.put(names.get(node), walk.part[node]);
+            }
+            return new Components(component, walk.steps);
+        }
+
+        /** Gives {@code name} the next number where it has none. */
+        private static void numbered(Map<String, Integer> ids, List<String> names, String name) {
+            if (!ids.containsKey(name)) {
+                ids.put(name, names.size());
+                names.add(name);
+            }
+        }
+
+        /**
+         * The walk of the algorithm of Tarjan over the numbered objects
+         * {@code next}, the targets of each by number, with an explicit stack
+         * of the objects entered and not yet closed in place of recursion.
+         */
+        private static final class Tarjan {
+
+            private final int[][] next;
+            private final int[] index;
+            private final int[] low;
+            private final int[] edge;
+            private final int[] part;
+            private final boolean[] held;
+            private final int[] stack;
+            private final int[] call;
+            private int top;
+            private int depth;
+            private int counter;
+            private int parts;
+            private long steps;
+
+            private Tarjan(int[][] next) {
+                int size = next.length;
+                this.next = next;
+                this.index = new int[size];
+                this.low = new int[size];
+                this.edge = new int[size];
+                this.part = new int[size];
+                this.held = new boolean[size];
+                this.stack = new int[size];
+                this.call = new int[size];
+                Arrays.fill(index, -1);
+            }
+
+            /** Walks from {@code root} where it is not entered yet, every object it reaches entered once. */
+            private void from(int root) {
                 if (index[root] >= 0) {
-                    continue;
+                    return;
                 }
-                call[depth++] = root;
-                index[root] = counter;
-                low[root] = counter++;
-                stack[top++] = root;
-                held[root] = true;
-                steps++;
+                enter(root);
                 while (depth > 0) {
                     int node = call[depth - 1];
                     if (edge[node] < next[node].length) {
-                        int target = next[node][edge[node]++];
-                        steps++;
-                        if (index[target] < 0) {
-                            call[depth++] = target;
-                            index[target] = counter;
-                            low[target] = counter++;
-                            stack[top++] = target;
-                            held[target] = true;
-                            steps++;
-                        } else if (held[target]) {
-                            low[node] = Math.min(low[node], index[target]);
-                        }
-                        continue;
-                    }
-                    depth--;
-                    if (depth > 0) {
-                        int parent = call[depth - 1];
-                        low[parent] = Math.min(low[parent], low[node]);
-                    }
-                    if (low[node] == index[node]) {
-                        int member;
-                        do {
-                            member = stack[--top];
-                            held[member] = false;
-                            part[member] = parts;
-                        } while (member != node);
-                        parts++;
+                        follow(node, next[node][edge[node]++]);
+                    } else {
+                        close(node);
                     }
                 }
             }
-            Map<String, Integer> component = new HashMap<>();
-            for (int node = 0; node < size; node++) {
-                component.put(names.get(node), part[node]);
+
+            /** Follows the edge from {@code node} to {@code target}: enters it, or lowers the link of the node. */
+            private void follow(int node, int target) {
+                steps++;
+                if (index[target] < 0) {
+                    enter(target);
+                } else if (held[target]) {
+                    low[node] = Math.min(low[node], index[target]);
+                }
             }
-            return new Components(component, steps);
+
+            private void enter(int node) {
+                call[depth++] = node;
+                index[node] = counter;
+                low[node] = counter++;
+                stack[top++] = node;
+                held[node] = true;
+                steps++;
+            }
+
+            /** Leaves {@code node}, all its edges followed, and closes its component where it is the root of one. */
+            private void close(int node) {
+                depth--;
+                if (depth > 0) {
+                    int parent = call[depth - 1];
+                    low[parent] = Math.min(low[parent], low[node]);
+                }
+                if (low[node] != index[node]) {
+                    return;
+                }
+                int member;
+                do {
+                    member = stack[--top];
+                    held[member] = false;
+                    part[member] = parts;
+                } while (member != node);
+                parts++;
+            }
         }
     }
 
