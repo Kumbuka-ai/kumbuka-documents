@@ -286,6 +286,69 @@ class FieldReferencesModuleTest {
     }
 
     @Test
+    void a_chain_of_a_hundred_thousand_sections_without_a_ring_is_decided_in_work_linear_in_the_graph() {
+        int sections = 100_000;
+        List<FieldReferences.Element> elements = new ArrayList<>();
+        List<FieldLink> chain = new ArrayList<>();
+        for (int at = 0; at < sections; at++) {
+            String next = at + 1 < sections ? "ledger/owner/s" + (at + 1) : "ledger/owner";
+            elements.add(new FieldReferences.Element("sections.s" + at + ".values.next.0", new DocumentPath("ledger",
+                "owner", Optional.of("s" + at)), DEFINITION, OWN + next));
+            chain.add(new FieldLink(DEFINITION, "ledger/owner/s" + at, next));
+        }
+        when(documents.occupancy(eq(SCOPE_ID), any())).thenAnswer(call -> {
+            Map<DocumentPath, Occupancy> held = new HashMap<>();
+            Collection<DocumentPath> paths = call.getArgument(1);
+            paths.forEach(path -> held.put(path, Occupancy.LIVE));
+            return held;
+        });
+        when(edges.reaching(eq(SCOPE_ID), eq(OWN), any(), any(), any())).thenReturn(chain);
+        long[] steps = {0};
+        int[] searched = {0};
+        FieldReferences counting = new FieldReferences(schemas, documents, folders, edges, new PlatformAddressForm()) {
+            @Override
+            Components components(Map<String, List<String>> out) {
+                Components parts = super.components(out);
+                steps[0] += parts.steps();
+                return parts;
+            }
+
+            @Override
+            Optional<List<String>> ringFrom(Map<String, List<String>> out, String goal, String start) {
+                searched[0]++;
+                return super.ringFrom(out, goal, start);
+            }
+        };
+
+        List<FieldReferences.Target> targets = assertTimeoutPreemptively(Duration.ofSeconds(10),
+            () -> counting.checked(OWNER_OF_CALL, Map.of(DEFINITION, ACYCLIC), elements));
+
+        assertThat(targets).as("every element admitted, no ring").hasSize(sections);
+        long graph = (sections + 1) + sections;
+        assertThat(steps[0]).as("objects entered and edges followed, against objects and edges read")
+            .isPositive().isLessThanOrEqualTo(2 * graph);
+        assertThat(searched[0]).as("no shortest ring searched without a breach").isZero();
+    }
+
+    @Test
+    void the_components_of_a_way_of_a_million_objects_take_no_frame_of_the_call_stack_per_object() {
+        int length = 1_000_000;
+        Map<String, List<String>> out = new HashMap<>();
+        for (int at = 0; at < length; at++) {
+            out.put("n" + at, List.of(at + 1 < length ? "n" + (at + 1) : "n0"));
+        }
+        out.put("tail", List.of("n0"));
+
+        FieldReferences.Components parts = assertTimeoutPreemptively(Duration.ofSeconds(10),
+            () -> FieldReferences.Components.of(out));
+
+        assertThat(parts.together("n0", "n" + (length - 1))).as("the ring of a million objects, one component")
+            .isTrue();
+        assertThat(parts.together("tail", "n0")).as("an object that leads into the ring lies outside it").isFalse();
+        assertThat(parts.steps()).isEqualTo((length + 1) + (length + 1L));
+    }
+
+    @Test
     void the_way_of_a_long_ring_is_laid_out_in_time_linear_in_its_length() {
         int length = 1_000_000;
         Map<String, List<String>> out = new HashMap<>();

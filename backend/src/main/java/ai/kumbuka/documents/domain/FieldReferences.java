@@ -17,6 +17,7 @@ import org.jspecify.annotations.Nullable;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -113,10 +114,15 @@ import java.util.UUID;
  * checks the values that stand on the document and on its sections against
  * the version it raises to: where that version adds {@code acyclic}, a ring
  * among the values of this one document is refused, and no other value of
- * the stock is read as a starting point. The rings are searched one element
- * after the other, in the order of the elements, and the search stops at the
- * first breach, of (a) to (e) or a ring: the check holds the graph it read
- * and one ring at most, never a ring for each element.
+ * the stock is read as a starting point. Whether an element closes a ring
+ * is decided for every element from the strongly connected components of
+ * the graph of its field, computed once per field in time and memory linear
+ * in the objects and edges read ({@link Components}): the edge closes a ring
+ * exactly where its start and its owner lie in one component. The elements
+ * are taken in the order of their positions, (a) to (e) before (f) for each,
+ * and the first breach ends the check; the shortest ring and its addresses
+ * are searched for that one element alone. The check holds the graph it
+ * read, its input, at most one entry per element, and at most one ring.
  *
  * <p><strong>The reads.</strong> The check reads only objects of the scope of
  * the owner, every statement bound to that scope and to the tenant, by the
@@ -303,6 +309,7 @@ public class FieldReferences {
             verdicts.add(target(scope, rule(rules, elements.get(at)), elements.get(at), read.get(at), stood));
         }
         Search search = search(owner, rules, elements, read, verdicts, stood);
+        Map<UUID, Components> components = new HashMap<>();
         List<Target> targets = new ArrayList<>();
         for (int at = 0; at < elements.size(); at++) {
             Verdict verdict = verdicts.get(at);
@@ -312,11 +319,14 @@ public class FieldReferences {
             DocumentPath start = search.starts().get(at);
             if (start != null) {
                 Element element = elements.get(at);
-                Optional<List<String>> ring = ringFrom(search.graph().getOrDefault(element.definition(), Map.of()),
-                    element.owner().text(), start.text());
-                if (ring.isPresent()) {
-                    throw DocumentsException.cycle(element.path(), ring.get().stream()
-                        .map(path -> search.prefix() + path).toList());
+                Map<String, List<String>> out = search.graph().getOrDefault(element.definition(), Map.of());
+                Components parts = components.computeIfAbsent(element.definition(), any -> components(out));
+                if (parts.together(element.owner().text(), start.text())) {
+                    List<String> ring = ringFrom(out, element.owner().text(), start.text())
+                        .orElseThrow(() -> new IllegalStateException("a start in the component of its owner "
+                            + "leads back to it"));
+                    throw DocumentsException.cycle(element.path(), ring.stream().map(path -> search.prefix() + path)
+                        .toList());
                 }
             }
             targets.add(Objects.requireNonNull(verdict.target(), "an element without a refusal has its target"));
@@ -325,10 +335,10 @@ public class FieldReferences {
     }
 
     /**
-     * What the check (f) read, once for every element: the target each
-     * element it concerns starts its search at, by position; the edges of
-     * each field searched by the path of their source, each list in the
-     * order of its paths; and the address of the scope.
+     * What the check (f) read, with one read for the whole call: the object
+     * at the target of each element it concerns, by position; the edges of
+     * each field searched by the path of their source, each list in the order
+     * of its paths; and the address of the scope.
      */
     private record Search(Map<Integer, DocumentPath> starts, Map<UUID, Map<String, List<String>>> graph,
                           String prefix) {
@@ -348,14 +358,20 @@ public class FieldReferences {
      * admit, of a field {@code acyclic} binds, whose target is a path of the
      * scope at which an object stands, directly or through one redirect, the
      * object its search starts at, and the edges of those fields that lead
-     * back to an owner of the call. One read for the whole call
+     * back to an owner of the call, with the edge of each such element from
+     * its owner to that object, whether or not the read answers it, so that
+     * the components of the graph hold every edge a ring of an element runs
+     * over. One read for the whole call
      * ({@link EdgeRepository#reaching}), whatever the number of elements, and
      * none where no element is of that kind. The owners of the call are the
      * owner it addresses and the owner of every element, whose edges of the
      * fields searched the edges the call lays down replace. No ring is
-     * searched here: {@link #checked} searches the ring of one element after
-     * the other, in the order of the elements, and stops at the first breach,
-     * so that the check holds the graph read and one ring at most.
+     * searched here: {@link #checked} decides (f) for every element from the
+     * components of the graph of its field, computed once per field in time
+     * linear in the nodes and edges read ({@link #components}), and searches
+     * the shortest ring ({@link #ringFrom}) of the first element in breach
+     * alone; the check holds the graph read, its input, one element per
+     * position at most, and one ring at most.
      */
     private Search search(Owner owner, Map<UUID, Rule> rules, List<Element> elements, List<ProseReference> read,
                           List<Verdict> verdicts, Stood stood) {
@@ -392,17 +408,142 @@ public class FieldReferences {
             graph.computeIfAbsent(link.field(), any -> new HashMap<>())
                 .computeIfAbsent(link.source(), any -> new ArrayList<>()).add(link.target());
         }
+        starts.forEach((at, start) -> graph.computeIfAbsent(elements.get(at).definition(), any -> new HashMap<>())
+            .computeIfAbsent(elements.get(at).owner().text(), any -> new ArrayList<>()).add(start.text()));
         graph.values().forEach(out -> out.values().forEach(targets -> targets.sort(Comparator.naturalOrder())));
         return new Search(starts, graph, prefix);
     }
 
     /**
      * The ring of one element, as {@link #ring} searches it: the seam at which
-     * {@link #checked} searches, once for each element up to the first breach
-     * at most.
+     * {@link #checked} searches, once per call at most, for the first element
+     * whose edge closes a ring.
      */
     Optional<List<String>> ringFrom(Map<String, List<String>> out, String goal, String start) {
         return ring(out, goal, start);
+    }
+
+    /**
+     * The strongly connected components of {@code out}, the edges of one
+     * field by the path of their source ({@link Components#of}): the seam at
+     * which {@link #checked} computes them, once per field and call.
+     */
+    Components components(Map<String, List<String>> out) {
+        return Components.of(out);
+    }
+
+    /**
+     * The strongly connected components of the graph of one field: two
+     * objects lie in one where each reaches the other. An element, the edge
+     * from its owner to its start, closes a ring exactly where the start
+     * reaches the owner, so exactly where both lie in one component, since
+     * the graph searched holds the edge of every element it concerns. Computed by the algorithm of Tarjan without recursion, with
+     * an explicit stack, so that a way of any length takes no frame of the
+     * call stack: every object is entered once and every edge followed once,
+     * time and memory linear in the objects and the edges.
+     */
+    static final class Components {
+
+        private final Map<String, Integer> component;
+        private final long steps;
+
+        private Components(Map<String, Integer> component, long steps) {
+            this.component = component;
+            this.steps = steps;
+        }
+
+        /** Whether {@code one} and {@code other} lie in one component; an object without an edge lies in none. */
+        boolean together(String one, String other) {
+            Integer first = component.get(one);
+            return first != null && first.equals(component.get(other));
+        }
+
+        /** How many objects were entered and edges followed: the work, at most the objects and edges together. */
+        long steps() {
+            return steps;
+        }
+
+        /** The components of {@code out}, an object a source or a target of its edges. */
+        static Components of(Map<String, List<String>> out) {
+            Map<String, Integer> ids = new HashMap<>();
+            List<String> names = new ArrayList<>();
+            out.forEach((source, targets) -> {
+                ids.computeIfAbsent(source, name -> {
+                    names.add(name);
+                    return names.size() - 1;
+                });
+                targets.forEach(target -> ids.computeIfAbsent(target, name -> {
+                    names.add(name);
+                    return names.size() - 1;
+                }));
+            });
+            int size = names.size();
+            int[][] next = new int[size][];
+            for (int node = 0; node < size; node++) {
+                next[node] = out.getOrDefault(names.get(node), List.of()).stream().mapToInt(ids::get).toArray();
+            }
+            int[] index = new int[size];
+            int[] low = new int[size];
+            int[] edge = new int[size];
+            int[] part = new int[size];
+            boolean[] held = new boolean[size];
+            Arrays.fill(index, -1);
+            int[] stack = new int[size];
+            int[] call = new int[size];
+            int top = 0;
+            int depth = 0;
+            int counter = 0;
+            int parts = 0;
+            long steps = 0;
+            for (int root = 0; root < size; root++) {
+                if (index[root] >= 0) {
+                    continue;
+                }
+                call[depth++] = root;
+                index[root] = counter;
+                low[root] = counter++;
+                stack[top++] = root;
+                held[root] = true;
+                steps++;
+                while (depth > 0) {
+                    int node = call[depth - 1];
+                    if (edge[node] < next[node].length) {
+                        int target = next[node][edge[node]++];
+                        steps++;
+                        if (index[target] < 0) {
+                            call[depth++] = target;
+                            index[target] = counter;
+                            low[target] = counter++;
+                            stack[top++] = target;
+                            held[target] = true;
+                            steps++;
+                        } else if (held[target]) {
+                            low[node] = Math.min(low[node], index[target]);
+                        }
+                        continue;
+                    }
+                    depth--;
+                    if (depth > 0) {
+                        int parent = call[depth - 1];
+                        low[parent] = Math.min(low[parent], low[node]);
+                    }
+                    if (low[node] == index[node]) {
+                        int member;
+                        do {
+                            member = stack[--top];
+                            held[member] = false;
+                            part[member] = parts;
+                        } while (member != node);
+                        parts++;
+                    }
+                }
+            }
+            Map<String, Integer> component = new HashMap<>();
+            for (int node = 0; node < size; node++) {
+                component.put(names.get(node), part[node]);
+            }
+            return new Components(component, steps);
+        }
     }
 
     /**

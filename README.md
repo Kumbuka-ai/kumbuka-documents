@@ -1826,8 +1826,12 @@ edge leads to, up to the last, whose edge leads to the owner, each once and
 with its address now. Of several rings it names one with the fewest steps,
 and of those the first a search in breadth meets, which takes the edges of
 each object in the order of the paths they lead to. The message names no
-address. The search marks each object it meets once, so that it ends on
-every stock, and a ring that does not lead to the owner refuses nothing.
+address. Whether an element closes a ring is decided for all elements of a
+call from the strongly connected components of the graph of each field,
+computed once in time linear in the objects and edges read; the shortest
+ring is searched for the first element in breach alone. The search marks
+each object it meets once, so that it ends on every stock, and a ring that
+does not lead to the owner refuses nothing.
 The service checks at the write and refuses a ring a write would close; it
 does not guarantee that the edges of a field hold no ring: the check takes no lock and serialises
 nothing, so two writes on the same field at the same moment can close a
