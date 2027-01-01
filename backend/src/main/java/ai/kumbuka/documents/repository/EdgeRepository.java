@@ -590,7 +590,7 @@ public class EdgeRepository {
             .setParameter("laidSources", laid.stream().map(FieldLink::source).toArray(String[]::new))
             .setParameter("laidTargets", laid.stream().map(FieldLink::target).toArray(String[]::new))
             .getResultList();
-        return rows.stream().map(row -> (Object[]) row).map(row -> new FieldLink((UUID) row[0], (String) row[1],
+        return rows.stream().map(Object[].class::cast).map(row -> new FieldLink((UUID) row[0], (String) row[1],
             (String) row[2])).toList();
     }
 

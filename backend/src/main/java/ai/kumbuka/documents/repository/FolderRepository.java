@@ -166,7 +166,7 @@ public class FolderRepository {
                 + " AND f.selector = ANY(CAST(:selectors AS text[]))")
             .setParameter("tenant", tenants.current()).setParameter(SCOPE, scopeId)
             .setParameter("selectors", Set.copyOf(selectors).toArray(String[]::new)).getResultList();
-        return rows.stream().map(row -> (Object[]) row).map(row -> new FolderKey((UUID) row[0], (String) row[1],
+        return rows.stream().map(Object[].class::cast).map(row -> new FolderKey((UUID) row[0], (String) row[1],
             (Boolean) row[2])).toList();
     }
 

@@ -58,6 +58,7 @@ public class DocumentRepository {
     private static final String SCOPE = "scope";
     private static final String FOLDER = "folder";
     private static final String SLUGS = "slugs";
+    private static final String TENANT = "tenant";
 
     /** The condition that leaves a document in the trash out of a statement on documents named {@code d}. */
     private static final String LIVE_ONLY = " AND d.existence = :live";
@@ -346,10 +347,10 @@ public class DocumentRepository {
                 + " JOIN unnest(CAST(:folders AS text[]), CAST(:slugs AS text[])) AS p(folder, slug)"
                 + " ON d.folder = p.folder AND d.slug = p.slug WHERE d.tenant_id = :tenant AND d.scope_id = :scope"
                 + " AND d.existence IN ('" + Document.LIVE + "', '" + Document.TRASHED + "')")
-            .setParameter("tenant", tenants.current()).setParameter(SCOPE, scopeId)
+            .setParameter(TENANT, tenants.current()).setParameter(SCOPE, scopeId)
             .setParameter("folders", named.stream().map(DocumentPath::folder).toArray(String[]::new))
             .setParameter(SLUGS, named.stream().map(DocumentPath::slug).toArray(String[]::new)).getResultList();
-        documentRows.stream().map(row -> (Object[]) row).forEach(row -> {
+        documentRows.stream().map(Object[].class::cast).forEach(row -> {
             ids.put(new DocumentPath((String) row[1], (String) row[2], Optional.empty()), (UUID) row[0]);
             states.put((UUID) row[0], Document.TRASHED.equals(row[3]) ? Occupancy.TRASHED : Occupancy.LIVE);
         });
@@ -366,11 +367,11 @@ public class DocumentRepository {
                     + " JOIN unnest(CAST(:documents AS uuid[]), CAST(:slugs AS text[])) AS p(document_id, slug)"
                     + " ON s.document_id = p.document_id AND s.slug = p.slug WHERE s.tenant_id = :tenant"
                     + " AND s.scope_id = :scope AND s.existence = '" + Document.LIVE + "'")
-                .setParameter("tenant", tenants.current()).setParameter(SCOPE, scopeId)
+                .setParameter(TENANT, tenants.current()).setParameter(SCOPE, scopeId)
                 .setParameter("documents", pairs.stream().map(pair -> (UUID) pair.get(0)).toArray(UUID[]::new))
                 .setParameter(SLUGS, pairs.stream().map(pair -> (String) pair.get(1)).toArray(String[]::new))
                 .getResultList();
-            sectionRows.stream().map(row -> (Object[]) row).forEach(row -> live.add(row[0] + "/" + row[1]));
+            sectionRows.stream().map(Object[].class::cast).forEach(row -> live.add(row[0] + "/" + row[1]));
         }
         Map<DocumentPath, Occupancy> held = new HashMap<>();
         for (DocumentPath path : paths) {
@@ -404,9 +405,9 @@ public class DocumentRepository {
         List<?> rows = entities.createNativeQuery("SELECT r.former_address, r.current_address FROM redirect r"
                 + " WHERE r.tenant_id = :tenant AND r.scope_id = :scope"
                 + " AND r.former_address = ANY(CAST(:formers AS text[]))")
-            .setParameter("tenant", tenants.current()).setParameter(SCOPE, scopeId)
+            .setParameter(TENANT, tenants.current()).setParameter(SCOPE, scopeId)
             .setParameter("formers", Set.copyOf(formers).toArray(String[]::new)).getResultList();
-        rows.stream().map(row -> (Object[]) row).forEach(row -> found.put((String) row[0], (String) row[1]));
+        rows.stream().map(Object[].class::cast).forEach(row -> found.put((String) row[0], (String) row[1]));
         return found;
     }
 
