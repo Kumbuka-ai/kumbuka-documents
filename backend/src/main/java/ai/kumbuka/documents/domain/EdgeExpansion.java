@@ -76,8 +76,9 @@ import java.util.UUID;
  * two writes at the same moment can close one the check of neither sees
  * ({@link FieldReferences}) --, which the answer shows so: the edge that
  * closes it stands without {@code object}. The expansion is the one read of
- * the service that follows edges over more than one level; {@link EdgeIndex}
- * reads one. An outgoing edge {@code resolved} or {@code moved} without
+ * an answer that follows edges over more than one level; {@link EdgeIndex}
+ * reads one, and the cycle check of a write follows the edges of a field in
+ * one statement of its own ({@code EdgeRepository.reaching}). An outgoing edge {@code resolved} or {@code moved} without
  * {@code object}, like an incoming edge without {@code object}, names an
  * object the answer holds already. The two relations are not held against
  * each other. An object that a statement of the call finds and a later one no
