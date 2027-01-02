@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -34,7 +34,9 @@ import ai.kumbuka.documents.domain.DocumentsException;
  * service at a field that binds its targets to this one, a target outside the
  * target folders, a target where no live object stands under the resolution
  * obligation --, and {@code RELATION_CYCLE}, 409, a target that is the owner
- * of the value itself, a cycle of length one. {@code VALUE_UNDECLARED} is the row of
+ * of the value itself, a cycle of length one, or, at a field with
+ * {@code acyclic}, a target that leads back to the owner over the edges of
+ * that field, a longer ring, which it names under {@code addresses}. {@code VALUE_UNDECLARED} is the row of
  * the shared table a token the scope does not declare, a target folder a
  * declaration names that the scope has not declared, and a name outside the
  * values of a choice a value of a declared field names (REA-0002 S3), answer.

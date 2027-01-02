@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -139,7 +139,7 @@ class EdgeCursorTest {
     }
 
     @Test
-    void a_cursor_valid_before_the_check_of_u0000_reads_as_before_byte_for_byte() {
+    void a_cursor_of_the_form_with_the_field_round_trips_byte_for_byte_and_refuses_a_field_with_u0000() {
         String today = encoded("e2|00000000-0000-4000-8000-000000000001|probe-documents|default|guide|"
             + "00000000-0000-4000-8000-0000000000d1|intro|outgoing|default/guide/intro|"
             + "documents://probe-documents/default/other|field|links");

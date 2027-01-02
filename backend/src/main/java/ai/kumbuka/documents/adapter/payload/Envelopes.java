@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -44,7 +44,9 @@ import java.util.Optional;
  * refused upload into the attachment store with the message of what is wrong
  * with it; a refused erasure of an object of the attachment store that
  * sections still name carries their complete addresses under
- * {@code addresses}, every other refusal no such member; a refused start of
+ * {@code addresses}, and a ring an element of a field with {@code acyclic}
+ * closes the complete addresses of its objects there, every other refusal no
+ * such member; a refused start of
  * an export names the read of the job that waits or runs in the scope under
  * {@code next}, its one call; an
  * object rule on an argument names it under {@code offenders}; an unexpected

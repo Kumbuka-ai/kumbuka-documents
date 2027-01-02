@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -11,8 +11,8 @@ import ai.kumbuka.documents.domain.Document;
 import ai.kumbuka.documents.domain.DocumentPath;
 import ai.kumbuka.documents.domain.Occupancy;
 import ai.kumbuka.documents.domain.PageRequest;
-import ai.kumbuka.documents.domain.Redirect;
 import ai.kumbuka.documents.tenancy.TenantBound;
+import ai.kumbuka.documents.tenancy.TenantContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -22,6 +22,7 @@ import jakarta.transaction.Transactional;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -57,14 +58,17 @@ public class DocumentRepository {
     private static final String SCOPE = "scope";
     private static final String FOLDER = "folder";
     private static final String SLUGS = "slugs";
+    private static final String TENANT = "tenant";
 
     /** The condition that leaves a document in the trash out of a statement on documents named {@code d}. */
     private static final String LIVE_ONLY = " AND d.existence = :live";
 
     private final EntityManager entities;
+    private final TenantContext tenants;
 
-    public DocumentRepository(EntityManager entities) {
+    public DocumentRepository(EntityManager entities, TenantContext tenants) {
         this.entities = entities;
+        this.tenants = tenants;
     }
 
     /**
@@ -321,42 +325,53 @@ public class DocumentRepository {
      * the document of a section address without a live section of that slug;
      * a path at which no document stands, live or in the trash, has no entry.
      * At most two statements whatever the number of paths, each bound to the
-     * scope and narrowed by the slugs: none where {@code paths} is empty, the
-     * second only where a section path names a document that stands.
+     * scope and, by a parameter, to the tenant the ORM binds, beside the
+     * tenant policy, none where {@code paths} is empty: the documents at the
+     * pairs of folder and slug the paths name, and, only where a section path
+     * names a document that stands, the live sections at the pairs of that
+     * document and the slug of the section. Each compares the pairs as a
+     * whole in the database, so that it reads no row a path does not name,
+     * and binds them as two array parameters, so that the number of its
+     * parameters is the same for every number of paths.
      */
     @Transactional
     public Map<DocumentPath, Occupancy> occupancy(UUID scopeId, Collection<DocumentPath> paths) {
         if (paths.isEmpty()) {
             return Map.of();
         }
-        Set<String> slugs = new HashSet<>();
-        paths.forEach(path -> slugs.add(path.slug()));
+        Set<DocumentPath> named = new LinkedHashSet<>();
+        paths.forEach(path -> named.add(path.document()));
         Map<DocumentPath, UUID> ids = new HashMap<>();
         Map<UUID, Occupancy> states = new HashMap<>();
-        entities.createQuery("SELECT d.id, d.folder, d.slug, d.existence FROM Document d WHERE d.scopeId = :scope"
-                + " AND d.slug IN :slugs AND d.existence IN :states", Object[].class)
-            .setParameter(SCOPE, scopeId).setParameter(SLUGS, slugs)
-            .setParameter("states", List.of(Document.LIVE, Document.TRASHED)).getResultList()
-            .forEach(row -> {
-                ids.put(new DocumentPath((String) row[1], (String) row[2], Optional.empty()), (UUID) row[0]);
-                states.put((UUID) row[0], Document.TRASHED.equals(row[3]) ? Occupancy.TRASHED : Occupancy.LIVE);
-            });
-        Set<UUID> holders = new HashSet<>();
-        Set<String> sectionSlugs = new HashSet<>();
+        List<?> documentRows = entities.createNativeQuery("SELECT d.id, d.folder, d.slug, d.existence FROM document d"
+                + " JOIN unnest(CAST(:folders AS text[]), CAST(:slugs AS text[])) AS p(folder, slug)"
+                + " ON d.folder = p.folder AND d.slug = p.slug WHERE d.tenant_id = :tenant AND d.scope_id = :scope"
+                + " AND d.existence IN ('" + Document.LIVE + "', '" + Document.TRASHED + "')")
+            .setParameter(TENANT, tenants.current()).setParameter(SCOPE, scopeId)
+            .setParameter("folders", named.stream().map(DocumentPath::folder).toArray(String[]::new))
+            .setParameter(SLUGS, named.stream().map(DocumentPath::slug).toArray(String[]::new)).getResultList();
+        documentRows.stream().map(Object[].class::cast).forEach(row -> {
+            ids.put(new DocumentPath((String) row[1], (String) row[2], Optional.empty()), (UUID) row[0]);
+            states.put((UUID) row[0], Document.TRASHED.equals(row[3]) ? Occupancy.TRASHED : Occupancy.LIVE);
+        });
+        Set<List<Object>> pairs = new LinkedHashSet<>();
         for (DocumentPath path : paths) {
             UUID document = ids.get(path.document());
             if (document != null && path.section().isPresent()) {
-                holders.add(document);
-                sectionSlugs.add(path.section().get());
+                pairs.add(List.of(document, path.section().get()));
             }
         }
         Set<String> live = new HashSet<>();
-        if (!holders.isEmpty()) {
-            entities.createQuery("SELECT s.documentId, s.slug FROM Section s WHERE s.scopeId = :scope"
-                    + " AND s.documentId IN :documents AND s.slug IN :slugs AND s.existence = :live", Object[].class)
-                .setParameter(SCOPE, scopeId).setParameter("documents", holders).setParameter(SLUGS, sectionSlugs)
-                .setParameter("live", Document.LIVE).getResultList()
-                .forEach(row -> live.add(row[0] + "/" + row[1]));
+        if (!pairs.isEmpty()) {
+            List<?> sectionRows = entities.createNativeQuery("SELECT s.document_id, s.slug FROM section s"
+                    + " JOIN unnest(CAST(:documents AS uuid[]), CAST(:slugs AS text[])) AS p(document_id, slug)"
+                    + " ON s.document_id = p.document_id AND s.slug = p.slug WHERE s.tenant_id = :tenant"
+                    + " AND s.scope_id = :scope AND s.existence = '" + Document.LIVE + "'")
+                .setParameter(TENANT, tenants.current()).setParameter(SCOPE, scopeId)
+                .setParameter("documents", pairs.stream().map(pair -> (UUID) pair.get(0)).toArray(UUID[]::new))
+                .setParameter(SLUGS, pairs.stream().map(pair -> (String) pair.get(1)).toArray(String[]::new))
+                .getResultList();
+            sectionRows.stream().map(Object[].class::cast).forEach(row -> live.add(row[0] + "/" + row[1]));
         }
         Map<DocumentPath, Occupancy> held = new HashMap<>();
         for (DocumentPath path : paths) {
@@ -373,11 +388,13 @@ public class DocumentRepository {
     /**
      * The current address of every one of {@code formers} that is the former
      * address of a redirect of the scope {@code scopeId}, both within the scope
-     * (V4). One statement, bound to the scope and, by the ORM and the policy,
-     * to the tenant -- the columns of {@code uq_redirect_former_address}
-     * (tenant, scope, former address), which can serve it --, so that a
-     * redirect of another scope or tenant is never read. Nothing here writes a
-     * redirect.
+     * (V4). One statement, bound to the scope and, by a parameter, to the
+     * tenant the ORM binds, beside the tenant policy -- the columns of
+     * {@code uq_redirect_former_address} (tenant, scope, former address),
+     * which can serve it --, so that a redirect of another scope or tenant is
+     * never read; the former addresses are one array parameter, so that the
+     * number of its parameters is the same for every number of addresses.
+     * Nothing here writes a redirect.
      */
     @Transactional
     public Map<String, String> redirects(UUID scopeId, Collection<String> formers) {
@@ -385,10 +402,12 @@ public class DocumentRepository {
             return Map.of();
         }
         Map<String, String> found = new HashMap<>();
-        entities.createQuery("SELECT r FROM Redirect r WHERE r.scopeId = :scope AND r.formerAddress IN :formers",
-                Redirect.class)
-            .setParameter(SCOPE, scopeId).setParameter("formers", Set.copyOf(formers)).getResultList()
-            .forEach(redirect -> found.put(redirect.formerAddress(), redirect.currentAddress()));
+        List<?> rows = entities.createNativeQuery("SELECT r.former_address, r.current_address FROM redirect r"
+                + " WHERE r.tenant_id = :tenant AND r.scope_id = :scope"
+                + " AND r.former_address = ANY(CAST(:formers AS text[]))")
+            .setParameter(TENANT, tenants.current()).setParameter(SCOPE, scopeId)
+            .setParameter("formers", Set.copyOf(formers).toArray(String[]::new)).getResultList();
+        rows.stream().map(Object[].class::cast).forEach(row -> found.put((String) row[0], (String) row[1]));
         return found;
     }
 

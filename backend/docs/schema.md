@@ -1,5 +1,5 @@
 <!--
-Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
 SPDX-License-Identifier: AGPL-3.0-only
 This file is part of Kumbuka and is licensed under the GNU Affero
 General Public License v3.0 only. See the LICENSE file in the
@@ -618,11 +618,13 @@ edge is then read as unresolved.
 - Indexes: `idx_edge_document`, `idx_edge_section`, `idx_edge_scope_target` (see Indexes). V11 adds
   none: `fk_edge_field_definition_scope` needs no index for a delete, and the statements that replace
   the edges of a field find them by their source, through `idx_edge_document` and `idx_edge_section`.
+  The cycle check of a field with `acyclic` reads the edges of that field in the scope by the scope
+  and the field definition, with no index of its own.
 - Policies: `edge_tenant_isolation`, `edge_scope_visible`.
 
 | Privilege | Verb that needs it |
 |---|---|
-| `SELECT` | read with `include=refs` and query with `expand`, which read the outgoing edges of a document or a section and the incoming ones of its scope, each edge of a field with the name of its field and of its inverse from `field_definition`; write, create, edit and raise, whose `DELETE` names the owner in its condition |
+| `SELECT` | read with `include=refs` and query with `expand`, which read the outgoing edges of a document or a section and the incoming ones of its scope, each edge of a field with the name of its field and of its inverse from `field_definition`; write, create, edit and raise, whose `DELETE` names the owner in its condition; create, edit, write and raise, where they write an element of a field with `acyclic` whose target stands: the cycle check reads the edges of that field in the scope of the owner, of every source, live or in the trash, with the path of its source, in one recursive statement |
 | `INSERT` | write, where it lays a section down or changes its body: it lays down the edges the body names; create, edit, write and raise, where they write the value of a field of type `ref`: one edge per element; each in JDBC batches of at most 500 rows, none where there is no edge, in the transaction of the owner |
 | `DELETE` | write, where it lays a section down or changes its body: it deletes the old edges of the prose of the section first (`origin = 'prose'`); create, edit, write and raise, where they write the value of a field of type `ref`: they delete the edges of exactly that field of exactly that owner first; a remove deletes the edges of its section by the cascade of `fk_edge_section_scope`, the emptying of the trash those of a document and its sections by the cascades |
 
@@ -1254,6 +1256,7 @@ state refused keeps to that form. The tests below depart from it as stated:
 | No edge from a source of another scope | `fk_edge_document_scope`, `fk_edge_section_scope` | `schema/EdgeGuardIT.an_edge_from_a_document_of_another_scope_is_refused`, `..._from_a_section_of_another_scope_is_refused` |
 | Exactly one origin of an edge | `ck_edge_one_origin` | `schema/EdgeGuardIT.an_edge_has_exactly_one_origin` |
 | No edge of a field definition of another scope | `fk_edge_field_definition_scope` (V11) | `schema/EdgeGuardIT.an_edge_whose_field_definition_belongs_to_another_scope_is_refused`; through create, `include=refs` and `expand`, `architecture/ReferenceFieldSeparationGuardIT.an_edge_of_a_field_of_another_scope_or_tenant_never_comes_in_and_the_key_refuses_its_definition` |
+| An element of a field with `acyclic` closes no ring over the edges of that field in the scope of its owner, at the write: a rule of the service, not of the database | create, edit, write and raise, through the cycle check of `domain.FieldReferences` before anything is written, with one recursive read of the edges of the field (`repository.EdgeRepository.reaching`); no trigger and no key holds it. Its bound: the check takes no lock, so two writes on one field at the same moment can close a ring neither sees; `expand` shows such a ring, each object once per relation, and ends | `contract/ReferenceFieldCycleIT`; the ring planted in the database and the read path, `contract/QueryExpandRingIT` |
 | An edge originates in prose or a field | `ck_edge_origin` | `schema/EdgeGuardIT.an_unknown_origin_is_refused` |
 | The three states of an edge | `ck_edge_state` | `schema/EdgeGuardIT.an_unknown_edge_state_is_refused` |
 | No attachment reference from a section of another scope | `fk_attachment_reference_section_scope` | `schema/AttachmentReferenceGuardIT.a_reference_from_a_section_of_another_scope_is_refused` |
@@ -1319,12 +1322,13 @@ seventeen relations of the service.
 | The current address of a redirect is no former address itself: a redirect needs one hop | the verb move, which is to collapse a chain onto the new current address; it is not built yet |
 | A former address is never given to a new object | the verbs create and move, which are to refuse an address held as a former address; move is not built yet |
 | `edge.field_definition_id` names a field definition of the folder of the source, of type `ref` | create, edit, write and raise (`domain.FieldValues`, `domain.FieldReferences`), which name the definition of the field whose value they write; the database holds the scope of the definition alone (`fk_edge_field_definition_scope`, V11) |
-| A target of a field of type `ref` is one its field takes -- the scope of the source, this service where the field binds it, the target folders, the resolution obligation, and never the owner itself | create, edit, write and raise, through `domain.FieldReferences` before anything is written; the target is an address as written and references no row |
+| A target of a field of type `ref` is one its field takes -- the scope of the source, this service where the field binds it, the target folders, the resolution obligation, never the owner itself, and under `acyclic` no object that leads back to the owner over the edges of the field | create, edit, write and raise, through `domain.FieldReferences` before anything is written; the target is an address as written and references no row |
 | The name of an inverse is free in its target folders, and a field name keeps its type, its pairing and `acyclic` once added | folder_declare (`domain.FolderSchemas`), under the lock of the folder row and the lock of the declarations of the scope; `uq_field_definition_folder_name` makes the type and the pairing a property of the one definition of a name |
 | The type of a field is one the build carries, and its modifiers are compatible | folder_declare, against the type catalogue of the build and `meta-schema.json`; no check names a type or a compatibility rule, and the one check on the value of a modifier, `ck_schema_version_field_maintained`, holds the two values of `maintained`. Stage (f) maps the invariant properties of the meta-schema (`type`, `inverse`, `acyclic`) to the columns of a field definition in code, so an invariant on another property needs a change of the service |
 | The target of an edge exists | nobody: a target may vanish, and the edge is then read as unresolved |
 | The form of a value of a declared field -- its type, its bounds, one element for a field that is not many, the values of a choice, no repetition in the list of a choice or a reference -- and the required fields | create, edit, write and raise, through the type check of the build (`domain.TypeCheck`, the community default `domain.CommunityTypeCheck`) before anything is written; no check of V10 names a type |
 | A `ref` value names a target that exists | create, edit, write and raise where the schema version of the owner carries the resolution obligation for the field, at the moment of the write; nobody afterwards: a target may vanish, and the edge is then read as unresolved |
+| The edges of a field with `acyclic` hold no ring | nobody holds it under concurrency: create, edit, write and raise refuse a ring a write would close (`domain.FieldReferences`), without a lock, so two writes on one field at the same moment can close one; a restore from the trash writes no value and is not checked, which the check answers by counting the edges of a source in the trash; `expand` shows a ring in the stock and ends |
 | The row of an export job goes only after every object of its archive | export_delete, which deletes every object under `export/<job>/` first and the row last, and leaves the row where the store fails: the order of the steps is held by `surface.AdministrationSurface.delete`, which runs `domain.ExportService.forget` only once `purge` answered that every object is deleted |
 | A waiting or running export job is never deleted | export_delete, whose `DELETE` is conditional on a state of `done` or `failed` (`repository.ExportJobRepository.delete`) |
 
@@ -1347,8 +1351,8 @@ folder](#the-schema-versions-of-a-folder-v9)).
   `field_value` admitted a section as an owner, and `document_schema_version_held` and the column grant
   of V10 hold the `UPDATE` of raise. The edges of the reference fields stand since V11, which adds the
   composite foreign key of `edge.field_definition_id`; the inverse is a read of the edge table and
-  needs no column. Open, each in a later step: the sort by values; the check of cycles of a field
-  with `acyclic`; the number circle, added as
+  needs no column. The cycle check of a field with `acyclic` needs no migration either: it reads the
+  edge table. Open, each in a later step: the sort by values; the number circle, added as
   a new nullable column or a new relation; the digest extended by the schema; the settings of a scope;
   moving and copying. `document.folder` stays text, and the folder row keeps its checks.
 - **The verbs on sections, tags, edges, redirects and exports.** Write with the derivation of edges and

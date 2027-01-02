@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 JBAConsult - Architekturberatung Johannes Bayer-Albert
+ * Copyright (c) 2026-2027 JBAConsult - Architekturberatung Johannes Bayer-Albert
  * SPDX-License-Identifier: AGPL-3.0-only
  * This file is part of Kumbuka and is licensed under the GNU Affero
  * General Public License v3.0 only. See the LICENSE file in the
@@ -10,6 +10,7 @@ package ai.kumbuka.documents.domain;
 import ai.kumbuka.documents.repository.DocumentRepository;
 import ai.kumbuka.documents.repository.EdgeRepository;
 import ai.kumbuka.documents.repository.FolderRepository;
+import ai.kumbuka.documents.tenancy.TenantContext;
 import ai.kumbuka.documents.repository.IdempotencyRepository;
 import ai.kumbuka.documents.repository.MachineFieldRepository;
 import ai.kumbuka.documents.repository.SchemaRepository;
@@ -392,7 +393,7 @@ class FolderDeclarationModuleTest {
         private final Map<UUID, Folder> rows = new LinkedHashMap<>();
 
         MemoryFolders() {
-            super(mock(EntityManager.class));
+            super(mock(EntityManager.class), mock(TenantContext.class));
         }
 
         void declare(String selector) {
